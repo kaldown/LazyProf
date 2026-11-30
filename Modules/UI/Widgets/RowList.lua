@@ -49,8 +49,9 @@
 --   button at the right end, row.action; the text ends before it).
 -- "step": icon (32), text (row.title, strong, `color`), tag (text in a gold
 --   plate after the title, row.tag), sub (under the title, grey, may carry
---   colour codes), amount (right-aligned on the title's line, `amountColor`),
---   caption (under the amount, dim). Height 44.
+--   colour codes; it wraps in the room left of the amount / caption column
+--   and the row grows with it), amount (right-aligned on the title's line,
+--   `amountColor`), caption (under the amount, dim). Height 44 at least.
 -- "chips": chips = { { icon, text, color, tag, check, itemId }, ... } as
 --   buttons (row.chips[i]) laid out left to right, wrapping as wholes; a click
 --   on one is the row's onClick, itemId shows the item's tooltip. toggle =
@@ -108,6 +109,8 @@ local RAIL_COLOR = { 0.36, 0.30, 0.18, 1 }
 -- New row kinds (first guesses until a screenshot).
 local STEP_ICON = 32
 local STEP_TEXT_X = 40
+local STEP_SUB_TOP = 24        -- the skill line's top in a step row
+local STEP_SUB_BOTTOM = 8      -- room under the skill line's last line
 local TAG_HEIGHT = 14
 local TAG_PAD = 10
 local TAG_GAP = 6
@@ -643,7 +646,8 @@ KINDS.step = {
         row.tag:SetBackdropBorderColor(TAG_GOLD[1], TAG_GOLD[2], TAG_GOLD[3], 1)
         row.sub = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
         row.sub:SetJustifyH("LEFT")
-        row.sub:SetWordWrap(false)
+        row.sub:SetJustifyV("TOP")
+        row.sub:SetWordWrap(true)
         row.amount = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.strong)
         row.amount:SetJustifyH("RIGHT")
         row.caption = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.dim)
@@ -689,12 +693,16 @@ KINDS.step = {
             row.tag:Hide()
         end
 
+        -- The skill line wraps left of the amount / caption column; the row
+        -- is as tall as it needs.
+        local columnW = math.max(amountW, captionW)
         row.sub:ClearAllPoints()
-        row.sub:SetPoint("TOPLEFT", row, "TOPLEFT", STEP_TEXT_X, -24)
-        row.sub:SetWidth(math.max(20, width - STEP_TEXT_X - (captionW > 0 and captionW + 12 or 4)))
+        row.sub:SetPoint("TOPLEFT", row, "TOPLEFT", STEP_TEXT_X, -STEP_SUB_TOP)
+        row.sub:SetWidth(math.max(20, width - STEP_TEXT_X - (columnW > 0 and columnW + 12 or 4)))
         row.sub:SetText(Coins(desc.sub or ""))
         SetColor(row.sub, nil, SUB_COLOR)
-        return height
+        local needed = STEP_SUB_TOP + (row.sub:GetStringHeight() or 0) + STEP_SUB_BOTTOM
+        return math.max(height, needed)
     end,
 }
 

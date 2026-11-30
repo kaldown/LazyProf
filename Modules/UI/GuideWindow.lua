@@ -114,9 +114,10 @@ GuideWindow.target = nil      -- Views.Target of the view drawn last (the slider
 GuideWindow.receiptLines = {} -- Views.Receipt of the view drawn last
 GuideWindow.receiptRows = {}  -- the receipt's font strings: [i] = { label, amount, note }
 -- What the player opened and typed, kept per profession for the session:
---   expanded     [Views.RowKey(stage)] = true: the step shown open (one at a
---                time: opening a step closes the one that was open); absent:
---                closed
+--   expanded     [Views.RowKey(stage)] = place: the step shown open, by its
+--                place among the runs of its recipe (Views.RunPlaces; a rank
+--                step can split a recipe into two runs). One at a time:
+--                opening a step closes the one that was open. Absent: closed
 --   search       the recipe search text
 GuideWindow.states = {}       -- [profKey] = { expanded, search }
 GuideWindow.state = { expanded = {}, search = "" }   -- the shown profession's
@@ -1134,13 +1135,18 @@ function GuideWindow:Context()
     local function rowKey(stage)
         return LazyProf.GuideViews.RowKey(stage)
     end
+    -- The run's place among the runs of its recipe in the list shown.
+    local function placeOf(stage)
+        local view = self.view
+        return LazyProf.GuideViews.RunPlaces(view and view.stages)[stage] or 1
+    end
     self.ctx = {
         -- A click on a step: `open` is the state it asks for. One step is
         -- open at a time: opening one closes the one that was open.
         onToggleExpand = function(stage, open)
             for key in pairs(self.expanded) do self.expanded[key] = nil end
             if open then
-                self.expanded[rowKey(stage)] = true
+                self.expanded[rowKey(stage)] = placeOf(stage)
             end
             self:RenderTab()
         end,
@@ -1157,13 +1163,15 @@ function GuideWindow:Context()
             end
         end,
         -- "Use": pin the recipe over the run's range and plan again at once.
-        -- An open run stays open under its new recipe: the open state moves
-        -- to that recipe's key, so one step is still the only one open. A
-        -- closed run opens nothing.
+        -- An open run stays open under its new recipe: the open state (its
+        -- place) moves to that recipe's key, so one step is still the only
+        -- one open. A closed run opens nothing.
         onUseAlternative = function(stage, alt)
-            if self.expanded[rowKey(stage)] then
+            local stored = self.expanded[rowKey(stage)]
+            local place = placeOf(stage)
+            if stored == place or (stored == true and place == 1) then
                 for key in pairs(self.expanded) do self.expanded[key] = nil end
-                self.expanded[rowKey({ kind = "craft", recipe = alt.recipe })] = true
+                self.expanded[rowKey({ kind = "craft", recipe = alt.recipe })] = place
             end
             LazyProf.Pathfinder:PinRange(self.path.professionKey, stage.from, stage.to, alt.recipe.id)
             self:Recalculate("recipe pinned")

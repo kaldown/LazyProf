@@ -19,8 +19,10 @@
 --   skill, cap                   the real skill and the live cap (nil when unknown)
 --   priceSummary, priceLines     PriceManager:PathSummary / SummaryLines of the path
 --   marginPercent                nil when the margin is off
---   expanded                     { [Views.RowKey(stage)] = true | false } runs the
---                                player opened or closed (the window keeps one open)
+--   expanded                     { [Views.RowKey(stage)] = place } the run the player
+--                                opened: its place among the runs of its recipe
+--                                (Views.RunPlaces; a stored true counts as 1). The
+--                                window keeps one open.
 --   otherRecipesFrom             the start skill (stage.from) of the run the Other
 --                                recipes panel shows, or nil
 --   profile, liveCap             the client profile ("VANILLA", ...) and the cap the
@@ -652,6 +654,22 @@ function Views.CraftIndex(stages)
     return index
 end
 
+-- Each craft run's place among the runs of its recipe (its Views.RowKey) in
+-- a stage list, counted from 1: a rank step can split one recipe into two
+-- runs, and only the run the player opened is drawn open.
+-- Returns { [stage] = place }.
+function Views.RunPlaces(stages)
+    local places, seen = {}, {}
+    for _, stage in ipairs(stages or {}) do
+        if stage.kind == "craft" then
+            local key = Views.RowKey(stage)
+            seen[key] = (seen[key] or 0) + 1
+            places[stage] = seen[key]
+        end
+    end
+    return places
+end
+
 -- What a run uses, one chip per reagent in recipe order: "<need> <name>",
 -- and in its tag what is still to do - the earlier runs that make some of it
 -- ("from 1"), what is still to get ("buy 14", or "make 14" when the shopping
@@ -905,8 +923,9 @@ end
 -- alternative), or - opened - what AddOpenedRun shows. Every row carries the
 -- card "step:<number>". `number` is the run's number in the list; `index` is
 -- Views.CraftIndex of the stages and `crafted` the shopping list's crafted
--- items (ReagentChips).
-local function AddRun(rows, stage, learn, isCurrent, number, index, crafted, view, ctx)
+-- items (ReagentChips); `place` the run's place among its recipe's runs
+-- (Views.RunPlaces).
+local function AddRun(rows, stage, learn, isCurrent, number, place, index, crafted, view, ctx)
     local recipe = stage.recipe
     local card = "step:" .. number
     local style = isCurrent and "current" or "plain"
@@ -918,7 +937,9 @@ local function AddRun(rows, stage, learn, isCurrent, number, index, crafted, vie
     local tooltip = CraftTooltip(stage, unpriced, unpriced and UnpricedAllMade(stage, crafted))
     tooltip[#tooltip + 1] = { text = "Click to open or close", r = 0.5, g = 0.5, b = 0.5 }
     -- Closed until the player opens it. A click asks for the other state.
-    local open = (view.expanded and view.expanded[Views.RowKey(stage)]) and true or false
+    local stored = view.expanded and view.expanded[Views.RowKey(stage)]
+    if stored == true then stored = 1 end
+    local open = stored == place
     local function toggle() ctx.onToggleExpand(stage, not open) end
     rows[#rows + 1] = {
         kind = "step", card = card, cardStyle = style, badge = { text = tostring(number), style = style },
@@ -961,8 +982,9 @@ local function AddRun(rows, stage, learn, isCurrent, number, index, crafted, vie
     end
     local alt = CloseAlternative(stage)
     if alt then
+        -- (It wraps rather than cut the difference at its end.)
         rows[#rows + 1] = {
-            kind = "line", card = card, stage = stage, alt = alt, color = GREY,
+            kind = "line", card = card, stage = stage, alt = alt, color = GREY, wrap = true,
             text = "Close alternative: " .. AlternativeName(alt, view.profile) .. ", " .. CostDifference(alt.costDelta, "same cost"),
             tooltip = AlternativeTooltip(alt, stage, view.profile),
             action = { text = "Compare", onClick = function() ctx.onOtherRecipes(stage) end },
@@ -1003,7 +1025,8 @@ end
 -- step's row also `open` (true | false): whether it is shown opened.
 -- State is kept under Views.RowKey(stage), which does not change when the
 -- path is planned again from another skill:
---   view.expanded[key]       true = open; false or nil = closed
+--   view.expanded[key]       the place (Views.RunPlaces) of the recipe's run
+--                            that is open (true: the first); nil = closed
 --   view.otherRecipesFrom    the start skill (stage.from) of the run the
 --                            Other recipes panel shows: its button is pressed
 -- ctx: onToggleExpand(stage, open) - `open` is the state the click asks for -
@@ -1026,6 +1049,7 @@ function Views.Path(view, ctx)
     end
     local rows = {}
     local current = CurrentRow(view)
+    local places = Views.RunPlaces(stages)
     local learn = nil   -- the learn step waiting for its run's row
     for _, stage in ipairs(stages) do
         if stage.kind == "learn" then
@@ -1033,7 +1057,7 @@ function Views.Path(view, ctx)
         elseif stage.kind == "craft" then
             local itsLearn = (learn and learn.recipe.id == stage.recipe.id) and learn or nil
             learn = nil
-            AddRun(rows, stage, itsLearn, stage == current, index.numberOf[stage], index, crafted, view, ctx)
+            AddRun(rows, stage, itsLearn, stage == current, index.numberOf[stage], places[stage], index, crafted, view, ctx)
         elseif stage.kind == "rank" then
             rows[#rows + 1] = RankRow(stage, view)
         elseif stage.kind == "gap" then

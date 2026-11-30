@@ -1098,6 +1098,7 @@ T.section("crafts list", function()
     -- Opened by the player: its details follow the step's row.
     rows = Views.Path(lwView({ expanded = { ["craft:60"] = true } }), ctx)
     T.check("opened: open", rows[1].open == true)
+    T.check("opened by its place: open", Views.Path(lwView({ expanded = { ["craft:60"] = 1 } }), ctx)[1].open == true)
     T.eq("opened: the reagent table follows the step's row", rows[2].text, "Reagent")
 
     -- The profession window hides the recipe: the arrow cannot point at it,
@@ -1136,6 +1137,26 @@ T.section("crafts list", function()
         end
     end
     T.eq("split recipe: the hint once", hints, 1)
+    -- One key for both runs of the split recipe; which of them is open is
+    -- the run's place among them, counted from 1.
+    local function glovesOpen(expanded)
+        local v = shopView(makePath(), { liveCap = 150, expanded = expanded })
+        local out = {}
+        for _, r in ipairs(Views.Path(v, ctx)) do
+            if r.kind == "step" and r.stage.recipe == A then out[#out + 1] = tostring(r.open) end
+        end
+        return table.concat(out, "/"), v
+    end
+    T.eq("split recipe: the second run open alone", (glovesOpen({ ["craft:1"] = 2 })), "false/true")
+    T.eq("split recipe: the first run open alone", (glovesOpen({ ["craft:1"] = 1 })), "true/false")
+    T.eq("split recipe: a stored true is the first", (glovesOpen({ ["craft:1"] = true })), "true/false")
+    local _, splitView = glovesOpen({})
+    local places, order = Views.RunPlaces(splitView.stages), {}
+    for _, stage in ipairs(splitView.stages) do
+        if stage.kind == "craft" then order[#order + 1] = Views.RowKey(stage) .. "=" .. places[stage] end
+    end
+    T.eq("run places: each run's place among the runs of its recipe", table.concat(order, ","),
+        "craft:1=1,craft:1=2,craft:2=1,craft:3=1")
     view = lwView({ path = hiddenPath, expanded = { ["craft:60"] = true } })
     view.hiddenRecipeId = 60
     local said = 0

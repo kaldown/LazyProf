@@ -648,6 +648,24 @@ T.eq("step: a click reaches the row", clicked, 1)
 list:Render({ { kind = "step", text = "10x Blue Suede Hat" } })
 T.eq("step: no tag asked, none shown", list.rows[1].tag.shown, false)
 
+-- A step's skill line wraps in the room left of the amount / caption column;
+-- the row grows with it, 44 the least.
+local longSub = { kind = "step", text = "73x Boots", amount = "73s", caption = "reagents to buy",
+    sub = "Skill 152 to 225 - orange until 175, yellow until 200, then green" }
+list:Render({ longSub })
+row = list.rows[1]
+T.check("step: the skill line wraps", row.sub.wordWrap == true)
+-- (on the fake UI the caption is 15 characters, 90 wide)
+T.eq("step: in the room left of the amount and caption", row.sub.width, 300 - 40 - (90 + 12))
+T.check("fixture: longer than its room", row.sub:GetUnboundedStringWidth() > row.sub.width)
+row.sub.stringHeight = 36   -- three lines on screen
+list:Render({ longSub })
+T.eq("step: the row grows with its skill line", list.rows[1].height, 24 + 36 + 8)
+row.sub.stringHeight = 12   -- one line
+list:Render({ { kind = "step", text = "12x Shoulders", amount = "27g", caption = "reagents to buy", sub = "Skill 282 to 290" } })
+T.eq("step: a one-line skill line keeps 44", list.rows[1].height, 44)
+row.sub.stringHeight = nil
+
 -- Review focus 2 and 4: wrapping as wholes, a chip without an icon
 list:SetWidth(340)
 list:Render({ { kind = "chips", onClick = function() clicked = clicked + 1 end,
@@ -691,6 +709,14 @@ T.eq("pick: a full-size button", row.button.height, 22)
 T.eq("pick: second right line", row.right2.text, "same crafts")
 ui.fire(row.button, "OnClick")
 T.eq("pick: Use calls back", used, 1)
+
+-- A wrapped line with an action: its text ends before the action.
+list:SetWidth(300)
+list:Render({ { kind = "line", wrap = true, text = "Close alternative: Heavy Scorpid Leggings (learn 9c), +9c",
+    action = { text = "Compare" } } })
+row = list.rows[1]
+T.eq("line: a wrapped text ends before its action", row.text.width, 300 - 4 - (4 + row.action.width + 6))
+T.check("line: and wraps", row.text.wordWrap == true)
 
 local compared = 0
 list:Render({ { kind = "line", box = "learn", text = "for steps", badges = { "1", "2" }, after = ", to make Bolt",

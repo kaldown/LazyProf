@@ -1077,6 +1077,36 @@ T.section("path tab", function()
     T.eq("refresh: stock is taken off the run's cost", W.rowTexts(window)[1], "1 | 19x Gloves | nothing to buy")
 end)
 
+-- A close alternative's line wraps rather than cutting its difference: at
+-- the window's minimum width a long name with a learn fee takes two lines.
+T.section("a close alternative wraps at the minimum width", function()
+    local env = W.load("forever")
+    local window = env.window
+    local leggings = W.recipe(5, "Heavy Scorpid Leggings", 150, 200, 210, 220,
+        { unlearned = true, sourceInfo = { type = "ah", price = 9, source = "TSM" } })
+    local p = W.path()
+    p.prices = { [101] = 100, [102] = 200, [103] = 300, [105] = 200 }
+    p.steps[3].alternatives = {
+        { recipe = W.SHIRT, score = 1, color = "orange", expectedSkillups = 1 },
+        { recipe = leggings, score = 2, color = "orange", expectedSkillups = 1 },
+    }
+    window:Update(p)
+    window.frame.width = window.frame.resizeBounds[1]
+    window:Refresh()
+    local name = "Close alternative: Heavy Scorpid Leggings"
+    local row = W.findRow(window, name)
+    T.eq("fixture: a long name with its fee", row and row.desc.text, "Close alternative: Heavy Scorpid Leggings (learn 9c), +9c")
+    T.check("it wraps", row.desc.wrap == true and row.text.wordWrap == true)
+    T.check("fixture: longer than one line at this width", row.text:GetUnboundedStringWidth() > row.text.width)
+    T.check("its text ends before Compare", row.text.width + row.action.width <= row.width, row.text.width .. "+" .. row.action.width)
+    -- On screen it takes two lines: the row grows with it.
+    row.text.stringHeight = 28
+    window:Refresh()
+    row = W.findRow(window, name)
+    T.check("the row grows with its text", row.height > 20, row.height)
+    T.eq("the difference is kept whole", row.text.text:find("+9", 1, true) ~= nil, true)
+end)
+
 -- Without the Syndicator addon only the carried bags count; with bank or
 -- alt stock asked for, the Shopping tab says so in its first line, on both
 -- client families.
@@ -1532,8 +1562,27 @@ T.section("learn and rank steps", function()
     T.check("rank row: a later cap is not", ui.tooltip:Text():find(
         "Skill cap 225: train the next rank at a Tailoring trainer before you reach 225.", 1, true) ~= nil, ui.tooltip:Text())
 
+    -- A recipe split by a rank step: two runs, one key; only the run
+    -- clicked opens.
+    open(env, 4)
+    T.eq("split recipe: the second run opens alone", openSteps(env), "4")
+    T.eq("split recipe: its place is kept", window.expanded["craft:9"], 2)
+    open(env, 3)
+    T.eq("split recipe: then the first alone", openSteps(env), "3")
+    open(env, 3)
+    T.eq("split recipe: closed again", openSteps(env), "")
+    -- Use moves the open state to the new recipe and keeps the place.
+    open(env, 4)
+    window:Context().onUseAlternative(stepRow(window, 4).desc.stage, { recipe = W.CAPE })
+    T.eq("use on the second run: its place goes with it", window.expanded["craft:3"], 2)
+    T.eq("use on the second run: the only key", window.expanded["craft:9"], nil)
+    addon.Pins.RemoveAt(addon.CharStore:Profession("tailoring").pins, 225)
+    open(env, 4)
+    open(env, 4)
+
     -- An opened run of a recipe still to learn says how to learn it.
     ui.fire(W.findRow(window, "Boots"), "OnClick", "LeftButton")
+    T.eq("learn: only the run clicked is open", openSteps(env), "3")
     T.check("learn: source kind", W.findRow(window, "Sold by a vendor.") ~= nil)
     T.check("learn: fee", W.findRow(window, "Cost: 15s") ~= nil)
     T.check("learn: required skill", W.findRow(window, "Requires skill 150") ~= nil)
