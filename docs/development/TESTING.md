@@ -33,6 +33,8 @@ The script runs every `scripts/test_*.lua` with `lua5.1`, then parse-checks ever
 | `test_trainers.lua` | Remembered trainers and fees |
 | `test_scanner.lua` | Which owned stock counts: the bags through the client adapter, Syndicator's bank, mail, auctions, alts and guild bank as each setting says, the bags only without it (and the scan saying so), Self-Found by the setting or by the game's own flag, the frame cache, the stock options, the wiring in `Core/Init.lua` (bag updates, the refresh, the reset) and `/lp diag stock`, with the block of characters Syndicator knows read defensively |
 | `test_views.lua` | What the window shows, as data: header, receipt, target model, Crafts list (numbers, uses lines), Shopping list (with the craft notes and its first line when only the bags are counted), recipe search, arrow tooltip |
+| `test_otherrecipes.lua` | The Other recipes panel: opened from a step, following the plan when it is planned again, closing with the window, back after combat, on both client families |
+| `test_recipedetails.lua` | The Recipe details panel's layout: threshold lines under the difficulty bar, spacing, no source for a known recipe, money as coins |
 | `test_window.lua` | The window's frames on both client families: header, More options, target box and slider, receipt, the two tabs (the Shopping tab's line when only the bags are counted), closed state, combat, planning mode |
 | `test_controls.lua` | The widget layer: tabs, button group, number box, checkbox, search box, slider, resize bounds, the row list |
 | `test_widgets.lua` | The row pool and the per-client dropdown |
@@ -48,7 +50,7 @@ The script runs every `scripts/test_*.lua` with `lua5.1`, then parse-checks ever
 | `test_debuglog.lua` | The debug-log buffer and its rendering |
 | `test_utils.lua` | The pure helpers in `Core/Utils.lua` |
 
-Shared helpers live in `scripts/lib/`: `harness.lua` (stubs the game's globals, loads the recipe data of a chosen client and the addon's modules), `check.lua` (pass / fail bookkeeping), `fakeui.lua` (a fake frame API), `window.lua` (loads the window against the fake UI) and `shown.lua` (reads the amounts a view shows back into numbers, so a suite can check that what a player sees adds up).
+Shared helpers live in `scripts/lib/` (`window.lua` also reads the window as text for the suites: `rowTexts`, `costTexts`, `findButton`, `findRow` and `findGroup` give a step's, a cost box's, a button's or a Shopping group's contents without touching frames; `plain` turns coin icons back into "65g 49s 63c"): `harness.lua` (stubs the game's globals, loads the recipe data of a chosen client and the addon's modules), `check.lua` (pass / fail bookkeeping), `fakeui.lua` (a fake frame API), `window.lua` (loads the window against the fake UI) and `shown.lua` (reads the amounts a view shows back into numbers, so a suite can check that what a player sees adds up).
 
 Path and stage snapshots are rewritten with `UPDATE_SNAPSHOTS=1 lua5.1 scripts/test_paths.lua` (and `scripts/test_stages.lua`). Read the diff before committing it: with no sale values and no owned stock a snapshot only changes when the planner's choices or the recipe data changed.
 
@@ -86,10 +88,10 @@ After making changes, run `/reload` and verify:
 ### Testing Path Calculation
 
 1. Open profession at various skill levels
-2. Verify the Crafts tab lists the plan: one numbered row per craft ("7x <recipe>", skill range, cost) with what it uses on the line under it; the craft you are on is highlighted; nothing is open until clicked
+2. Verify the Crafts tab lists the plan: one framed, numbered step per craft ("7x <recipe>", skill range, what is still to buy) with its reagents as chips under it ("buy N", "make N", "from N", a tick for what you have); the step you are on has a gold frame and "NOW"; nothing is open until clicked; the "Before you craft" line above the list says what to do first
 3. Check that costs are reasonable (not 0, not astronomical)
 4. Verify the Shopping tab matches what the crafts use, and each reagent names its craft
-5. Verify the receipt adds up: "You spend" equals "Reagents to buy" plus "Recipes" on the Shopping tab, and "Net cost" equals "You spend" minus "Back from selling"
+5. Verify the cost boxes add up: "You spend" equals the totals in the heads of the "Buy" and "Learn" groups on the Shopping tab, and "Net cost" equals "You spend" minus "Back from selling"
 
 ### Testing the Target ("Level to")
 
@@ -102,11 +104,11 @@ After making changes, run `/reload` and verify:
 
 ### Testing Sale Value and the Receipt
 
-1. Click "More options": Cheapest / Fastest, "Spare crafts", "Selling" and the price line appear; click "Fewer options" and they go. The state survives /reload
+1. Click "More options": "Spare crafts", "Selling crafts to" and the price line appear (there is no Cheapest / Fastest choice); click "Fewer options" and they go. The state survives /reload
 2. Set "Selling" to "Vendor": "Back from selling" and "Net cost" appear when the crafts sell for something; an opened row says "Sells for ... each (vendor)"
 3. Set "Selling" to "Auction house" (with TSM or Auctionator): the note says the crafts are sold at auction after the 5% cut, or to a vendor where that pays more
 4. Set "Selling" to "Do not count": only "You spend" is left
-5. Tick "Spare crafts": the craft counts and costs go up and the receipt says "Includes 15% spare crafts"; the recipes do not change
+5. Tick "Plan 15% extra crafts for bad luck": the craft counts and costs go up and the cost boxes say "Includes 15% spare crafts"; the recipes do not change
 6. Run `/lp diag prices`: the `route:` line names the kept route and each `candidate` line its amounts
 
 ### Testing Pricing Providers
@@ -152,12 +154,12 @@ After making changes, run `/reload` and verify:
 ### Testing Alternative Recipes
 
 1. Open profession with multiple recipe choices at same skill level
-2. On the Crafts tab, click a craft to open it: "Other recipes for N-M" lists the best three, then "Show all N"
+2. On the Crafts tab, click a step to open it, then "Other recipes (N)": a panel opens beside the window listing the other recipes for that range
 3. Hover an alternative: the tooltip shows materials and, for unlearned recipes (`[!]`), the source
-4. Click "Use" - verify the path is planned again at once and the opened row shows "Your choice" with a "Reset" button
+4. Click "Use" - verify the path is planned again at once and the opened step shows "Your choice" with a "Reset" button
 5. /reload - verify the choice is still there
 6. Click "Reset" - verify the planner's own recipe is back
-7. Close the rows: where the closest alternative costs less or at most 10% more, an "or: <recipe>" line with a Use button sits under the row
+7. Close the rows: where the closest alternative costs less or at most 10% more, a "Close alternative: <recipe>" line with a "Compare" button sits under the step
 
 ### Testing Planning Mode
 
