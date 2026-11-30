@@ -8,13 +8,13 @@ The window is easier to read: every craft is a framed step, the cost is three bo
 
 ### Changed
 
-- The Crafts tab shows each craft as a framed, numbered step. The step you are on has a gold frame and a "NOW" mark. A step shows its icon, "12x Blue Suede Shoulders" with its skill range and the colour changes ("yellow until 290, then green"), and what is still to buy. Under it, its reagents with how much you need and what is still to do: "buy 116", "make 14", "from 1", or a green tick when you have them. A reagent name no longer breaks across lines.
+- The Crafts tab shows each craft as a framed, numbered step. The step you are on has a gold frame and a "NOW" mark. A step shows its icon, "12x Blue Suede Shoulders" with its skill range and the colour changes ("yellow until 290, then green"), and what is still to buy. Under it, its reagents with how much you need and what is still to do: "buy 116", "make 14", "from 1", or a green tick when you have them (a reagent that an earlier step makes keeps its "from N" tag beside the tick). A reagent name no longer breaks across lines.
 - A line above the list, "Before you craft", says what to do first: collect from the bank or mail, buy, make a reagent, learn a recipe, or "Ready: craft 7x ...". A "Shopping list" button takes you to the Shopping tab.
 - What it costs is three boxes: "You spend", "Back from selling" and "Net cost", with the notes (reagents, recipes, what your own stock saves) inside them. Amounts are shown with coin icons. "Level to" sits on one row with the slider.
 - A recipe that is still to be learned shows a "Learn first" strip in its step, with the price at the right. The closest alternative is named under the step with a "Compare" button.
-- The other recipes for a step open in a panel beside the window, each with a "Use" button, instead of a list inside the step. "Details" and the step's buttons ("Recipe details", "Other recipes") open and close a step.
-- The Shopping tab has three framed groups, each with its total: "Collect first", "Buy" and "Learn". A reagent that an earlier step makes keeps a "from N" tag beside its tick.
-- More options is a framed block of labelled rows. The extra-crafts option reads "Plan 15% extra crafts for bad luck". The window's smallest width is now its usual width.
+- The other recipes for a step open in a panel beside the window, each with a "Use" button, instead of a list inside the step. A click on a step, or its "Details" button, opens and closes it; its "Recipe details" and "Other recipes" buttons open their own panels.
+- The Shopping tab has three framed groups, each with its total: "Collect first", "Buy" and "Learn".
+- More options is a framed block of labelled rows. The extra-crafts option reads "Plan 15% extra crafts for bad luck". The window can no longer be made narrower than its usual width.
 
 ### Removed
 

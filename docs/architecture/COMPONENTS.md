@@ -110,7 +110,7 @@ Defines `STRATEGY`, `DISPLAY_MODE`, `PRICE_SOURCE`, `TSM_PRICE_SOURCE`, `MATERIA
 **Responsibilities**:
 - Dispatch to the strategy (the window and the settings no longer offer a choice: the path is always the Cheapest one; a profile saved on Fastest uses Cheapest)
 - Plan from the character's real skill to the target skill set for the profession (the last cap by default)
-- Plan the candidate routes (`PlanRoutes`). Under Cheapest up to four: `market` (market prices, nothing owned, always), `sale` (ranked with sale values), `stock` (as `sale`, with the owned stock) and `previous` (the route kept last, carried on from the current skill). The one the player pays least for is kept; the plan in hand is kept over small differences and never above the market route. Fastest plans one route
+- Plan the candidate routes (`PlanRoutes`). Under Cheapest up to four: `market` (market prices, nothing owned, always), `sale` (ranked with sale values), `stock` (as `sale`, with the owned stock) and `previous` (the route kept last, carried on from the current skill). The one the player pays least for is kept; the plan in hand is kept over small differences and never above the market route. Fastest plans one route (it is not reachable from the window or the settings)
 - Remember the kept route per character and profession as recipe-per-skill-range (`RouteRanges`, `ExtendRanges`, `ForgetRoute`)
 - Define what the player pays, once (`Account`): the shopping list of a set of craft steps, less what the crafts sell for. Route comparisons and every total shown use it
 - Keep pinned recipes: a pin covers a skill range and is saved per character and profession (`PinRange`/`UnpinAt`/`ClearPins`); pinning or unpinning forgets the remembered route over that range

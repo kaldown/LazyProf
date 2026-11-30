@@ -139,7 +139,7 @@ own fallback values); then the vendor sell estimate. Closing the auction house e
 What to do: `loading` items fill in by themselves as the client loads item data (`/reload`
 if they stay); `noPrice`, `stale` or `DISAGREE` items need a fresh auction scan (Auctionator)
 or a desktop-app sync (TSM). The arrow tooltip shows the same summary and warnings, so does
-the price line of the window (under More options; hover it), the receipt shows the first
+the price line of the window (under More options; hover it), the cost boxes show the first
 warning in orange, and the tooltip of a reagent row shows that item's price and source.
 
 ### `/lp diag merchant` - what a merchant sells, and what would be bought
@@ -451,7 +451,7 @@ the kept route is not the one with the lowest `net` (within the `keep margin` fo
 
 ### "Back from selling" Says "still loading"
 
-**Symptoms:** The receipt's "Back from selling" line ends with "still loading", or shows
+**Symptoms:** The "Back from selling" box ends with "still loading", or shows
 `0c` at first
 
 What a crafted item sells for to a vendor comes from the game's item data. Until the client
@@ -474,7 +474,7 @@ With "Selling" set to "Do not count" the line is not shown at all.
 |--------|-----|
 | Guide and Steps tabs | The **Crafts** tab: one numbered row per craft, with what it uses under it. Click a craft to open it in place; the opened craft shows what the Guide card showed (reagents, how to learn the recipe, the other recipes with "Use"). The craft you are on is highlighted; nothing is open until you click it. |
 | The coloured path bar | No bar. The Crafts tab shows every run with its skill range in skill order, a "Train the next rank before N" row at each rank still to train, and gaps as red rows. |
-| Range dropdown | **"Level to"**: set the target to the end of a bracket and the path, the receipt and the shopping list cover only that part. |
+| Range dropdown | **"Level to"**: set the target to the end of a bracket and the path, the cost boxes and the shopping list cover only that part. |
 | The footer with its totals | The **cost boxes** above the tabs: "You spend", "Back from selling", "Net cost". |
 | Prev / Current step / Next | Click any craft of the Crafts tab to open it. |
 | "Target" box | "Level to", with a slider under the number box. A typed number counts on Enter. |

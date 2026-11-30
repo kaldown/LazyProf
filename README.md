@@ -93,7 +93,7 @@ Commands:
 Access via `/lp` or the Interface Options panel:
 
 - **Count what crafts sell for** - Sold to a vendor (default), sold at auction after the 5% cut, or do not count; also "Selling" in the window, under More options
-- **Extra crafts (percent)** - How many extra crafts "Plan extra crafts for bad luck" plans per step (5-30, default 15)
+- **Spare crafts (percent)** - How many extra crafts the checkbox "Plan N% extra crafts for bad luck" plans per step (5-30, default 15)
 - **Material Resolution** - What reagents without a choice of their own do: never craft intermediates, craft when cheaper, or always craft
 - **Suggest unlearned recipes** - Include recipes you haven't learned yet
 - **Open with the profession window** - Show the LazyProf window whenever you open a profession (on by default)
