@@ -185,7 +185,7 @@ T.section("opened runs go back to the profession they belong to", function()
     env.playerSkill = 143
     -- Alchemy (the first trained profession by name) has a run the player
     -- opened earlier this session; no window is on screen now.
-    env.window.states.alchemy = { expanded = { ["craft:1"] = true }, showAllAlts = {}, search = "" }
+    env.window.states.alchemy = { expanded = { ["craft:1"] = true }, search = "" }
     T.check("the walk starts", env.walk:Start({}))
     T.eq("planning opened on the first trained profession", env.window.planning.profKey, "alchemy")
     T.check("the walk ends", drive(env))
@@ -272,8 +272,13 @@ T.section("rows are reported as drawn, with cut texts marked", function()
     env.walk:Start({})
     drive(env)
     local text = report(_G.LPShotsDB.run)
-    T.check("the row's texts are joined left to right", text:find("| 1 | 19x Gloves | 143-160 |", 1, true) ~= nil, text)
+    T.check("a step: its number, title, tag, sub-line and amount",
+        text:find("step 1 h=44 | 19x Gloves | NOW | Skill 143 to 160 - orange until 150, then yellow | 19s", 1, true) ~= nil, text)
     T.check("a cut text is marked", text:find('TRUNC:"19x Gloves"', 1, true) ~= nil)
+    T.check("a chips row: each chip with what is to do", text:find("chips h=24 | 19 MatGloves [buy 19] ; ", 1, true) == nil
+        and text:find("chips h=24 | 19 MatGloves [buy 19]", 1, true) ~= nil, text)
+    T.check("an opened step's actions row: its buttons", text:find("actions h=28 | [Recipe details]", 1, true) ~= nil, text)
+    T.check("the opened step says so", text:find("19x Gloves | NOW | Skill 143 to 160 - orange until 150, then yellow | 19s  (opened)", 1, true) ~= nil, text)
     T.check("colour codes are stripped", text:find("|c", 1, true) == nil)
 end)
 

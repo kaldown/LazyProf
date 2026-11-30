@@ -38,9 +38,8 @@
 --   layout picks the columns:
 --     nil        need / have / buy / cost, then a mark column: mark (short
 --                text, e.g. "vendor") or a button in its place
---     "nomark"   need / have / buy / cost up to the right edge
---     "crafts"   skill range / cost up to the right edge
---   (the last two have neither mark nor button).
+--     "nomark"   need / have / buy / cost up to the right edge, with neither
+--                mark nor button
 --   The text ends where the first column that has something in it begins, so
 --   a row that only fills its last column has the room of the empty ones.
 --   More on "line" rows: box (a Widgets.BOX_STYLES name: a tinted, bordered
@@ -71,7 +70,8 @@
 -- style } puts a round badge on the rail at the left, level with the middle
 -- of that row (the rail exists while any descriptor has a badge). After a
 -- render list.cards holds { key, style, frame, top, height, first, last,
--- badge } per card (first / last index list.rows). Every text a row sets and
+-- badge } per card (first / last index list.rows). Frame levels, bottom up:
+-- the cards, a line's box, the rows, the rail's badges. Every text a row sets and
 -- every tooltip line goes through Widgets.Coins; row.desc keeps the plain
 -- text. list:SetTooltipAnchor(frame) puts the tooltips right of that frame.
 --
@@ -147,7 +147,6 @@ local REAGENT_WIDTHS = { COL_NUMBER_WIDTH, COL_NUMBER_WIDTH, COL_NUMBER_WIDTH, C
 local DEFAULT_LAYOUT = { widths = REAGENT_WIDTHS, trailing = COL_MARK_WIDTH, mark = true }
 local LAYOUTS = {
     nomark = { widths = REAGENT_WIDTHS, trailing = COL_EDGE },
-    crafts = { widths = { 62, COL_COST_WIDTH }, trailing = COL_EDGE },   -- skill range, cost
 }
 
 local function Font(name)
@@ -416,7 +415,7 @@ KINDS.line = {
             row.box:SetStyle(desc.box)
             row.box:ClearAllPoints()
             row.box:SetAllPoints(row)
-            row.box:SetFrameLevel(math.max(0, (row:GetFrameLevel() or 1) - 1))
+            row.box:SetFrameLevel(row.rowList.levels.box)
             row.box:Show()
         elseif row.box then
             row.box:Hide()
@@ -973,7 +972,7 @@ function RowList:SetWidth(width)
     self.content:SetWidth(width)
 end
 
--- Frames of rows that share a card go under the rows, badges above them.
+-- Tooltips of the rows go right of `frame` (see the header).
 function RowList:SetTooltipAnchor(frame)
     self.tooltipAnchor = frame
 end
@@ -991,7 +990,11 @@ function RowList:Render(descriptors, toTop)
         if desc.badge then railX = RAIL_WIDTH break end
     end
     self.railShown = railX > 0
+    -- Frame levels, bottom up: the cards at the content's own level, a
+    -- line's box (a strip inside a card) above them, the rows above that,
+    -- the rail's badges on top.
     local base = self.content:GetFrameLevel() or 1
+    self.levels = { card = base, box = base + 1, row = base + 2, badge = base + 3 }
     local width = self.width or self.frame:GetWidth() or 0
     local y = 0
     local open          -- the card being filled
@@ -1016,7 +1019,7 @@ function RowList:Render(descriptors, toTop)
                 if y > 0 then y = y + CARD_GAP end
                 local frame = self.cardPool:Acquire()
                 frame:SetStyle(desc.cardStyle or "plain")
-                frame:SetFrameLevel(base)
+                frame:SetFrameLevel(self.levels.card)
                 frame:SetWidth(math.max(1, width - railX))
                 frame:SetPoint("TOPLEFT", self.content, "TOPLEFT", railX, -y)
                 frame:Show()
@@ -1032,7 +1035,7 @@ function RowList:Render(descriptors, toTop)
         local avail = width - inset - (open and CARD_PAD_X or 0)
         row.desc = desc
         row.rowList = self
-        row:SetFrameLevel(base + 1)
+        row:SetFrameLevel(self.levels.row)
         row:SetAlpha(desc.alpha or 1)
         if not def.plain then
             SetBackground(row, desc.bg)
@@ -1052,7 +1055,7 @@ function RowList:Render(descriptors, toTop)
             local badge = self.badgePool:Acquire()
             local centre = y + height / 2
             badge:Set(desc.badge.text or "", desc.badge.style)
-            badge:SetFrameLevel(base + 2)
+            badge:SetFrameLevel(self.levels.badge)
             badge:SetPoint("CENTER", self.content, "TOPLEFT", RAIL_WIDTH / 2, -centre)
             badge:Show()
             badgeYs[#badgeYs + 1] = centre

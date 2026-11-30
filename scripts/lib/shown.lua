@@ -27,8 +27,9 @@ end
 --   making            what the making line says is saved (negative: costs more); 0 without the line
 --   cells, reagentsTotal               the Shopping table's Cost cells added up, and "Reagents to buy"
 --   recipeRows, recipesTotal           the recipe rows added up, and "Recipes"
---   column, fees      the Path tab's cost column added up, and the fees of its "Learn first" sub-lines
---   unknown           how many cost cells of the Path tab are not amounts ("?")
+--   column, fees      the Crafts tab's step costs added up ("nothing to buy" is none), and the fees of
+--                     its "Learn first" strips
+--   unknown           how many step costs of the Crafts tab are not amounts ("?")
 function M.amounts(Views, view)
     local copper = M.copper
     local out = { cells = 0, recipeRows = 0, column = 0, fees = 0, making = 0, unknown = 0 }
@@ -65,11 +66,11 @@ function M.amounts(Views, view)
         end
     end
     for _, row in ipairs(Views.Path(view, {})) do
-        if row.layout == "crafts" and row.stage then
-            local cost = copper(row.cols[2])
+        if row.kind == "step" then
+            local cost = row.amount == "nothing to buy" and 0 or copper(row.amount)
             if cost then out.column = out.column + cost else out.unknown = out.unknown + 1 end
-        elseif row.sub and row.stage and row.stage.kind == "learn" then
-            out.fees = out.fees + (copper(row.text:match(", ([%dgsc ]+)$")) or 0)
+        elseif row.box == "learn" then
+            out.fees = out.fees + (copper(row.right) or 0)
         end
     end
     return out

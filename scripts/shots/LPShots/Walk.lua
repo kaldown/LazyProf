@@ -95,16 +95,34 @@ local function Texts(frame)
     return found
 end
 
--- A row as text. Falls back to the row's descriptor when the client gives
--- no regions.
+-- A row as text. A step is "step <number> | <title> | <tag> | <sub-line> |
+-- <amount>", a chips row "chips | <text> [<tag, or ok>] ; ...", an actions row
+-- "actions | [<button>] ...", from their descriptors; any other row its texts
+-- as drawn, left to right (its descriptor's when the client gives no
+-- regions). Cut texts of the row are marked whatever its kind.
 local function RowLine(index, row)
     local desc = row.desc or {}
+    local kind = tostring(desc.kind or "line")
     local parts, cut = {}, {}
     for _, t in ipairs(Texts(row)) do
         parts[#parts + 1] = t.text
         if t.truncated then cut[#cut + 1] = t.text end
     end
-    if #parts == 0 then
+    local head = kind
+    if kind == "step" then
+        head = "step " .. Plain(desc.badge and desc.badge.text)
+        parts = { Plain(desc.text), Plain(desc.tag), Plain(desc.sub), Plain(desc.amount) }
+    elseif kind == "chips" then
+        local chips = {}
+        for _, chip in ipairs(desc.chips or {}) do
+            chips[#chips + 1] = Plain(chip.text) .. " [" .. (chip.tag and Plain(chip.tag) or "ok") .. "]"
+        end
+        parts = { table.concat(chips, " ; ") }
+    elseif kind == "actions" then
+        local buttons = {}
+        for _, spec in ipairs(desc.buttons or {}) do buttons[#buttons + 1] = "[" .. Plain(spec.text) .. "]" end
+        parts = { table.concat(buttons, " ") }
+    elseif #parts == 0 then
         if desc.lead then parts[#parts + 1] = Plain(desc.lead) end
         if desc.text and desc.text ~= "" then parts[#parts + 1] = Plain(desc.text) end
         for _, col in ipairs(desc.cols or {}) do
@@ -112,7 +130,7 @@ local function RowLine(index, row)
         end
         if desc.right and desc.right ~= "" then parts[#parts + 1] = Plain(desc.right) end
     end
-    local line = string.format("  [%d] %s h=%s | %s", index, tostring(desc.kind or "line"),
+    local line = string.format("  [%d] %s h=%s | %s", index, head,
         tostring(row.GetHeight and Round(row:GetHeight() or 0) or "?"), table.concat(parts, " | "))
     for _, key in ipairs({ "button", "button2" }) do
         local button = row[key]
@@ -150,9 +168,10 @@ local function Rows(window)
     return window.list and window.list.rows or {}
 end
 
+-- A run of the Crafts tab: the row of a step (a click opens it).
 local function IsRunRow(row)
     local d = row.desc
-    return d ~= nil and d.kind == "cols" and d.layout == "crafts" and d.stage ~= nil and d.onClick ~= nil
+    return d ~= nil and d.kind == "step" and d.stage ~= nil and d.onClick ~= nil
 end
 
 local function RunRows(window)
@@ -242,13 +261,16 @@ SCENES[#SCENES + 1] = { name = "crafts-hover", setup = function(self)
     Base(self, "path", false)
     return Hover(self, IsRunRow)
 end }
+-- "Recipe details" is the first button of an opened step's actions row.
 SCENES[#SCENES + 1] = { name = "recipe-details", setup = function(self)
     Base(self, "path", false)
     if not OpenRun(self, 1) then return false end
     for _, row in ipairs(Rows(self.window)) do
-        local spec = row.desc and row.desc.button
-        if spec and spec.text == DETAILS_BUTTON and type(row.button) == "table" then
-            RunScript(row.button, "OnClick", "LeftButton")
+        local d = row.desc
+        local spec = d and d.kind == "actions" and d.buttons and d.buttons[1]
+        local button = type(row.buttons) == "table" and row.buttons[1]
+        if spec and spec.text == DETAILS_BUTTON and type(button) == "table" then
+            RunScript(button, "OnClick", "LeftButton")
             self.detailsOpened = not self.before.detailsShown
             return true
         end

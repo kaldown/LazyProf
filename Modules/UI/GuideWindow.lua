@@ -24,6 +24,9 @@
 --   receipt     the receipt's lines (Views.Receipt)
 --   searchRow   More options, Crafts tab: the recipe search
 --   shopRow     More options, Shopping tab: "Hide what I have"
+--   listTitle   the title over the list (Views.ListTitle) with a rule under
+--               it; hidden while there is none
+-- The list itself sits in a dark box (listBox) a little larger than it.
 --
 -- The path is never planned again while the slider's handle is moved: moving
 -- only rewrites the number in the box, letting go commits once.
@@ -66,7 +69,13 @@ local RECEIPT_NOTE_MIN = 60
 local RECEIPT_INDENT = 10          -- a note on its own line under its label
 local SEARCH_HEIGHT = 26
 local SHOP_ROW_HEIGHT = 26
-local LIST_GAP = 4                -- between the header and the list
+local LIST_GAP = 4                -- between the header and the list's box
+local LIST_TITLE_HEIGHT = 22      -- the title over the list and its rule
+local LIST_TITLE_TOP = 4          -- the title's top in its block
+local LIST_TITLE_RULE = 2         -- the rule's height above the block's bottom
+local LIST_BOX_INSET = 4          -- the box reaches this far beyond the list on every side
+local LIST_TITLE_RULE_COLOR = { 0.36, 0.30, 0.18, 1 }
+local LIST_TITLE_RIGHT_COLOR = { 0.7, 0.7, 0.7 }
 -- LIST_RIGHT leaves room for the scroll bar; LIST_BOTTOM ends the list above
 -- the resize grip in the corner, which would otherwise sit on the bar's
 -- scroll-down button.
@@ -105,15 +114,15 @@ GuideWindow.target = nil      -- Views.Target of the view drawn last (the slider
 GuideWindow.receiptLines = {} -- Views.Receipt of the view drawn last
 GuideWindow.receiptRows = {}  -- the receipt's font strings: [i] = { label, amount, note }
 -- What the player opened and typed, kept per profession for the session:
---   expanded     [Views.RowKey(stage)] = true (opened) | false (closed); absent:
+--   expanded     [Views.RowKey(stage)] = true: the step shown open (one at a
+--                time: opening a step closes the one that was open); absent:
 --                closed
---   showAllAlts  [Views.RowKey(stage)] = true: every alternative of the run is listed
 --   search       the recipe search text
-GuideWindow.states = {}       -- [profKey] = { expanded, showAllAlts, search }
-GuideWindow.state = { expanded = {}, showAllAlts = {}, search = "" }   -- the shown profession's
+GuideWindow.states = {}       -- [profKey] = { expanded, search }
+GuideWindow.state = { expanded = {}, search = "" }   -- the shown profession's
 GuideWindow.expanded = GuideWindow.state.expanded
-GuideWindow.showAllAlts = GuideWindow.state.showAllAlts
 GuideWindow.search = GuideWindow.state.search
+GuideWindow.listTitleShown = false   -- the title over the list is shown
 
 function GuideWindow:Initialize()
     -- Frames are built the first time the window is shown.
@@ -126,13 +135,13 @@ end
 local function UseState(self, profKey)
     local state = profKey and self.states[profKey]
     if not state then
-        state = { expanded = {}, showAllAlts = {}, search = "" }
+        state = { expanded = {}, search = "" }
         if profKey then
             self.states[profKey] = state
         end
     end
     self.state = state
-    self.expanded, self.showAllAlts, self.search = state.expanded, state.showAllAlts, state.search
+    self.expanded, self.search = state.expanded, state.search
     if self.frame then
         self.searchBox:SetText(self.search)
     end
@@ -189,7 +198,6 @@ function GuideWindow:BuildView(path, mode, plain)
     local view = {
         path = path, marginPercent = MarginPercent(),
         expanded = plain and {} or self.expanded,
-        showAllAlts = plain and {} or self.showAllAlts,
     }
     if not path then return view end
 
@@ -543,8 +551,33 @@ function GuideWindow:Build()
     end, "Show only the reagents you still have to buy or craft.")
     self.hideOwnedBox:SetPoint("LEFT", shopRow, "LEFT", MARGIN - 4, 0)
 
-    -- The tab's list
+    -- The title over the list: "Your plan" and "2 recipes, 22 crafts" at the
+    -- right, a rule under them
+    local listTitle = Block(body, LIST_TITLE_HEIGHT)
+    self.listTitle = listTitle
+    listTitle.right = listTitle:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
+    listTitle.right:SetPoint("TOPRIGHT", listTitle, "TOPRIGHT", -(LIST_RIGHT - LIST_BOX_INSET), -(LIST_TITLE_TOP + 2))
+    listTitle.right:SetJustifyH("RIGHT")
+    listTitle.right:SetWordWrap(false)
+    listTitle.right:SetTextColor(LIST_TITLE_RIGHT_COLOR[1], LIST_TITLE_RIGHT_COLOR[2], LIST_TITLE_RIGHT_COLOR[3])
+    listTitle.title = listTitle:CreateFontString(nil, "OVERLAY", Widgets.Fonts.title)
+    listTitle.title:SetPoint("TOPLEFT", listTitle, "TOPLEFT", LIST_LEFT, -LIST_TITLE_TOP)
+    listTitle.title:SetPoint("RIGHT", listTitle.right, "LEFT", -8, 0)
+    listTitle.title:SetJustifyH("LEFT")
+    listTitle.title:SetWordWrap(false)
+    listTitle.rule = listTitle:CreateTexture(nil, "ARTWORK")
+    local rule = LIST_TITLE_RULE_COLOR
+    listTitle.rule:SetColorTexture(rule[1], rule[2], rule[3], rule[4])
+    listTitle.rule:SetHeight(1)
+    listTitle.rule:SetPoint("BOTTOMLEFT", listTitle, "BOTTOMLEFT", LIST_LEFT - LIST_BOX_INSET, LIST_TITLE_RULE)
+    listTitle.rule:SetPoint("BOTTOMRIGHT", listTitle, "BOTTOMRIGHT", -(LIST_RIGHT - LIST_BOX_INSET), LIST_TITLE_RULE)
+
+    -- The tab's list, in a dark box a little larger than it
+    self.listBox = Widgets.CreateBox(body, "well")
     self.list = Widgets.CreateRowList(body, "LazyProfGuideList")
+    self.listBox:SetPoint("TOPLEFT", self.list.frame, "TOPLEFT", -LIST_BOX_INSET, LIST_BOX_INSET)
+    self.listBox:SetPoint("BOTTOMRIGHT", self.list.frame, "BOTTOMRIGHT", LIST_BOX_INSET, -LIST_BOX_INSET)
+    self.listBox:SetFrameLevel(math.max(0, (self.list.frame:GetFrameLevel() or 1) - 1))
 
     -- Sizing re-anchors the frame, so its spot is saved with its size; the
     -- header is laid out for the new width, so everything is drawn again.
@@ -787,9 +820,11 @@ function GuideWindow:Layout()
     place(self.receipt, hasReceipt, hasReceipt and self:LayoutReceipt(width) or nil)
     place(self.searchRow, advanced and self.tab == "path")
     place(self.shopRow, advanced and self.tab == "shopping")
+    place(self.listTitle, self.listTitleShown)
 
+    -- (The list's box starts LIST_GAP under the header.)
     self.list.frame:ClearAllPoints()
-    self.list.frame:SetPoint("TOPLEFT", body, "TOPLEFT", LIST_LEFT, -(y + LIST_GAP))
+    self.list.frame:SetPoint("TOPLEFT", body, "TOPLEFT", LIST_LEFT, -(y + LIST_GAP + LIST_BOX_INSET))
     self.list.frame:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -LIST_RIGHT, LIST_BOTTOM)
     self.list:SetWidth(math.max(100, width - LIST_LEFT - LIST_RIGHT - 4))
 end
@@ -1074,8 +1109,23 @@ function GuideWindow:Render()
     self:ShowTarget()
     self:FillReceipt(path and Views.Receipt(view) or {})
 
+    -- The list's title is known before the header is laid out: it takes room.
+    local rows, title = self:TabRows()
+    self:SetListTitle(title)
     self:Layout()
-    self:RenderTab()
+    self.list:Render(rows)
+end
+
+-- Put a list title (Views.ListTitle) over the list. Returns true when that
+-- shows or hides the title (the header is then laid out again).
+function GuideWindow:SetListTitle(title)
+    local block = self.listTitle
+    block.title:SetText(title.title or "")
+    block.right:SetText(title.right or "")
+    local shown = (title.title or "") ~= ""
+    local changed = shown ~= self.listTitleShown
+    self.listTitleShown = shown
+    return changed
 end
 
 -- Callbacks the rows use.
@@ -1085,9 +1135,13 @@ function GuideWindow:Context()
         return LazyProf.GuideViews.RowKey(stage)
     end
     self.ctx = {
-        -- A click on a run: `open` is the state it asks for.
+        -- A click on a step: `open` is the state it asks for. One step is
+        -- open at a time: opening one closes the one that was open.
         onToggleExpand = function(stage, open)
-            self.expanded[rowKey(stage)] = open and true or false
+            for key in pairs(self.expanded) do self.expanded[key] = nil end
+            if open then
+                self.expanded[rowKey(stage)] = true
+            end
             self:RenderTab()
         end,
         onShowRecipe = function(recipe, skill)
@@ -1095,9 +1149,12 @@ function GuideWindow:Context()
                 LazyProf.RecipeDetails:Show(recipe, skill)
             end
         end,
-        onShowAllAlts = function(stage, on)
-            self.showAllAlts[rowKey(stage)] = on and true or nil
-            self:RenderTab()
+        -- "Compare" and "Other recipes": the panel of the run's other
+        -- recipes beside the window (when it is there).
+        onOtherRecipes = function(stage)
+            if LazyProf.OtherRecipes then
+                LazyProf.OtherRecipes:Toggle(stage)
+            end
         end,
         -- "Use": pin the recipe over the run's range and plan again at once.
         -- The run keeps the state the player gave it (opened or closed) under
@@ -1124,28 +1181,35 @@ function GuideWindow:Context()
     return self.ctx
 end
 
--- Rows of the selected tab.
+-- Rows of the selected tab, and the title over them (Views.ListTitle).
 function GuideWindow:TabRows()
     local Views = LazyProf.GuideViews
     local view = self.view or {}
     if not view.path then
-        return { { kind = "line", height = 26, text = self.notice or "", color = { 0.8, 0.8, 0.8 }, wrap = true } }
+        return { { kind = "line", height = 26, text = self.notice or "", color = { 0.8, 0.8, 0.8 }, wrap = true } },
+            Views.ListTitle(view, self.tab)
     end
     local ctx = self:Context()
     if self.tab == "shopping" then
-        return Views.Shopping(view, ctx)
+        return Views.Shopping(view, ctx), Views.ListTitle(view, "shopping")
     end
     -- The search acts only while its box is there (More options).
     if view.advanced and self.search ~= "" then
         local prof = LazyProf.Professions:Get(view.path.professionKey)
-        return Views.SearchResults(Views.SearchRecipes(prof and prof.recipes or {}, self.search), ctx)
+        local matches = Views.SearchRecipes(prof and prof.recipes or {}, self.search)
+        return Views.SearchResults(matches, ctx), Views.ListTitle(view, "path", #matches)
     end
-    return Views.Path(view, ctx)
+    return Views.Path(view, ctx), Views.ListTitle(view, "path")
 end
 
 function GuideWindow:RenderTab(toTop)
     if not self.frame then return end
-    self.list:Render(self:TabRows(), toTop)
+    local rows, title = self:TabRows()
+    -- A title that comes or goes moves the list.
+    if self:SetListTitle(title) then
+        self:Layout()
+    end
+    self.list:Render(rows, toTop)
 end
 
 -- Select a tab. fromClick: the player chose it (remembered per character).

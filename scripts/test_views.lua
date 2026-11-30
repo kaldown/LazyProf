@@ -116,7 +116,7 @@ local function shopView(path, opts)
         sale = path.sale, saleLoading = opts.saleLoading or 0,
         skill = path.actualSkill, cap = opts.cap, liveCap = opts.liveCap, profile = opts.profile or "FOREVER",
         priceSummary = opts.priceSummary, priceLines = opts.priceLines,
-        marginPercent = opts.margin, expanded = opts.expanded or {}, showAllAlts = opts.showAllAlts or {},
+        marginPercent = opts.margin, expanded = opts.expanded or {},
         advanced = opts.advanced or false, hideOwned = opts.hideOwned or false,
     }
 end
@@ -412,12 +412,14 @@ T.section("receipt", function()
     T.eq("made, no buy price: spend is the cloth", r.spend.amount, "60s")
     T.eq("made, no buy price: no making line and no problem line", keys, "spend")
     -- The Crafts tab says the same: the run's cost (its reagents at what
-    -- they cost to buy) is not known, and its uses line says why.
+    -- they cost to buy) is not known, and its reagent's chip says why.
     local pathRows = Views.Path(view, { onToggleExpand = function() end })
-    local run, uses = pathRows[2], pathRows[3]
-    T.eq("made, no buy price: the run's cost is a question mark", run.cols[2], "?")
-    T.check("made, no buy price: in orange", run.colColors and run.colColors[2] and run.colColors[2][2] == 0.5)
-    T.eq("made, no buy price: the uses line says it, in orange", uses.text, "|cFFFF800020 Bolt (make 20, no buy price)|r")
+    local run, uses = pathRows[1], pathRows[2]
+    T.eq("made, no buy price: the run's cost is a question mark", run.amount, "?")
+    T.check("made, no buy price: in orange", run.amountColor and run.amountColor[2] == 0.5)
+    T.eq("made, no buy price: the chip says it", uses.chips[1].text .. " [" .. tostring(uses.chips[1].tag) .. "]",
+        "20 Bolt [make 20, no buy price]")
+    T.check("made, no buy price: in orange", uses.chips[1].color[1] == 1 and uses.chips[1].color[2] == 0.5)
     local said
     for _, line in ipairs(run.tooltip) do
         if line.text:find("no price to buy", 1, true) then said = line.text end
@@ -505,8 +507,8 @@ T.section("amounts add up as shown", function()
 
     local closedRuns = { ["craft:50"] = false, ["craft:51"] = false }
     local rows = Views.Path(shopView(pricey(), { expanded = closedRuns }), {})
-    T.eq("to the copper: a run's cost", rows[2].cols[2], "37g 3s 50c")
-    T.eq("to the copper: the fee of a learn sub-line", rows[5].text, "Learn first: auction house, 67s 89c")
+    T.eq("to the copper: a run's cost", rows[1].amount, "37g 3s 50c")
+    T.eq("to the copper: the fee of a learn strip", rows[4].text .. ", " .. rows[4].right, "Learn first: auction house, 67s 89c")
     rows = Views.Shopping(view, {})
     T.eq("to the copper: a Cost cell", rows[2].text .. " " .. rows[2].cols[4], "Pearl 1070g 10s 30c")
     T.eq("to the copper: Reagents to buy", rows[#rows - 4].cols[4], "1107g 93s 60c")
@@ -525,23 +527,23 @@ T.section("amounts add up as shown", function()
     view = shopView(pricey({ planFromOne = true, actualSkill = 125 }), { expanded = closedRuns })
     s = check("what-if with finished runs", view)
     rows = Views.Path(view, {})
-    T.eq("a finished run keeps its cost", rows[2].cols[2], "37g 3s 50c")
-    T.eq("and is dimmed", rows[2].alpha, 0.5)
-    T.eq("its learn sub-line stays", rows[5].text, "Learn first: auction house, 67s 89c")
-    T.eq("dimmed too", rows[5].alpha, 0.5)
+    T.eq("a finished run keeps its cost", rows[1].amount, "37g 3s 50c")
+    T.eq("and is dimmed", rows[1].alpha, 0.5)
+    T.eq("its learn strip stays", rows[4].text .. ", " .. rows[4].right, "Learn first: auction house, 67s 89c")
+    T.eq("dimmed too", rows[4].alpha, 0.5)
 
     -- Opened runs: the reagent table's Cost cells add up to the run's cost.
     view = shopView(pricey(), { inventory = { [GEM] = 7 }, expanded = { ["craft:50"] = true, ["craft:51"] = true } })
     local run, cells
     for _, row in ipairs(Views.Path(view, {})) do
-        if row.layout == "crafts" and row.stage then
-            if run then T.eq(run.text .. ": the reagent cells add up to the run's cost", cells, copper(run.cols[2])) end
+        if row.kind == "step" then
+            if run then T.eq(run.text .. ": the reagent cells add up to the run's cost", cells, copper(run.amount)) end
             run, cells = row, 0
         elseif row.itemId and row.cols and not row.header then
             cells = cells + (copper(row.cols[4]) or 0)
         end
     end
-    T.eq(run.text .. ": the reagent cells add up to the run's cost", cells, copper(run.cols[2]))
+    T.eq(run.text .. ": the reagent cells add up to the run's cost", cells, copper(run.amount))
 
     -- Differences and the per-craft figure are comparisons, not addends: short.
     local pants = recipe(52, "Pants", 100, 150, 160, 170, { reagents = { { itemId = 173, count = 1, name = "Hide" } } })
@@ -551,9 +553,9 @@ T.section("amounts add up as shown", function()
     altPath.steps[1].alternatives = { { recipe = big, score = 1, color = "orange", expectedSkillups = 1 },
         { recipe = pants, score = 2, color = "orange", expectedSkillups = 1 } }
     rows = Views.Path(shopView(altPath, { expanded = { ["craft:50"] = false, ["craft:51"] = false }, advanced = true }), {})
-    T.eq("an alternative's difference stays short", rows[4].text .. " | " .. rows[4].right, "or: Pants | +2g 96s")
+    T.eq("an alternative's difference stays short", rows[3].text, "Close alternative: Pants, +2g 96s")
     rows = Views.Path(shopView(altPath, { expanded = { ["craft:50"] = true }, advanced = true }), {})
-    T.check("the per-craft figure stays short", rows[4].text:find("; 3g 70s per craft", 1, true) ~= nil, rows[4].text)
+    T.eq("the per-craft figure stays short", rows[2].text, "3g 70s per craft")
 end)
 
 -- A bare pipe wrapped in a colour ("|cFF888888||r") is read by the client as
@@ -595,7 +597,14 @@ T.section("no pipe inside a colour code", function()
         for _, row in ipairs(rows) do
             texts[#texts + 1] = row.text
             texts[#texts + 1] = row.right
+            -- (A Shopping note is a sub-line: `sub = true` there.)
+            if type(row.sub) == "string" then texts[#texts + 1] = row.sub end
+            texts[#texts + 1] = row.amount
             for _, col in ipairs(row.cols or {}) do texts[#texts + 1] = col end
+            for _, chip in ipairs(row.chips or {}) do
+                texts[#texts + 1] = chip.text
+                texts[#texts + 1] = chip.tag
+            end
         end
     end
     local clean = true
@@ -746,12 +755,297 @@ local function leatherPath(extra)
     return path
 end
 
+-- Reading the Crafts tab. Every craft run is a framed step: its rows share
+-- the card "step:<n>" - the step's row, a "Learn first" strip, its reagents
+-- as chips or, opened, its details and an actions row.
+local function plain(s)
+    return ((tostring(s or "")):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+end
+local function stepRows(rows)
+    local out = {}
+    for _, r in ipairs(rows) do
+        if r.kind == "step" then out[#out + 1] = r end
+    end
+    return out
+end
+local function cardRows(rows, card)
+    local out = {}
+    for _, r in ipairs(rows) do
+        if r.card == card then out[#out + 1] = r end
+    end
+    return out
+end
+local function kinds(rows)
+    local out = {}
+    for _, r in ipairs(rows) do out[#out + 1] = r.kind end
+    return table.concat(out, ",")
+end
+-- The first row of a card that is of that kind.
+local function inCard(rows, card, kind)
+    for _, r in ipairs(rows) do
+        if r.card == card and r.kind == kind then return r end
+    end
+end
+-- A card's chips as "<text> [<tag, or ok>]", joined with " / ".
+local function chipTexts(rows, card)
+    local chips = inCard(rows, card, "chips")
+    if not chips then return nil end
+    local out = {}
+    for _, c in ipairs(chips.chips) do out[#out + 1] = c.text .. " [" .. (c.tag or "ok") .. "]" end
+    return table.concat(out, " / ")
+end
+local function countRows(rows, pred)
+    local n = 0
+    for _, r in ipairs(rows) do
+        if pred(r) then n = n + 1 end
+    end
+    return n
+end
+-- One line per row, colour codes left out: a step as "<n>. <title> [<tag>] |
+-- <sub-line> | <amount>"; the rows inside a step indented; chips as
+-- "<text> [<tag, or ok>]" and the toggle in brackets; the actions row as its
+-- buttons and toggle; a line's action in angle brackets.
+local function rowLines(rows)
+    local out = {}
+    for _, r in ipairs(rows) do
+        local line
+        if r.kind == "step" then
+            line = r.badge.text .. ". " .. r.text .. (r.tag and (" [" .. r.tag .. "]") or "") .. " | " .. plain(r.sub)
+                .. " | " .. r.amount
+        elseif r.kind == "chips" then
+            local parts = {}
+            for _, c in ipairs(r.chips) do parts[#parts + 1] = c.text .. " [" .. (c.tag or "ok") .. "]" end
+            line = table.concat(parts, " / ") .. " (" .. r.toggle.text .. ")"
+        elseif r.kind == "actions" then
+            local parts = {}
+            for _, b in ipairs(r.buttons) do parts[#parts + 1] = "[" .. b.text .. "]" end
+            line = table.concat(parts, " ") .. " (" .. r.toggle.text .. ")"
+        else
+            line = plain(r.text)
+                .. (r.cols and (" | " .. table.concat(r.cols, ",")) or "")
+                .. ((r.right and r.right ~= "") and (" | " .. plain(r.right)) or "")
+                .. (r.button and (" [" .. r.button.text .. "]") or "")
+                .. (r.action and (" <" .. r.action.text .. ">") or "")
+        end
+        if r.kind ~= "step" and r.card and r.card:find("^step:") then line = "  " .. line end
+        out[#out + 1] = line
+    end
+    return out
+end
+-- The colour code of one of Views.DIFFICULTY_COLOR's colours.
+local function hex(color)
+    return string.format("|cff%02x%02x%02x", math.floor(color[1] * 255 + 0.5), math.floor(color[2] * 255 + 0.5),
+        math.floor(color[3] * 255 + 0.5))
+end
+local function title(t)
+    return t.title .. " | " .. t.right
+end
+
+-- The screenshots' case (2026-11-30, WoW Forever, Leatherworking 282): 12
+-- Blue Suede Shoulders to 290, then 10 Blue Suede Hat, whose pattern is on
+-- the auction house; the player is on the first.
+local RUGGED, RUNE, DYE = 8170, 14341, 6260
+local function suede(id, name, orange, yellow, green, gray, counts, opts)
+    opts = opts or {}
+    opts.reagents = {
+        { itemId = RUGGED, count = counts[1], name = "Rugged Leather" },
+        { itemId = RUNE, count = counts[2], name = "Rune Thread" },
+        { itemId = DYE, count = counts[3], name = "Blue Dye" },
+    }
+    return recipe(id, name, orange, yellow, green, gray, opts)
+end
+local SUEDE_SHOULDERS = suede(70, "Blue Suede Shoulders", 270, 280, 290, 300, { 10, 1, 2 })
+local SUEDE_HAT = suede(71, "Blue Suede Hat", 290, 300, 310, 320, { 16, 1, 4 },
+    { unlearned = true, sourceInfo = { type = "ah", price = 42015, source = "TSM" } })
+SUEDE_SHOULDERS.itemId, SUEDE_HAT.itemId = 270070, 270071
+local SUEDE_STOCK = { [RUGGED] = 4, [DYE] = 64 }
+local function suedePath(extra)
+    -- Three other recipes for the shoulders' range, none of them close.
+    local alts = {}
+    for i, name in ipairs({ "Heavy Scorpid Leggings", "Tooled Leather Crown", "Runic Leather Headband" }) do
+        alts[i] = { recipe = recipe(71 + i, name, 270, 300, 310, 320), score = i, color = "orange", expectedSkillups = 1 }
+    end
+    local path = {
+        profession = "Leatherworking", professionKey = "leatherworking", hasProfession = true,
+        currentSkill = 282, actualSkill = 282, targetSkill = 300, capSkill = 300, racialBonus = 0,
+        milestones = MILESTONES, complete = true, gaps = {},
+        prices = { [RUGGED] = 1916, [RUNE] = 4050, [DYE] = 45, [172] = 50000, [173] = 60000, [174] = 70000 },
+        -- (The shoulders end a little past 290, where they turn green.)
+        steps = { step(SUEDE_SHOULDERS, 282, 290.5, 12, 0, { alternatives = alts }), step(SUEDE_HAT, 290.5, 300, 10, 0) },
+    }
+    for k, v in pairs(extra or {}) do path[k] = v end
+    return path
+end
+
+T.section("crafts tab: framed steps", function()
+    local calls = {}
+    local ctx = {
+        onToggleExpand = function(stage, open) calls[#calls + 1] = "toggle:" .. Views.RowKey(stage) .. ":" .. tostring(open) end,
+        onShowRecipe = function(r, skill) calls[#calls + 1] = "recipe:" .. r.name .. ":" .. tostring(skill) end,
+        onOtherRecipes = function(stage) calls[#calls + 1] = "other:" .. Views.RowKey(stage) end,
+        onResetPin = function() end,
+    }
+    local function suedeView(opts)
+        opts = opts or {}
+        opts.inventory = opts.inventory or SUEDE_STOCK
+        opts.liveCap = opts.liveCap or 300
+        return shopView(opts.path or suedePath(), opts)
+    end
+
+    local view = suedeView()
+    local rows = Views.Path(view, ctx)
+    local steps = {}
+    for _, row in ipairs(rows) do if row.kind == "step" then steps[#steps + 1] = row end end
+    T.eq("crafts: one step row per run", #steps, 2)
+    T.eq("crafts: numbered on the rail", steps[1].badge.text .. steps[2].badge.text, "12")
+    T.eq("crafts: the run the player is on", steps[1].cardStyle .. "/" .. tostring(steps[1].tag), "current/NOW")
+    T.eq("crafts: the other", steps[2].cardStyle .. "/" .. tostring(steps[2].tag), "plain/nil")
+    T.eq("crafts: the badges in their frames' style", steps[1].badge.style .. "/" .. steps[2].badge.style, "current/plain")
+    T.eq("crafts: each step its own frame", steps[1].card .. "," .. steps[2].card, "step:1,step:2")
+    T.eq("crafts: the title", steps[1].text, "12x Blue Suede Shoulders")
+    T.eq("crafts: in the run's colour", steps[1].color, Views.DIFFICULTY_COLOR.yellow)
+    T.eq("crafts: the crafted item's icon", steps[1].icon, "Interface\\Icons\\INV_Misc_QuestionMark")
+    T.eq("fixture: the colour codes", hex(Views.DIFFICULTY_COLOR.yellow) .. hex(Views.DIFFICULTY_COLOR.green),
+        "|cffffff00|cff40bf40")
+    T.eq("crafts: the sub-line", steps[1].sub, "Skill 282 to 290 - " .. hex(Views.DIFFICULTY_COLOR.yellow)
+        .. "yellow|r until 290, then " .. hex(Views.DIFFICULTY_COLOR.green) .. "green|r")
+    T.eq("crafts: one colour all the way", steps[2].sub, "Skill 290 to 300 - " .. hex(Views.DIFFICULTY_COLOR.orange)
+        .. "orange|r all the way")
+    T.eq("crafts: the cost", steps[1].amount, "27g 8s 56c")
+    T.eq("crafts: cost caption", steps[1].caption, "reagents to buy")
+    T.check("crafts: the cost is white", steps[1].amountColor == nil)
+    T.eq("crafts: chips of step 1", chipTexts(rows, "step:1"), "120 Rugged Leather [buy 116] / 12 Rune Thread [buy 12] / 24 Blue Dye [ok]")
+    T.eq("crafts: chips of step 2", chipTexts(rows, "step:2"), "160 Rugged Leather [buy 160] / 10 Rune Thread [buy 10] / 40 Blue Dye [ok]")
+    local chips = inCard(rows, "step:1", "chips")
+    T.check("chips: a covered reagent is green with a tick", chips.chips[3].check == true
+        and table.concat(chips.chips[3].color, ",") == "0.4,1,0.4")
+    T.check("chips: one to get is white, without a tick", chips.chips[1].check == nil
+        and table.concat(chips.chips[1].color, ",") == "1,1,1")
+    T.eq("chips: the item and its icon", chips.chips[1].itemId .. " " .. chips.chips[1].icon,
+        RUGGED .. " Interface\\Icons\\INV_Misc_QuestionMark")
+    T.eq("chips: the Details toggle", chips.toggle.text, "Details")
+    local strip = inCard(rows, "step:2", "line")
+    T.eq("crafts: the learn strip", strip.text .. " | " .. strip.right, "Learn first: auction house | 4g 20s 15c")
+    T.eq("crafts: the strip's box", strip.box, "learn")
+    T.eq("crafts: the strip's icon", strip.icon, Views.ICON_LEARN)
+    T.eq("crafts: the scroll", Views.ICON_LEARN, "Interface\\Icons\\INV_Scroll_03")
+    T.eq("crafts: in the learn colour", strip.color[2] .. "," .. strip.rightColor[2], "0.75,0.75")
+    T.eq("crafts: the strip under its step's row", kinds(cardRows(rows, "step:2")), "step,line,chips")
+    T.eq("crafts: nothing but the plan", countRows(rows, function(r) return r.alt ~= nil or (r.button and r.button.text == "Use") end), 0)
+    T.check("crafts: no header row", rows[1].kind == "step")
+    T.eq("crafts: the hint", rows[#rows].text, "Details shows a step's costs and its other recipes.")
+    T.check("crafts: the hint is in no frame", rows[#rows].card == nil)
+    T.eq("crafts: nothing else", #rows, 6)
+    T.eq("crafts: a step's tooltip is the run's", steps[1].tooltip[1].text, "12x Blue Suede Shoulders")
+    T.eq("crafts: and says how to open it", steps[1].tooltip[#steps[1].tooltip].text, "Click to open or close")
+
+    -- Clicks anywhere in a closed step open it.
+    T.eq("closed: says so", steps[1].open, false)
+    steps[1].onClick("LeftButton")
+    T.eq("a click on a closed step asks to open it", calls[#calls], "toggle:craft:70:true")
+    chips.onClick("LeftButton")
+    T.eq("so does a click on its reagents", calls[#calls], "toggle:craft:70:true")
+    chips.toggle.onClick()
+    T.eq("and on Details", calls[#calls], "toggle:craft:70:true")
+    strip.onClick("LeftButton")
+    T.eq("the learn strip opens its own step", calls[#calls], "toggle:craft:71:true")
+
+    -- Opened: its details in place of the chips, in the same frame.
+    view = suedeView({ expanded = { ["craft:70"] = true } })
+    rows = Views.Path(view, ctx)
+    local card = cardRows(rows, "step:1")
+    T.eq("opened: the rows of the step", kinds(card), "step,cols,cols,cols,cols,actions")
+    local together = true
+    for i = 1, #card do
+        if rows[i] ~= card[i] then together = false end
+    end
+    T.check("opened: its rows all carry the step's card, one after another", together and rows[#card + 1].card == "step:2")
+    T.eq("opened: no chips row", inCard(rows, "step:1", "chips"), nil)
+    T.check("opened: the step says it is open", card[1].open == true)
+    T.check("opened: the reagent table without the mark column", card[2].header == true and card[2].layout == "nomark"
+        and card[3].layout == "nomark")
+    local actions = inCard(rows, "step:1", "actions")
+    T.eq("opened: the buttons", actions.buttons[1].text .. " / " .. actions.buttons[2].text, "Recipe details / Other recipes (3)")
+    T.eq("opened: the toggle", actions.toggle.text .. ":" .. tostring(actions.toggle.up), "Hide details:true")
+    T.eq("opened: Other recipes not pressed while the panel shows no step", actions.buttons[2].pressed, false)
+    actions.buttons[1].onClick()
+    T.eq("Recipe details shows the run's recipe at its start", calls[#calls], "recipe:Blue Suede Shoulders:282")
+    actions.buttons[2].onClick()
+    T.eq("Other recipes asks for the panel on this step", calls[#calls], "other:craft:70")
+    actions.toggle.onClick()
+    T.eq("Hide details asks to close it", calls[#calls], "toggle:craft:70:false")
+    card[1].onClick("LeftButton")
+    T.eq("so does a click on its row", calls[#calls], "toggle:craft:70:false")
+    view.otherRecipesFrom = 282
+    T.eq("opened: pressed while the panel shows this step", inCard(Views.Path(view, ctx), "step:1", "actions").buttons[2].pressed, true)
+    view.otherRecipesFrom = 290.5
+    T.eq("opened: not while it shows another", inCard(Views.Path(view, ctx), "step:1", "actions").buttons[2].pressed, false)
+
+    -- One button: a run without other recipes, and a finished run.
+    rows = Views.Path(suedeView({ expanded = { ["craft:71"] = true } }), ctx)
+    T.eq("a run without other recipes: only Recipe details", #inCard(rows, "step:2", "actions").buttons, 1)
+    rows = Views.Path(suedeView({ path = suedePath({ actualSkill = 295, planFromOne = true }), expanded = { ["craft:70"] = true } }), ctx)
+    T.eq("a finished run: only Recipe details", #inCard(rows, "step:1", "actions").buttons, 1)
+    T.eq("a finished run: dimmed", stepRows(rows)[1].alpha, 0.5)
+    T.eq("a finished run: the next one is the current one", stepRows(rows)[1].cardStyle .. "/" .. stepRows(rows)[2].cardStyle,
+        "plain/current")
+
+    -- A run without reagents still has its chips row, for the toggle.
+    local glow = recipe(75, "Enchant Glow", 270, 280, 290, 300, { reagents = {} })
+    rows = Views.Path(suedeView({ path = suedePath({ steps = { step(glow, 282, 290.5, 12, 0) } }) }), ctx)
+    local bare = inCard(rows, "step:1", "chips")
+    T.check("no reagents: a chips row all the same", bare ~= nil and #bare.chips == 0)
+    T.eq("no reagents: with its toggle", bare and bare.toggle.text, "Details")
+
+    -- Everything in stock: nothing to buy, in green, without a caption.
+    rows = Views.Path(suedeView({ inventory = { [RUGGED] = 120, [RUNE] = 12, [DYE] = 64 } }), ctx)
+    local s = stepRows(rows)[1]
+    T.eq("in stock: nothing to buy", s.amount, "nothing to buy")
+    T.check("in stock: in green", s.amountColor ~= nil and table.concat(s.amountColor, ",") == "0.4,1,0.4")
+    T.eq("in stock: no caption", s.caption, nil)
+    T.eq("in stock: every chip ticked", chipTexts(rows, "step:1"), "120 Rugged Leather [ok] / 12 Rune Thread [ok] / 24 Blue Dye [ok]")
+
+    -- A reagent to buy without a price: a question mark, in orange.
+    local unpriced = suedePath()
+    unpriced.prices[RUNE] = nil
+    rows = Views.Path(suedeView({ path = unpriced }), ctx)
+    s = stepRows(rows)[1]
+    T.eq("unpriced: a question mark", s.amount, "?")
+    T.check("unpriced: in orange", s.amountColor ~= nil and s.amountColor[1] == 1 and s.amountColor[2] == 0.5)
+    T.eq("unpriced: the caption stays", s.caption, "reagents to buy")
+    T.eq("unpriced: its chip says so", chipTexts(rows, "step:1"),
+        "120 Rugged Leather [buy 116] / 12 Rune Thread [buy 12, no price] / 24 Blue Dye [ok]")
+    T.check("unpriced: the chip is orange", inCard(rows, "step:1", "chips").chips[2].color[2] == 0.5)
+
+    -- The title above the list.
+    view = suedeView()
+    T.eq("list title: the plan", title(Views.ListTitle(view, "path")), "Your plan | 2 recipes, 22 crafts")
+    T.eq("list title: search results", title(Views.ListTitle(view, "path", 3)), "Recipes found | 3")
+    T.eq("list title: none found", title(Views.ListTitle(view, "path", 0)), "Recipes found | 0")
+    T.eq("list title: the shopping list", title(Views.ListTitle(view, "shopping")), "Your shopping list | 2 reagents and 1 recipe to buy")
+    local function shopping(list, recipes)
+        return Views.ListTitle({ path = suedePath(), missing = { rows = list, recipeRows = recipes } }, "shopping").right
+    end
+    T.eq("list title: one reagent", shopping({ { toBuy = 3 }, { toBuy = 0 } }, {}), "1 reagent to buy")
+    T.eq("list title: recipes only", shopping({ { toBuy = 0 } }, { {}, {}, {} }), "3 recipes to buy")
+    T.eq("list title: one of each", shopping({ { toBuy = 1 } }, { {} }), "1 reagent and 1 recipe to buy")
+    T.eq("list title: nothing to buy", shopping({ { toBuy = 0 } }, {}), "nothing to buy")
+    T.eq("list title: one recipe, one craft", title(Views.ListTitle(suedeView({ path = suedePath({
+        steps = { step(SUEDE_SHOULDERS, 282, 283, 1, 0) } }) }), "path")), "Your plan | 1 recipe, 1 craft")
+    local gapOnly = suedePath({ steps = {}, gaps = { { from = 282, to = 300, reason = "no recipe" } }, complete = false })
+    T.eq("list title: no craft run, no count", title(Views.ListTitle(suedeView({ path = gapOnly }), "path")), "Your plan | ")
+    T.eq("list title: no path", title(Views.ListTitle({}, "path")), " | ")
+    T.eq("list title: no path, shopping", title(Views.ListTitle({}, "shopping")), " | ")
+    local done = suedePath({ steps = {}, nothingLeft = true, actualSkill = 300, currentSkill = 300 })
+    T.eq("list title: nothing left", title(Views.ListTitle(suedeView({ path = done }), "path")), " | ")
+    T.eq("list title: nothing left, shopping", title(Views.ListTitle(suedeView({ path = done }), "shopping")), " | ")
+end)
+
 T.section("crafts list", function()
     local toggled = {}
     local ctx = {
         onToggleExpand = function(stage, open) toggled[#toggled + 1] = { stage = stage, open = open } end,
-        onShowRecipe = function() end, onUseAlternative = function() end,
-        onResetPin = function() end, onShowAllAlts = function() end,
+        onShowRecipe = function() end, onOtherRecipes = function() end, onResetPin = function() end,
     }
     local function lwView(opts)
         opts = opts or {}
@@ -767,41 +1061,33 @@ T.section("crafts list", function()
 
     local view = lwView()
     local rows = Views.Path(view, ctx)
-    T.eq("header: recipes and crafts", rows[1].text, "2 recipes, 8 crafts")
-    T.eq("header: column titles", table.concat(rows[1].cols, ","), "skill,cost")
-    T.check("header: the crafts layout", rows[1].kind == "cols" and rows[1].layout == "crafts" and rows[1].header == true)
-    T.eq("craft 1: its number", rows[2].lead, "1")
-    T.eq("craft 1: how many of what", rows[2].text, "7x Wild Leather Leggings")
-    T.eq("craft 1: skill and cost", table.concat(rows[2].cols, ","), "250-254,7s")
-    T.check("craft 1: the crafts layout", rows[2].layout == "crafts" and rows[2].stage ~= nil)
-    T.check("craft 1: closed although the player is on it", rows[2].open == false)
-    T.eq("craft 1: the crafted item's icon", rows[2].icon, "Interface\\Icons\\INV_Misc_QuestionMark")
-    T.eq("craft 1: what it uses", rows[3].text,
-        "|cFF66FF66112 Thick Leather|r, |cFFFFFFFF14 Wildvine (buy 14)|r, |cFF66FF6614 Cured Thick Hide|r")
-    T.check("craft 1: the uses line wraps", rows[3].wrap == true and rows[3].sub == true and rows[3].uses == true)
-    T.eq("craft 1: the uses line sits under the name (indent + the line's own 4 = the name's 40)", rows[3].indent, 36)
-    T.check("craft 1: the uses line shares the current highlight", rows[3].bg ~= nil and rows[3].bg[4] < rows[2].bg[4])
-    T.eq("craft 2: its number", rows[4].lead, "2")
-    T.eq("craft 2: how many of what", rows[4].text, "1x Blue Suede Shoes")
-    T.eq("craft 2: skill and cost", table.concat(rows[4].cols, ","), "254-255,43s 18c")
-    T.eq("craft 2: what it uses", rows[5].text,
-        "|cFF66FF668 Rugged Leather|r, |cFFFFFFFF1 Rune Thread (buy 1)|r, |cFFFFFFFF1 Blue Dye (buy 1)|r")
-    T.eq("last: how to see more", rows[6].text, "Click a craft for its other recipes and details.")
-    T.eq("nothing else", #rows, 6)
+    T.eq("title: recipes and crafts", Views.ListTitle(view, "path").right, "2 recipes, 8 crafts")
+    T.eq("craft 1: its number", rows[1].badge.text, "1")
+    T.eq("craft 1: how many of what", rows[1].text, "7x Wild Leather Leggings")
+    T.eq("craft 1: skill and cost", plain(rows[1].sub) .. " | " .. rows[1].amount, "Skill 250 to 254 - yellow all the way | 7s")
+    T.check("craft 1: closed although the player is on it", rows[1].open == false)
+    T.eq("craft 1: the crafted item's icon", rows[1].icon, "Interface\\Icons\\INV_Misc_QuestionMark")
+    T.eq("craft 1: what it uses", chipTexts(rows, "step:1"), "112 Thick Leather [ok] / 14 Wildvine [buy 14] / 14 Cured Thick Hide [ok]")
+    T.eq("craft 2: its number", rows[3].badge.text, "2")
+    T.eq("craft 2: how many of what", rows[3].text, "1x Blue Suede Shoes")
+    T.eq("craft 2: cost", rows[3].amount, "43s 18c")
+    T.eq("craft 2: what it uses", chipTexts(rows, "step:2"), "8 Rugged Leather [ok] / 1 Rune Thread [buy 1] / 1 Blue Dye [buy 1]")
+    T.eq("last: how to see more", rows[5].text, "Details shows a step's costs and its other recipes.")
+    T.eq("nothing else", #rows, 5)
 
-    rows[3].onClick("LeftButton")
-    T.check("a click on the uses line opens the craft", #toggled == 1 and toggled[1].open == true
-        and toggled[1].stage == rows[2].stage)
+    rows[2].onClick("LeftButton")
+    T.check("a click on the reagents opens the craft", #toggled == 1 and toggled[1].open == true
+        and toggled[1].stage == rows[1].stage)
 
-    -- Opened by the player: its content follows the uses line.
+    -- Opened by the player: its details follow the step's row.
     rows = Views.Path(lwView({ expanded = { ["craft:60"] = true } }), ctx)
-    T.check("opened: open", rows[2].open == true)
-    T.eq("opened: the reagent table follows the uses line", rows[4].text, "Reagent")
+    T.check("opened: open", rows[1].open == true)
+    T.eq("opened: the reagent table follows the step's row", rows[2].text, "Reagent")
 
     -- The profession window hides the recipe: the arrow cannot point at it,
     -- and the closed craft says why.
     -- (The window sets hiddenRecipeId for a recipe still to learn: the run
-    -- with its "Learn first" line says it, opened or closed.)
+    -- with its "Learn first" strip says it, opened or closed.)
     local unlearned = {}
     for k, v in pairs(LEGS) do unlearned[k] = v end
     unlearned.learned = false
@@ -811,10 +1097,11 @@ T.section("crafts list", function()
     view = lwView({ path = hiddenPath })
     view.hiddenRecipeId = 60
     rows = Views.Path(view, ctx)
-    T.check("fixture: learn line, then uses line", rows[3].text:find("Learn first", 1, true) ~= nil and rows[4].uses == true)
-    T.check("hidden recipe: said under the closed craft", rows[5].text:find("hides unlearned recipes", 1, true) ~= nil)
-    T.eq("hidden recipe: in orange", rows[5].color[2], 0.5)
-    -- A rank step splits the recipe into two runs: said once, under the run
+    T.eq("fixture: learn strip, then reagents", kinds({ rows[1], rows[2], rows[3] }), "step,line,chips")
+    T.check("hidden recipe: said in the closed craft", rows[4].text:find("hides unlearned recipes", 1, true) ~= nil)
+    T.eq("hidden recipe: in its frame", rows[4].card, "step:1")
+    T.eq("hidden recipe: in orange", rows[4].color[2], 0.5)
+    -- A rank step splits the recipe into two runs: said once, in the run
     -- that is learned first.
     local hiddenGloves = {}
     for k, v in pairs(A) do hiddenGloves[k] = v end
@@ -824,12 +1111,12 @@ T.section("crafts list", function()
     split.steps[1].recipe, split.steps[2].recipe = hiddenGloves, hiddenGloves
     view = shopView(split, { liveCap = 150 })
     view.hiddenRecipeId = 1
-    local hints, firstRunUses = 0, nil
+    local hints, firstChips = 0, nil
     for i, r in ipairs(Views.Path(view, ctx)) do
-        if r.uses and r.stage.recipe == hiddenGloves and not firstRunUses then firstRunUses = i end
+        if r.kind == "chips" and r.stage.recipe == hiddenGloves and not firstChips then firstChips = i end
         if r.text and r.text:find("hides unlearned recipes", 1, true) then
             hints = hints + 1
-            T.eq("split recipe: the hint follows the first run's uses line", i, firstRunUses + 1)
+            T.eq("split recipe: the hint follows the first run's reagents", i, firstChips + 1)
         end
     end
     T.eq("split recipe: the hint once", hints, 1)
@@ -845,12 +1132,19 @@ T.section("crafts list", function()
     view = lwView()
     view.missing = { rows = { { itemId = 8153, crafted = true } } }
     T.check("made by the list: make, not buy",
-        Views.Path(view, ctx)[3].text:find("14 Wildvine (make 14)", 1, true) ~= nil)
+        chipTexts(Views.Path(view, ctx), "step:1"):find("14 Wildvine [make 14]", 1, true) ~= nil)
 
     -- A reagent to buy with no price.
     rows = Views.Path(shopView(makePath(), {}), ctx)
-    T.check("no price: said, in orange", find(rows, "60 Odd Dust (buy 60, no price)") ~= nil
-        and find(rows, "|cFFFF800060 Odd Dust (buy 60, no price)|r") ~= nil)
+    local dust
+    for _, r in ipairs(rows) do
+        if r.kind == "chips" then
+            for _, c in ipairs(r.chips) do
+                if c.text == "60 Odd Dust" then dust = c end
+            end
+        end
+    end
+    T.check("no price: said, in orange", dust ~= nil and dust.tag == "buy 60, no price" and dust.color[2] == 0.5)
 
     -- Numbers count craft runs only: a rank step between two runs of one
     -- recipe makes them two numbered crafts; rank and gap rows have none.
@@ -858,13 +1152,13 @@ T.section("crafts list", function()
     rows = Views.Path(view, ctx)
     local numbers, unnumbered = {}, true
     for _, r in ipairs(rows) do
-        if r.layout == "crafts" and r.stage then numbers[#numbers + 1] = r.lead end
-        if r.stage and (r.stage.kind == "rank" or r.stage.kind == "gap") and r.lead then unnumbered = false end
+        if r.kind == "step" then numbers[#numbers + 1] = r.badge.text end
+        if r.stage and (r.stage.kind == "rank" or r.stage.kind == "gap") and r.badge then unnumbered = false end
     end
     T.eq("numbers: one per craft run, in order", table.concat(numbers, ","), "1,2,3,4")
     T.check("numbers: none on rank and gap rows", unnumbered)
     local index = Views.CraftIndex(view.stages)
-    T.eq("header: from the craft index", rows[1].text,
+    T.eq("title: from the craft index", Views.ListTitle(view, "path").right,
         string.format("%d recipes, %d crafts", index.recipes, view.summary.crafts))
     T.eq("craft index: three recipes, 69 crafts", index.recipes .. "," .. index.crafts, "3,69")
     T.eq("a bridge run keeps its note", find(rows, "x Shirt").text, "20x Shirt (green: no better recipe)")
@@ -872,25 +1166,25 @@ T.section("crafts list", function()
     -- Spare crafts: the counts are the shown ones.
     view = lwView({ margin = 15 })
     rows = Views.Path(view, ctx)
-    local legs = rows[2].stage
-    T.eq("spare crafts: header counts the shown crafts", rows[1].text,
+    local legs = rows[1].stage
+    T.eq("spare crafts: the title counts the shown crafts", Views.ListTitle(view, "path").right,
         string.format("2 recipes, %d crafts", view.summary.crafts))
-    T.check("spare crafts: the uses line has the shown need",
-        rows[3].text:find(tostring(legs.materials[2].need) .. " Wildvine", 1, true) ~= nil)
+    T.check("spare crafts: the chips have the shown need",
+        chipTexts(rows, "step:1"):find(tostring(legs.materials[2].need) .. " Wildvine", 1, true) ~= nil)
 
     -- Planned from skill 1: a finished craft keeps its number, dimmed with
-    -- its uses line.
+    -- its reagents.
     rows = Views.Path(lwView({ path = leatherPath({ actualSkill = 254, planFromOne = true }) }), ctx)
-    T.eq("finished: still numbered", rows[2].lead, "1")
-    T.check("finished: dimmed with its uses line", rows[2].alpha == 0.5 and rows[3].alpha == 0.5)
+    T.eq("finished: still numbered", rows[1].badge.text, "1")
+    T.check("finished: dimmed with its reagents", rows[1].alpha == 0.5 and rows[2].alpha == 0.5)
 
     T.eq("join: one", Views.JoinAnd({ "1" }), "1")
     T.eq("join: two", Views.JoinAnd({ "1", "4" }), "1 and 4")
     T.eq("join: three", Views.JoinAnd({ "1", "3", "4" }), "1, 3 and 4")
 end)
 
--- The Path tab: one row per recipe run, learn steps and the closest
--- alternative folded in as sub-lines, a run opened in place.
+-- The Path tab: a framed step per recipe run, the learn step and the closest
+-- alternative folded into its frame, a step opened in place.
 T.section("path list", function()
     -- Leatherworking at 117 with the cap at 150: Dark Boots (to learn at a
     -- trainer) 117-125, Shoulders 125-140 (with other recipes that could do
@@ -950,27 +1244,25 @@ T.section("path list", function()
     local ctx = {
         onToggleExpand = function(stage, open) calls[#calls + 1] = "toggle:" .. Views.RowKey(stage) .. ":" .. tostring(open) end,
         onShowRecipe = function(r, skill) calls[#calls + 1] = "recipe:" .. r.name .. ":" .. tostring(skill) end,
-        onUseAlternative = function(stage, alt) calls[#calls + 1] = "use:" .. alt.recipe.name .. ":" .. stage.from .. "-" .. stage.to end,
         onResetPin = function(stage) calls[#calls + 1] = "reset:" .. Views.RowKey(stage) end,
-        onShowAllAlts = function(stage, on) calls[#calls + 1] = "all:" .. Views.RowKey(stage) .. ":" .. tostring(on) end,
+        onOtherRecipes = function(stage) calls[#calls + 1] = "other:" .. Views.RowKey(stage) .. ":" .. stage.from .. "-" .. stage.to end,
     }
-    -- One line per row: sub-lines indented, columns, right text, button
-    -- (colour codes left out).
-    local function texts(rows)
-        local out = {}
-        for _, r in ipairs(rows) do
-            local text = (r.text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-            out[#out + 1] = (r.sub and "  " or "") .. text
-                .. (r.cols and (" | " .. table.concat(r.cols, ",")) or "")
-                .. ((r.right and r.right ~= "") and (" | " .. r.right) or "")
-                .. (r.button and (" [" .. r.button.text .. "]") or "")
-        end
-        return out
-    end
     local function find(rows, needle)
         for i, r in ipairs(rows) do
             if r.text and r.text:find(needle, 1, true) then return r, i end
         end
+    end
+    -- The close alternative's line (the only row that carries an alternative);
+    -- `card`: the one in that step's frame.
+    local function closeAlt(rows, card)
+        for _, r in ipairs(rows) do
+            if r.alt and (not card or r.card == card) then return r end
+        end
+    end
+    local function tipText(row)
+        local out = {}
+        for _, line in ipairs(row.tooltip) do out[#out + 1] = line.text end
+        return table.concat(out, " / ")
     end
     local function closed(extra)
         local expanded = { [BOOTS_KEY] = false }
@@ -987,154 +1279,150 @@ T.section("path list", function()
 
     T.eq("the closest alternative counts as close within a tenth of the run's cost", Views.CLOSE_ALTERNATIVE, 0.10)
 
-    -- Every row closed.
+    -- Every step closed.
     local rows, view = list()
-    local t = texts(rows)
-    T.eq("header row", t[1], "4 recipes, 61 crafts | skill,cost")
-    T.check("header: crafts columns", rows[1].kind == "cols" and rows[1].layout == "crafts" and rows[1].header == true)
-    T.eq("the run the player is on", t[2], "10x Dark Boots | 117-125,10s")
-    T.eq("its recipe is still to learn: a sub-line, not a row", t[3], "  Learn first: trainer, 4s")
-    T.eq("then what it uses", t[4], "  10 MatDark Boots (buy 10)")
-    T.eq("a run with a close alternative", t[5], "15x Shoulders | 125-140,15s")
-    T.eq("what it uses", t[6], "  15 MatShoulders (buy 15)")
-    T.eq("the alternative as a sub-line with a Use button", t[7], "  or: Dark Pants | +1s 50c [Use]")
-    -- The difference is the row's right-hand text, left of the button: a
-    -- long recipe name is cut before the amount is.
-    T.eq("the name alone is the text", rows[7].text, "or: Dark Pants")
-    T.eq("the difference is on the right", rows[7].right, "+1s 50c")
-    T.eq("in the sub-line's grey", rows[7].rightColor[1], 0.7)
-    -- The lines under the run the player is on share its highlight, a little
-    -- dimmer; under any other run they have none.
-    local function tintedLike(sub, run)
-        return sub.bg ~= nil and sub.bg[1] == run.bg[1] and sub.bg[2] == run.bg[2] and sub.bg[3] == run.bg[3]
-            and sub.bg[4] < run.bg[4]
-    end
-    T.check("the current run's learn line is tinted like its row, dimmer", tintedLike(rows[3], rows[2]))
-    T.check("the current run's uses line is tinted like its row, dimmer", tintedLike(rows[4], rows[2]))
-    T.check("another run's sub-line is not tinted", rows[7].bg == nil and rows[6].bg == nil)
-    local later = list({ skill = 130 }, { expanded = { [SHOULDERS_KEY] = false } })
-    local offered, at = find(later, "or: Dark Pants")
-    T.check("fixture: the alternative is offered under the run the player is now on",
-        offered ~= nil and later[at - 2].text == "15x Shoulders")
-    T.check("the alternative under the current run is tinted too", offered ~= nil and tintedLike(offered, later[at - 2]))
-    T.check("and the learn line of the run that is done no longer is", find(later, "Learn first") == nil
-        or find(later, "Learn first").bg == nil)
-    T.eq("a plain run", t[8], "12x Armor Kit | 140-150,9s 60c")
-    T.eq("a plain run's uses", t[9], "  12 MatArmor Kit (buy 12)")
-    T.eq("the rank step is a thin row of its own", t[10], "Train the next rank before 150")
-    T.eq("the run after it", t[11], "24x Barbaric Gloves | 150-170,25s 20c")
-    T.eq("with its pattern on the auction house", t[12], "  Learn first: auction house, 85s")
-    T.eq("and its uses", t[13], "  24 MatBarbaric Gloves (buy 24)")
-    T.eq("the gap", t[14], "No recipe for 170-190: train elsewhere or missing data")
-    T.eq("the hint", t[15], "Click a craft for its other recipes and details.")
-    T.eq("nothing else", #t, 15)
+    local t = rowLines(rows)
+    T.eq("the list title", title(Views.ListTitle(view, "path")), "Your plan | 4 recipes, 61 crafts")
+    T.eq("the run the player is on", t[1], "1. 10x Dark Boots [NOW] | Skill 117 to 125 - orange all the way | 10s")
+    T.eq("its recipe is still to learn: a strip in its frame", t[2], "  Learn first: trainer | 4s")
+    T.eq("then what it uses", t[3], "  10 MatDark Boots [buy 10] (Details)")
+    T.eq("a run with a close alternative", t[4], "2. 15x Shoulders | Skill 125 to 140 - orange all the way | 15s")
+    T.eq("what it uses", t[5], "  15 MatShoulders [buy 15] (Details)")
+    T.eq("the close alternative in its frame, with Compare", t[6], "  Close alternative: Dark Pants, +1s 50c <Compare>")
+    T.eq("a plain run", t[7], "3. 12x Armor Kit | Skill 140 to 150 - orange all the way | 9s 60c")
+    T.eq("a plain run's uses", t[8], "  12 MatArmor Kit [buy 12] (Details)")
+    T.eq("the rank step is a frame of its own", t[9], "Train the next rank before 150")
+    T.eq("the run after it", t[10], "4. 24x Barbaric Gloves | Skill 150 to 170 - orange all the way | 25s 20c")
+    T.eq("with its pattern on the auction house", t[11], "  Learn first: auction house | 85s")
+    T.eq("and its uses", t[12], "  24 MatBarbaric Gloves [buy 24] (Details)")
+    T.eq("the gap", t[13], "No recipe for 170-190: train elsewhere or missing data")
+    T.eq("the hint", t[14], "Details shows a step's costs and its other recipes.")
+    T.eq("nothing else", #t, 14)
 
-    local boots, shoulders, rank, gap = rows[2], rows[5], rows[10], rows[14]
-    T.check("craft row: crafts columns", boots.kind == "cols" and boots.layout == "crafts" and #boots.cols == 2)
-    T.eq("craft row: numbered", boots.lead .. "," .. shoulders.lead .. "," .. rows[8].lead .. "," .. rows[11].lead, "1,2,3,4")
-    T.check("rank and gap rows: no number", rank.lead == nil and gap.lead == nil)
-    T.eq("craft row: its stage", boots.stage, view.stages[2])
-    T.eq("craft row: difficulty colour at the start (orange)", boots.color[2], 0.5)
-    T.check("the current run is highlighted", boots.bg[1] > 0.3 and shoulders.bg[1] < 0.3)
+    local boots, shoulders, rank, gap = rows[1], rows[4], rows[9], rows[13]
+    T.eq("steps: numbered on the rail", boots.badge.text .. "," .. shoulders.badge.text .. "," .. rows[7].badge.text
+        .. "," .. rows[10].badge.text, "1,2,3,4")
+    T.check("rank and gap rows: no number", rank.badge == nil and gap.badge == nil)
+    T.eq("a step's stage", boots.stage, view.stages[2])
+    T.eq("difficulty colour at the start (orange)", boots.color[2], 0.5)
+    T.eq("the run the player is on is singled out", boots.cardStyle .. "/" .. boots.badge.style .. "/" .. boots.tag,
+        "current/current/NOW")
+    T.eq("another run is not", shoulders.cardStyle .. "/" .. shoulders.badge.style .. "/" .. tostring(shoulders.tag),
+        "plain/plain/nil")
+    T.eq("the rows under a step share its frame", rows[2].card .. "," .. rows[3].card, "step:1,step:1")
+    T.eq("so does the close alternative", rows[6].card, "step:2")
     T.eq("no mark before a name", shoulders.text, "15x Shoulders")
-    T.check("sub-lines are marked for the list", rows[3].kind == "line" and rows[3].sub == true and rows[4].sub == true
-        and rows[7].sub == true)
-    T.check("the learn sub-line has the learn step's tooltip",
-        rows[3].tooltip[1].text == "Learn Dark Boots" and rows[3].tooltip[2].text == "Learn from: any Leatherworking trainer")
+    T.eq("the learn strip carries the learn step", rows[2].stage.kind, "learn")
+    T.check("the learn strip has the learn step's tooltip",
+        rows[2].tooltip[1].text == "Learn Dark Boots" and rows[2].tooltip[2].text == "Learn from: any Leatherworking trainer")
+    T.eq("rank row: a frame of its own", rank.card, "rank:" .. rank.stage.key)
     T.eq("rank row: gold", rank.color[2], 0.82)
     T.eq("rank row: tooltip is the rank sentence", rank.tooltip[1].text,
         "Your cap is 150. Train the next rank at a Leatherworking trainer before you reach 150.")
+    T.eq("gap row: a frame of its own, red-tinted", gap.card .. "/" .. gap.cardStyle, "gap:" .. gap.stage.key .. "/gap")
     T.check("gap row: red", gap.color[1] == 1 and gap.color[2] < 0.6)
+    T.check("gap row: no background of its own, and no NOW while the player is elsewhere", gap.bg == nil and gap.right == nil)
     T.eq("gap row: today's tooltip", gap.tooltip[2].text, "No available recipe gives skill-ups in this range.")
     T.eq("craft tooltip: title", boots.tooltip[1].text, "10x Dark Boots")
     T.eq("craft tooltip: how to open", boots.tooltip[#boots.tooltip].text, "Click to open or close")
 
     -- A click says which state it asks for; the row says which it is in.
-    T.eq("a closed run says so", boots.open, false)
+    T.eq("a closed step says so", boots.open, false)
     boots.onClick()
-    T.eq("a click on a closed run asks to open it", calls[#calls], "toggle:" .. BOOTS_KEY .. ":true")
+    T.eq("a click on a closed step asks to open it", calls[#calls], "toggle:" .. BOOTS_KEY .. ":true")
+    rows[2].onClick()
+    T.eq("so does a click on its learn strip", calls[#calls], "toggle:" .. BOOTS_KEY .. ":true")
     rows[3].onClick()
-    T.eq("so does a click on its learn sub-line", calls[#calls], "toggle:" .. BOOTS_KEY .. ":true")
-    rows[4].onClick()
-    T.eq("so does a click on its uses line", calls[#calls], "toggle:" .. BOOTS_KEY .. ":true")
+    T.eq("so does a click on its reagents", calls[#calls], "toggle:" .. BOOTS_KEY .. ":true")
+    rows[3].toggle.onClick()
+    T.eq("and on Details", calls[#calls], "toggle:" .. BOOTS_KEY .. ":true")
     local opened = list(nil, { expanded = {} })
-    T.eq("the run the player is on is closed while nothing is stored", opened[2].open, false)
-    opened[2].onClick()
+    T.eq("the run the player is on is closed while nothing is stored", opened[1].open, false)
+    opened[1].onClick()
     T.eq("a click on it asks to open it", calls[#calls], "toggle:" .. BOOTS_KEY .. ":true")
     T.eq("another run is closed while nothing is stored", (find(opened, "Armor Kit")).open, false)
     opened = list(nil, { expanded = { [BOOTS_KEY] = true } })
-    opened[2].onClick()
-    T.eq("a click on an opened run asks to close it", calls[#calls], "toggle:" .. BOOTS_KEY .. ":false")
-    rows[7].button.onClick()
-    T.eq("Use pins the alternative over the run's exact range", calls[#calls], "use:Dark Pants:125-140")
-    rows[7].onClick()
-    T.eq("a click on the alternative opens its recipe", calls[#calls], "recipe:Dark Pants:125")
+    opened[1].onClick()
+    T.eq("a click on an opened step asks to close it", calls[#calls], "toggle:" .. BOOTS_KEY .. ":false")
+    local alt = rows[6]
+    T.eq("the close alternative is an alternative of the run", alt.alt.recipe.name, "Dark Pants")
+    T.eq("the close alternative's action", alt.action.text, "Compare")
+    T.check("the close alternative has no button", alt.button == nil)
+    T.eq("in grey", alt.color[1], 0.7)
+    alt.action.onClick()
+    T.eq("Compare opens the other recipes of that run", calls[#calls], "other:" .. SHOULDERS_KEY .. ":125-140")
 
-    -- Learn sub-line on the VANILLA profile: no source, no fee.
+    -- Learn strip on the VANILLA profile: no source, no fee.
     rows = list(nil, { profile = "VANILLA" })
-    T.eq("VANILLA: the learn sub-line names no source", texts(rows)[3], "  Learn the recipe first")
+    T.eq("VANILLA: the learn strip names no source and no fee", rowLines(rows)[2], "  Learn the recipe first")
 
-    -- Owned stock lowers a run's cost: green.
+    -- Owned stock lowers a run's cost; the cost stays white (its tooltip
+    -- says what the stock saved).
     rows = list(nil, { inventory = { [132] = 5 } })
-    T.eq("stock: the run costs what is left to buy", rows[5].cols[2], "10s")
-    T.check("stock: in green", rows[5].colColors[2][1] < 1 and rows[5].colColors[2][2] == 1)
-    T.eq("stock: the uses line says what is owned and what to buy", texts(rows)[6], "  15 MatShoulders (buy 10)")
-    T.check("no stock: not green", shoulders.colColors == nil or shoulders.colColors[2] == nil or shoulders.colColors[2][1] == 1)
+    T.eq("stock: the run costs what is left to buy", rows[4].amount, "10s")
+    T.check("stock: in white", rows[4].amountColor == nil)
+    T.check("stock: the tooltip says so", tipText(rows[4]):find("You pay: 10s (market price 15s)", 1, true) ~= nil, tipText(rows[4]))
+    T.eq("stock: the chips say what is owned and what to buy", rowLines(rows)[5], "  15 MatShoulders [buy 10] (Details)")
 
     -- A reagent to buy without a price: no made-up cost.
     local unpricedPath = listPath()
     unpricedPath.prices[133] = nil
     rows = Views.Path(shopView(unpricedPath, { liveCap = 150, expanded = closed() }), ctx)
-    T.eq("a run with an unpriced reagent shows a question mark", rows[8].cols[2], "?")
-    T.check("in orange", rows[8].colColors[2][1] == 1 and rows[8].colColors[2][2] == 0.5)
+    T.eq("a run with an unpriced reagent shows a question mark", rows[7].amount, "?")
+    T.check("in orange", rows[7].amountColor[1] == 1 and rows[7].amountColor[2] == 0.5)
 
     -- Finished runs (the what-if from skill 1 has them): dimmed, with their
-    -- cost and their learn sub-line - the account still counts them - and no
+    -- cost and their learn strip - the account still counts them - and no
     -- alternative.
     rows = list({ skill = 141, pantsPrice = 60 })
-    t = texts(rows)
-    T.eq("done: the cost stays", t[2], "10x Dark Boots | 117-125,10s")
-    T.eq("done: dimmed", rows[2].alpha, 0.5)
-    T.eq("done: the learn sub-line stays", t[3], "  Learn first: trainer, 4s")
-    T.eq("done: dimmed as well", rows[3].alpha, 0.5)
-    T.eq("done: its uses line too", rows[4].alpha, 0.5)
-    T.eq("done: no alternative; the next run follows", t[5] .. " / " .. t[6] .. " / " .. t[7],
-        "15x Shoulders | 125-140,15s /   15 MatShoulders (buy 15) / 12x Armor Kit | 140-150,9s 60c")
-    T.check("done: the next run is the current one", rows[7].bg[1] > 0.3 and rows[5].bg[1] < 0.3)
+    t = rowLines(rows)
+    T.eq("done: the cost stays", t[1], "1. 10x Dark Boots | Skill 117 to 125 - orange all the way | 10s")
+    T.eq("done: dimmed", rows[1].alpha, 0.5)
+    T.eq("done: the learn strip stays", t[2], "  Learn first: trainer | 4s")
+    T.eq("done: dimmed as well", rows[2].alpha, 0.5)
+    T.eq("done: its reagents too", rows[3].alpha, 0.5)
+    T.eq("done: no alternative; the next run follows", t[4] .. " / " .. t[5] .. " / " .. t[6],
+        "2. 15x Shoulders | Skill 125 to 140 - orange all the way | 15s /   15 MatShoulders [buy 15] (Details) / "
+        .. "3. 12x Armor Kit [NOW] | Skill 140 to 150 - orange all the way | 9s 60c")
+    T.check("done: the next run is the current one", rows[6].cardStyle == "current" and rows[4].cardStyle == "plain"
+        and rows[1].cardStyle == "plain")
     -- The skill is inside the gap: the gap is where the player is.
     rows = list({ skill = 175 })
-    T.eq("in a gap: the gap row is marked", texts(rows)[#rows - 1], "> No recipe for 170-190: train elsewhere or missing data")
+    local inGap = rows[#rows - 1]
+    T.eq("in a gap: NOW at its right", plain(inGap.text) .. " | " .. tostring(inGap.right),
+        "No recipe for 170-190: train elsewhere or missing data | NOW")
+    T.eq("in a gap: in gold", inGap.rightColor and inGap.rightColor[2], 0.82)
+    T.eq("in a gap: still its red frame", inGap.cardStyle, "gap")
     -- A rank step, then a gap: the gap is still where the player is.
     local capGap = makePath({ complete = false, currentSkill = 143, actualSkill = 150, prices = PRICES,
         steps = { step(A, 143, 150, 7, 0), step(B, 170, 180, 10, 0) },
         gaps = { { from = 150, to = 170, reason = "no recipe" } } })
-    t = texts(Views.Path(shopView(capGap, { liveCap = 150 }), ctx))
-    T.eq("rank step before a gap: the rank row", t[4], "Train the next rank before 150")
-    T.eq("rank step before a gap: the gap is marked", t[5], "> No recipe for 150-170: train elsewhere or missing data")
+    t = rowLines(Views.Path(shopView(capGap, { liveCap = 150 }), ctx))
+    T.eq("rank step before a gap: the rank row", t[3], "Train the next rank before 150")
+    T.eq("rank step before a gap: the gap is where the player is", t[4], "No recipe for 150-170: train elsewhere or missing data | NOW")
     -- The rank step is next: the run after it is still the one to craft.
     rows = list({ skill = 150 })
-    t = texts(rows)
-    T.eq("rank step next: it is not marked", t[9], "Train the next rank before 150")
-    T.eq("rank step next: the run after it", t[10], "24x Barbaric Gloves | 150-170,25s 20c")
-    T.check("rank step next: the run after it is the current one", rows[10].bg[1] > 0.3 and rows[9].bg == nil)
+    t = rowLines(rows)
+    T.eq("rank step next: it is not marked", t[8], "Train the next rank before 150")
+    T.eq("rank step next: the run after it is the current one", t[9],
+        "4. 24x Barbaric Gloves [NOW] | Skill 150 to 170 - orange all the way | 25s 20c")
 
     -- The closest alternative: shown within a tenth of what the run costs
     -- the player, and always when it is cheaper.
-    T.check("exactly a tenth dearer: shown", find(list({ pantsPrice = 110 }), "or: Dark Pants") ~= nil)
-    T.check("a copper more than that: not shown", find(list({ pantsPrice = 111 }), "or:") == nil)
-    rows = list({ pantsPrice = 60 })
-    T.eq("cheaper: always shown, in green", texts(rows)[7], "  or: Dark Pants | |cFF66FF66-6s|r [Use]")
-    rows = list({ pantsPrice = 100 })
-    T.eq("the same cost", texts(rows)[7], "  or: Dark Pants | same cost [Use]")
+    T.check("exactly a tenth dearer: shown", closeAlt((list({ pantsPrice = 110 }))) ~= nil)
+    T.check("a copper more than that: not shown", closeAlt((list({ pantsPrice = 111 }))) == nil)
+    T.eq("cheaper: always shown, the difference in green", closeAlt((list({ pantsPrice = 60 }))).text,
+        "Close alternative: Dark Pants, |cFF66FF66-6s|r")
+    T.eq("the same cost", closeAlt((list({ pantsPrice = 100 }))).text, "Close alternative: Dark Pants, same cost")
     -- "What the run costs the player" is its net cost: after what its crafts
     -- sell for. Shoulders: 15s of reagents, 9s back, 6s net. Dark Pants sell
     -- for the same and cost 1s 50c more: inside a tenth of the 15s, outside a
     -- tenth of the 6s.
     local sale = { mode = "vendor", values = { [32] = 60, [35] = 60 }, sources = { [32] = "vendor", [35] = "vendor" } }
-    T.check("measured against the net cost, not the gross", find(list({ sale = sale, pantsPrice = 110 }), "or:") == nil)
-    local within = find(list({ sale = sale, pantsPrice = 104 }), "or: Dark Pants")
-    T.eq("inside a tenth of the net cost: shown", within and within.right, "+60c")
-    T.check("a copper over: not shown", find(list({ sale = sale, pantsPrice = 105 }), "or:") == nil)
+    T.check("measured against the net cost, not the gross", closeAlt((list({ sale = sale, pantsPrice = 110 }))) == nil)
+    local within = closeAlt((list({ sale = sale, pantsPrice = 104 })))
+    T.eq("inside a tenth of the net cost: shown", within and within.text, "Close alternative: Dark Pants, +60c")
+    T.check("a copper over: not shown", closeAlt((list({ sale = sale, pantsPrice = 105 }))) == nil)
     -- A recipe that has to be learned first: its fee is part of what the run
     -- costs. Dark Boots: 10s of reagents and 4s at the trainer; an alternative
     -- 1s 20c dearer (eight crafts for the eight points) is inside a tenth of
@@ -1146,42 +1434,44 @@ T.section("path list", function()
         { recipe = recipe(43, "Sandals", 110, 150, 160, 170), score = 2, color = "orange", expectedSkillups = 1 },
     }
     rows = Views.Path(shopView(feeRun, { liveCap = 150, expanded = closed() }), ctx)
-    T.eq("the learn fee counts in what the run costs", texts(rows)[5], "  or: Sandals | +1s 20c [Use]")
+    T.eq("the learn fee counts in what the run costs", closeAlt(rows, "step:1").text, "Close alternative: Sandals, +1s 20c")
     feeRun.prices[143] = 193
     T.check("over a tenth of reagents and fee: not shown",
-        find(Views.Path(shopView(feeRun, { liveCap = 150, expanded = closed() }), ctx), "or: Sandals") == nil)
+        closeAlt(Views.Path(shopView(feeRun, { liveCap = 150, expanded = closed() }), ctx), "step:1") == nil)
     -- A run that pays for itself gets no alternative at all: with nothing to
     -- save, the "cheaper" one is the one whose crafts sell for more, and the
     -- list does not chase profit.
     sale = { mode = "vendor", values = { [32] = 100 }, sources = { [32] = "vendor" } }
-    T.check("run with no net cost: a dearer alternative is not shown", find(list({ sale = sale }), "or:") == nil)
+    T.check("run with no net cost: a dearer alternative is not shown", closeAlt((list({ sale = sale }))) == nil)
     sale = { mode = "vendor", values = { [32] = 100, [35] = 120 }, sources = { [32] = "vendor", [35] = "vendor" } }
-    T.check("run with no net cost: nor one that nets less", find(list({ sale = sale }), "or:") == nil)
+    T.check("run with no net cost: nor one that nets less", closeAlt((list({ sale = sale }))) == nil)
     local gain = { mode = "vendor", values = { [32] = 150, [35] = 200 }, sources = { [32] = "vendor", [35] = "vendor" } }
-    T.check("run that gains money: none either", find(list({ sale = gain, pantsPrice = 60 }), "or:") == nil)
+    T.check("run that gains money: none either", closeAlt((list({ sale = gain, pantsPrice = 60 }))) == nil)
     -- Only the best alternative is considered: when that one cannot be
     -- obtained or has no price, none is offered.
     local onlyHat = listPath()
     onlyHat.steps[3].alternatives = { onlyHat.steps[3].alternatives[1], onlyHat.steps[3].alternatives[6] }
     T.eq("fixture: the unobtainable one is cheaper", Stages.Build(onlyHat, {})[2].alternatives[1].costDelta, -750)
     T.check("best alternative unobtainable: none offered",
-        find(Views.Path(shopView(onlyHat, { liveCap = 150, expanded = closed() }), ctx), "or:") == nil)
+        closeAlt(Views.Path(shopView(onlyHat, { liveCap = 150, expanded = closed() }), ctx)) == nil)
     local noPrice = listPath()
     noPrice.steps[3].alternatives = { noPrice.steps[3].alternatives[1], noPrice.steps[3].alternatives[2] }
     noPrice.prices[135] = nil
     T.check("best alternative without a price: none offered",
-        find(Views.Path(shopView(noPrice, { liveCap = 150, expanded = closed() }), ctx), "or:") == nil)
+        closeAlt(Views.Path(shopView(noPrice, { liveCap = 150, expanded = closed() }), ctx)) == nil)
+    -- A run that goes grey inside the range cannot cover it: never offered.
+    T.check("an alternative that goes grey inside the run: never offered", closeAlt((list({ onlyScarf = true }))) == nil)
     -- A run whose own cost is not known has nothing to compare with: one of
     -- its two reagents has no price, and against the part that is known the
     -- alternative would look close.
     local unknownRun = listPath({ pantsPrice = 110 })
     unknownRun.steps[3].recipe.reagents = { { itemId = 132, count = 1, name = "MatShoulders" }, { itemId = 144, count = 1, name = "Odd Thread" } }
     rows = Views.Path(shopView(unknownRun, { liveCap = 150, expanded = closed() }), ctx)
-    T.eq("fixture: the run's cost is not known", rows[5].cols[2], "?")
-    T.check("unpriced run: no inline alternative", find(rows, "or:") == nil)
-    T.eq("unpriced run: its tooltip says why there is no cost", rows[5].tooltip[4].text, "A reagent has no price, so the cost is not known.")
+    T.eq("fixture: the run's cost is not known", rows[4].amount, "?")
+    T.check("unpriced run: no close alternative", closeAlt(rows) == nil)
+    T.eq("unpriced run: its tooltip says why there is no cost", rows[4].tooltip[4].text, "A reagent has no price, so the cost is not known.")
     T.check("unpriced run: and states none", (function()
-        for _, line in ipairs(rows[5].tooltip) do
+        for _, line in ipairs(rows[4].tooltip) do
             if line.text:find("Cost", 1, true) or line.text:find("Per craft", 1, true) then return false end
         end
         return true
@@ -1192,126 +1482,80 @@ T.section("path list", function()
     learnAlt.prices[137] = 1                                -- Fine Pants: 15c of reagents and 30s to learn
     learnAlt.steps[3].recipe.reagents[1].count = 3          -- Shoulders: 45s
     rows = Views.Path(shopView(learnAlt, { liveCap = 150, expanded = closed() }), ctx)
-    T.eq("an alternative to learn names the fee", texts(rows)[7], "  or: Fine Pants (learn 30s) | |cFF66FF66-14s 85c|r [Use]")
+    T.eq("an alternative to learn names the fee", closeAlt(rows).text, "Close alternative: Fine Pants (learn 30s), |cFF66FF66-14s 85c|r")
+    local otherTip = tipText(closeAlt(rows))
+    T.check("elsewhere the tooltip names the source", otherTip:find("[!] Unlearned: Vendor", 1, true) ~= nil, otherTip)
+    T.check("and the fee", otherTip:find("Includes 30s to learn the recipe", 1, true) ~= nil, otherTip)
     -- On the VANILLA profile the recipe data's sources are not trusted: an
     -- alternative to learn names neither a fee nor where it comes from.
     rows = Views.Path(shopView(learnAlt, { liveCap = 150, expanded = closed(), profile = "VANILLA" }), ctx)
-    T.eq("VANILLA: no fee in an alternative's name", texts(rows)[7], "  or: Fine Pants (to learn) | |cFF66FF66-14s 85c|r [Use]")
-    local vanillaTip = {}
-    for _, line in ipairs(rows[7].tooltip) do vanillaTip[#vanillaTip + 1] = line.text end
-    vanillaTip = table.concat(vanillaTip, " / ")
+    T.eq("VANILLA: no fee in an alternative's name", closeAlt(rows).text, "Close alternative: Fine Pants (to learn), |cFF66FF66-14s 85c|r")
+    local vanillaTip = tipText(closeAlt(rows))
     T.check("VANILLA: its tooltip says unlearned, and no more", vanillaTip:find(" / [!] Unlearned / ", 1, true) ~= nil, vanillaTip)
     T.check("VANILLA: no source in the tooltip", vanillaTip:find("Vendor", 1, true) == nil, vanillaTip)
     T.check("VANILLA: no fee in the tooltip", vanillaTip:find("to learn the recipe", 1, true) == nil, vanillaTip)
-    rows = Views.Path(shopView(learnAlt, { liveCap = 150, expanded = closed() }), ctx)
-    local otherTip = {}
-    for _, line in ipairs(rows[7].tooltip) do otherTip[#otherTip + 1] = line.text end
-    otherTip = table.concat(otherTip, " / ")
-    T.check("elsewhere the tooltip names the source", otherTip:find("[!] Unlearned: Vendor", 1, true) ~= nil, otherTip)
-    T.check("and the fee", otherTip:find("Includes 30s to learn the recipe", 1, true) ~= nil, otherTip)
 
     -- A pinned run: the player already chose.
     local pins = {}
     LazyProf.Pins.Add(pins, 125, 140, 32)
-    T.check("pinned run: no inline alternative", find(list({ pantsPrice = 60 }, { pins = pins }), "or:") == nil)
+    T.check("pinned run: no close alternative", closeAlt((list({ pantsPrice = 60 }, { pins = pins }))) == nil)
 
-    -- The alternative's tooltip says what the row says: cost over the run,
+    -- The alternative's tooltip says what the line says: cost over the run,
     -- what its crafts sell for, and the net.
     sale = { mode = "vendor", values = { [32] = 50, [35] = 120 }, sources = { [32] = "vendor", [35] = "vendor" } }
     rows = list({ sale = sale })
-    T.eq("fixture: the alternative nets less than the run", texts(rows)[7], "  or: Dark Pants | |cFF66FF66-9s|r [Use]")
-    local tip = {}
-    for _, line in ipairs(rows[7].tooltip) do tip[#tip + 1] = line.text end
-    tip = table.concat(tip, " / ")
+    T.eq("fixture: the alternative nets less than the run", closeAlt(rows).text, "Close alternative: Dark Pants, |cFF66FF66-9s|r")
+    local tip = tipText(closeAlt(rows))
     T.check("alternative tooltip: cost and sale over the run",
         tip:find("About 15 crafts for this run: 16s 50c, sells for 18s", 1, true) ~= nil, tip)
     T.check("alternative tooltip: the net", tip:find("Net gain: 1s 50c", 1, true) ~= nil, tip)
-    rows = list()
-    tip = {}
-    for _, line in ipairs(rows[7].tooltip) do tip[#tip + 1] = line.text end
-    tip = table.concat(tip, " / ")
+    tip = tipText(closeAlt((list())))
     T.check("alternative tooltip, nothing sells: the cost alone",
         tip:find("About 15 crafts for this run: 16s 50c / ", 1, true) ~= nil and tip:find("Net", 1, true) == nil, tip)
 
     -- Opened in place, by the player: nothing is open until then.
-    T.eq("closed while nothing is stored: the next run follows its uses line",
-        texts(list(nil, { expanded = {} }))[5], "15x Shoulders | 125-140,15s")
+    T.eq("closed while nothing is stored: the next step follows the reagents",
+        rowLines(list(nil, { expanded = {} }))[4], "2. 15x Shoulders | Skill 125 to 140 - orange all the way | 15s")
     rows, view = list(nil, { expanded = { [BOOTS_KEY] = true } })
-    t = texts(rows)
-    T.eq("opened: the learn line and the uses line, then the reagent table", t[3] .. " / " .. t[4] .. " / " .. t[5],
-        "  Learn first: trainer, 4s /   10 MatDark Boots (buy 10) / Reagent | Need,Have,Buy,Cost")
-    T.eq("its reagent", t[6], "MatDark Boots | 10,0,10,10s")
-    T.check("the Buy number is white, not red", rows[6].colColors[3][1] == 1 and rows[6].colColors[3][2] == 1)
+    t = rowLines(rows)
+    T.eq("opened: the learn strip stays, then the reagent table", t[2] .. " / " .. t[3],
+        "  Learn first: trainer | 4s /   Reagent | Need,Have,Buy,Cost")
+    T.eq("its reagent", t[4], "  MatDark Boots | 10,0,10,10s")
+    T.check("the Buy number is white, not red", rows[4].colColors[3][1] == 1 and rows[4].colColors[3][2] == 1)
     -- No row of this table has a mark or a button, so it is laid out without
     -- the mark column: the room goes to the reagent's name.
-    T.check("the run's reagent table has no mark column", rows[5].layout == "nomark" and rows[6].layout == "nomark")
-    T.eq("still to learn: where", t[7], "Learn from: any Leatherworking trainer")
-    T.eq("and the fee", t[8], "Cost: 4s")
-    T.eq("and the skill", t[9], "Requires skill 117")
-    T.eq("the last line of an opened run", t[10], " [Recipe details]")
-    T.eq("then the next run", t[11], "15x Shoulders | 125-140,15s")
-    T.check("opened rows are indented", (rows[5].indent or 0) > 0 and (rows[7].indent or 0) > 0)
-    rows[10].button.onClick()
+    T.check("the run's reagent table has no mark column", rows[3].layout == "nomark" and rows[4].layout == "nomark")
+    T.eq("still to learn: where", t[5], "  Learn from: any Leatherworking trainer")
+    T.eq("and the fee", t[6], "  Cost: 4s")
+    T.eq("and the skill", t[7], "  Requires skill 117")
+    T.eq("the last row of an opened step: its actions", t[8], "  [Recipe details] (Hide details)")
+    T.eq("then the next step", t[9], "2. 15x Shoulders | Skill 125 to 140 - orange all the way | 15s")
+    T.eq("every row of the opened step is in its frame", #cardRows(rows, "step:1"), 8)
+    T.check("no chips while it is open", inCard(rows, "step:1", "chips") == nil)
+    rows[8].buttons[1].onClick()
     T.eq("Recipe details opens the run's recipe", calls[#calls], "recipe:Dark Boots:117")
-    T.eq("closed by the player: nothing under it but the learn and uses lines",
-        texts(list(nil, { expanded = { [BOOTS_KEY] = false } }))[5], "15x Shoulders | 125-140,15s")
+    rows[8].toggle.onClick()
+    T.eq("Hide details asks to close it", calls[#calls], "toggle:" .. BOOTS_KEY .. ":false")
+    T.eq("closed by the player: nothing under it but the strip and the reagents",
+        rowLines(list(nil, { expanded = { [BOOTS_KEY] = false } }))[4], "2. 15x Shoulders | Skill 125 to 140 - orange all the way | 15s")
 
-    -- Another run opened: its alternatives.
+    -- Another run opened: its other recipes are a button away.
     rows, view = list(nil, { expanded = closed({ [SHOULDERS_KEY] = true }) })
-    t = texts(rows)
-    T.eq("opened run: no inline alternative (they are listed below)", t[7], "Reagent | Need,Have,Buy,Cost")
-    T.eq("opened run: alternatives header names the range", t[9], "Other recipes for 125-140")
-    T.eq("first alternative: cost and crafts difference", t[10], "Dark Pants | +1s 50c  |cFF888888same crafts|r [Use]")
-    T.eq("second: more crafts, as its chance falls inside the run", t[11], "Vest | +13s 50c  +4 crafts [Use]")
-    T.eq("third", t[12], "Belt | +15s  |cFF888888same crafts|r [Use]")
-    T.eq("the rest behind Show all, with the details button", t[13], "Show all 5 [Recipe details]")
-    T.eq("then the next run", t[14], "12x Armor Kit | 140-150,9s 60c")
-    rows[10].button.onClick()
-    T.eq("Use on a listed alternative", calls[#calls], "use:Dark Pants:125-140")
-    rows[10].onClick()
-    T.eq("a click on a listed alternative opens its recipe", calls[#calls], "recipe:Dark Pants:125")
-    rows[13].onClick()
-    T.eq("Show all asks for that run", calls[#calls], "all:" .. SHOULDERS_KEY .. ":true")
-    rows[13].button.onClick()
+    t = rowLines(rows)
+    T.eq("opened run: no close alternative line, the reagent table", t[5], "  Reagent | Need,Have,Buy,Cost")
+    T.check("opened run: no close alternative at all", closeAlt(rows) == nil)
+    T.eq("opened run: Recipe details and its other recipes", t[7], "  [Recipe details] [Other recipes (5)] (Hide details)")
+    T.eq("then the next step", t[8], "3. 12x Armor Kit | Skill 140 to 150 - orange all the way | 9s 60c")
+    local actions = rows[7]
+    T.eq("not pressed while the panel shows no step", actions.buttons[2].pressed, false)
+    actions.buttons[2].onClick()
+    T.eq("Other recipes asks for the panel on that run", calls[#calls], "other:" .. SHOULDERS_KEY .. ":125-140")
+    actions.buttons[1].onClick()
     T.eq("Recipe details of that run", calls[#calls], "recipe:Shoulders:125")
-
-    rows = list(nil, { expanded = closed({ [SHOULDERS_KEY] = true }), showAllAlts = { [SHOULDERS_KEY] = true } })
-    t = texts(rows)
-    T.eq("show all: an alternative to learn", t[13], "Fine Pants (learn 30s) | +33s  |cFF888888same crafts|r [Use]")
-    T.eq("show all: the unobtainable one last", t[14], "Hat | |cFF66FF66-7s 50c|r  |cFF888888same crafts|r [Use]")
-    T.eq("and dimmed", rows[14].alpha, 0.5)
-    T.eq("with its reason in the tooltip", rows[14].tooltip[2].text, "Needs Alchemy")
-    T.eq("Show fewer closes it", t[15], "Show fewer [Recipe details]")
-    rows[15].onClick()
-    T.eq("Show fewer asks for that run", calls[#calls], "all:" .. SHOULDERS_KEY .. ":false")
-    -- Shown for one run only.
-    rows = list(nil, { expanded = closed({ [SHOULDERS_KEY] = true }), showAllAlts = { [KIT_KEY] = true } })
-    T.check("show all is per run", find(rows, "Show all 5") ~= nil)
-    -- Fewer crafts, one craft: the run's own recipe turns yellow at 137 and
-    -- needs 16 crafts, the alternative stays orange.
-    local fewer = listPath()
-    fewer.steps[3].recipe.skillRange = { orange = 125, yellow = 137, green = 144, gray = 150 }
-    fewer.steps[3].quantity = 16
-    rows = Views.Path(shopView(fewer, { liveCap = 150, expanded = closed({ [SHOULDERS_KEY] = true }) }), ctx)
-    T.eq("one craft fewer", texts(rows)[10], "Dark Pants | +50c  |cFF66FF66-1 craft|r [Use]")
-
-    -- An alternative that goes grey inside the run cannot cover it: it is
-    -- listed after the ones that can, says how far it gets, and is never
-    -- offered under the row - however cheap it is.
-    rows = list({ scarf = true }, { expanded = closed({ [SHOULDERS_KEY] = true }), showAllAlts = { [SHOULDERS_KEY] = true } })
-    t = texts(rows)
-    T.eq("goes grey inside the run: after the ones that cover it", t[14], "Scarf | |cFF888888only up to 134|r [Use]")
-    T.eq("goes grey inside the run: before the unobtainable one", t[15], "Hat | |cFF66FF66-7s 50c|r  |cFF888888same crafts|r [Use]")
-    tip = {}
-    for _, line in ipairs(rows[14].tooltip) do tip[#tip + 1] = line.text end
-    tip = table.concat(tip, " / ")
-    T.check("goes grey inside the run: the tooltip says so",
-        tip:find("Gives skill-ups only up to 134, so it cannot cover this run.", 1, true) ~= nil, tip)
-    T.check("goes grey inside the run: no cost over a run it cannot do", tip:find("crafts for this run", 1, true) == nil, tip)
-    rows[14].button.onClick()
-    T.eq("goes grey inside the run: it can still be chosen", calls[#calls], "use:Scarf:125-140")
-    rows = list({ onlyScarf = true })
-    T.check("goes grey inside the run: never the inline alternative", find(rows, "or:") == nil)
+    view.otherRecipesFrom = 125
+    T.eq("pressed while the panel shows that run", inCard(Views.Path(view, ctx), "step:2", "actions").buttons[2].pressed, true)
+    T.check("nothing in the list offers Use", countRows(Views.Path(view, ctx), function(r)
+        return r.alt ~= nil or (r.button and r.button.text == "Use") end) == 0)
 
     -- What the player opened or closed is found again after a skill-up: the
     -- run of the same recipe then starts at another skill.
@@ -1320,61 +1564,60 @@ T.section("path list", function()
     local later = listPath({ skill = 119 })
     later.currentSkill = 119
     later.steps[1] = step(later.steps[1].recipe, 119, 121, 2, 0)
-    local laterView = shopView(later, { liveCap = 150, expanded = { [BOOTS_KEY] = false, [SHOULDERS_KEY] = true },
-        showAllAlts = { [SHOULDERS_KEY] = true } })
+    local laterView = shopView(later, { liveCap = 150, expanded = { [BOOTS_KEY] = false, [SHOULDERS_KEY] = true } })
     T.eq("fixture: the run's own key moved with the skill", laterView.stages[2].key, "craft:31:119")
     rows = Views.Path(laterView, ctx)
-    T.eq("after a skill-up: the run the player closed stays closed", rows[2].text .. ":" .. tostring(rows[2].open), "7x Dark Boots:false")
-    T.eq("after a skill-up: the run the player opened stays open", rows[5].text .. ":" .. tostring(rows[5].open), "15x Shoulders:true")
-    T.check("after a skill-up: and still lists every alternative", find(rows, "Show fewer") ~= nil)
+    T.eq("after a skill-up: the run the player closed stays closed", rows[1].text .. ":" .. tostring(rows[1].open), "7x Dark Boots:false")
+    local sh = find(rows, "15x Shoulders")
+    T.eq("after a skill-up: the run the player opened stays open", sh.text .. ":" .. tostring(sh.open), "15x Shoulders:true")
+    T.check("after a skill-up: with its actions", inCard(rows, "step:2", "actions") ~= nil)
 
     -- A finished run can be opened, but nothing can be changed there: no
-    -- other recipes are listed.
+    -- other recipes are offered.
     rows = list({ skill = 141 }, { expanded = { [SHOULDERS_KEY] = true, [KIT_KEY] = false } })
-    T.eq("finished run, opened: its reagents", texts(rows)[7], "Reagent | Need,Have,Buy,Cost")
-    T.check("finished run, opened: no other recipes", find(rows, "Other recipes") == nil and find(rows, "Show all") == nil)
-    T.eq("finished run, opened: the details button stays", texts(rows)[9], " [Recipe details]")
+    T.eq("finished run, opened: its reagents", rowLines(rows)[5], "  Reagent | Need,Have,Buy,Cost")
+    T.eq("finished run, opened: Recipe details only", rowLines(rows)[7], "  [Recipe details] (Hide details)")
 
     -- A pinned run says so and offers Reset.
     rows = list(nil, { expanded = closed({ [SHOULDERS_KEY] = true }), pins = pins })
-    t = texts(rows)
-    T.eq("pinned: your choice, with Reset", t[7], "Your choice [Reset]")
-    rows[7].button.onClick()
+    t = rowLines(rows)
+    T.eq("pinned: your choice, with Reset", t[5], "  Your choice [Reset]")
+    rows[5].button.onClick()
     T.eq("Reset asks to unpin the run", calls[#calls], "reset:" .. SHOULDERS_KEY)
 
-    -- More options: the colour line, the cost per craft and the market price.
+    -- More options: the cost per craft and the market price (the colours are
+    -- on the step's own row).
     rows = list(nil, { expanded = { [BOOTS_KEY] = true }, advanced = true })
-    T.eq("more options: colour changes and cost per craft", texts(rows)[5], "orange all the way; 1s per craft")
+    T.eq("more options: the cost per craft", rowLines(rows)[3], "  1s per craft")
     rows = list(nil, { expanded = { [BOOTS_KEY] = true }, advanced = true, inventory = { [131] = 4 } })
-    T.eq("more options, with stock: what the run costs at market prices too", texts(rows)[5],
-        "orange all the way; 60c per craft; 10s at market prices for the run")
-    -- A run with a reagent that has no price: the colours only.
+    T.eq("more options, with stock: what the run costs at market prices too", rowLines(rows)[3],
+        "  60c per craft; 10s at market prices for the run")
+    -- A run with a reagent that has no price: no row at all.
     local advancedUnknown = listPath()
     advancedUnknown.prices[131] = nil
     rows = Views.Path(shopView(advancedUnknown, { liveCap = 150, expanded = { [BOOTS_KEY] = true }, advanced = true, inventory = { [131] = 4 } }), ctx)
-    T.eq("more options, unpriced run: no cost per craft and no market amount", texts(rows)[5], "orange all the way")
+    T.eq("more options, unpriced run: no per-craft line", rowLines(rows)[3], "  Reagent | Need,Have,Buy,Cost")
     rows = list(nil, { expanded = { [BOOTS_KEY] = true }, inventory = { [131] = 4 } })
-    T.eq("without more options: straight to the reagents", texts(rows)[5], "Reagent | Need,Have,Buy,Cost")
-    T.eq("stock in the reagent table", texts(rows)[6], "MatDark Boots | 10,4,6,6s")
+    T.eq("without more options: straight to the reagents", rowLines(rows)[3], "  Reagent | Need,Have,Buy,Cost")
+    T.eq("stock in the reagent table", rowLines(rows)[4], "  MatDark Boots | 10,4,6,6s")
 
     -- What a craft sells for.
     sale = { mode = "vendor", values = { [31] = 45 }, sources = { [31] = "vendor" } }
     rows = list({ sale = sale }, { expanded = { [BOOTS_KEY] = true } })
-    T.eq("sells for, vendor", texts(rows)[7], "Sells for 45c each (vendor)")
+    T.eq("sells for, vendor", rowLines(rows)[5], "  Sells for 45c each (vendor)")
     sale = { mode = "auction", values = { [31] = 45 }, sources = { [31] = "auction" } }
     rows = list({ sale = sale }, { expanded = { [BOOTS_KEY] = true } })
-    T.eq("sells for, auction", texts(rows)[7], "Sells for 45c each (auction, after the 5% cut)")
+    T.eq("sells for, auction", rowLines(rows)[5], "  Sells for 45c each (auction, after the 5% cut)")
     sale = { mode = "auction", values = { [31] = 45 }, sources = { [31] = "vendor" } }
     rows = list({ sale = sale }, { expanded = { [BOOTS_KEY] = true } })
-    T.eq("sells for, auction mode but only a vendor value", texts(rows)[7], "Sells for 45c each (vendor)")
+    T.eq("sells for, auction mode but only a vendor value", rowLines(rows)[5], "  Sells for 45c each (vendor)")
     -- Crafts a later run uses are not sold: the run says so (ruling P118).
     sale = { mode = "vendor", values = { [31] = 45 }, sources = { [31] = "vendor" } }
     rows = list({ sale = sale, bootsMake = true }, { expanded = { [BOOTS_KEY] = true } })
-    T.eq("used later: under what a craft sells for", texts(rows)[8], "All of these go into later runs and are not sold.")
+    T.eq("used later: under what a craft sells for", rowLines(rows)[6], "  All of these go into later runs and are not sold.")
     -- ...and the run that uses them says where they come from.
-    local _, shouldersAt = find(rows, "15x Shoulders")
-    T.eq("made by an earlier run: the uses line names it", rows[shouldersAt + 1].text,
-        "|cFFFFFFFF15 MatShoulders (from 1, buy 5)|r")
+    T.eq("made by an earlier run: the chip names it", chipTexts(rows, "step:2"), "15 MatShoulders [from 1, buy 5]")
+    T.eq("in white: some is still to buy", table.concat(inCard(rows, "step:2", "chips").chips[1].color, ","), "1,1,1")
     T.eq("text: some used later", LazyProf.GuideText.UsedLater(4, 10), "4 of these go into later runs and are not sold.")
     T.eq("text: all used later", LazyProf.GuideText.UsedLater(10, 10), "All of these go into later runs and are not sold.")
     rows = list({ sale = sale }, { expanded = { [BOOTS_KEY] = true } })
@@ -1382,24 +1625,24 @@ T.section("path list", function()
 
     -- Spare crafts.
     rows = list(nil, { expanded = { [BOOTS_KEY] = true }, margin = 15 })
-    t = texts(rows)
-    T.eq("margin: the row shows the larger count", t[2], "12x Dark Boots | 117-125,12s")
+    T.eq("margin: the step shows the larger count", rowLines(rows)[1],
+        "1. 12x Dark Boots [NOW] | Skill 117 to 125 - orange all the way | 12s")
     T.check("margin: both counts when opened", find(rows, "10 crafts expected, 12 with spare crafts") ~= nil)
 
     -- The profession window hides the unlearned recipe: said where it is learned.
     rows, view = list(nil, { expanded = { [BOOTS_KEY] = true } })
     view.hiddenRecipeId = 31
     rows = Views.Path(view, ctx)
-    T.check("hidden by the profession window's filter: the hint", find(rows, "The profession window hides unlearned recipes") ~= nil)
+    local hint = find(rows, "The profession window hides unlearned recipes")
+    T.check("hidden by the profession window's filter: the hint, in the opened step", hint ~= nil and hint.card == "step:1")
     view.hiddenRecipeId = 34
     rows = Views.Path(view, ctx)
     local hints, hintAt = 0, nil
     for i, r in ipairs(rows) do
         if r.text and r.text:find("The profession window hides unlearned recipes", 1, true) then hints, hintAt = hints + 1, i end
     end
-    local _, glovesAt = find(rows, "x Barbaric Gloves")
-    T.check("another recipe hidden: said once, under that run (closed), not in the opened one",
-        hints == 1 and hintAt > glovesAt)
+    T.check("another recipe hidden: said once, in that run's frame (closed), after its reagents",
+        hints == 1 and rows[hintAt].card == "step:4" and rows[hintAt - 1].kind == "chips")
 
     -- Trainers the player visited: under the learn lines and in the rank tooltip.
     LazyProf.TrainerMemory = { Trainers = function(_, profKey, recipeId)
@@ -1409,6 +1652,7 @@ T.section("path list", function()
     rows = list(nil, { expanded = { [BOOTS_KEY] = true } })
     local _, at = find(rows, "Trainers you visited that teach it:")
     T.check("visited trainers are named", at ~= nil and rows[at + 1].text == "Bob - Stormwind (53, 81)")
+    T.eq("in the step's frame", at and rows[at + 1].card, "step:1")
     local rankRow = find(rows, "Train the next rank")
     T.eq("rank tooltip: visited trainers", rankRow.tooltip[#rankRow.tooltip].text, "  Ann - Stormwind (53, 81)")
     rows = list(nil, { expanded = { [BOOTS_KEY] = true }, profile = "VANILLA" })
@@ -1417,7 +1661,7 @@ T.section("path list", function()
     local auctioned = list(nil, { expanded = closed({ ["craft:34"] = true }) })
     T.check("fixture: the run is open and still to learn", find(auctioned, "Listed on the auction house.") ~= nil)
     T.check("trainers are named only for a trainer-taught recipe", find(auctioned, "Trainers you visited that teach it:") == nil)
-    T.eq("VANILLA: the opened run says only to learn it", texts(rows)[7], "Learn the recipe. The recipe details show what is known about it.")
+    T.eq("VANILLA: the opened run says only to learn it", rowLines(rows)[5], "  Learn the recipe. The recipe details show what is known about it.")
     LazyProf.TrainerMemory = nil
 
     -- A green recipe bridging a gap says why it is there.
@@ -1434,7 +1678,15 @@ T.section("path list", function()
     T.eq("no path: no rows", #Views.Path({}, ctx), 0)
 
     for _, r in ipairs(Views.Path(shopView(listPath(), { liveCap = 150, expanded = { [SHOULDERS_KEY] = true }, advanced = true }), ctx)) do
-        for _, text in ipairs({ r.text or "", r.right or "" }) do
+        local texts = { r.text or "", r.right or "", r.sub or "", r.amount or "", r.caption or "" }
+        for _, c in ipairs(r.chips or {}) do
+            texts[#texts + 1] = c.text
+            texts[#texts + 1] = c.tag or ""
+        end
+        for _, b in ipairs(r.buttons or {}) do texts[#texts + 1] = b.text end
+        if r.toggle then texts[#texts + 1] = r.toggle.text end
+        if r.action then texts[#texts + 1] = r.action.text end
+        for _, text in ipairs(texts) do
             if text:find("[\128-\255]") then T.check("path text is plain ASCII", false, text) end
             if text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):find("|", 1, true) then
                 T.check("path text: pipes only in colour codes", false, text)
@@ -2017,7 +2269,7 @@ T.section("uses line on bundled Forever data: what an earlier craft made", funct
     local stages, summary = LP.Stages.Build(path, { prices = prices, includeLearn = true })
     local account = LP.Pathfinder:Account(LP.Stages.ShoppingSteps(stages), {}, {}, prices)
     local view = { path = path, stages = stages, summary = summary, account = account, missing = account.missing,
-        profile = "FOREVER", expanded = {}, showAllAlts = {}, skill = 1 }
+        profile = "FOREVER", expanded = {}, skill = 1 }
     local BOLT_OF_MAGEWEAVE = 4339
     local index = LP.GuideViews.CraftIndex(stages)
     local makers = {}
@@ -2030,13 +2282,17 @@ T.section("uses line on bundled Forever data: what an earlier craft made", funct
     local rows = LP.GuideViews.Path(view, { onToggleExpand = function() end })
     local uses
     for _, row in ipairs(rows) do
-        -- (Its "Learn first" line comes before the uses line.)
-        if row.uses and row.stage.recipe.name == "Tuxedo Pants" then uses = row end
+        -- (Its "Learn first" strip comes before its reagents.)
+        if row.kind == "chips" and row.stage.recipe.name == "Tuxedo Pants" then uses = row end
     end
-    T.check("fixture: the Tuxedo Pants run has a uses line", uses and uses.uses == true)
+    T.check("fixture: the Tuxedo Pants run has its reagents", uses ~= nil)
+    local bolts
+    for _, chip in ipairs(uses and uses.chips or {}) do
+        if chip.text == "12 Bolt of Mageweave" then bolts = chip end
+    end
     T.check("the run takes the Bolts the earlier run made, and buys the rest",
-        uses and uses.text:find("|cFFFFFFFF12 Bolt of Mageweave (from " .. tostring(makers[1]) .. ", buy 5)|r", 1, true) ~= nil,
-        uses and uses.text)
+        bolts ~= nil and bolts.tag == "from " .. tostring(makers[1]) .. ", buy 5"
+        and table.concat(bolts.color, ",") == "1,1,1", bolts and bolts.tag)
     -- And the shopping list buys only those 5.
     local bought
     for _, row in ipairs(account.missing.rows) do

@@ -578,6 +578,18 @@ section("rowlist cards", function()
     T.eq("cards: an earlier frame is hidden", old.shown, false)
     T.eq("rail: gone too", list.railShown, false)
 
+    -- A line with a box inside a card (the "Learn first" strip of a step):
+    -- the card's frame under the box, the box under the row, badges on top.
+    list:Render({
+        { kind = "line", text = "step", card = "s", badge = { text = "1" } },
+        { kind = "line", text = "Learn first: trainer", card = "s", box = "learn" },
+    })
+    local strip = list.rows[2]
+    T.check("levels: the card's frame under the strip's box", list.cards[1].frame.level < strip.box.level,
+        list.cards[1].frame.level .. " / " .. strip.box.level)
+    T.check("levels: the box under its row", strip.box.level < strip.level, strip.box.level .. " / " .. strip.level)
+    T.check("levels: the rail's badge above the rows", list.cards[1].badge.level > list.rows[1].level)
+
     local desc = { kind = "line", text = "Sells for 1g each", right = "5s", tooltip = { { text = "Cost 2c" } } }
     list:Render({ desc })
     T.check("coins: in a row's text", list.rows[1].text.text:find("UI-GoldIcon", 1, true) ~= nil)

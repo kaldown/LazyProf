@@ -8,7 +8,7 @@
 --   local env = W.load("forever")     -- env.addon, env.ui, env.window (the GuideWindow module)
 --   env.calls                          -- names of stubbed calls, in order
 --   W.recipe(...), W.step(...), W.path(extra)
---   W.rowTexts(window), W.findRow(window, text), W.findButton(window, text)
+--   W.rowTexts(window), W.findRow(window, text), W.findButton(window, text) -> row, button
 --   W.receiptTexts(window)
 
 local fakeui = require("scripts.lib.fakeui")
@@ -220,16 +220,31 @@ function M.load(family, extraFiles)
     return env
 end
 
--- Texts of the list's rows, one per line (lead, text and right text).
+-- Texts of the list's rows, one per line: a step as "<number> | <title> |
+-- <amount>"; a chips row as its chips, "<text> [<tag, or ok>]" joined with
+-- " / "; an actions row as its buttons, "[<text>]"; any other row as its lead,
+-- text, columns and right text joined with " | ".
 function M.rowTexts(window)
     local out = {}
     for _, row in ipairs(window.list.rows) do
         local d = row.desc
         local parts = {}
-        if d.lead then parts[#parts + 1] = d.lead end
-        parts[#parts + 1] = d.text or ""
-        if d.cols then parts[#parts + 1] = table.concat(d.cols, ",") end
-        if d.right and d.right ~= "" then parts[#parts + 1] = d.right end
+        if d.kind == "step" then
+            parts = { d.badge and d.badge.text or "", d.text or "", d.amount or "" }
+        elseif d.kind == "chips" then
+            local chips = {}
+            for _, chip in ipairs(d.chips or {}) do chips[#chips + 1] = chip.text .. " [" .. (chip.tag or "ok") .. "]" end
+            parts[1] = table.concat(chips, " / ")
+        elseif d.kind == "actions" then
+            local buttons = {}
+            for _, button in ipairs(d.buttons or {}) do buttons[#buttons + 1] = "[" .. button.text .. "]" end
+            parts[1] = table.concat(buttons, " ")
+        else
+            if d.lead then parts[#parts + 1] = d.lead end
+            parts[#parts + 1] = d.text or ""
+            if d.cols then parts[#parts + 1] = table.concat(d.cols, ",") end
+            if d.right and d.right ~= "" then parts[#parts + 1] = d.right end
+        end
         out[#out + 1] = table.concat(parts, " | ")
     end
     return out
@@ -254,12 +269,23 @@ function M.receiptTexts(window)
     return out
 end
 
--- The row that carries a button with this text.
+-- The row that carries a button with this text, and the button's frame: the
+-- row's own button (`button`), one of an actions row's buttons, a line's
+-- action, or the toggle of a chips or actions row ("Details", "Hide details").
 function M.findButton(window, text)
     for _, row in ipairs(window.list.rows) do
-        local button = row.desc.button
-        if button and button.text == text then
-            return row
+        local d = row.desc
+        if d.button and d.button.text == text then
+            return row, row.button
+        end
+        for i, spec in ipairs(d.buttons or {}) do
+            if spec.text == text then return row, row.buttons[i] end
+        end
+        if d.action and d.action.text == text then
+            return row, row.action
+        end
+        if d.toggle and d.toggle.text == text then
+            return row, row.toggle
         end
     end
 end

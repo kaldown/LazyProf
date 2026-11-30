@@ -128,9 +128,9 @@ function Text.LearnShort(stage, profile)
     return nil
 end
 
--- The line under a recipe run whose recipe is still to learn: "Learn first:
--- trainer, 4s" - where it comes from and the fee (to the copper: it is part
--- of what is spent) when it is known. Where
+-- A recipe still to learn in a few words: "Learn first: trainer, 4s" - where
+-- it comes from and the fee (to the copper: it is part of what is spent) when
+-- it is known. (The Crafts tab shows the two apart: Text.LearnWhere.) Where
 -- nothing may be said about the source (the VANILLA profile, or a source kind
 -- there are no words for) it says only to learn it, without a fee.
 function Text.LearnFirst(stage, profile)
@@ -143,6 +143,17 @@ function Text.LearnFirst(stage, profile)
         text = text .. ", " .. Text.Money(stage.fee)
     end
     return text
+end
+
+-- The "Learn first" strip of a step on the Crafts tab: where the recipe comes
+-- from, without the fee (the strip shows that at its right). Where nothing may
+-- be said about the source it says only to learn it.
+function Text.LearnWhere(stage, profile)
+    local short = Text.LearnShort(stage, profile)
+    if not short then
+        return "Learn the recipe first"
+    end
+    return "Learn first: " .. short
 end
 
 -- The body of a learn step's card: { { text, color = "plain" | "good" | "warn" | "cost" }, ... }.
