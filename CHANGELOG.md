@@ -4,6 +4,17 @@ All notable changes to LazyProf will be documented in this file.
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-01
+
+Small corrections to the new window after the first look at it in game.
+
+### Changed
+
+- The minus and equals signs between the three cost boxes are larger and brighter, so the row reads as a sum.
+- On the Shopping tab the totals of "Buy" and "Learn" sit over the Cost column they add up. The Need, Have and Buy columns are a little wider, so their titles no longer touch.
+- In an opened step whose recipe is still to learn, the lines that say how to learn it sit as close together as the lines around them.
+- Recipe details: the skill thresholds other than the current one are brighter and can be read.
+
 ## [0.13.0] - 2026-11-30
 
 The window is easier to read: every craft is a framed step, the cost is three boxes, and the other recipes open in a panel of their own.
