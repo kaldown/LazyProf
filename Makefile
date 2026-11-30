@@ -6,11 +6,14 @@
 #                        game into exchange/inbox/get-<date>-<time>/
 #   make shots-report    report.txt, shots.tsv and cropped/ for the newest
 #                        exchange/inbox/get-* (or DIR=<folder>)
+#   make shots-file TOPIC=<what-it-shows>
+#                        report, then move that folder to
+#                        exchange/ui/<date>-<topic>/
 #   make shots-remove    remove the link
 #
 # The game folder is read from WOW_DIR (see scripts/shots/shots.sh).
 
-.PHONY: test get shots-install shots-remove shots-report
+.PHONY: test get shots-install shots-remove shots-report shots-file
 
 test:
 	bash scripts/run_tests.sh
@@ -26,3 +29,6 @@ shots-remove:
 
 shots-report:
 	bash scripts/shots/shots.sh report
+
+shots-file:
+	bash scripts/shots/shots.sh file

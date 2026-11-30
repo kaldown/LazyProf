@@ -9,13 +9,17 @@
 #   shots.sh report    turn the newest exchange/inbox/get-* (or DIR=...) into
 #                      report.txt, shots.tsv and cropped/ (needs lua5.1; the
 #                      crops need python3 with Pillow)
+#   shots.sh file      report (if not done yet), then move that folder to
+#                      exchange/ui/<date>-<TOPIC>/ (TOPIC=... says what it
+#                      shows, e.g. TOPIC=crafts-tab-lw-282)
 #
 # Settings (environment):
 #   WOW_DIR        the game folder (default below)
 #   EXCHANGE_DIR   where the copies go (default: exchange/ in this repository)
 #   SHOTS_MINUTES  how old a screenshot may be, in minutes (default 60)
 #   SHOTS_MAX      how many screenshots at most, newest first (default 40)
-#   DIR            report: the folder to work on
+#   DIR            report, file: the folder to work on
+#   TOPIC          file: what the screenshots show (letters, digits, dashes)
 set -e
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -120,7 +124,8 @@ cmd_remove() {
     fi
 }
 
-cmd_report() {
+# The folder to work on: DIR, else the newest exchange/inbox/get-*.
+newest_get() {
     local dir="${DIR:-}" d
     if [ -z "$dir" ]; then
         for d in "$EXCHANGE_DIR"/inbox/get-*; do
@@ -128,6 +133,12 @@ cmd_report() {
         done
     fi
     [ -n "$dir" ] && [ -d "$dir" ] || die "no exchange/inbox/get-* folder (run 'make get' first, or set DIR)"
+    echo "$dir"
+}
+
+cmd_report() {
+    local dir
+    dir="$(newest_get)" || exit 1
     echo "folder: $dir"
     if [ -f "$dir/LPShots.lua" ]; then
         lua5.1 "$REPO/scripts/shots/report.lua" "$dir"
@@ -141,10 +152,33 @@ cmd_report() {
     fi
 }
 
+cmd_file() {
+    local dir topic stamp day dest n
+    dir="$(newest_get)" || exit 1
+    topic="$(printf '%s' "${TOPIC:-}" | tr 'A-Z' 'a-z' | sed 's/[ _]/-/g' | tr -cd 'a-z0-9-')"
+    [ -n "$topic" ] || die "say what the screenshots show: TOPIC=crafts-tab-lw-282"
+    if [ -f "$dir/LPShots.lua" ] && [ ! -f "$dir/report.txt" ]; then
+        DIR="$dir" cmd_report
+    fi
+    # get-YYYYMMDD-HHMMSS gives the day; any other folder is filed under today.
+    stamp="$(basename "$dir" | sed -n 's/^get-\([0-9]\{4\}\)\([0-9]\{2\}\)\([0-9]\{2\}\)-.*/\1-\2-\3/p')"
+    day="${stamp:-$(date +%Y-%m-%d)}"
+    dest="$EXCHANGE_DIR/ui/$day-$topic"
+    n=2
+    while [ -e "$dest" ]; do
+        dest="$EXCHANGE_DIR/ui/$day-$topic-$n"
+        n=$((n + 1))
+    done
+    mkdir -p "$EXCHANGE_DIR/ui"
+    mv "$dir" "$dest"
+    echo "filed: $dest"
+}
+
 case "${1:-}" in
     get) cmd_get ;;
+    file) cmd_file ;;
     install) cmd_install ;;
     remove) cmd_remove ;;
     report) cmd_report ;;
-    *) die "usage: shots.sh get|install|remove|report" ;;
+    *) die "usage: shots.sh get|install|remove|report|file" ;;
 esac

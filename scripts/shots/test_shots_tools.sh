@@ -163,6 +163,21 @@ else
     echo "SKIP: crop.py (python3 has no Pillow)"
 fi
 
+# file: report if needed, then move under exchange/ui/<date>-<topic>
+FILE_EX="$TMP/exchange-file"
+mkdir -p "$FILE_EX/inbox/get-20261130-181945"
+cp "$TMP/run.lua" "$FILE_EX/inbox/get-20261130-181945/LPShots.lua"
+EXCHANGE_DIR="$FILE_EX" run file > "$TMP/file0.out" 2>&1
+check "file without a topic is an error" test $? -ne 0
+EXCHANGE_DIR="$FILE_EX" TOPIC="Crafts tab LW 282" run file > "$TMP/file.out" 2>&1
+check "file succeeds" test $? -eq 0
+check "the folder is filed by its day and topic" test -d "$FILE_EX/ui/2026-11-30-crafts-tab-lw-282"
+check "the report was written on the way" test -f "$FILE_EX/ui/2026-11-30-crafts-tab-lw-282/report.txt"
+check "the inbox is empty afterwards" test ! -e "$FILE_EX/inbox/get-20261130-181945"
+mkdir -p "$FILE_EX/inbox/get-20261130-190000"
+EXCHANGE_DIR="$FILE_EX" TOPIC="crafts-tab-lw-282" run file > "$TMP/file2.out" 2>&1
+check "a second folder of the same day and topic gets a number" test -d "$FILE_EX/ui/2026-11-30-crafts-tab-lw-282-2"
+
 echo
 echo "$((total - fails))/$total checks passed"
 [ "$fails" -eq 0 ]
