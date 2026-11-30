@@ -593,5 +593,111 @@ section("rowlist cards", function()
     T.check("coins: in tooltip lines", ui.tooltip.lines[1].text:find("UI-CopperIcon", 1, true) ~= nil)
 end)
 
+-- ===========================================================================
+-- 11. Row list: step, chips, actions, group and pick rows, line extras
+-- ===========================================================================
+section("rowlist kinds", function()
+    local T = {
+        eq = function(name, got, want)
+            check(name, got == want, "got " .. tostring(got) .. ", want " .. tostring(want))
+        end,
+        check = check,
+    }
+    local ui = require("scripts.lib.fakeui").install({ family = "forever" })
+    local addon = { ClientFamily = "forever", Widgets = {} }
+    for _, path in ipairs({ "Modules/UI/Widgets/RowPool.lua", "Modules/UI/Widgets/Kit.lua", "Modules/UI/Widgets/RowList.lua" }) do
+        assert(loadfile(path))("LazyProf", addon)
+    end
+    local W = addon.Widgets
+    local parent = CreateFrame("Frame", nil, UIParent)
+    local list = W.CreateRowList(parent, "KitKinds")
+list:SetWidth(300)
+local toggled, clicked = 0, 0
+list:Render({ { kind = "step", icon = "icon1", text = "12x Blue Suede Shoulders", color = { 1, 1, 0 }, tag = "NOW",
+    sub = "Skill 282 to 290", amount = "26g 87s 68c", caption = "reagents to buy",
+    onClick = function() clicked = clicked + 1 end } })
+local row = list.rows[1]
+T.eq("step: 44 high", row.height, 44)
+T.eq("step: its title", row.title.text, "12x Blue Suede Shoulders")
+T.eq("step: the tag", row.tag.text.text, "NOW")
+T.check("step: the amount as coins", row.amount.text:find("UI-GoldIcon", 1, true) ~= nil)
+T.eq("step: the caption", row.caption.text, "reagents to buy")
+ui.fire(row, "OnClick", "LeftButton")
+T.eq("step: a click reaches the row", clicked, 1)
+list:Render({ { kind = "step", text = "10x Blue Suede Hat" } })
+T.eq("step: no tag asked, none shown", list.rows[1].tag.shown, false)
+
+-- Review focus 2 and 4: wrapping as wholes, a chip without an icon
+list:SetWidth(340)
+list:Render({ { kind = "chips", onClick = function() clicked = clicked + 1 end,
+    chips = { { icon = "i1", text = "120 Rugged Leather", tag = "buy 116", itemId = 8170 },
+              { text = "12 Rune Thread", tag = "buy 12" },
+              { icon = "i3", text = "24 Blue Dye", check = true, color = { 0.4, 1, 0.4 } } },
+    toggle = { text = "Details", onClick = function() toggled = toggled + 1 end } } })
+row = list.rows[1]
+-- widths on the fake UI: 184, 154 and 102; room 340 - (42 + 16) - 8 = 274
+T.eq("chips: the second starts a new line", row.chips[2].points[1][5], -20)
+T.eq("chips: at the left edge", row.chips[2].points[1][4], 0)
+T.eq("chips: the third joins it", row.chips[3].points[1][4], 154 + 14)
+T.eq("chips: the row grows", row.height, 2 * 20 + 4)
+T.eq("chips: no icon, none shown", row.chips[2].icon.shown, false)
+T.eq("chips: the tag", row.chips[1].tag.text.text, "buy 116")
+T.eq("chips: a tick when covered", row.chips[3].check.shown, true)
+ui.fire(row.chips[1], "OnEnter")
+T.eq("chips: the item's tooltip", ui.tooltip.itemId, 8170)
+ui.fire(row.toggle, "OnClick")
+T.eq("chips: the toggle calls back", toggled, 1)
+
+list:Render({ { kind = "actions", buttons = { { text = "Recipe details", onClick = function() clicked = 10 end },
+    { text = "Other recipes (42)", pressed = true } }, toggle = { text = "Hide details", up = true } } })
+row = list.rows[1]
+T.eq("actions: 22 high buttons", row.buttons[1].height, 22)
+T.eq("actions: the second is held down", row.buttons[2].buttonState, "PUSHED")
+T.eq("actions: the up arrow", row.toggle.arrow.texture, "Interface\\Buttons\\Arrow-Up-Up")
+ui.fire(row.buttons[1], "OnClick")
+T.eq("actions: a button calls back", clicked, 10)
+
+list:Render({ { kind = "group", icon = "bag", text = "Buy", right = "61g 29s 48c" } })
+T.eq("group: its title", list.rows[1].text.text, "Buy")
+T.check("group: the total as coins", list.rows[1].right.text:find("UI-GoldIcon", 1, true) ~= nil)
+
+local used = 0
+list:Render({ { kind = "pick", icon = "i", text = "Heavy Scorpid Leggings", sub = "to learn: 55s 90c",
+    right = "+3g 35s", right2 = "same crafts", button = { text = "Use", onClick = function() used = used + 1 end } } })
+row = list.rows[1]
+T.eq("pick: 40 high", row.height, 40)
+T.eq("pick: a full-size button", row.button.height, 22)
+T.eq("pick: second right line", row.right2.text, "same crafts")
+ui.fire(row.button, "OnClick")
+T.eq("pick: Use calls back", used, 1)
+
+local compared = 0
+list:Render({ { kind = "line", box = "learn", text = "for steps", badges = { "1", "2" }, after = ", to make Bolt",
+    link = { text = "Compare", onClick = function() compared = compared + 1 end } } })
+row = list.rows[1]
+T.eq("line: a box of that style", row.box.style, "learn")
+T.eq("line: two badges", row.badges[2].text.text, "2")
+T.eq("line: badges are 14", row.badges[1].width, 14)
+T.eq("line: the text after them", row.after.text, ", to make Bolt")
+ui.fire(row.link, "OnClick")
+T.eq("line: the link calls back", compared, 1)
+list:Render({ { kind = "line", text = "plain" } })
+T.eq("line: a reused row drops its box", list.rows[1].box.shown, false)
+
+    -- a pooled row carries nothing over to the next kind it serves
+    list:Render({ { kind = "chips", chips = { { text = "a", check = true } }, toggle = { text = "T" } } })
+    list:Render({ { kind = "chips", chips = {} } })
+    T.eq("chips: a reused row hides the old chip", list.rows[1].chips[1].shown, false)
+    T.eq("chips: and its toggle", list.rows[1].toggle.shown, false)
+    list:Render({ { kind = "actions", buttons = { { text = "A" } } } })
+    list:Render({ { kind = "actions", buttons = {} } })
+    T.eq("actions: a reused row hides the old button", list.rows[1].buttons[1].shown, false)
+    list:Render({ { kind = "line", text = "x", badges = { "1" }, after = "y", link = { text = "L" } } })
+    list:Render({ { kind = "line", text = "x" } })
+    T.eq("line: badges gone", list.rows[1].badges[1].shown, false)
+    T.eq("line: after gone", list.rows[1].after.shown, false)
+    T.eq("line: link gone", list.rows[1].link.shown, false)
+end)
+
 print(string.format("\n%d/%d checks passed", total - failures, total))
 os.exit(failures == 0 and 0 or 1)

@@ -70,7 +70,7 @@ LazyProf.Widgets = LazyProf.Widgets or {}
 local Widgets = LazyProf.Widgets
 
 local WHITE = "Interface\\Buttons\\WHITE8x8"
-local DEFAULT_HEIGHT = { line = 20, cols = 18, sep = 8 }
+local DEFAULT_HEIGHT = { line = 20, cols = 18, sep = 8, step = 44, chips = 24, actions = 28, group = 24, pick = 40 }
 local SUB_HEIGHT = 16
 local SUB_INDENT = 18
 local SUB_COLOR = { 0.7, 0.7, 0.7 }
@@ -82,6 +82,33 @@ local CARD_PAD_Y = 6
 local RAIL_WIDTH = 26
 local RAIL_THICKNESS = 2
 local RAIL_COLOR = { 0.36, 0.30, 0.18, 1 }
+
+-- New row kinds (first guesses until a screenshot).
+local STEP_ICON = 32
+local STEP_TEXT_X = 40
+local TAG_HEIGHT = 14
+local TAG_PAD = 10
+local TAG_GAP = 6
+local CHIP_HEIGHT = 18
+local CHIP_LINE = 20
+local CHIP_GAP = 14
+local CHIP_ICON = 16
+local CHIP_TEXT_X = 20
+local CHIP_TAG_GAP = 4
+local CHIP_CHECK = 14
+local CHIP_CHECK_ROOM = 16
+local CHIP_TICK = "Interface\\RaidFrame\\ReadyCheck-Ready"
+local TOGGLE_ARROW_ROOM = 16
+local TOGGLE_EDGE = 8
+local ACTION_GAP = 6
+local GROUP_ICON = 16
+local PICK_ICON = 28
+local PICK_TEXT_X = 36
+local BADGE_SIZE = 14
+local BADGE_GAP = 2
+local TAG_GOLD = { 1, 0.82, 0 }
+local TAG_DARK = { 0.10, 0.08, 0.03 }
+local TAG_GREY = { 0.7, 0.7, 0.7 }
 Widgets.RowListMetrics = { CARD_GAP = CARD_GAP, CARD_PAD_X = CARD_PAD_X, CARD_PAD_Y = CARD_PAD_Y, RAIL_WIDTH = RAIL_WIDTH }
 
 -- Column geometry of a "cols" row: the widths of its right-aligned columns,
@@ -162,7 +189,7 @@ end
 -- Hover, click and tooltip of a row (every interactive kind).
 local function SetRowScripts(row, desc)
     row:SetScript("OnClick", function(_, mouseButton)
-        if desc.link and IsShiftKeyDown() then
+        if type(desc.link) == "string" and IsShiftKeyDown() then
             HandleModifiedItemClick(desc.link)
             return
         end
@@ -190,6 +217,25 @@ local function ClearRowScripts(row)
             button:Hide()
         end
     end
+    -- What the new kinds and the line extras carry.
+    for _, key in ipairs({ "chips", "buttons" }) do
+        for _, button in ipairs(row[key] or {}) do
+            button:SetScript("OnClick", nil)
+            button:SetScript("OnEnter", nil)
+            button:SetScript("OnLeave", nil)
+            button:Hide()
+        end
+    end
+    for _, key in ipairs({ "toggle", "link" }) do
+        local button = row[key]
+        if button then
+            button:SetScript("OnClick", nil)
+            button:Hide()
+        end
+    end
+    for _, badge in ipairs(row.badges or {}) do badge:Hide() end
+    if row.box then row.box:Hide() end
+    if row.after then row.after:Hide() end
     row.desc = nil
 end
 
@@ -237,6 +283,89 @@ local function ApplyButton(row, key, spec, rightOffset, height)
     return width + 4
 end
 
+-- A small plate with a text: a box with `.text`.
+local function MakeTag(parent, style)
+    local tag = Widgets.CreateBox(parent, style)
+    tag.text = tag:CreateFontString(nil, "OVERLAY", Widgets.Fonts.label)
+    tag.text:SetPoint("CENTER", tag, "CENTER", 0, 0)
+    return tag
+end
+
+-- Put `text` on a tag and size the plate to it; returns the plate's width.
+local function SetTag(tag, text, color)
+    tag.text:SetText(Coins(text))
+    SetColor(tag.text, color, TAG_GREY)
+    local width = math.ceil(tag.text:GetStringWidth()) + TAG_PAD
+    tag:SetSize(width, TAG_HEIGHT)
+    return width
+end
+
+-- The text button at the right of a chips / actions row; returns its width.
+local function ApplyToggle(row, spec, anchor)
+    local button = row.toggle
+    if not spec then
+        if button then button:Hide() end
+        return 0
+    end
+    if not button then
+        button = Widgets.CreateTextButton(row)
+        row.toggle = button
+    end
+    button:Set(Coins(spec.text or ""), spec.up and "up" or "down")
+    button:ClearAllPoints()
+    button:SetPoint(anchor, row, anchor, -2, anchor == "BOTTOMRIGHT" and 2 or 0)
+    button:SetScript("OnClick", function()
+        if spec.onClick then spec.onClick() end
+    end)
+    button:Show()
+    return button:GetWidth()
+end
+
+-- The link at the right end of a line; returns the room it takes.
+local function ApplyLink(row, spec, rightOffset)
+    local button = row.link
+    if type(spec) ~= "table" then
+        if button then button:Hide() end
+        return 0
+    end
+    if not button then
+        button = Widgets.CreateTextButton(row)
+        row.link = button
+    end
+    button:Set(Coins(spec.text or ""), nil)
+    button:ClearAllPoints()
+    button:SetPoint("RIGHT", row, "RIGHT", -rightOffset, 0)
+    button:SetScript("OnClick", function()
+        if spec.onClick then spec.onClick() end
+    end)
+    button:Show()
+    return button:GetWidth() + 6
+end
+
+-- A stock button of the full size on a row (actions, pick), made once per key.
+local function FullButton(row, list, key, index)
+    local holder = key and row or list
+    local slot = key or index
+    local button = holder[slot]
+    if not button then
+        button = Widgets.CreateButton(row, "", nil)
+        button:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        holder[slot] = button
+    end
+    return button
+end
+
+local function SetFullButton(button, spec)
+    Widgets.SetButton(button, Coins(spec.text or ""), spec.pressed)
+    button:SetScript("OnClick", function(_, mouseButton)
+        if spec.onClick then spec.onClick(mouseButton) end
+    end)
+    button:SetScript("OnEnter", function(self)
+        if spec.tooltip then ShowTooltip(self, { tooltip = spec.tooltip }) end
+    end)
+    button:Show()
+end
+
 -- Row kinds: build once, apply per render ------------------------------------
 
 local KINDS = {}
@@ -260,6 +389,18 @@ KINDS.line = {
     end,
     apply = function(row, desc, width, height)
         local x = 4
+        if desc.box then
+            if not row.box then
+                row.box = Widgets.CreateBox(row.rowList.content, desc.box)
+            end
+            row.box:SetStyle(desc.box)
+            row.box:ClearAllPoints()
+            row.box:SetAllPoints(row)
+            row.box:SetFrameLevel(math.max(0, (row:GetFrameLevel() or 1) - 1))
+            row.box:Show()
+        elseif row.box then
+            row.box:Hide()
+        end
         if desc.icon then
             row.icon:SetTexture(desc.icon)
             row.icon:Show()
@@ -281,6 +422,7 @@ KINDS.line = {
         end
 
         local rightOffset = 4
+        rightOffset = rightOffset + ApplyLink(row, desc.link, rightOffset)
         rightOffset = rightOffset + ApplyButton(row, "button", desc.button, rightOffset, height)
         rightOffset = rightOffset + ApplyButton(row, "button2", desc.button2, rightOffset, height)
 
@@ -300,6 +442,52 @@ KINDS.line = {
         row.text:SetWordWrap(desc.wrap and true or false)
         row.text:SetText(Coins(desc.text or ""))
         SetColor(row.text, desc.color, desc.sub and SUB_COLOR or { 1, 1, 1 })
+
+        -- Badges after the text, then more text.
+        local tail = not desc.wrap and ((desc.badges and #desc.badges > 0) or desc.after)
+        for _, badge in ipairs(row.badges or {}) do badge:Hide() end
+        if row.after then row.after:Hide() end
+        if tail then
+            local rightRoom = (desc.right and desc.right ~= "") and (row.right:GetStringWidth() + 6) or 0
+            local textW = math.ceil(row.text:GetStringWidth())
+            textW = math.min(textW, math.max(40, width - x - rightOffset - rightRoom))
+            row.text:ClearAllPoints()
+            row.text:SetPoint("LEFT", row, "LEFT", x, 0)
+            row.text:SetWidth(textW)
+            local cursor = x + textW
+            if desc.badges and #desc.badges > 0 then
+                row.badges = row.badges or {}
+                cursor = cursor + 4
+                for i, label in ipairs(desc.badges) do
+                    local badge = row.badges[i]
+                    if not badge then
+                        badge = Widgets.CreateBadge(row, BADGE_SIZE)
+                        row.badges[i] = badge
+                    end
+                    local style = type(label) == "table" and label.style or "plain"
+                    badge:Set(Coins(type(label) == "table" and label.text or tostring(label)), style)
+                    badge:ClearAllPoints()
+                    badge:SetPoint("LEFT", row, "LEFT", cursor, 0)
+                    badge:Show()
+                    cursor = cursor + BADGE_SIZE + BADGE_GAP
+                end
+                cursor = cursor + BADGE_GAP
+            end
+            if desc.after then
+                if not row.after then
+                    row.after = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+                    row.after:SetJustifyH("LEFT")
+                    row.after:SetWordWrap(false)
+                end
+                row.after:SetFontObject(Font(desc.font or "GameFontHighlightSmall"))
+                row.after:ClearAllPoints()
+                row.after:SetPoint("LEFT", row, "LEFT", cursor, 0)
+                row.after:SetWidth(math.max(20, width - cursor - rightOffset - rightRoom))
+                row.after:SetText(Coins(desc.after))
+                SetColor(row.after, desc.color, desc.sub and SUB_COLOR or { 1, 1, 1 })
+                row.after:Show()
+            end
+        end
 
         -- A wrapped line is as tall as its text needs.
         if desc.wrap then
@@ -413,6 +601,291 @@ KINDS.cols = {
             ApplyButton(row, "button", nil, 0, height)
             row.mark:SetText(Coins(desc.mark or ""))
         end
+        return height
+    end,
+}
+
+KINDS.step = {
+    build = function(content)
+        local row = CreateFrame("Button", nil, content)
+        row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        row.bg = row:CreateTexture(nil, "BACKGROUND")
+        row.bg:SetAllPoints()
+        row.icon = row:CreateTexture(nil, "ARTWORK")
+        row.icon:SetSize(STEP_ICON, STEP_ICON)
+        row.icon:SetPoint("LEFT", row, "LEFT", 2, 0)
+        row.title = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.strong)
+        row.title:SetJustifyH("LEFT")
+        row.title:SetWordWrap(false)
+        row.tag = MakeTag(row, "plain")
+        row.tag:SetBackdropColor(TAG_GOLD[1], TAG_GOLD[2], TAG_GOLD[3], 1)
+        row.tag:SetBackdropBorderColor(TAG_GOLD[1], TAG_GOLD[2], TAG_GOLD[3], 1)
+        row.sub = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
+        row.sub:SetJustifyH("LEFT")
+        row.sub:SetWordWrap(false)
+        row.amount = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.strong)
+        row.amount:SetJustifyH("RIGHT")
+        row.caption = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.dim)
+        row.caption:SetJustifyH("RIGHT")
+        return row
+    end,
+    apply = function(row, desc, width, height)
+        if desc.icon then
+            row.icon:SetTexture(desc.icon)
+            row.icon:Show()
+        else
+            row.icon:Hide()
+        end
+        row.amount:ClearAllPoints()
+        row.amount:SetPoint("TOPRIGHT", row, "TOPRIGHT", -4, -6)
+        row.amount:SetText(Coins(desc.amount or ""))
+        SetColor(row.amount, desc.amountColor, { 1, 1, 1 })
+        local amountW = math.ceil(row.amount:GetStringWidth())
+        row.amount:SetWidth(math.max(1, amountW))
+        row.caption:ClearAllPoints()
+        row.caption:SetPoint("TOPRIGHT", row, "TOPRIGHT", -4, -24)
+        row.caption:SetText(Coins(desc.caption or ""))
+        local captionW = math.ceil(row.caption:GetStringWidth())
+        row.caption:SetWidth(math.max(1, captionW))
+
+        row.title:SetText(Coins(desc.text or ""))
+        SetColor(row.title, desc.color, { 1, 1, 1 })
+        local room = width - STEP_TEXT_X - (amountW > 0 and amountW + 8 or 4)
+        local tagW = 0
+        if desc.tag then
+            tagW = SetTag(row.tag, desc.tag, TAG_DARK) + TAG_GAP
+            room = room - tagW
+        end
+        local titleW = math.min(math.ceil(row.title:GetStringWidth()), math.max(20, room))
+        row.title:ClearAllPoints()
+        row.title:SetPoint("TOPLEFT", row, "TOPLEFT", STEP_TEXT_X, -6)
+        row.title:SetWidth(titleW)
+        if desc.tag then
+            row.tag:ClearAllPoints()
+            row.tag:SetPoint("LEFT", row, "TOPLEFT", STEP_TEXT_X + titleW + TAG_GAP, -6 - TAG_HEIGHT / 2)
+            row.tag:Show()
+        else
+            row.tag:Hide()
+        end
+
+        row.sub:ClearAllPoints()
+        row.sub:SetPoint("TOPLEFT", row, "TOPLEFT", STEP_TEXT_X, -24)
+        row.sub:SetWidth(math.max(20, width - STEP_TEXT_X - (captionW > 0 and captionW + 12 or 4)))
+        row.sub:SetText(Coins(desc.sub or ""))
+        SetColor(row.sub, nil, SUB_COLOR)
+        return height
+    end,
+}
+
+-- One chip of a chips row, made the first time a row needs it.
+local function MakeChip(row)
+    local chip = CreateFrame("Button", nil, row)
+    chip:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    chip.icon = chip:CreateTexture(nil, "ARTWORK")
+    chip.icon:SetSize(CHIP_ICON, CHIP_ICON)
+    chip.icon:SetPoint("LEFT", chip, "LEFT", 0, 0)
+    chip.text = chip:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
+    chip.text:SetJustifyH("LEFT")
+    chip.text:SetWordWrap(false)
+    chip.tag = MakeTag(chip, "well")
+    chip.check = chip:CreateTexture(nil, "OVERLAY")
+    chip.check:SetTexture(CHIP_TICK)
+    chip.check:SetSize(CHIP_CHECK, CHIP_CHECK)
+    return chip
+end
+
+KINDS.chips = {
+    build = function(content)
+        local row = CreateFrame("Button", nil, content)
+        row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        row.bg = row:CreateTexture(nil, "BACKGROUND")
+        row.bg:SetAllPoints()
+        row.chips = {}
+        return row
+    end,
+    apply = function(row, desc, width, height)
+        local toggleW = ApplyToggle(row, desc.toggle, "BOTTOMRIGHT")
+        local room = width - (toggleW > 0 and toggleW + TOGGLE_EDGE or 0)
+        local x, line = 0, 0
+        for i, spec in ipairs(desc.chips or {}) do
+            local chip = row.chips[i]
+            if not chip then
+                chip = MakeChip(row)
+                row.chips[i] = chip
+            end
+            if spec.icon then
+                chip.icon:SetTexture(spec.icon)
+                chip.icon:Show()
+            else
+                chip.icon:Hide()
+            end
+            chip.text:ClearAllPoints()
+            chip.text:SetPoint("LEFT", chip, "LEFT", CHIP_TEXT_X, 0)
+            chip.text:SetText(Coins(spec.text or ""))
+            SetColor(chip.text, spec.color, { 1, 1, 1 })
+            local textW = math.ceil(chip.text:GetStringWidth())
+            chip.text:SetWidth(math.max(1, textW))
+            local w = CHIP_TEXT_X + textW
+            if spec.tag then
+                local plate = SetTag(chip.tag, spec.tag, TAG_GREY)
+                chip.tag:ClearAllPoints()
+                chip.tag:SetPoint("LEFT", chip, "LEFT", w + CHIP_TAG_GAP, 0)
+                chip.tag:Show()
+                w = w + plate + CHIP_TAG_GAP
+            else
+                chip.tag:Hide()
+            end
+            if spec.check then
+                chip.check:ClearAllPoints()
+                chip.check:SetPoint("LEFT", chip, "LEFT", w + 2, 0)
+                chip.check:Show()
+                w = w + CHIP_CHECK_ROOM
+            else
+                chip.check:Hide()
+            end
+            if x > 0 and x + w > room then
+                x, line = 0, line + 1
+            end
+            chip:SetSize(w, CHIP_HEIGHT)
+            chip:ClearAllPoints()
+            chip:SetPoint("TOPLEFT", row, "TOPLEFT", x, -CHIP_LINE * line)
+            chip:SetScript("OnClick", function(_, mouseButton)
+                if desc.onClick then desc.onClick(mouseButton) end
+            end)
+            chip:SetScript("OnEnter", function(self)
+                if spec.itemId then ShowTooltip(self, { itemId = spec.itemId }) end
+            end)
+            chip:SetScript("OnLeave", function() GameTooltip:Hide() end)
+            chip:Show()
+            x = x + w + CHIP_GAP
+        end
+        for i = #(desc.chips or {}) + 1, #row.chips do row.chips[i]:Hide() end
+        return (line + 1) * CHIP_LINE + 4
+    end,
+}
+
+KINDS.actions = {
+    build = function(content)
+        local row = CreateFrame("Button", nil, content)
+        row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        row.bg = row:CreateTexture(nil, "BACKGROUND")
+        row.bg:SetAllPoints()
+        row.buttons = {}
+        return row
+    end,
+    apply = function(row, desc, _, height)
+        ApplyToggle(row, desc.toggle, "RIGHT")
+        local x = 0
+        local specs = desc.buttons or {}
+        for i, spec in ipairs(specs) do
+            local button = FullButton(row, row.buttons, nil, i)
+            SetFullButton(button, spec)
+            button:ClearAllPoints()
+            button:SetPoint("LEFT", row, "LEFT", x, 0)
+            x = x + button:GetWidth() + ACTION_GAP
+        end
+        for i = #specs + 1, #row.buttons do row.buttons[i]:Hide() end
+        return height
+    end,
+}
+
+KINDS.group = {
+    build = function(content)
+        local row = CreateFrame("Button", nil, content)
+        row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        row.bg = row:CreateTexture(nil, "BACKGROUND")
+        row.bg:SetAllPoints()
+        row.icon = row:CreateTexture(nil, "ARTWORK")
+        row.icon:SetSize(GROUP_ICON, GROUP_ICON)
+        row.icon:SetPoint("LEFT", row, "LEFT", 2, 0)
+        row.text = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.title)
+        row.text:SetJustifyH("LEFT")
+        row.text:SetWordWrap(false)
+        row.right = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.strong)
+        row.right:SetJustifyH("RIGHT")
+        return row
+    end,
+    apply = function(row, desc, _, height)
+        local x = 4
+        if desc.icon then
+            row.icon:SetTexture(desc.icon)
+            row.icon:Show()
+            x = 22
+        else
+            row.icon:Hide()
+        end
+        row.right:ClearAllPoints()
+        row.right:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+        row.right:SetText(Coins(desc.right or ""))
+        SetColor(row.right, desc.rightColor, { 1, 1, 1 })
+        row.text:ClearAllPoints()
+        row.text:SetPoint("LEFT", row, "LEFT", x, 0)
+        row.text:SetPoint("RIGHT", row.right, "LEFT", -6, 0)
+        row.text:SetText(Coins(desc.text or ""))
+        SetColor(row.text, desc.color, { 1, 0.82, 0 })
+        return height
+    end,
+}
+
+KINDS.pick = {
+    build = function(content)
+        local row = CreateFrame("Button", nil, content)
+        row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        row.bg = row:CreateTexture(nil, "BACKGROUND")
+        row.bg:SetAllPoints()
+        row.icon = row:CreateTexture(nil, "ARTWORK")
+        row.icon:SetSize(PICK_ICON, PICK_ICON)
+        row.icon:SetPoint("LEFT", row, "LEFT", 2, 0)
+        row.text = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.strong)
+        row.text:SetJustifyH("LEFT")
+        row.text:SetWordWrap(false)
+        row.sub = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.dim)
+        row.sub:SetJustifyH("LEFT")
+        row.sub:SetWordWrap(false)
+        row.right = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
+        row.right:SetJustifyH("RIGHT")
+        row.right2 = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
+        row.right2:SetJustifyH("RIGHT")
+        return row
+    end,
+    apply = function(row, desc, width, height)
+        if desc.icon then
+            row.icon:SetTexture(desc.icon)
+            row.icon:Show()
+        else
+            row.icon:Hide()
+        end
+        local rightOffset = 4
+        if desc.button then
+            local button = FullButton(row, nil, "button")
+            SetFullButton(button, desc.button)
+            button:ClearAllPoints()
+            button:SetPoint("RIGHT", row, "RIGHT", -rightOffset, 0)
+            rightOffset = rightOffset + button:GetWidth() + 8
+        elseif row.button then
+            row.button:Hide()
+        end
+        local rightW = 0
+        for _, key in ipairs({ "right", "right2" }) do
+            local fs = row[key]
+            fs:ClearAllPoints()
+            fs:SetPoint("RIGHT", row, "RIGHT", -rightOffset, key == "right" and 8 or -8)
+            fs:SetText(Coins(desc[key] or ""))
+            SetColor(fs, desc[key .. "Color"], { 1, 1, 1 })
+            local w = math.ceil(fs:GetStringWidth())
+            fs:SetWidth(math.max(1, w))
+            rightW = math.max(rightW, w)
+        end
+        local room = math.max(20, width - PICK_TEXT_X - rightOffset - (rightW > 0 and rightW + 8 or 0))
+        row.text:ClearAllPoints()
+        row.text:SetPoint("TOPLEFT", row, "TOPLEFT", PICK_TEXT_X, -6)
+        row.text:SetWidth(room)
+        row.text:SetText(Coins(desc.text or ""))
+        SetColor(row.text, desc.color, { 1, 1, 1 })
+        row.sub:ClearAllPoints()
+        row.sub:SetPoint("TOPLEFT", row, "TOPLEFT", PICK_TEXT_X, -23)
+        row.sub:SetWidth(room)
+        row.sub:SetText(Coins(desc.sub or ""))
         return height
     end,
 }
