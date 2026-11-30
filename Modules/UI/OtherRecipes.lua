@@ -142,7 +142,11 @@ end
 function OtherRecipes:Draw(stage, toTop)
     local window = LazyProf.GuideWindow
     local rows = LazyProf.GuideViews.OtherRecipes(window.view or {}, stage, window:Context())
+    -- (The plan's own run is drawn with the run's icon.)
     self.waiting = {}
+    if stage.iconMissing and stage.recipe.itemId then
+        self.waiting[stage.recipe.itemId] = true
+    end
     for _, row in ipairs(rows) do
         if row.iconMissing and row.alt and row.alt.recipe.itemId then
             self.waiting[row.alt.recipe.itemId] = true
@@ -160,15 +164,29 @@ function OtherRecipes:Show(stage)
         self:Draw(stage, true)
     else
         -- (Drawn when it shows: OnShow.)
-        LazyProf.PanelShell:Show(self.frame)
+        local PanelShell = LazyProf.PanelShell
+        PanelShell:Show(self.frame)
+        -- Recipe details, already open beside the window, moves right of
+        -- the panel (its default spot while the panel is shown); a spot the
+        -- player dragged it to is kept. (During combat the panel only shows
+        -- when combat ends, and the shell places the panels again then.)
+        if self.frame:IsShown() then
+            PanelShell:PlaceShown()
+        end
     end
 end
 
 function OtherRecipes:Hide()
     self.from, self.recipeId = nil, nil
     self.waiting = {}
-    if self.frame then
-        LazyProf.PanelShell:Hide(self.frame)
+    if not self.frame then return end
+    local PanelShell = LazyProf.PanelShell
+    local wasShown = self.frame:IsShown()
+    PanelShell:Hide(self.frame)
+    -- Recipe details goes back beside the window (or stays at a dragged spot).
+    -- Nothing is moved during combat.
+    if wasShown and not (InCombatLockdown and InCombatLockdown()) then
+        PanelShell:PlaceShown()
     end
 end
 

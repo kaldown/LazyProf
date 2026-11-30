@@ -255,6 +255,36 @@ for _, family in ipairs({ "forever", "classic" }) do
         T.check(p .. "nothing waits once it is drawn", window:WaitsForIcon(HAT.itemId) == false)
         other:Hide()
         T.check(p .. "closed: nothing waits", window:WaitsForIcon(HAT.itemId) == false)
+
+        -- The plan's own run in the panel: its crafted item's icon too, on
+        -- the Shopping tab as well (where the window's list shows no runs).
+        local gloves = W.recipe(1, "Gloves", 100, 150, 160, 170)
+        gloves.itemId = 9001
+        show(env, path({ steps = { W.step(gloves, 143, 150, 7, 700), W.step(gloves, 150, 160, 12, 1200),
+            W.step(W.SHIRT, 160, 200, 40, 8000) } }))
+        press(env, "Other recipes (2)")
+        T.eq(p .. "the plan's run: the question mark without its data", other.list.rows[2].desc.icon,
+            "Interface\\Icons\\INV_Misc_QuestionMark")
+        window:SelectTab("shopping")
+        T.check(p .. "fixture: the Shopping tab, the panel still shown", window.tab == "shopping" and other.frame.shown)
+        T.check(p .. "the plan's run: the window waits for its icon on the Shopping tab", window:WaitsForIcon(9001))
+        window:SelectTab("path")
+    end)
+
+    -- Escape closes planning (CloseSpecialWindows hides the window's frame):
+    -- the panel goes with it.
+    T.section(family .. ": escape in planning", function()
+        local p = family .. ": escape: "
+        local env = load(family)
+        local other = env.addon.OtherRecipes
+        env.planPath = function(key) return path({ planning = true, professionKey = key, profession = "Tailoring" }) end
+        env.window:OpenPlanning("tailoring")
+        open(env, 1)
+        press(env, "Other recipes (2)")
+        T.check(p .. "fixture: planning and the panel shown", env.window.mode == "planning" and other.frame.shown)
+        env.window.frame:Hide()
+        T.check(p .. "planning closed", env.window.planning == nil)
+        T.eq(p .. "the panel closes with it", other.frame.shown, false)
     end)
 end
 
@@ -282,5 +312,64 @@ T.section("recipe details beside the panel", function()
     T.check("the TOC loads it right after recipe details",
         toc:find("Modules\\UI\\RecipeDetails.lua\nModules\\UI\\OtherRecipes.lua", 1, true) ~= nil)
 end)
+
+-- Recipe details already open when the panel opens: it moves aside, right of
+-- the panel, and back beside the window when the panel closes. A spot the
+-- player dragged it to stays where it is.
+for _, family in ipairs({ "forever", "classic" }) do
+    T.section(family .. ": recipe details moves aside", function()
+        local p = family .. ": details: "
+        local env = W.load(family, { "Modules/UI/OtherRecipes.lua", "Modules/UI/RecipeDetails.lua" })
+        local other, details = env.addon.OtherRecipes, env.addon.RecipeDetails
+        other:Initialize()
+        details:Initialize()
+        local function at()
+            local pt = details.frame.points[1] or {}
+            return pt[2], table.concat({ tostring(pt[1]), tostring(pt[3]), tostring(pt[4]), tostring(pt[5]) }, " ")
+        end
+        show(env)
+        press(env, "Recipe details")
+        T.check(p .. "fixture: recipe details shown", details.frame.shown)
+        local anchor, spot = at()
+        T.check(p .. "first beside the window", anchor == env.window.frame and spot == "TOPLEFT TOPRIGHT 10 0", spot)
+        press(env, "Other recipes (2)")
+        T.check(p .. "fixture: the panel shown", other.frame.shown)
+        anchor, spot = at()
+        T.check(p .. "the panel opens: recipe details moves right of it", anchor == other.frame and spot == "TOPLEFT TOPRIGHT 6 0", spot)
+        T.check(p .. "and stays above it", details.frame.level > other.frame.level or details.frame.strata ~= other.frame.strata,
+            details.frame.strata .. " " .. details.frame.level)
+        press(env, "Other recipes (2)")
+        T.check(p .. "fixture: the panel closed", not other.frame.shown)
+        anchor, spot = at()
+        T.check(p .. "the panel closes: recipe details back beside the window", anchor == env.window.frame
+            and spot == "TOPLEFT TOPRIGHT 10 0", spot)
+        press(env, "Other recipes (2)")
+        env.ui.fire(other.frame.closeBtn, "OnClick", "LeftButton")
+        anchor, spot = at()
+        T.check(p .. "its close button: recipe details back beside the window too", anchor == env.window.frame, spot)
+
+        -- Dragged by the player: the saved spot wins either way.
+        env.addon.db.profile.panelPositions.recipeDetails = { point = "TOPLEFT", relPoint = "BOTTOMLEFT", x = 500, y = 600 }
+        press(env, "Recipe details")
+        anchor, spot = at()
+        T.check(p .. "fixture: at its saved spot", anchor == UIParent and spot == "TOPLEFT BOTTOMLEFT 500 600", spot)
+        press(env, "Other recipes (2)")
+        anchor, spot = at()
+        T.check(p .. "the panel opens: a dragged recipe details stays put", anchor == UIParent and spot == "TOPLEFT BOTTOMLEFT 500 600", spot)
+        press(env, "Other recipes (2)")
+        anchor, spot = at()
+        T.check(p .. "the panel closes: still put", anchor == UIParent and spot == "TOPLEFT BOTTOMLEFT 500 600", spot)
+        env.addon.db.profile.panelPositions.recipeDetails = nil
+
+        -- During combat nothing is moved (the shell places panels again when
+        -- combat ends).
+        press(env, "Other recipes (2)")
+        env.ui.combat = true; env.ui.event("PLAYER_REGEN_DISABLED")
+        local before = details.frame.points[1]
+        other:Hide()
+        T.check(p .. "a hide during combat moves nothing", details.frame.points[1] == before)
+        env.ui.combat = false; env.ui.event("PLAYER_REGEN_ENABLED")
+    end)
+end
 
 T.finish()
