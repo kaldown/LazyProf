@@ -953,7 +953,7 @@ local function AddOpenedRun(rows, stage, learn, view, ctx, card, toggle)
 
     if learn then
         for _, line in ipairs(Text.LearnLines(learn, view.profile, path.profession)) do
-            add({ kind = "line", wrap = true, text = line.text, color = LEARN_LINE_COLOR[line.color] or WHITE })
+            add({ kind = "line", wrap = true, height = 16, text = line.text, color = LEARN_LINE_COLOR[line.color] or WHITE })
         end
         -- Trainers the player has visited that listed this recipe (never on
         -- the VANILLA profile, where "trainer-taught" is not trusted).
@@ -1539,6 +1539,14 @@ Views.TICK = "|TInterface\\RaidFrame\\ReadyCheck-Ready:12|t"
 -- which supplies bank and alt stock, is not installed.
 Views.BAGS_ONLY_LINE = "Only the bags of this character are counted. Install Syndicator to count your bank and alts too."
 
+-- A group head's total ends where the Cost column of the table under it
+-- ends: the mark column's width, less the 4 the head keeps anyway.
+local GROUP_EDGE = 4
+local function TotalInset()
+    local metrics = LazyProf.Widgets and LazyProf.Widgets.RowListMetrics
+    return metrics and metrics.COL_MARK_WIDTH and (metrics.COL_MARK_WIDTH - GROUP_EDGE) or nil
+end
+
 -- The shopping list. view.missing is the shopping list of the whole path
 -- (the account's, Pathfinder:CalculateMissingMaterials of every run). In
 -- order:
@@ -1610,7 +1618,7 @@ function Views.Shopping(view, ctx)
     for _, row in ipairs(items) do
         if row.toBuy > 0 then toBuyRows = toBuyRows + 1 end
     end
-    local head = { kind = "group", icon = Views.ICON_BUY, text = "Buy" }
+    local head = { kind = "group", icon = Views.ICON_BUY, text = "Buy", rightInset = TotalInset() }
     if toBuyRows > 0 then
         head.right = Money(missing.buyTotal)
     else
@@ -1720,7 +1728,8 @@ function Views.Shopping(view, ctx)
 
     local recipeRows = missing.recipeRows or {}
     if #recipeRows > 0 then
-        add({ kind = "group", icon = Views.ICON_LEARN, text = "Learn", right = Money(missing.recipeCosts) }, "learn")
+        add({ kind = "group", icon = Views.ICON_LEARN, text = "Learn", right = Money(missing.recipeCosts),
+                rightInset = TotalInset() }, "learn")
         -- The step a recipe is for: the first run of it in the list.
         local firstRun = {}
         for _, stage in ipairs(view.stages or {}) do

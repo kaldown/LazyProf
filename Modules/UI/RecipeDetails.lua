@@ -471,6 +471,9 @@ local DIFFICULTY_DISPLAY = {
     gray   = { color = {0.5, 0.5, 0.5, 1}, width = 25, label = "Gray" },
 }
 
+-- A threshold that is not the current one: its colour at this strength.
+local THRESHOLD_DIM = 0.7
+
 -- Ordered threshold keys matching thresholdRows[1..4]
 local THRESHOLD_ORDER = {
     { key = "orange", label = "Orange" },
@@ -563,7 +566,7 @@ function RecipeDetails:UpdateDifficultyBar(recipe, atSkillLevel)
         if isActive then
             content.thresholdRows[i]:SetTextColor(r, g, b)
         else
-            content.thresholdRows[i]:SetTextColor(r * 0.5, g * 0.5, b * 0.5)
+            content.thresholdRows[i]:SetTextColor(r * THRESHOLD_DIM, g * THRESHOLD_DIM, b * THRESHOLD_DIM)
         end
     end
 end

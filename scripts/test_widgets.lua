@@ -844,6 +844,17 @@ list:Render({ { kind = "line", text = "Recipe", right = "Cost against the plan",
 T.eq("line: rightInset keeps its room free", list.rows[1].right.points[1][4], -(4 + 66))
 list:Render({ { kind = "line", text = "Recipe", right = "Cost" } })
 T.eq("line: none without it", list.rows[1].right.points[1][4], -4)
+-- A group head's total ends where the Cost column of the table under it ends.
+list:Render({
+    { kind = "group", text = "Buy", right = "1g", rightInset = W.RowListMetrics.COL_MARK_WIDTH - 4 },
+    { kind = "cols", text = "Wool", cols = { "1", "0", "1", "1g" }, mark = "vendor" },
+    { kind = "group", text = "Learn", right = "2g" },
+})
+T.eq("group: the total ends where the Cost column ends",
+    list.rows[1].right.points[1][4], list.rows[2].cols[4].points[1][4])
+T.eq("group: none without rightInset", list.rows[3].right.points[1][4], -4)
+T.eq("metrics: the mark column's width", W.RowListMetrics.COL_MARK_WIDTH, 56)
+T.eq("metrics: the number columns hold the titles apart", W.RowListMetrics.COL_NUMBER_WIDTH, 36)
 T.eq("metrics: the room a pick row keeps for its button", W.RowListMetrics.PICK_BUTTON_ROOM,
     W.BUTTON_MIN_WIDTH + 8)
 list:Render({ { kind = "pick", text = "Hat", right = "+1s", button = { text = "Use" } } })

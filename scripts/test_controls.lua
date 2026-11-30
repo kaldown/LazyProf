@@ -642,10 +642,10 @@ T.section("column layouts", function()
     })
     local row = list.rows[2]
     T.eq("reagents: the cost column holds an amount to the copper", column(row, 4), "84@56")
-    T.eq("reagents: buy", column(row, 3), "30@140")
-    T.eq("reagents: have", column(row, 2), "30@170")
-    T.eq("reagents: need", column(row, 1), "30@200")
-    T.eq("reagents: the name ends where the numbers begin", nameEnd(row), 232)
+    T.eq("reagents: buy", column(row, 3), "36@140")
+    T.eq("reagents: have", column(row, 2), "36@176")
+    T.eq("reagents: need", column(row, 1), "36@212")
+    T.eq("reagents: the name ends where the numbers begin", nameEnd(row), 250)
     T.eq("reagents: the mark", row.mark.text, "vendor")
     T.eq("reagents: the mark starts inside its column", -row.mark.points[1][4], 52)
 
@@ -678,8 +678,8 @@ T.section("column layouts", function()
     })
     row = list.rows[2]
     T.eq("no mark column: cost at the right edge", column(row, 4), "84@4")
-    T.eq("no mark column: need", column(row, 1), "30@148")
-    T.eq("no mark column: the name gets the room", nameEnd(row), 180)
+    T.eq("no mark column: need", column(row, 1), "36@160")
+    T.eq("no mark column: the name gets the room", nameEnd(row), 198)
 
     -- A pooled row laid out one way is laid out again for the next.
     list:Render({ { kind = "cols", text = "Wool Cloth", cols = { "1", "2", "3", "4c" }, mark = "vendor" } })
@@ -693,7 +693,7 @@ T.section("column layouts", function()
         { kind = "cols", text = "Wool", cols = { "165", "", "", "" }, mark = "in list" },
     })
     T.eq("empty leading columns: the name runs up to the first one used", nameEnd(list.rows[1]), 142)
-    T.eq("a first column in use: the name ends before it", nameEnd(list.rows[2]), 232)
+    T.eq("a first column in use: the name ends before it", nameEnd(list.rows[2]), 250)
 
     -- Nothing sits on anything else, at the narrowest, the default and the
     -- widest window (the list is the window's width less 44), and the
@@ -751,12 +751,12 @@ T.section("column layouts", function()
         T.check(p .. "the craft / buy button stays inside the mark column",
             button.width <= 56 and -button.points[#button.points][4] + button.width <= 56, button.width)
         local name = spans(marked, marked.width)[1]
-        T.check(p .. "a reagent's name keeps at least 80 wide", name[3] - name[2] >= 80, name[3] - name[2])
+        T.check(p .. "a reagent's name keeps at least 64 wide", name[3] - name[2] >= 64, name[3] - name[2])
     end
     list:SetWidth(376)
     list:Render({ { kind = "cols", icon = "icon", text = "Heavy Scorpid Scale", cols = { "28", "0", "28", "3g 82s" }, mark = "vendor" } })
     local name = spans(list.rows[1], 376)[1]
-    T.eq("default width: the reagent's name column", name[3] - name[2], 124)
+    T.eq("default width: the reagent's name column", name[3] - name[2], 106)
 end)
 
 T.section("sub-lines", function()

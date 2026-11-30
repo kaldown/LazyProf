@@ -483,24 +483,24 @@ T.section("cost block", function()
     -- The sum's signs between the boxes: the strong font, grey.
     local ops = window.costOperators
     T.eq("the signs", ops[1].text .. " " .. ops[2].text, "- =")
-    T.eq("the signs in the strong font", ops[1].font, "GameFontHighlight")
-    T.eq("the signs in grey", rgb(ops[1]), "0.7,0.7,0.7")
+    T.eq("the signs in the large white font", ops[1].font .. "," .. ops[2].font, "GameFontHighlightLarge,GameFontHighlightLarge")
+    T.eq("the signs in light grey", rgb(ops[1]) .. " " .. rgb(ops[2]), "0.85,0.85,0.85 0.85,0.85,0.85")
 
-    -- One row from margin to margin: what is left after the signs (14 each)
+    -- One row from margin to margin: what is left after the signs (16 each)
     -- and the 4 between the parts, shared 1.15 : 0.95 : 1.2.
     local function x(region) return region.points[1][4] end
     T.eq("the row starts at the margin", x(boxes[1].frame), 12)
-    T.eq("the widths", boxes[1].frame.width .. "," .. boxes[2].frame.width .. "," .. boxes[3].frame.width, "136,112,144")
+    T.eq("the widths", boxes[1].frame.width .. "," .. boxes[2].frame.width .. "," .. boxes[3].frame.width, "135,111,142")
     T.eq("the row ends at the margin", x(boxes[3].frame) + boxes[3].frame.width, 460 - 12)
-    T.eq("the minus in the middle of its place", x(ops[1]), 12 + 136 + 4 + 7)
-    T.eq("the middle box after it", x(boxes[2].frame), 12 + 136 + 4 + 14 + 4)
-    T.eq("the equals sign", x(ops[2]), x(boxes[2].frame) + 112 + 4 + 7)
+    T.eq("the minus in the middle of its place", x(ops[1]), 12 + 135 + 4 + 8)
+    T.eq("the middle box after it", x(boxes[2].frame), 12 + 135 + 4 + 16 + 4)
+    T.eq("the equals sign", x(ops[2]), x(boxes[2].frame) + 111 + 4 + 8)
     T.check("one top for the boxes", top(boxes[1].frame) == top(boxes[2].frame) and top(boxes[2].frame) == top(boxes[3].frame))
     T.check("the boxes under the title", top(boxes[1].frame) >= 22)
     T.check("as tall as the tallest", boxes[1].frame.height == boxes[2].frame.height
         and boxes[2].frame.height == boxes[3].frame.height)
     T.eq("8 in and 6 down inside a box", boxes[1].caption.points[1][4] .. "," .. boxes[1].caption.points[1][5], "8,-6")
-    T.eq("captions as wide as the inside", boxes[2].caption.width, 112 - 16)
+    T.eq("captions as wide as the inside", boxes[2].caption.width, 111 - 16)
     -- A note that fits: label left, amount right, on one line.
     local note = boxes[1].notes[1]
     T.check("a note that fits: one line", top(note.amount) == top(note.label))

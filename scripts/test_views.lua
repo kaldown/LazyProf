@@ -967,6 +967,19 @@ T.section("crafts tab: framed steps", function()
     strip.onClick("LeftButton")
     T.eq("the learn strip opens its own step", calls[#calls], "toggle:craft:71:true")
 
+    -- Opened, a step still to learn: the lines on how it is learned are as
+    -- high as the 16-high lines around them, and still wrap.
+    local learnView = suedeView({ expanded = { ["craft:71"] = true } })
+    local learnRows = cardRows(Views.Path(learnView, ctx), "step:2")
+    local learnLine
+    for _, r in ipairs(learnRows) do
+        if r.kind == "line" and r.text and r.text:find("Requires skill", 1, true) then learnLine = r end
+    end
+    T.check("opened, to learn: a line says what skill it needs", learnLine ~= nil)
+    if learnLine then
+        T.eq("opened, to learn: the learning lines are 16 high and wrap", tostring(learnLine.height) .. " " .. tostring(learnLine.wrap), "16 true")
+    end
+
     -- Opened: its details in place of the chips, in the same frame.
     view = suedeView({ expanded = { ["craft:70"] = true } })
     rows = Views.Path(view, ctx)
@@ -2593,6 +2606,9 @@ T.section("shopping: three frames", function()
     T.eq("buy: its head", buy.card .. " " .. buy.icon, "buy " .. Views.ICON_BUY)
     T.check("buy: its total in the strong white", buy.rightColor == nil)
     T.eq("learn: its head", learn.card .. " " .. learn.icon, "learn " .. Views.ICON_LEARN)
+    T.eq("the heads with a total stand over the Cost column", tostring(buy.rightInset) .. " " .. tostring(learn.rightInset)
+        .. " " .. tostring(collect.rightInset),
+        (LazyProf.Widgets.RowListMetrics.COL_MARK_WIDTH - 4) .. " " .. (LazyProf.Widgets.RowListMetrics.COL_MARK_WIDTH - 4) .. " nil")
     T.eq("collect first comes first", rows[1], collect)
     T.eq("the collect row in its frame", rows[2].lead .. " | " .. rows[2].text .. " | " .. rows[2].card,
         "From bank | 64x Blue Dye | collect")
