@@ -18,7 +18,7 @@ local function top(frame)
 end
 
 -- The header's blocks, top down.
-local BLOCKS = { "strip", "planRow", "targetRow", "costBlock", "nextBlock", "searchRow", "shopRow", "listTitle" }
+local BLOCKS = { "optionsFrame", "planRow", "targetRow", "costBlock", "nextBlock", "listTitle" }
 
 -- The names of the blocks shown, in order - when each starts where the one
 -- above it ends and the list starts below the last. Otherwise what is wrong.
@@ -130,7 +130,7 @@ for _, family in ipairs({ "forever", "classic" }) do
         T.eq(p .. "the options switch: a full-size button", window.moreBtn.height, 22)
         T.eq(p .. "the options switch: in the normal font", window.moreBtn.normalFont, "GameFontNormal")
         T.eq(p .. "the options switch: as wide as its label needs", window.moreBtn.width, #"More options" * 6 + 24)
-        T.check(p .. "the options strip is closed", not window.strip.shown)
+        T.check(p .. "the options strip is closed", not window.optionsFrame.shown)
         T.eq(p .. "target label", window.targetLabel.text, "Level to")
         T.eq(p .. "target label: in the title font", window.targetLabel.font, "GameFontNormal")
         T.eq(p .. "target box shows the target", window.targetInput.frame.text, "300")
@@ -226,11 +226,11 @@ for _, family in ipairs({ "forever", "classic" }) do
         T.eq(p .. "Recipe details opens the panel", env.details.recipe, W.SHIRT)
         open(env, 2)
         T.eq(p .. "a click on the open step closes it", openSteps(env), "")
-        T.check(p .. "no search box without More options", not window.searchRow.shown)
+        T.check(p .. "no search box without More options", not window.searchBox.frame:IsVisible())
         ui.fire(window.tabs.buttons[2], "OnClick")
         T.eq(p .. "a tab click switches", window.tab, "shopping")
         T.eq(p .. "shopping: the list", W.rowTexts(window)[1], "No reagents needed in this path.")
-        T.check(p .. "no hide-owned box without More options", not window.shopRow.shown)
+        T.check(p .. "no hide-owned box without More options", not window.hideOwnedBox.frame:IsVisible())
         ui.fire(window.tabs.buttons[1], "OnClick")
         T.eq(p .. "and back", window.tab, "path")
 
@@ -262,7 +262,7 @@ for _, family in ipairs({ "forever", "classic" }) do
         T.eq(p .. "release: planned once", #env.recalcs, 1)
         T.eq(p .. "release: with the new target", env.targetArgs[2], 200)
         ui.fire(window.moreBtn, "OnClick")
-        T.check(p .. "More options opens the strip", window.strip.shown and window.moreBtn.text == "Fewer options")
+        T.check(p .. "More options opens the strip", window.optionsFrame.shown and window.moreBtn.text == "Fewer options")
         local selling = family == "forever" and window.sellingDropdown.button.overrideText or window.sellingDropdown.frame.ddText
         T.eq(p .. "selling shows the setting", selling, "Vendor")
         T.eq(p .. "no strategy group", env.window.strategyGroup, nil)
@@ -271,7 +271,7 @@ for _, family in ipairs({ "forever", "classic" }) do
         T.eq(p .. "settings: no strategy select", env.addon.options and env.addon.options.args.general.args.strategy, nil)
         T.eq(p .. "settings: no strategy warning", env.addon.options and env.addon.options.args.general.args.strategyWarning, nil)
         ui.fire(window.moreBtn, "OnClick")
-        T.check(p .. "and closes it again", not window.strip.shown)
+        T.check(p .. "and closes it again", not window.optionsFrame.shown)
 
         -- A second update builds nothing new.
         window:Update(W.path())
@@ -813,7 +813,7 @@ T.section("more options", function()
     window:Update(W.path())
 
     -- Off by default: only how far, what it costs and the list.
-    T.check("off by default", profile.showAdvanced == false and not window.strip.shown)
+    T.check("off by default", profile.showAdvanced == false and not window.optionsFrame.shown)
     T.check("off: no spare crafts, selling or price line on screen",
         not window.marginBox.frame:IsVisible()
         and not window.sellingDropdown.frame:IsVisible() and not window.pricesBtn:IsVisible())
@@ -822,10 +822,10 @@ T.section("more options", function()
 
     ui.fire(window.moreBtn, "OnClick")
     T.check("on: remembered in the settings", profile.showAdvanced == true)
-    T.check("on: the strip is shown", window.strip.shown)
+    T.check("on: the strip is shown", window.optionsFrame.shown)
     T.eq("on: the switch says how to go back", window.moreBtn.text, "Fewer options")
     T.check("on: the view says so", window.view.advanced == true)
-    T.eq("on: the header's blocks", stacked(window), "strip,targetRow,costBlock,nextBlock,searchRow,listTitle")
+    T.eq("on: the header's blocks", stacked(window), "optionsFrame,targetRow,costBlock,nextBlock,listTitle")
     T.check("on: everything in the strip is on screen",
         window.marginBox.frame:IsVisible()
         and window.sellingDropdown.frame:IsVisible() and window.pricesBtn:IsVisible())
@@ -836,7 +836,7 @@ T.section("more options", function()
 
     -- The price line lives in the strip only.
     T.eq("price line", window.prices.text, "Prices: TSM 2")
-    T.check("price line: part of the strip", window.pricesBtn.parent == window.strip)
+    T.check("price line: part of the strip", window.pricesBtn.parent == window.optionsFrame)
     env.priceSummary = { total = 2, stale = 1, unpriced = 0, loading = 0 }
     env.priceLines = { { text = "Prices: Auctionator 2", r = 0.6, g = 0.6, b = 0.6 },
         { text = "Auctionator prices up to 5 days old", r = 1, g = 0.5, b = 0, problem = true } }
@@ -850,7 +850,7 @@ T.section("more options", function()
 
     local before
     -- Spare crafts
-    T.eq("spare crafts: the label carries the percentage", window.marginBox.label.text, "Spare crafts (15%)")
+    T.eq("spare crafts: the label carries the percentage", window.marginBox.label.text, "Plan 15% extra crafts for bad luck with skill-ups")
     T.check("spare crafts: unticked", window.marginBox:GetChecked() == false)
     before = #env.recalcs
     window.marginBox.frame.checked = true
@@ -862,7 +862,7 @@ T.section("more options", function()
     T.eq("spare crafts: the cost says so", W.costTexts(window)[2], "Includes 15% spare crafts")
     profile.marginPercent = 20
     window:Refresh()
-    T.eq("spare crafts: the label follows the setting", window.marginBox.label.text, "Spare crafts (20%)")
+    T.eq("spare crafts: the label follows the setting", window.marginBox.label.text, "Plan 20% extra crafts for bad luck with skill-ups")
     profile.marginPercent = 15
     window.marginBox.frame.checked = false
     ui.fire(window.marginBox.frame, "OnClick")
@@ -889,7 +889,7 @@ T.section("more options", function()
     T.eq("selling: auction house", profile.saleValueMode, "auction")
 
     -- Search: with More options, on the Path tab only.
-    T.check("search box shown on the Path tab", window.searchRow.shown and window.searchBox.frame:IsVisible())
+    T.check("search box shown on the Path tab", window.searchBox.frame:IsVisible())
     window.searchBox.frame.text = "CA"
     ui.fire(window.searchBox.frame, "OnTextChanged", true)
     local rows = W.rowTexts(window)
@@ -900,9 +900,9 @@ T.section("more options", function()
     ui.fire(window.list.rows[1], "OnClick", "LeftButton")
     T.eq("search: a result opens the recipe details", env.details and env.details.recipe.name, "Cape")
     ui.fire(window.tabs.buttons[2], "OnClick")
-    T.check("search: no box on the Shopping tab", not window.searchRow.shown)
-    T.check("hide-owned box shown on the Shopping tab", window.shopRow.shown and window.hideOwnedBox.frame:IsVisible())
-    T.eq("shopping: the header's blocks", stacked(window), "strip,targetRow,costBlock,shopRow,listTitle")
+    T.check("search: no box on the Shopping tab", not window.searchBox.frame:IsVisible())
+    T.check("hide-owned box shown on the Shopping tab", window.hideOwnedBox.frame:IsVisible())
+    T.eq("shopping: the header's blocks", stacked(window), "optionsFrame,targetRow,costBlock,listTitle")
     T.eq("shopping: the search does not reach its list", W.rowTexts(window)[1], "No reagents needed in this path.")
     T.eq("shopping: its own title", window.listTitle.title.text .. " | " .. window.listTitle.right.text,
         "Your shopping list | nothing to buy")
@@ -914,7 +914,7 @@ T.section("more options", function()
     ui.fire(window.moreBtn, "OnClick")
     T.check("off again: remembered", profile.showAdvanced == false)
     T.eq("off again: the switch", window.moreBtn.text, "More options")
-    T.check("off again: strip and search box gone", not window.strip.shown and not window.searchRow.shown)
+    T.check("off again: strip and search box gone", not window.optionsFrame.shown and not window.searchBox.frame:IsVisible())
     T.eq("off again: the path is listed, not the search results", W.rowTexts(window)[1], "1 | 19x Gloves | 19s")
     T.eq("off again: the plan's title", window.listTitle.title.text, "Your plan")
     T.eq("off again: the header's blocks", stacked(window), "targetRow,costBlock,nextBlock,listTitle")
@@ -941,8 +941,20 @@ T.section("more options", function()
     env2.addon.db.profile.showAdvanced = true
     env2.window:Update(W.path())
     T.check("a new window opens with the options it was left with",
-        env2.window.strip.shown and env2.window.moreBtn.text == "Fewer options")
+        env2.window.optionsFrame.shown and env2.window.moreBtn.text == "Fewer options")
 end)
+
+-- The rows of the More options frame shown last: their keys, or their labels.
+local function optionKeys(window)
+    local out = {}
+    for _, row in ipairs(window.optionRows or {}) do out[#out + 1] = row.key end
+    return table.concat(out, ",")
+end
+local function optionLabels(window)
+    local out = {}
+    for _, row in ipairs(window.optionRows or {}) do out[#out + 1] = row.label.text end
+    return table.concat(out, ",")
+end
 
 -- What More options shows depends on where the window is and what it has to
 -- show; the boxes say what is saved.
@@ -954,18 +966,33 @@ T.section("more options: what shows where, and what is ticked", function()
 
     -- Docked: no "Plan from skill 1", which is a what-if of planning.
     window:Update(W.path())
-    T.check("docked, More options on: the strip is there", window.strip.shown and window.marginBox.frame:IsVisible())
+    T.check("docked, More options on: the strip is there", window.optionsFrame.shown and window.marginBox.frame:IsVisible())
     T.check("docked: no \"Plan from skill 1\"", not window.fromOneBox.frame:IsVisible())
+    T.eq("rows on Crafts", optionKeys(window), "margin,selling,search")
+    T.eq("labels", optionLabels(window), "Spare crafts,Selling crafts to,Find a recipe")
+    T.eq("the spare-crafts text", window.marginBox.label.text, "Plan 15% extra crafts for bad luck with skill-ups")
+    T.eq("the frame is as tall as its rows", window.optionsFrame.height, 3 * 26 + 14 + 2 * 6)
+    T.check("the price line is inside the frame", window.pricesBtn.parent == window.optionsFrame)
+    ui.fire(window.tabs.buttons[2], "OnClick")
+    T.eq("rows on Shopping", optionKeys(window), "margin,selling,hideOwned")
+    T.check("Shopping: the search is out of sight, the box there",
+        not window.searchBox.frame:IsVisible() and window.hideOwnedBox.frame:IsVisible())
+    ui.fire(window.tabs.buttons[1], "OnClick")
+    profile.showAdvanced = false
+    window:Update(W.path())
+    T.check("More options off: no frame", not window.optionsFrame.shown)
+    profile.showAdvanced = true
+    window:Update(W.path())
 
     -- A profession without recipe data: its notice, and nothing of the
     -- options, although they are switched on.
     window:ShowNotice("No recipe data for Engineering yet.")
     T.eq("notice with More options on: the notice", W.rowTexts(window)[1], "No recipe data for Engineering yet.")
     T.check("notice with More options on: no strip, no search, no hide-owned box, no switch",
-        not window.strip.shown and not window.searchRow.shown and not window.shopRow.shown and not window.moreBtn.shown)
+        not window.optionsFrame.shown and not window.searchBox.frame:IsVisible() and not window.hideOwnedBox.frame:IsVisible() and not window.moreBtn.shown)
     T.eq("notice with More options on: no header block at all", stacked(window), "")
     ui.fire(window.tabs.buttons[2], "OnClick")
-    T.check("notice on the Shopping tab: the same", not window.strip.shown and not window.shopRow.shown)
+    T.check("notice on the Shopping tab: the same", not window.optionsFrame.shown and not window.hideOwnedBox.frame:IsVisible())
     ui.fire(window.tabs.buttons[1], "OnClick")
 
     -- The boxes are ticked from what is saved, each time the window is drawn.
@@ -1406,13 +1433,13 @@ T.section("shopping tab", function()
     end
     T.check("no craft / buy button without More options on an automatic reagent", not hasButton("Bolt"))
     T.check("a choice made keeps its button without More options", hasButton("Bar"))
-    T.check("no hide-owned box either", not window.shopRow.shown)
+    T.check("no hide-owned box either", not window.hideOwnedBox.frame:IsVisible())
     addon.CharStore:Get().hideOwned = true
     window:Refresh()
     T.check("hide what I have does not act then", W.findRow(window, "Dye") ~= nil)
     addon.CharStore:Get().hideOwned = nil
     ui.fire(window.moreBtn, "OnClick")
-    T.check("More options: the hide-owned box is there", window.shopRow.shown and window.hideOwnedBox.frame:IsVisible())
+    T.check("More options: the hide-owned box is there", window.hideOwnedBox.frame:IsVisible())
     T.eq("crafted: the button says so", W.findRow(window, "Bolt").button.text, "I craft it")
     T.eq("bought by choice: the button says so", W.findRow(window, "Bar").button.text, "I buy it")
     T.check("no button on a reagent the character cannot make", not hasButton("Thread"))
@@ -1572,8 +1599,8 @@ T.section("states", function()
     window:ShowNotice("No recipe data for Engineering yet.")
     T.check("notice: shown", frame.shown and frame.showsNotice == true)
     T.eq("notice: one row with the text", W.rowTexts(window)[1], "No recipe data for Engineering yet.")
-    T.check("notice: nothing of the header is left", not window.moreBtn.shown and not window.strip.shown
-        and not window.targetRow.shown and not window.costBlock.shown and not window.searchRow.shown and not window.shopRow.shown)
+    T.check("notice: nothing of the header is left", not window.moreBtn.shown and not window.optionsFrame.shown
+        and not window.targetRow.shown and not window.costBlock.shown and not window.optionsFrame.shown and not window.searchBox.frame:IsVisible() and not window.hideOwnedBox.frame:IsVisible())
     T.eq("notice: plain title", frame.title.text, "LazyProf")
     T.eq("notice: no status", window.status.text, "")
     T.eq("notice: no cost", #W.costTexts(window), 0)
@@ -1803,7 +1830,7 @@ T.section("planning mode", function()
     T.eq("planning: title", frame.title.text, "LazyProf - Tailoring")
     T.eq("planning: status of a profession not learned", window.status.text, "Not learned yet - planned from skill 1")
     T.check("planning: profession picker shown without More options", window.planRow.shown
-        and window.professionDropdown.frame:IsVisible() and not window.strip.shown)
+        and window.professionDropdown.frame:IsVisible() and not window.optionsFrame.shown)
     T.eq("planning: picker names the profession", window.professionDropdown.button.overrideText, "Tailoring")
     T.eq("planning: the header's blocks", stacked(window), "planRow,targetRow,costBlock,nextBlock,listTitle")
     T.eq("planning: the path is the planner's for that profession", env.planCalls[1].key, "tailoring")
@@ -1825,12 +1852,14 @@ T.section("planning mode", function()
     -- only for a profession the character has.
     T.check("what-if: not on screen without More options", not window.fromOneBox.frame:IsVisible())
     ui.fire(window.moreBtn, "OnClick")
-    T.eq("planning with More options: the header's blocks", stacked(window), "strip,planRow,targetRow,costBlock,nextBlock,searchRow,listTitle")
+    T.eq("planning with More options: the header's blocks", stacked(window), "optionsFrame,planRow,targetRow,costBlock,nextBlock,listTitle")
     T.check("what-if: none for a profession not learned", not window.fromOneBox.frame:IsVisible())
     env.playerSkill, env.playerCap = 143, 150
     window:OpenPlanning("tailoring")
     T.eq("learned: status with the cap the client reports", window.status.text, "Skill 143 / 150")
     T.check("learned: what-if offered, off", window.fromOneBox.frame:IsVisible() and not window.fromOneBox:GetChecked())
+    T.eq("rows in planning", optionKeys(window), "margin,selling,fromOne,search")
+    T.eq("planning: the what-if's label", optionLabels(window), "Spare crafts,Selling crafts to,What if,Find a recipe")
     T.eq("learned: the slider starts at the real skill", window.slider.frame.min, 143)
     window.fromOneBox.frame.checked = true
     ui.fire(window.fromOneBox.frame, "OnClick")
@@ -1935,7 +1964,7 @@ T.section("planning mode", function()
     window:OpenPlanning("mining")
     T.eq("no data: says so", W.rowTexts(window)[1], "No recipe data for Mining yet.")
     T.check("no data: the picker stays usable", window.planRow.shown and window.professionDropdown.frame:IsVisible())
-    T.check("no data: nothing else of the header is left", not window.moreBtn.shown and not window.strip.shown
+    T.check("no data: nothing else of the header is left", not window.moreBtn.shown and not window.optionsFrame.shown
         and not window.targetRow.shown and not window.costBlock.shown)
     T.eq("no data: the header's blocks", stacked(window), "planRow")
     window:OpenPlanning("tailoring")

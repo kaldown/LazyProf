@@ -19,7 +19,9 @@
 --
 -- The header is a stack of blocks, placed top down by Layout() from what is
 -- shown, so the list starts under whatever is there:
---   strip       More options: spare crafts, selling, the price line
+--   optionsFrame  More options: one bordered frame of labelled rows (spare
+--               crafts, selling, the what-if, the recipe search, "Hide what I
+--               have"), the price line last
 --   planRow     planning: the profession dropdown
 --   targetRow   "Level to", the number box, the low end, the slider and the
 --               high end, on one row
@@ -28,8 +30,6 @@
 --   nextBlock   Crafts tab: the line that says what to do before crafting
 --               (Views.NextStep), in a framed box, with a "Shopping list"
 --               button when there is something to fetch or buy
---   searchRow   More options, Crafts tab: the recipe search
---   shopRow     More options, Shopping tab: "Hide what I have"
 --   listTitle   the title over the list (Views.ListTitle) with a rule under
 --               it; hidden while there is none
 -- The list itself sits in a dark box (listBox) a little larger than it.
@@ -63,7 +63,13 @@ local PLANNING_HEIGHT = 540
 local MARGIN = 12
 local STATUS_CENTER = 38          -- the status line and the options switch share this centre line
 local HEADER_TOP = 52
-local STRIP_HEIGHT = 76           -- strategy row, selling row, price line
+-- More options: a frame of rows, a label and a control on each.
+local OPTIONS_PAD_X, OPTIONS_PAD_Y = 8, 6   -- inside the frame
+local OPTIONS_ROW = 26            -- one row
+local OPTIONS_LABEL_WIDTH = 118   -- the label column
+local OPTIONS_PRICE_LINE = 14     -- the price line under the rows
+local OPTIONS_DROPDOWN_WIDTH = 110
+local OPTIONS_DROPDOWN_SHIFT = 16 -- the menu button's art reaches this far left of its frame
 local PLAN_ROW_HEIGHT = 30
 local LEVEL_HEIGHT = 34           -- "Level to", the box, the low end, the slider, the high end
 local LEVEL_LABEL_GAP = 12        -- between "Level to" and the box (the box's art reaches left of it)
@@ -87,8 +93,6 @@ local NEXT_BOTTOM = 2             -- under the box
 local NEXT_PAD_X, NEXT_PAD_Y = 8, 6   -- inside the box
 local NEXT_GAP = 8                -- between the text and the button
 local NEXT_LINE = 12              -- one line of the text
-local SEARCH_HEIGHT = 26
-local SHOP_ROW_HEIGHT = 26
 local LIST_GAP = 4                -- between the header and the list's box
 local LIST_TITLE_HEIGHT = 22      -- the title over the list and its rule
 local LIST_TITLE_TOP = 4          -- the title's top in its block
@@ -490,19 +494,29 @@ function GuideWindow:Build()
     self.status:SetJustifyH("LEFT")
     self.status:SetWordWrap(false)
 
-    -- More options: spare crafts, selling, where prices come from
-    local strip = Block(body, STRIP_HEIGHT)
-    self.strip = strip
-    self.marginBox = Widgets.CreateCheckbox(strip, "LazyProfGuideMargin", "Spare crafts", function(checked)
+    -- More options: one frame of labelled rows, the price line last
+    local optionsFrame = Widgets.CreateBox(body, "plain")
+    optionsFrame:SetHeight(1)
+    optionsFrame:Hide()
+    self.optionsFrame = optionsFrame
+    self.optionLabels = {}
+    local function RowLabel(key, text)
+        local label = optionsFrame:CreateFontString(nil, "OVERLAY", Widgets.Fonts.label)
+        label:SetJustifyH("LEFT")
+        label:SetText(text)
+        self.optionLabels[key] = label
+    end
+    RowLabel("margin", "Spare crafts")
+    RowLabel("selling", "Selling crafts to")
+    RowLabel("fromOne", "What if")
+    RowLabel("search", "Find a recipe")
+    RowLabel("hideOwned", "Shopping list")
+
+    self.marginBox = Widgets.CreateCheckbox(optionsFrame, "LazyProfGuideMargin", "Spare crafts", function(checked)
         self:OnMargin(checked)
     end, "Plan extra crafts and reagents for bad luck with skill-ups. The percentage is set in the options.")
-    self.marginBox:SetPoint("TOPLEFT", strip, "TOPLEFT", MARGIN, -1)
 
-    self.sellingLabel = strip:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    self.sellingLabel:SetPoint("TOPLEFT", MARGIN, -34)
-    self.sellingLabel:SetText("Selling")
-    self.sellingDropdown = Widgets.CreateDropdown(strip, "LazyProfGuideSelling", 110)
-    self.sellingDropdown:SetPoint("TOPLEFT", strip, "TOPLEFT", 40, -25)
+    self.sellingDropdown = Widgets.CreateDropdown(optionsFrame, "LazyProfGuideSelling", OPTIONS_DROPDOWN_WIDTH)
     self.sellingDropdown:SetOptions(function()
         local mode = LazyProf.db.profile.saleValueMode
         local options = {}
@@ -515,16 +529,25 @@ function GuideWindow:Build()
     end)
 
     -- Planning only: the "from skill 1" what-if
-    self.fromOneBox = Widgets.CreateCheckbox(strip, "LazyProfGuideFromOne", "Plan from skill 1", function(checked)
+    self.fromOneBox = Widgets.CreateCheckbox(optionsFrame, "LazyProfGuideFromOne", "Plan from skill 1", function(checked)
         self:OnPlanFromOne(checked)
     end, "Show the whole path from skill 1 as a what-if. The target still starts at your real skill.")
-    self.fromOneBox:SetPoint("LEFT", self.sellingDropdown.frame, "RIGHT", -8, 0)
 
-    self.pricesBtn = CreateFrame("Button", nil, strip)
-    self.pricesBtn:SetHeight(14)
-    self.pricesBtn:SetPoint("TOPLEFT", MARGIN, -58)
-    self.pricesBtn:SetPoint("TOPRIGHT", -MARGIN, -58)
-    self.prices = self.pricesBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    -- Crafts tab: the recipe search
+    self.searchBox = Widgets.CreateSearchBox(optionsFrame, "LazyProfGuideSearch", "Search recipes...", function(text)
+        self:OnSearch(text)
+    end)
+    self.searchBox:SetText(self.search)
+
+    -- Shopping tab: "Hide what I have"
+    self.hideOwnedBox = Widgets.CreateCheckbox(optionsFrame, "LazyProfGuideHideOwned", "Hide what I have", function(checked)
+        LazyProf.CharStore:Get().hideOwned = checked or nil
+        self:Render()
+    end, "Show only the reagents you still have to buy or craft.")
+
+    self.pricesBtn = CreateFrame("Button", nil, optionsFrame)
+    self.pricesBtn:SetHeight(OPTIONS_PRICE_LINE)
+    self.prices = self.pricesBtn:CreateFontString(nil, "OVERLAY", Widgets.Fonts.dim)
     self.prices:SetPoint("LEFT", 0, 0)
     self.prices:SetPoint("RIGHT", 0, 0)
     self.prices:SetJustifyH("LEFT")
@@ -615,25 +638,6 @@ function GuideWindow:Build()
     end)
     nextBlock.button:SetPoint("RIGHT", nextBlock.box, "RIGHT", -NEXT_PAD_X, 0)
     nextBlock.button:Hide()
-
-    -- Crafts tab, More options: recipe search above the list
-    local searchRow = Block(body, SEARCH_HEIGHT)
-    self.searchRow = searchRow
-    self.searchBox = Widgets.CreateSearchBox(searchRow, "LazyProfGuideSearch", "Search recipes...", function(text)
-        self:OnSearch(text)
-    end)
-    self.searchBox.frame:SetPoint("TOPLEFT", 16, -4)
-    self.searchBox.frame:SetPoint("TOPRIGHT", -LIST_RIGHT, -4)
-    self.searchBox:SetText(self.search)
-
-    -- Shopping tab, More options: "Hide what I have" above the list
-    local shopRow = Block(body, SHOP_ROW_HEIGHT)
-    self.shopRow = shopRow
-    self.hideOwnedBox = Widgets.CreateCheckbox(shopRow, "LazyProfGuideHideOwned", "Hide what I have", function(checked)
-        LazyProf.CharStore:Get().hideOwned = checked or nil
-        self:Render()
-    end, "Show only the reagents you still have to buy or craft.")
-    self.hideOwnedBox:SetPoint("LEFT", shopRow, "LEFT", MARGIN - 4, 0)
 
     -- The title over the list: "Your plan" and "2 recipes, 22 crafts" at the
     -- right, a rule under them
@@ -1012,6 +1016,66 @@ function GuideWindow:LayoutNext(width)
     return NEXT_TOP + boxHeight + NEXT_BOTTOM
 end
 
+-- Fill the More options frame with the rows this window shows now and return
+-- its height. Each row: a label in a column, the control beside it.
+function GuideWindow:LayoutOptions()
+    local frame, path = self.optionsFrame, self.path
+    local controlX = OPTIONS_PAD_X + OPTIONS_LABEL_WIDTH
+    local rows = {
+        { key = "margin", control = self.marginBox },
+        { key = "selling", control = self.sellingDropdown },
+    }
+    if self.mode == "planning" and path and path.hasProfession ~= false then
+        rows[#rows + 1] = { key = "fromOne", control = self.fromOneBox }
+    end
+    if self.tab == "path" then
+        rows[#rows + 1] = { key = "search", control = self.searchBox }
+    elseif self.tab == "shopping" then
+        rows[#rows + 1] = { key = "hideOwned", control = self.hideOwnedBox }
+    end
+
+    local shownKey = {}
+    for i, row in ipairs(rows) do
+        shownKey[row.key] = true
+        local top = OPTIONS_PAD_Y + (i - 1) * OPTIONS_ROW
+        local label = self.optionLabels[row.key]
+        row.label = label
+        label:ClearAllPoints()
+        label:SetPoint("LEFT", frame, "TOPLEFT", OPTIONS_PAD_X, -(top + OPTIONS_ROW / 2))
+        label:SetWidth(OPTIONS_LABEL_WIDTH)
+        label:Show()
+        local control = row.control
+        if row.key == "selling" then
+            control:ClearAllPoints()
+            control:SetPoint("LEFT", frame, "TOPLEFT", controlX - OPTIONS_DROPDOWN_SHIFT, -(top + OPTIONS_ROW / 2))
+            control:Show()
+        elseif row.key == "search" then
+            control.frame:ClearAllPoints()
+            control.frame:SetPoint("LEFT", frame, "TOPLEFT", controlX + 4, -(top + OPTIONS_ROW / 2))
+            control.frame:SetPoint("RIGHT", frame, "TOPRIGHT", -OPTIONS_PAD_X, 0)
+            control.frame:Show()
+        else
+            control.frame:ClearAllPoints()
+            control.frame:SetPoint("LEFT", frame, "TOPLEFT", controlX, -(top + OPTIONS_ROW / 2))
+            control:SetShown(true)
+        end
+    end
+    -- What this window does not show is out of sight, so out of reach
+    for key, label in pairs(self.optionLabels) do
+        if not shownKey[key] then label:Hide() end
+    end
+    if not shownKey.fromOne then self.fromOneBox:SetShown(false) end
+    if not shownKey.search then self.searchBox.frame:Hide() end
+    if not shownKey.hideOwned then self.hideOwnedBox:SetShown(false) end
+    self.optionRows = rows
+
+    local priceTop = OPTIONS_PAD_Y + #rows * OPTIONS_ROW
+    self.pricesBtn:ClearAllPoints()
+    self.pricesBtn:SetPoint("TOPLEFT", frame, "TOPLEFT", OPTIONS_PAD_X, -priceTop)
+    self.pricesBtn:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -OPTIONS_PAD_X, -priceTop)
+    return priceTop + OPTIONS_PRICE_LINE + OPTIONS_PAD_Y
+end
+
 -- Stack the header's blocks from what is shown and give the list the rest.
 function GuideWindow:Layout()
     local frame, body = self.frame, self.body
@@ -1020,29 +1084,28 @@ function GuideWindow:Layout()
     local advanced = path ~= nil and LazyProf.db.profile.showAdvanced and true or false
     local y = HEADER_TOP
 
-    local function place(block, shown, height)
+    local function place(block, shown, height, inset)
         if not shown then
             block:Hide()
             return
         end
+        inset = inset or 0
         block:ClearAllPoints()
-        block:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -y)
-        block:SetPoint("TOPRIGHT", body, "TOPRIGHT", 0, -y)
+        block:SetPoint("TOPLEFT", body, "TOPLEFT", inset, -y)
+        block:SetPoint("TOPRIGHT", body, "TOPRIGHT", -inset, -y)
         if height then block:SetHeight(height) end
         block:Show()
         y = y + block:GetHeight()
     end
 
     self.moreBtn:SetShown(path ~= nil)
-    place(self.strip, advanced)
+    place(self.optionsFrame, advanced, advanced and self:LayoutOptions() or nil, MARGIN)
     place(self.planRow, self.mode == "planning")
     place(self.targetRow, path ~= nil and self.target ~= nil)
     local hasCost = path ~= nil and #self.cost.boxes > 0
     place(self.costBlock, hasCost, hasCost and self:LayoutCost(width) or nil)
     local hasNext = path ~= nil and self:NextShown()
     place(self.nextBlock, hasNext, hasNext and self:LayoutNext(width) or nil)
-    place(self.searchRow, advanced and self.tab == "path")
-    place(self.shopRow, advanced and self.tab == "shopping")
     place(self.listTitle, self.listTitleShown)
 
     -- (The list's box starts LIST_GAP under the header.)
@@ -1314,12 +1377,11 @@ function GuideWindow:Render()
 
     if path then
         self.marginBox:SetChecked(profile.useMargin)
-        self.marginBox:SetLabel(string.format("Spare crafts (%d%%)", profile.marginPercent or 15))
+        self.marginBox:SetLabel(string.format("Plan %d%% extra crafts for bad luck with skill-ups", profile.marginPercent or 15))
         self.sellingDropdown:SetText(SellingText(profile.saleValueMode))
         self.prices:SetText(header.priceText)
         self.prices:SetTextColor(header.priceColor[1], header.priceColor[2], header.priceColor[3])
-        -- The what-if only makes sense in planning, for a profession the character has
-        self.fromOneBox:SetShown(self.mode == "planning" and path.hasProfession ~= false)
+        -- (The what-if's row, planning only, is chosen by LayoutOptions.)
         self.fromOneBox:SetChecked(path.planFromOne)
         self.hideOwnedBox:SetChecked(view.hideOwned)
     end
