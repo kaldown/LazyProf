@@ -850,7 +850,7 @@ T.section("more options", function()
 
     local before
     -- Spare crafts
-    T.eq("spare crafts: the label carries the percentage", window.marginBox.label.text, "Plan 15% extra crafts for bad luck with skill-ups")
+    T.eq("spare crafts: the label carries the percentage", window.marginBox.label.text, "Plan 15% extra crafts for bad luck")
     T.check("spare crafts: unticked", window.marginBox:GetChecked() == false)
     before = #env.recalcs
     window.marginBox.frame.checked = true
@@ -862,7 +862,7 @@ T.section("more options", function()
     T.eq("spare crafts: the cost says so", W.costTexts(window)[2], "Includes 15% spare crafts")
     profile.marginPercent = 20
     window:Refresh()
-    T.eq("spare crafts: the label follows the setting", window.marginBox.label.text, "Plan 20% extra crafts for bad luck with skill-ups")
+    T.eq("spare crafts: the label follows the setting", window.marginBox.label.text, "Plan 20% extra crafts for bad luck")
     profile.marginPercent = 15
     window.marginBox.frame.checked = false
     ui.fire(window.marginBox.frame, "OnClick")
@@ -970,8 +970,18 @@ T.section("more options: what shows where, and what is ticked", function()
     T.check("docked: no \"Plan from skill 1\"", not window.fromOneBox.frame:IsVisible())
     T.eq("rows on Crafts", optionKeys(window), "margin,selling,search")
     T.eq("labels", optionLabels(window), "Spare crafts,Selling crafts to,Find a recipe")
-    T.eq("the spare-crafts text", window.marginBox.label.text, "Plan 15% extra crafts for bad luck with skill-ups")
+    T.eq("the spare-crafts text", window.marginBox.label.text, "Plan 15% extra crafts for bad luck")
     T.eq("the frame is as tall as its rows", window.optionsFrame.height, 3 * 26 + 14 + 2 * 6)
+    do
+        -- The text fits its room at the default width: from where it starts
+        -- (label column, then the check box) to the frame's inner right edge.
+        local m = window.OPTIONS_METRICS
+        local frameWidth = window.frame:GetWidth() - 2 * m.margin
+        local room = frameWidth - m.padX - (m.padX + m.labelWidth + window.marginBox.frame:GetWidth())
+        local width = window.marginBox.label:GetStringWidth()
+        T.check("the spare-crafts text fits its room at width " .. window.frame:GetWidth(), width <= room,
+            width .. " > " .. room)
+    end
     T.check("the price line is inside the frame", window.pricesBtn.parent == window.optionsFrame)
     ui.fire(window.tabs.buttons[2], "OnClick")
     T.eq("rows on Shopping", optionKeys(window), "margin,selling,hideOwned")
@@ -1470,6 +1480,7 @@ T.section("shopping tab", function()
     window.hideOwnedBox.frame.checked = false
     ui.fire(window.hideOwnedBox.frame, "OnClick")
     T.check("hide what I have: off again", W.findRow(window, "Dye") ~= nil)
+    T.check("hide what I have: unticked is stored as no choice", addon.CharStore:Get().hideOwned == nil)
 
     -- Spare crafts reach the list.
     addon.db.profile.useMargin = true

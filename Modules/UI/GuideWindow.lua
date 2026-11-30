@@ -70,6 +70,8 @@ local OPTIONS_LABEL_WIDTH = 118   -- the label column
 local OPTIONS_PRICE_LINE = 14     -- the price line under the rows
 local OPTIONS_DROPDOWN_WIDTH = 110
 local OPTIONS_DROPDOWN_SHIFT = 16 -- the menu button's art reaches this far left of its frame
+-- (Shown to the tests, which check a text against its room.)
+GuideWindow.OPTIONS_METRICS = { margin = 12, padX = OPTIONS_PAD_X, labelWidth = OPTIONS_LABEL_WIDTH }
 local PLAN_ROW_HEIGHT = 30
 local LEVEL_HEIGHT = 34           -- "Level to", the box, the low end, the slider, the high end
 local LEVEL_LABEL_GAP = 12        -- between "Level to" and the box (the box's art reaches left of it)
@@ -1377,7 +1379,7 @@ function GuideWindow:Render()
 
     if path then
         self.marginBox:SetChecked(profile.useMargin)
-        self.marginBox:SetLabel(string.format("Plan %d%% extra crafts for bad luck with skill-ups", profile.marginPercent or 15))
+        self.marginBox:SetLabel(string.format("Plan %d%% extra crafts for bad luck", profile.marginPercent or 15))
         self.sellingDropdown:SetText(SellingText(profile.saleValueMode))
         self.prices:SetText(header.priceText)
         self.prices:SetTextColor(header.priceColor[1], header.priceColor[2], header.priceColor[3])
