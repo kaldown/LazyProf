@@ -7,22 +7,32 @@ Development helpers. Nothing here is part of the addon package (`.pkgmeta` leave
 
 | Piece | What it does |
 |---|---|
-| `LPShots/` | A second, small addon for WoW Forever (interface 16001). It shows a panel with two numbered buttons. **1** walks the LazyProf window - the Crafts and Shopping tabs, the first runs opened one at a time, a tooltip, recipe details, the end of a list that scrolls, both tabs with More options - and takes one screenshot per view with the game's own screenshot call. **2** reloads the interface, which is when the game writes the report to disk. |
+| `LPShots/` | A second, small addon for WoW Forever (interface 16001). It shows a panel with two numbered buttons and a line that says which one is next. **1** walks the LazyProf window - the Crafts and Shopping tabs, the first runs opened one at a time, a tooltip, recipe details, the end of a list that scrolls, both tabs with More options - and takes one screenshot per view with the game's own screenshot call. **2** reloads the interface, which is when the game writes the report to disk. |
 | `shots.sh` | `get`: copies the probe's report (`LPShots.lua`), LazyProf's saved file (`LazyProf.lua`) and the screenshots of the last hour into `exchange/inbox/get-<date>-<time>/`. `install` / `remove`: the link in the game's AddOns folder. `report`: the two scripts below on the newest copy. |
 | `report.lua` | `LPShots.lua` to `report.txt` (title, status, receipt, every row as drawn, cut texts marked `TRUNC`, tooltip lines, frame rectangles in pixels) and `shots.tsv`. |
 | `crop.py` | Cuts each screenshot to the LazyProf frames (`cropped/NN-scene.png`). Needs Pillow. |
 
 ## Use
 
-Once: `make shots-install`, then enable **LPShots** in the game's addon list.
+Once:
+
+1. `make shots-install`, then enable **LPShots** in the game's addon list.
+2. In LazyProf's options, under Debug: tick **Enable debug messages**, then **Screenshot panel
+   (LPShots test tool)**. The second switch is there only while the first is on and LPShots is
+   installed; it is kept in LPShots' own saved file.
+
+The panel shows only while both switches are on and the LazyProf window is open beside a
+profession window. It goes when the LazyProf window goes.
 
 Each time:
 
-1. In game, open a profession (or nothing: the probe then opens planning on a trained profession
-   and closes it again). Press **1** on the LPShots panel. The panel hides, the window changes tab
-   and opens runs by itself for about half a minute, and the game says "Screen Captured" for
-   each view. Leave the mouse off the window meanwhile.
-2. Press **2** (reload).
+1. In game, open a profession. The panel appears beside the LazyProf window and says
+   "Step 1 of 2: press 1", with button 1 marked green. Press **1**. The panel hides, the window
+   changes tab and opens runs by itself for about half a minute, and the game says "Screen
+   Captured" for each view. Leave the mouse off the window meanwhile.
+2. When it is done a sound plays, the panel is back and says "Step 2 of 2: press 2 now", with
+   button 2 marked green. Press **2** (reload). After the reload a green line on the screen and
+   in the chat says the report is saved.
 3. On the computer: `make get`.
 
 Screenshots taken by hand with the game's own key in the last hour come along too, so `make get`
