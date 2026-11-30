@@ -205,7 +205,7 @@ local SURFACE = { "IsOpen", "AnchorFrame", "PanelOffsetX", "GetLine", "NoDataPro
                   "FreeBagSlots", "Money", "RunMerchantDiagnostic",
                   "StartTrainer", "TrainerInfo", "TrainerServices", "RunTrainerDiagnostic",
                   "BagContents", "IsSelfFoundCharacter", "Now", "RunStockDiagnostic",
-                  "KnowsSpell", "ItemTooltipText" }
+                  "KnowsSpell", "ItemTooltipText", "ColorblindMode" }
 
 -- Names of the functions an adapter installs.
 local function methodNames(client)
@@ -781,6 +781,16 @@ section("stock", function()
         check(p .. "Self-Found: a value that is not true is false (" .. type(value) .. ")", Client:IsSelfFoundCharacter() == false)
     end
     _G.C_PlayerInfo = nil
+
+    -- Colour-blind mode: C_CVar.GetCVarBool, false without it.
+    _G.C_CVar = nil
+    check(p .. "colour-blind: no call -> false", Client:ColorblindMode() == false)
+    local cvarAsked
+    _G.C_CVar = { GetCVarBool = function(name) cvarAsked = name; return true end }
+    check(p .. "colour-blind: the call says so -> true", Client:ColorblindMode() == true and cvarAsked == "colorblindMode")
+    _G.C_CVar = { GetCVarBool = function() return false end }
+    check(p .. "colour-blind: the call says no -> false", Client:ColorblindMode() == false)
+    _G.C_CVar = nil
 
     -- The clock ----------------------------------------------------------------
     _G.GetServerTime = function() return 1763900000 end

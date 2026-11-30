@@ -690,6 +690,15 @@ function Client:KnowsSpell(spellId)
     return C_SpellBook.IsSpellKnown(spellId) == true
 end
 
+-- Whether the game's colour-blind mode is on (C_CVar.GetCVarBool, as
+-- Blizzard's own UI asks for its flags; the "colorblindMode" name is read with
+-- GetCVar in Blizzard_WowTokenUI.lua:340). False where the call is missing.
+-- Asked at every call.
+function Client:ColorblindMode()
+    if not (C_CVar and C_CVar.GetCVarBool) then return false end
+    return C_CVar.GetCVarBool("colorblindMode") == true
+end
+
 -- The left text of each line of an item's tooltip, in order (empty lines
 -- left out), for /lp diag spec. The tooltip data is C_TooltipInfo.GetItemByID
 -- (GlobalAPI.lua:4212), whose `lines[i].leftText` Blizzard reads the same way

@@ -443,10 +443,82 @@ section("toc", function()
     local toc = fh:read("*a")
     fh:close()
     local panelAt = toc:find("Modules\\UI\\GuideWindow.lua", 1, true)
-    for _, name in ipairs({ "RowPool", "Dropdown", "Controls", "Slider", "Tabs", "RowList" }) do
+    for _, name in ipairs({ "RowPool", "Kit", "Dropdown", "Controls", "Slider", "Tabs", "RowList" }) do
         local at = toc:find("Modules\\UI\\Widgets\\" .. name .. ".lua", 1, true)
         check("toc: " .. name .. " loads before the window", at and panelAt and at < panelAt)
     end
+end)
+
+-- ===========================================================================
+-- 9. The kit: fonts, coin amounts, boxes, badges, buttons (on the shared fake UI)
+-- ===========================================================================
+section("kit", function()
+    local T = {
+        eq = function(name, got, want)
+            check("kit: " .. name, got == want, "got " .. tostring(got) .. ", want " .. tostring(want))
+        end,
+    }
+    local ui = require("scripts.lib.fakeui").install({ family = "forever" })
+    local addon = { ClientFamily = "forever", Widgets = {} }
+    for _, path in ipairs({ "Modules/UI/Widgets/RowPool.lua", "Modules/UI/Widgets/Kit.lua" }) do
+        assert(loadfile(path))("LazyProf", addon)
+    end
+    local W = addon.Widgets
+    local parent = CreateFrame("Frame", nil, UIParent)
+
+    local G = "|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t"
+    local S = "|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t"
+    local C = "|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t"
+    T.eq("coins: three units", W.Coins("65g 49s 63c"), "65" .. G .. " 49" .. S .. " 63" .. C)
+    T.eq("coins: a sign stays", W.Coins("+3g 35s"), "+3" .. G .. " 35" .. S)
+    T.eq("coins: in a sentence", W.Coins("Sells for 1g 39s 78c each (vendor)"),
+        "Sells for 1" .. G .. " 39" .. S .. " 78" .. C .. " each (vendor)")
+    T.eq("coins: a craft count is not money", W.Coins("12x Blue Suede Shoulders"), "12x Blue Suede Shoulders")
+    T.eq("coins: a reagent count is not money", W.Coins("120 Rugged Leather (buy 116)"), "120 Rugged Leather (buy 116)")
+    T.eq("coins: a percent sign is harmless", W.Coins("Plan 15% extra crafts"), "Plan 15% extra crafts")
+    T.eq("coins: right after a colour code", W.Coins("|cff66ff6640s|r"), "|cff66ff6640" .. S .. "|r")
+    T.eq("coins: a colour code's own digits stay", W.Coins("|cff12345cDye|r"), "|cff12345cDye|r")
+    T.eq("coins: not a string", W.Coins(nil), nil)
+    addon.Client = { ColorblindMode = function() return true end }
+    T.eq("coins: letters stay in colour-blind mode", W.Coins("5g 2s"), "5g 2s")
+    addon.Client = nil
+
+    T.eq("fonts: a role", W.Font("title"), "GameFontNormal")
+    T.eq("fonts: a font name passes through", W.Font("GameFontRed"), "GameFontRed")
+
+    local box = W.CreateBox(parent, "current")
+    T.eq("box: the tooltip border", box.backdrop.edgeFile, "Interface\\Tooltips\\UI-Tooltip-Border")
+    T.eq("box: gold edge when current", table.concat(box.backdropBorderColor, ","), "1,0.82,0,1")
+    box:SetStyle("nonsense")
+    T.eq("box: an unknown style is plain", box.style, "plain")
+
+    local badge = W.CreateBadge(parent)
+    badge:Set("2", "current")
+    T.eq("badge: its number", badge.text.text, "2")
+    T.eq("badge: 20 across", badge.width, 20)
+    T.eq("badge: its style", badge.style, "current")
+
+    local clicked = 0
+    local b = W.CreateButton(parent, "Use", function() clicked = clicked + 1 end)
+    T.eq("button: 22 high", b.height, 22)
+    T.eq("button: never narrower than 58", b.width, 58)
+    T.eq("button: the normal font", b.normalFont, "GameFontNormal")
+    ui.fire(b, "OnClick")
+    T.eq("button: a click calls back", clicked, 1)
+    W.SetButton(b, "Other recipes (42)", true)
+    T.eq("button: as wide as its label + 24", b.width, 18 * 6 + 24)
+    T.eq("button: held down when pressed", b.buttonState, "PUSHED")
+
+    local link = W.CreateTextButton(parent)
+    link:Set("Details", "down")
+    T.eq("text button: its label", link.label.text, "Details")
+    T.eq("text button: the down arrow", link.arrow.texture, "Interface\\Buttons\\Arrow-Down-Up")
+    link:Set("Compare")
+    T.eq("text button: no arrow asked, none shown", link.arrow.shown, false)
+
+    local r = ui.newRegion("FontString")
+    r:SetText("5" .. G .. " |cff66ff66ab|r")
+    T.eq("fake ui: a texture counts as two characters, a colour code as none", r:GetStringWidth(), (1 + 2 + 1 + 2) * 6)
 end)
 
 print(string.format("\n%d/%d checks passed", total - failures, total))

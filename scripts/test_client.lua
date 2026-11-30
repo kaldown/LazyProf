@@ -195,7 +195,7 @@ section("selection", function()
                          "FreeBagSlots", "Money", "RunMerchantDiagnostic",
                          "StartTrainer", "TrainerInfo", "TrainerServices", "RunTrainerDiagnostic",
                          "BagContents", "IsSelfFoundCharacter", "Now", "RunStockDiagnostic",
-                  "KnowsSpell", "ItemTooltipText" }) do
+                  "KnowsSpell", "ItemTooltipText", "ColorblindMode" }) do
         check(p .. "Client:" .. m .. " exists", type(classic.Client[m]) == "function")
     end
 end)
@@ -543,6 +543,16 @@ section("stock", function()
         check(p .. "Self-Found: a value that is not true is false (" .. type(value) .. ")", Client:IsSelfFoundCharacter() == false)
     end
     _G.C_PlayerInfo = nil
+
+    -- Colour-blind mode: the global GetCVarBool, false without it.
+    _G.GetCVarBool = nil
+    check(p .. "colour-blind: no call -> false", Client:ColorblindMode() == false)
+    local cvarAsked
+    _G.GetCVarBool = function(name) cvarAsked = name; return true end
+    check(p .. "colour-blind: the call says so -> true", Client:ColorblindMode() == true and cvarAsked == "colorblindMode")
+    _G.GetCVarBool = function() return false end
+    check(p .. "colour-blind: the call says no -> false", Client:ColorblindMode() == false)
+    _G.GetCVarBool = nil
 
     _G.GetServerTime = function() return 1763900000 end
     check(p .. "Now is the server time", Client:Now() == 1763900000, Client:Now())

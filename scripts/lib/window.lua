@@ -69,6 +69,7 @@ local FILES = {
     "Modules/Guide/Views.lua",
     "Modules/UI/Widgets/PanelShell.lua",
     "Modules/UI/Widgets/RowPool.lua",
+    "Modules/UI/Widgets/Kit.lua",
     "Modules/UI/Widgets/Dropdown.lua",
     "Modules/UI/Widgets/Controls.lua",
     "Modules/UI/Widgets/Slider.lua",

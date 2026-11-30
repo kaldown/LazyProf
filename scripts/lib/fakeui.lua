@@ -52,8 +52,15 @@ function M.install(opts)
         function r:SetSize(w, h) self.width, self.height = w, h end
         function r:GetWidth() return self.width or 0 end
         function r:GetHeight() return self.height or 0 end
-        function r:GetStringWidth() return self.text and #tostring(self.text) * 6 or 0 end
-        function r:GetUnboundedStringWidth() return self.text and #tostring(self.text) * 6 or 0 end
+        -- Six pixels a character; a colour code and |r count for nothing, a
+        -- texture escape for two characters.
+        local function measure(text)
+            if not text then return 0 end
+            local s = tostring(text):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "XX")
+            return #s * 6
+        end
+        function r:GetStringWidth() return measure(self.text) end
+        function r:GetUnboundedStringWidth() return measure(self.text) end
         function r:GetStringHeight() return self.stringHeight or 0 end
         function r:SetFontObject(f) self.font = f end
         function r:SetParent(p) self.parent = p end

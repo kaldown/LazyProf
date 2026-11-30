@@ -1,0 +1,221 @@
+-- Modules/UI/Widgets/Kit.lua
+-- What the window's widgets share: font roles, coin amounts, tinted boxes,
+-- round badges, full-size stock buttons and text buttons with an arrow.
+--
+--   Widgets.Fonts / Widgets.Font(role)        font names by role
+--   Widgets.Coins(text)                       "65g 49s" -> text with coin icons
+--   Widgets.BOX_STYLES, Widgets.CreateBox(parent, style)
+--   Widgets.CreateBadge(parent, size)         badge:Set(text, "current" | "plain")
+--   Widgets.CreateButton(parent, text, onClick), Widgets.SetButton(button, text, pressed)
+--   Widgets.CreateTextButton(parent)          button:Set(text, "down" | "up" | nil)
+--
+-- Only templates and textures every supported client has. Views produce money
+-- as plain "65g 49s 63c" text; the icons are put in here, when a text is set.
+local ADDON_NAME, LazyProf = ...
+
+LazyProf.Widgets = LazyProf.Widgets or {}
+local Widgets = LazyProf.Widgets
+
+-- Fonts ----------------------------------------------------------------------
+
+Widgets.Fonts = {
+    title = "GameFontNormal",
+    strong = "GameFontHighlight",
+    total = "GameFontNormalLarge",
+    body = "GameFontHighlightSmall",
+    label = "GameFontNormalSmall",
+    dim = "GameFontDisableSmall",
+}
+
+-- The font object of a role (or of a font name); the name itself where the
+-- object does not exist (the headless suites).
+function Widgets.Font(role)
+    local name = Widgets.Fonts[role] or role
+    return _G[name] or name
+end
+
+-- Sizes (first guesses until a screenshot) --------------------------------------
+
+Widgets.BUTTON_HEIGHT = 22
+Widgets.BUTTON_MIN_WIDTH = 58
+Widgets.BUTTON_PAD = 24
+local BADGE_SIZE = 20
+local BADGE_INNER_INSET = 2
+local ARROW_SIZE = 14
+local ARROW_GAP = 2
+local TEXT_BUTTON_HEIGHT = 16
+local TEXT_BUTTON_COLOR = { 0.66, 0.75, 0.93 }
+local TEXT_BUTTON_HOVER = { 0.85, 0.90, 1.00 }
+local GOLD = { 1, 0.82, 0 }
+local DARK = { 0.10, 0.08, 0.03 }
+local DISC = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
+
+-- Coin amounts ---------------------------------------------------------------------
+
+local COIN_ICONS = {
+    g = "|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t",
+    s = "|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t",
+    c = "|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t",
+}
+
+-- "65g 49s 63c" in a text becomes "65<gold icon> 49<silver icon> 63<copper icon>".
+-- A money token is digits and one of g, s, c standing as a word; "12x" and
+-- "120 Rugged Leather" are not. Colour codes are set aside during the search
+-- (their digits never convert, a token right after one does). Anything that is
+-- not a string is returned as it is; in colour-blind mode the letters stay.
+function Widgets.Coins(text)
+    if type(text) ~= "string" then return text end
+    local client = LazyProf.Client
+    if client and client.ColorblindMode and client:ColorblindMode() then return text end
+    local codes = {}
+    local plain = text:gsub("|c%x%x%x%x%x%x%x%x", function(code)
+        codes[#codes + 1] = code
+        return "\1"
+    end)
+    plain = plain:gsub("%f[%w](%d+)([gsc])%f[%W]", function(n, unit) return n .. COIN_ICONS[unit] end)
+    local i = 0
+    return (plain:gsub("\1", function()
+        i = i + 1
+        return codes[i]
+    end))
+end
+
+-- Tinted boxes ---------------------------------------------------------------------
+
+Widgets.BOX_STYLES = {
+    current = { fill = { 0.35, 0.28, 0.05, 0.30 }, edge = { 1, 0.82, 0, 1 } },
+    plain   = { fill = { 1, 1, 1, 0.04 },          edge = { 0.45, 0.40, 0.33, 1 } },
+    gap     = { fill = { 0.35, 0.10, 0.10, 0.30 }, edge = { 0.70, 0.30, 0.25, 1 } },
+    learn   = { fill = { 1, 0.75, 0.30, 0.10 },    edge = { 1, 0.75, 0.30, 0.60 } },
+    ready   = { fill = { 0.40, 1, 0.40, 0.08 },    edge = { 0.40, 1, 0.40, 0.50 } },
+    well    = { fill = { 0, 0, 0, 0.28 },          edge = { 0.30, 0.27, 0.20, 1 } },
+}
+
+local BOX_BACKDROP = {
+    bgFile = "Interface\\Buttons\\WHITE8x8",
+    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+    tile = true, tileSize = 16, edgeSize = 12,
+    insets = { left = 3, right = 3, top = 3, bottom = 3 },
+}
+
+local function setBoxStyle(box, style)
+    if not Widgets.BOX_STYLES[style] then style = "plain" end
+    local s = Widgets.BOX_STYLES[style]
+    box.style = style
+    box:SetBackdropColor(s.fill[1], s.fill[2], s.fill[3], s.fill[4])
+    box:SetBackdropBorderColor(s.edge[1], s.edge[2], s.edge[3], s.edge[4])
+end
+
+function Widgets.CreateBox(parent, style)
+    local box = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+    box:SetBackdrop(BOX_BACKDROP)
+    box.SetStyle = setBoxStyle
+    box:SetStyle(style)
+    return box
+end
+
+-- Round badges ---------------------------------------------------------------------
+
+local function setBadge(badge, text, style)
+    if style ~= "current" then style = "plain" end
+    badge.style = style
+    badge.text:SetText(text)
+    if style == "current" then
+        badge.disc:SetVertexColor(GOLD[1], GOLD[2], GOLD[3], 1)
+        badge.inner:Hide()
+        badge.text:SetTextColor(DARK[1], DARK[2], DARK[3])
+    else
+        badge.disc:SetVertexColor(GOLD[1], GOLD[2], GOLD[3], 1)
+        badge.inner:Show()
+        badge.text:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+    end
+end
+
+function Widgets.CreateBadge(parent, size)
+    size = size or BADGE_SIZE
+    local badge = CreateFrame("Frame", nil, parent)
+    badge:SetSize(size, size)
+    badge.disc = badge:CreateTexture(nil, "BACKGROUND")
+    badge.disc:SetTexture(DISC)
+    badge.disc:SetAllPoints(badge)
+    badge.inner = badge:CreateTexture(nil, "BORDER")
+    badge.inner:SetTexture(DISC)
+    badge.inner:SetVertexColor(DARK[1], DARK[2], DARK[3], 1)
+    badge.inner:SetPoint("TOPLEFT", badge, "TOPLEFT", BADGE_INNER_INSET, -BADGE_INNER_INSET)
+    badge.inner:SetPoint("BOTTOMRIGHT", badge, "BOTTOMRIGHT", -BADGE_INNER_INSET, BADGE_INNER_INSET)
+    badge.text = badge:CreateFontString(nil, "OVERLAY", Widgets.Fonts.label)
+    badge.text:SetPoint("CENTER", badge, "CENTER", 0, 0)
+    badge.Set = setBadge
+    setBadge(badge, "", "plain")
+    return badge
+end
+
+-- Full-size stock buttons --------------------------------------------------------------
+
+function Widgets.SetButton(button, text, pressed)
+    button:SetText(text)
+    -- The same font measures the label as draws it.
+    button.measure:SetText(text)
+    local width = button.measure:GetStringWidth() + Widgets.BUTTON_PAD
+    button:SetSize(math.max(Widgets.BUTTON_MIN_WIDTH, math.ceil(width)), Widgets.BUTTON_HEIGHT)
+    if pressed then
+        button:SetButtonState("PUSHED", true)
+        button:LockHighlight()
+    else
+        button:SetButtonState("NORMAL")
+        button:UnlockHighlight()
+    end
+end
+
+function Widgets.CreateButton(parent, text, onClick)
+    local button = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    button:SetNormalFontObject(Widgets.Font("title"))
+    button:SetHighlightFontObject(Widgets.Font("strong"))
+    button:SetDisabledFontObject(_G.GameFontDisable or "GameFontDisable")
+    button.measure = button:CreateFontString(nil, "ARTWORK", Widgets.Fonts.title)
+    button.measure:Hide()
+    button:SetScript("OnClick", function(self, ...)
+        if onClick then onClick(self, ...) end
+    end)
+    Widgets.SetButton(button, text or "", false)
+    return button
+end
+
+-- Text buttons with an arrow -------------------------------------------------------------
+
+local ARROWS = {
+    down = "Interface\\Buttons\\Arrow-Down-Up",
+    up = "Interface\\Buttons\\Arrow-Up-Up",
+}
+
+local function setTextButton(button, text, arrow)
+    button.label:SetText(text)
+    local width = math.ceil(button.label:GetStringWidth())
+    if ARROWS[arrow] then
+        button.arrow:SetTexture(ARROWS[arrow])
+        button.arrow:Show()
+        width = width + ARROW_SIZE + ARROW_GAP
+    else
+        button.arrow:Hide()
+    end
+    button:SetSize(math.max(width, 1), TEXT_BUTTON_HEIGHT)
+end
+
+function Widgets.CreateTextButton(parent)
+    local button = CreateFrame("Button", nil, parent)
+    button.label = button:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
+    button.label:SetPoint("LEFT", button, "LEFT", 0, 0)
+    button.label:SetTextColor(TEXT_BUTTON_COLOR[1], TEXT_BUTTON_COLOR[2], TEXT_BUTTON_COLOR[3])
+    button.arrow = button:CreateTexture(nil, "OVERLAY")
+    button.arrow:SetSize(ARROW_SIZE, ARROW_SIZE)
+    button.arrow:SetPoint("LEFT", button.label, "RIGHT", ARROW_GAP, 0)
+    button.arrow:Hide()
+    button:SetScript("OnEnter", function(self)
+        self.label:SetTextColor(TEXT_BUTTON_HOVER[1], TEXT_BUTTON_HOVER[2], TEXT_BUTTON_HOVER[3])
+    end)
+    button:SetScript("OnLeave", function(self)
+        self.label:SetTextColor(TEXT_BUTTON_COLOR[1], TEXT_BUTTON_COLOR[2], TEXT_BUTTON_COLOR[3])
+    end)
+    button.Set = setTextButton
+    return button
+end
