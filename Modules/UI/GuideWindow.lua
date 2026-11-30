@@ -672,6 +672,7 @@ function GuideWindow:Build()
     -- The tab's list, in a dark box a little larger than it
     self.listBox = Widgets.CreateBox(body, "well")
     self.list = Widgets.CreateRowList(body, "LazyProfGuideList")
+    self.list:SetTooltipAnchor(self.frame)
     self.listBox:SetPoint("TOPLEFT", self.list.frame, "TOPLEFT", -LIST_BOX_INSET, LIST_BOX_INSET)
     self.listBox:SetPoint("BOTTOMRIGHT", self.list.frame, "BOTTOMRIGHT", LIST_BOX_INSET, -LIST_BOX_INSET)
     self.listBox:SetFrameLevel(math.max(0, (self.list.frame:GetFrameLevel() or 1) - 1))

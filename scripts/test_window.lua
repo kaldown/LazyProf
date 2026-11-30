@@ -110,6 +110,15 @@ for _, family in ipairs({ "forever", "classic" }) do
         T.eq(p .. "at the client's panel offset", pt[4], family == "forever" and 65 or 10)
         T.eq(p .. "default width", frame.width, 460)
         T.eq(p .. "as tall as the profession window", frame.height, 500)
+
+        -- A row's tooltip sits beside the window, not on the row.
+        local row = W.findRow(window, "Gloves")
+        T.check(p .. "fixture: a row with a tooltip", row ~= nil)
+        if row then
+            ui.fire(row, "OnEnter")
+            T.eq(p .. "a row's tooltip sits beside the window", ui.tooltip.anchor, "ANCHOR_NONE")
+            ui.fire(row, "OnLeave")
+        end
         T.check(p .. "resizable and clamped to the screen", frame.resizable == true)
         T.eq(p .. "it cannot be made narrower than 460 or lower than 440",
             frame.resizeBounds[1] .. "x" .. frame.resizeBounds[2], "460x440")
