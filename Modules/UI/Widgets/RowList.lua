@@ -65,7 +65,10 @@
 --   (row.toggle). The row is as tall as its lines.
 -- "actions": buttons = { { text, onClick, pressed, tooltip }, ... } full-size
 --   stock buttons from the left (row.buttons[i]), toggle as in "chips". Height 28.
--- "group": icon, text (title font), right (strong), rightColor. Height 24.
+-- "group": icon, text (title font), right (strong), rightColor, rightInset (as
+--   on "line": pixels kept free at the row's right end, e.g.
+--   RowListMetrics.COL_MARK_WIDTH - 4 so a total ends where the Cost column of
+--   the table under it ends). Height 24.
 -- "pick": icon (28), text (strong, `color`), sub (dim, under the text), right
 --   and right2 (right-aligned, rightColor / right2Color), button = { text,
 --   onClick, tooltip } at the right (row.button). The text and the sub wrap
@@ -168,8 +171,10 @@ Widgets.RowListMetrics = { CARD_GAP = CARD_GAP, CARD_PAD_X = CARD_PAD_X, CARD_PA
 -- What they leave is the name's, so they are no wider than that needs.
 local COL_MARK_WIDTH = 56
 local COL_COST_WIDTH = 84
-local COL_NUMBER_WIDTH = 30
+local COL_NUMBER_WIDTH = 36
 local COL_EDGE = 4
+Widgets.RowListMetrics.COL_MARK_WIDTH = COL_MARK_WIDTH
+Widgets.RowListMetrics.COL_NUMBER_WIDTH = COL_NUMBER_WIDTH
 local MAX_COLUMNS = 4
 local REAGENT_WIDTHS = { COL_NUMBER_WIDTH, COL_NUMBER_WIDTH, COL_NUMBER_WIDTH, COL_COST_WIDTH }
 local DEFAULT_LAYOUT = { widths = REAGENT_WIDTHS, trailing = COL_MARK_WIDTH, mark = true }
@@ -885,7 +890,7 @@ KINDS.group = {
             row.icon:Hide()
         end
         row.right:ClearAllPoints()
-        row.right:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+        row.right:SetPoint("RIGHT", row, "RIGHT", -(4 + (desc.rightInset or 0)), 0)
         row.right:SetText(Coins(desc.right or ""))
         SetColor(row.right, desc.rightColor, { 1, 1, 1 })
         row.text:ClearAllPoints()

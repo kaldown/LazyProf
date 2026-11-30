@@ -22,6 +22,7 @@ local Widgets = LazyProf.Widgets
 Widgets.Fonts = {
     title = "GameFontNormal",
     strong = "GameFontHighlight",
+    large = "GameFontHighlightLarge",
     total = "GameFontNormalLarge",
     body = "GameFontHighlightSmall",
     label = "GameFontNormalSmall",

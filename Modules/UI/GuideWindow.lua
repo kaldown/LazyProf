@@ -82,7 +82,8 @@ local LEVEL_LABEL_GAP = 12        -- between "Level to" and the box (the box's a
 local LEVEL_GAP = 8               -- between the box, the two ends and the slider
 -- What it costs: the title line, then the boxes on one row, then footnotes.
 local COST_ROW_TOP = 26           -- the boxes' top in the block, under the title line
-local COST_OPERATOR = 14          -- the room of a sign between two boxes
+local COST_OPERATOR_COLOR = { 0.85, 0.85, 0.85 } -- the signs: lighter than the grey notes
+local COST_OPERATOR = 16          -- the room of a sign between two boxes
 local COST_GAP = 4                -- between a box and a sign
 local COST_WEIGHTS = { spend = 1.15, back = 0.95, net = 1.2 }   -- shares of the row
 local COST_PAD_X, COST_PAD_Y = 8, 6   -- inside a box
@@ -846,9 +847,9 @@ function GuideWindow:FillCost(cost)
     end
 
     for i, sign in ipairs(cost.operators) do
-        local op = CostText(self, self.costOperators, i, "strong")
+        local op = CostText(self, self.costOperators, i, "large")
         op:SetText(Coins(sign))
-        SetColor(op, GREY)
+        SetColor(op, COST_OPERATOR_COLOR)
         op:Show()
     end
     for i = #cost.operators + 1, #self.costOperators do

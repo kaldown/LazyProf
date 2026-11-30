@@ -56,6 +56,22 @@ for _, family in ipairs({ "forever", "classic" }) do
         details:Show(recipe({ reagents = { { itemId = 1, count = 2, name = "Thread" } }, learned = true }), 282)
         T.eq(p .. "one reagent: the part is one row tall", top(content.wowheadHeader), bottomOf(content.reagentRows[1], ROW) + GAP)
 
+        -- The thresholds that are not the current one: their difficulty
+        -- colour at 70 percent, the current one in full.
+        details:Show(recipe({ learned = true }), 265)
+        local function near(a, b) return math.abs(a - b) < 1e-6 end
+        local yellow, orange, green = content.thresholdRows[2], content.thresholdRows[1], content.thresholdRows[3]
+        T.check(p .. "the current threshold is marked and in full colour",
+            yellow.text:sub(1, 1) == ">" and near(yellow.color[1], 1) and near(yellow.color[2], 1) and near(yellow.color[3], 0),
+            table.concat(yellow.color, ","))
+        T.check(p .. "orange when it is not the current one: 70 percent",
+            near(orange.color[1], 0.7) and near(orange.color[2], 0.35) and near(orange.color[3], 0),
+            table.concat(orange.color, ","))
+        T.check(p .. "green when it is not the current one: 70 percent",
+            near(green.color[1], 0) and near(green.color[2], 0.7) and near(green.color[3], 0), table.concat(green.color, ","))
+        T.check(p .. "gray when it is not the current one: 70 percent", near(content.thresholdRows[4].color[1], 0.35),
+            tostring(content.thresholdRows[4].color[1]))
+
         -- A bar that is not there (cannot learn yet) leaves no threshold lines
         details:Show(recipe({ learned = true }), 100)
         local empty = true
