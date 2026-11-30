@@ -350,6 +350,10 @@ local function Describe(self)
             if text then Add(self, "cost note:", text) end
         end
     end
+    -- The line before the list: "next: <kind> | <text>" (only while it shows).
+    if window.nextBlock and window.nextBlock:IsShown() and window.nextStep then
+        Add(self, "next:", window.nextStep.kind .. " | " .. (shown(window.nextBlock.text) or ""))
+    end
     local list = window.list and window.list.frame
     local rows = Rows(window)
     Add(self, string.format("rows: %d, scrolled %s of %s", #rows,

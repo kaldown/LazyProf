@@ -302,6 +302,19 @@ T.section("the cost is reported per box, in plain letters", function()
     T.check("no receipt lines any more", text:find("receipt:", 1, true) == nil)
 end)
 
+T.section("the line before the list is reported in plain letters", function()
+    local env = setup()
+    env.account = { missing = { rows = {}, recipeRows = { {}, {} }, buyTotal = 0, recipeCosts = 0 },
+        reagents = 0, recipes = 0, spend = 0, sale = 0, net = 0 }
+    env.window:Update(W.path({ sale = { mode = "vendor", values = {}, sources = {} } }))
+    env.window.list.frame.scrollRange = 0
+    env.walk:Start({})
+    drive(env)
+    local text = report(_G.LPShotsDB.run)
+    T.check("the line: kind and text", text:find("next: shop | Before you craft: buy 2 recipes.", 1, true) ~= nil, text)
+    T.check("on the Shopping view there is none", select(2, text:gsub("next: ", "")) < select(2, text:gsub("tab: ", "")))
+end)
+
 T.section("callbacks: start, status and done", function()
     local env = setup()
     live(env)

@@ -1195,6 +1195,92 @@ local COLLECT = {
     { list = "fromAlts", label = "From alts", color = { 0.8, 0.6, 1 } },
 }
 
+-- The line over the list on the Crafts tab: what to do before crafting.
+-- Returns { kind, text, button } or nil (no path, nothing left, or the player
+-- is on a gap). First that applies:
+--   shop    anything to fetch, buy or make: "Before you craft: take 64 Blue
+--           Dye from the bank, then buy 2 reagents and 1 recipe." (button =
+--           true: it points at the Shopping tab)
+--   learn   the step the player is on is a recipe to learn
+--   rank    the step the player is on is a rank to train
+--   ready   the player is on a craft run: "Ready: craft 12x Gloves."
+local FETCH_PLACES = {
+    { list = "fromBank", place = "the bank" },
+    { list = "fromMail", place = "the mail" },
+    { list = "fromAuctions", place = "your auctions" },
+    { list = "fromGuildBank", place = "the guild bank" },
+    { list = "fromAlts", place = "your alts" },
+}
+
+local function Plural(n, one, many)
+    return string.format("%d %s", n, n == 1 and one or many)
+end
+
+function Views.NextStep(view)
+    local path = view and view.path
+    if not path or path.nothingLeft then return nil end
+    local missing = view.missing or {}
+
+    local parts = {}
+    local fetched, only, place = 0, nil, nil
+    for _, section in ipairs(FETCH_PLACES) do
+        for _, mat in ipairs(missing[section.list] or {}) do
+            fetched = fetched + 1
+            only, place = mat, section.place
+        end
+    end
+    if fetched == 1 then
+        parts[#parts + 1] = string.format("take %d %s from %s", only.missing or 0, only.name or "Unknown", place)
+    elseif fetched > 1 then
+        parts[#parts + 1] = string.format("collect %d items", fetched)
+    end
+
+    local reagents, made, madeRow = 0, 0, nil
+    for _, row in ipairs(missing.rows or {}) do
+        if row.crafted then
+            made = made + 1
+            madeRow = row
+        elseif (row.toBuy or 0) > 0 then
+            reagents = reagents + 1
+        end
+    end
+    local recipes = #(missing.recipeRows or {})
+    if reagents > 0 and recipes > 0 then
+        parts[#parts + 1] = string.format("buy %s and %s", Plural(reagents, "reagent", "reagents"),
+            Plural(recipes, "recipe", "recipes"))
+    elseif reagents > 0 then
+        parts[#parts + 1] = "buy " .. Plural(reagents, "reagent", "reagents")
+    elseif recipes > 0 then
+        parts[#parts + 1] = "buy " .. Plural(recipes, "recipe", "recipes")
+    end
+    if made == 1 then
+        parts[#parts + 1] = string.format("make %d %s", madeRow.craftQuantity or 0, madeRow.name or "Unknown")
+    elseif made > 1 then
+        parts[#parts + 1] = "make " .. Plural(made, "reagent", "reagents")
+    end
+    if #parts > 0 then
+        return { kind = "shop", button = true,
+                 text = "Before you craft: " .. table.concat(parts, ", then ") .. "." }
+    end
+
+    local stages = view.stages or {}
+    local index = view.summary and view.summary.currentIndex
+    local stage = index and stages[index]
+    if not stage then return nil end
+    if stage.kind == "learn" then
+        return { kind = "learn", text = "Before you craft: learn " .. tostring(stage.recipe and stage.recipe.name) .. "." }
+    elseif stage.kind == "rank" then
+        local short = Text.RankShort(stage)
+        return { kind = "rank", text = "Before you craft: " .. short:sub(1, 1):lower() .. short:sub(2) .. "." }
+    end
+    local run = CurrentRow(view)
+    if run and run.kind == "craft" then
+        return { kind = "ready", text = string.format("Ready: craft %dx %s.", run.quantity or 0,
+            tostring(run.recipe and run.recipe.name)) }
+    end
+    return nil
+end
+
 local function CollectRow(section, mat)
     local text = string.format("%dx %s", mat.missing, mat.name or "Unknown")
     local tooltip = {}

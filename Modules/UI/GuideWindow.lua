@@ -25,6 +25,9 @@
 --               high end, on one row
 --   costBlock   "What it costs" over the cost's boxes and their footnotes
 --               (Views.CostBoxes)
+--   nextBlock   Crafts tab: the line that says what to do before crafting
+--               (Views.NextStep), in a framed box, with a "Shopping list"
+--               button when there is something to fetch or buy
 --   searchRow   More options, Crafts tab: the recipe search
 --   shopRow     More options, Shopping tab: "Hide what I have"
 --   listTitle   the title over the list (Views.ListTitle) with a rule under
@@ -78,6 +81,12 @@ local COST_SPACING = 2            -- between the lines of a box, and between foo
 local COST_NOTE_GAP = 6           -- between a note's label and its amount on one line
 local COST_FOOT_TOP = 4           -- between the boxes and the first footnote
 local COST_BOTTOM = 4             -- under the block's last line
+-- The line before the list: a framed text (and a button), as tall as its text.
+local NEXT_TOP = 4                -- above the box, in the block
+local NEXT_BOTTOM = 2             -- under the box
+local NEXT_PAD_X, NEXT_PAD_Y = 8, 6   -- inside the box
+local NEXT_GAP = 8                -- between the text and the button
+local NEXT_LINE = 12              -- one line of the text
 local SEARCH_HEIGHT = 26
 local SHOP_ROW_HEIGHT = 26
 local LIST_GAP = 4                -- between the header and the list's box
@@ -142,6 +151,7 @@ GuideWindow.states = {}       -- [profKey] = { expanded, search }
 GuideWindow.state = { expanded = {}, search = "" }   -- the shown profession's
 GuideWindow.expanded = GuideWindow.state.expanded
 GuideWindow.search = GuideWindow.state.search
+GuideWindow.nextStep = nil    -- Views.NextStep of the view drawn last
 GuideWindow.listTitleShown = false   -- the title over the list is shown
 
 function GuideWindow:Initialize()
@@ -592,6 +602,20 @@ function GuideWindow:Build()
     TitleLine(costBlock, MARGIN, MARGIN, MARGIN, MARGIN)
     self.costBoxes, self.costOperators, self.costFoot = {}, {}, {}
 
+    -- Crafts tab: what to do before crafting, framed, under the cost
+    local nextBlock = Block(body, NEXT_TOP + NEXT_LINE + 2 * NEXT_PAD_Y + NEXT_BOTTOM)
+    self.nextBlock = nextBlock
+    nextBlock.box = Widgets.CreateBox(nextBlock, "learn")
+    nextBlock.text = nextBlock.box:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
+    nextBlock.text:SetJustifyH("LEFT")
+    nextBlock.text:SetJustifyV("TOP")
+    nextBlock.text:SetWordWrap(true)
+    nextBlock.button = Widgets.CreateButton(nextBlock.box, "Shopping list", function()
+        self:SelectTab("shopping", true)
+    end)
+    nextBlock.button:SetPoint("RIGHT", nextBlock.box, "RIGHT", -NEXT_PAD_X, 0)
+    nextBlock.button:Hide()
+
     -- Crafts tab, More options: recipe search above the list
     local searchRow = Block(body, SEARCH_HEIGHT)
     self.searchRow = searchRow
@@ -941,6 +965,49 @@ function GuideWindow:LayoutCost(width)
     return y + COST_BOTTOM
 end
 
+-- Whether the line before the list shows: the Crafts tab, with a line to say,
+-- and no search showing results in its place.
+function GuideWindow:NextShown()
+    if not (self.nextStep and self.tab == "path") then return false end
+    local view = self.view or {}
+    return not (view.advanced and self.search ~= "")
+end
+
+-- Put the line (Views.NextStep) into its block.
+function GuideWindow:FillNext(step)
+    self.nextStep = step
+    local block = self.nextBlock
+    if not step then return end
+    block.box:SetStyle(step.kind == "ready" and "ready" or "learn")
+    block.text:SetText(LazyProf.Widgets.Coins(step.text))
+    block.text:SetTextColor(1, 1, 1)
+    block.button:SetShown(step.button and true or false)
+end
+
+-- Size the line for a window `width` wide and return the block's height: the
+-- text wraps before the button, the box is as tall as the text needs.
+function GuideWindow:LayoutNext(width)
+    local block = self.nextBlock
+    local boxWidth = width - 2 * MARGIN
+    local inner = boxWidth - 2 * NEXT_PAD_X
+    local hasButton = self.nextStep and self.nextStep.button
+    if hasButton then
+        inner = inner - (block.button:GetWidth() or 0) - NEXT_GAP
+    end
+    block.text:ClearAllPoints()
+    block.text:SetWidth(math.max(1, inner))
+    block.text:SetPoint("TOPLEFT", block.box, "TOPLEFT", NEXT_PAD_X, -NEXT_PAD_Y)
+    local content = math.max(NEXT_LINE, block.text:GetStringHeight() or 0)
+    if hasButton then
+        content = math.max(content, LazyProf.Widgets.BUTTON_HEIGHT)
+    end
+    local boxHeight = content + 2 * NEXT_PAD_Y
+    block.box:ClearAllPoints()
+    block.box:SetPoint("TOPLEFT", block, "TOPLEFT", MARGIN, -NEXT_TOP)
+    block.box:SetSize(boxWidth, boxHeight)
+    return NEXT_TOP + boxHeight + NEXT_BOTTOM
+end
+
 -- Stack the header's blocks from what is shown and give the list the rest.
 function GuideWindow:Layout()
     local frame, body = self.frame, self.body
@@ -968,6 +1035,8 @@ function GuideWindow:Layout()
     place(self.targetRow, path ~= nil and self.target ~= nil)
     local hasCost = path ~= nil and #self.cost.boxes > 0
     place(self.costBlock, hasCost, hasCost and self:LayoutCost(width) or nil)
+    local hasNext = path ~= nil and self:NextShown()
+    place(self.nextBlock, hasNext, hasNext and self:LayoutNext(width) or nil)
     place(self.searchRow, advanced and self.tab == "path")
     place(self.shopRow, advanced and self.tab == "shopping")
     place(self.listTitle, self.listTitleShown)
@@ -1258,6 +1327,7 @@ function GuideWindow:Render()
     self.target = path and Views.Target(view) or nil
     self:ShowTarget()
     self:FillCost(Views.CostBoxes(view))
+    self:FillNext(path and Views.NextStep(view) or nil)
 
     -- The list's title is known before the header is laid out: it takes room.
     local rows, title = self:TabRows()
@@ -1363,8 +1433,9 @@ end
 function GuideWindow:RenderTab(toTop)
     if not self.frame then return end
     local rows, title = self:TabRows()
-    -- A title that comes or goes moves the list.
-    if self:SetListTitle(title) then
+    -- A title (or the line before the list) that comes or goes moves the list.
+    local hadNext = self.nextBlock:IsShown()
+    if self:SetListTitle(title) or hadNext ~= (self:NextShown() and true or false) then
         self:Layout()
     end
     self.list:Render(rows, toTop)

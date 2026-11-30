@@ -2477,4 +2477,47 @@ T.section("uses line on bundled Forever data: what an earlier craft made", funct
     T.eq("the Shopping tab buys only the rest", bought, 5)
 end)
 
+-- The line over the Crafts list: what to do before crafting.
+do
+    local function craftStage(name, quantity) return { kind = "craft", quantity = quantity, recipe = { name = name } } end
+    local function nview(opts)
+        opts = opts or {}
+        local stages = opts.stages or { craftStage("Gloves", 7) }
+        return { path = { nothingLeft = opts.nothingLeft }, stages = stages,
+                 summary = { currentIndex = opts.current or 1 }, missing = opts.missing or { rows = {}, recipeRows = {} } }
+    end
+    local base = { fromBank = { { name = "Blue Dye", missing = 64 } },
+        rows = { { toBuy = 2 }, { toBuy = 5 }, { toBuy = 0 } }, recipeRows = { {} } }
+    local view = nview({ missing = base })
+    T.eq("next: fetch and buy", Views.NextStep(view).text,
+        "Before you craft: take 64 Blue Dye from the bank, then buy 2 reagents and 1 recipe.")
+    T.eq("next: it points at the shopping list", Views.NextStep(view).kind .. tostring(Views.NextStep(view).button), "shoptrue")
+    local twoPlaces = nview({ missing = { fromBank = { { name = "A", missing = 1 } }, fromMail = { { name = "B", missing = 2 } },
+        rows = { { toBuy = 4 } }, recipeRows = {} } })
+    T.eq("next: several things to fetch", Views.NextStep(twoPlaces).text, "Before you craft: collect 2 items, then buy 1 reagent.")
+    T.eq("next: one place each", Views.NextStep(nview({ missing = { fromAlts = { { name = "Silk", missing = 3 } },
+        rows = {}, recipeRows = {} } })).text, "Before you craft: take 3 Silk from your alts.")
+    T.eq("next: only recipes", Views.NextStep(nview({ missing = { rows = {}, recipeRows = { {}, {}, {} } } })).text,
+        "Before you craft: buy 3 recipes.")
+    T.eq("next: reagents to make are not ready", Views.NextStep(nview({ missing = { recipeRows = {},
+        rows = { { crafted = true, name = "Bolt of Linen Cloth", craftQuantity = 55, toBuy = 0 } } } })).text,
+        "Before you craft: make 55 Bolt of Linen Cloth.")
+    T.eq("next: buy, then make", Views.NextStep(nview({ missing = { recipeRows = {}, rows = { { toBuy = 3 },
+        { crafted = true, name = "A", craftQuantity = 1, toBuy = 0 }, { crafted = true, name = "B", craftQuantity = 1, toBuy = 0 } } } })).text,
+        "Before you craft: buy 1 reagent, then make 2 reagents.")
+    T.eq("next: a free recipe to learn", Views.NextStep(nview({ stages = { { kind = "learn", recipe = { name = "Gloves" } },
+        craftStage("Gloves", 7) } })).text, "Before you craft: learn Gloves.")
+    local rank = { kind = "rank", cap = 150 }
+    local rankText = LazyProf.GuideText.RankShort(rank)
+    T.eq("next: a rank first", Views.NextStep(nview({ stages = { rank, craftStage("Gloves", 7) } })).text,
+        "Before you craft: " .. rankText:sub(1, 1):lower() .. rankText:sub(2) .. ".")
+    T.eq("next: a rank first, in words", Views.NextStep(nview({ stages = { rank } })).text, "Before you craft: train the next rank before 150.")
+    T.eq("next: ready", Views.NextStep(nview()).text, "Ready: craft 7x Gloves.")
+    T.eq("next: ready has no button", Views.NextStep(nview()).button, nil)
+    T.eq("next: ready kind", Views.NextStep(nview()).kind, "ready")
+    T.eq("next: on a gap", Views.NextStep(nview({ stages = { { kind = "gap" } } })), nil)
+    T.eq("next: nothing left", Views.NextStep(nview({ nothingLeft = true })), nil)
+    T.eq("next: no path", Views.NextStep({ missing = base }), nil)
+end
+
 T.finish()

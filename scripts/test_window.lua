@@ -18,7 +18,7 @@ local function top(frame)
 end
 
 -- The header's blocks, top down.
-local BLOCKS = { "strip", "planRow", "targetRow", "costBlock", "searchRow", "shopRow", "listTitle" }
+local BLOCKS = { "strip", "planRow", "targetRow", "costBlock", "nextBlock", "searchRow", "shopRow", "listTitle" }
 
 -- The names of the blocks shown, in order - when each starts where the one
 -- above it ends and the list starts below the last. Otherwise what is wrong.
@@ -169,7 +169,28 @@ for _, family in ipairs({ "forever", "classic" }) do
         T.check(p .. "cost: its title has the list title's look", window.costBlock.title.font == window.listTitle.title.font
             and window.costBlock.right.font == window.listTitle.right.font and window.costBlock.rule ~= nil
             and window.costBlock.right.color[1] == window.listTitle.right.color[1])
-        T.eq(p .. "the header's blocks", stacked(window), "targetRow,costBlock,listTitle")
+        T.eq(p .. "the header's blocks", stacked(window), "targetRow,costBlock,nextBlock,listTitle")
+        T.eq(p .. "the line is shown on Crafts", env.window.nextBlock.shown, true)
+        T.eq(p .. "the line: the run is ready", env.window.nextBlock.text.text, "Ready: craft 19x Gloves.")
+        T.eq(p .. "the line: framed in green", env.window.nextBlock.box.style, "ready")
+        T.check(p .. "the line: ready has no button", not env.window.nextBlock.button.shown)
+        -- A line with a button: the text wraps before it and the block grows with the text.
+        do
+            local block = window.nextBlock
+            window:FillNext({ kind = "shop", button = true, text = "Before you craft: buy 2 reagents and 1 recipe." })
+            block.text.stringHeight = 36
+            local h = window:LayoutNext(window.frame:GetWidth())
+            T.check(p .. "the line: the button is shown, amber frame", block.button.shown and block.box.style == "learn")
+            T.eq(p .. "the line: the text ends before the button", block.text.width,
+                window.frame:GetWidth() - 24 - 16 - block.button:GetWidth() - 8)
+            T.eq(p .. "the line: as tall as three lines of text need", h, 4 + 36 + 12 + 2)
+            window:Render()
+        end
+        ui.fire(env.window.nextBlock.button, "OnClick")
+        T.eq(p .. "its button selects Shopping", env.window.tab, "shopping")
+        T.eq(p .. "and the line is not on Shopping", env.window.nextBlock.shown, false)
+        ui.fire(window.tabs.buttons[1], "OnClick")
+        T.eq(p .. "back on Crafts: the line is back", env.window.nextBlock.shown, true)
 
         -- Two tabs; the path list first
         T.eq(p .. "two tabs", #window.TABS, 2)
@@ -802,7 +823,7 @@ T.section("more options", function()
     T.check("on: the strip is shown", window.strip.shown)
     T.eq("on: the switch says how to go back", window.moreBtn.text, "Fewer options")
     T.check("on: the view says so", window.view.advanced == true)
-    T.eq("on: the header's blocks", stacked(window), "strip,targetRow,costBlock,searchRow,listTitle")
+    T.eq("on: the header's blocks", stacked(window), "strip,targetRow,costBlock,nextBlock,searchRow,listTitle")
     T.check("on: everything in the strip is on screen",
         window.marginBox.frame:IsVisible()
         and window.sellingDropdown.frame:IsVisible() and window.pricesBtn:IsVisible())
@@ -870,6 +891,7 @@ T.section("more options", function()
     window.searchBox.frame.text = "CA"
     ui.fire(window.searchBox.frame, "OnTextChanged", true)
     local rows = W.rowTexts(window)
+    T.eq("search: the line before the list gives way", window.nextBlock.shown, false)
     T.eq("search: results replace the list", rows[1], "Cape | Requires 100")
     T.eq("search: count line", rows[2], "1 result")
     T.eq("search: the list title says so", window.listTitle.title.text .. " | " .. window.listTitle.right.text, "Recipes found | 1")
@@ -893,7 +915,7 @@ T.section("more options", function()
     T.check("off again: strip and search box gone", not window.strip.shown and not window.searchRow.shown)
     T.eq("off again: the path is listed, not the search results", W.rowTexts(window)[1], "1 | 19x Gloves | 19s")
     T.eq("off again: the plan's title", window.listTitle.title.text, "Your plan")
-    T.eq("off again: the header's blocks", stacked(window), "targetRow,costBlock,listTitle")
+    T.eq("off again: the header's blocks", stacked(window), "targetRow,costBlock,nextBlock,listTitle")
     ui.fire(window.moreBtn, "OnClick")
     T.eq("on again: the search is back with its box", W.rowTexts(window)[1], "Cape | Requires 100")
     ui.fire(window.searchBox.clear, "OnClick")
@@ -1781,7 +1803,7 @@ T.section("planning mode", function()
     T.check("planning: profession picker shown without More options", window.planRow.shown
         and window.professionDropdown.frame:IsVisible() and not window.strip.shown)
     T.eq("planning: picker names the profession", window.professionDropdown.button.overrideText, "Tailoring")
-    T.eq("planning: the header's blocks", stacked(window), "planRow,targetRow,costBlock,listTitle")
+    T.eq("planning: the header's blocks", stacked(window), "planRow,targetRow,costBlock,nextBlock,listTitle")
     T.eq("planning: the path is the planner's for that profession", env.planCalls[1].key, "tailoring")
     T.check("planning: tabs work as when docked", W.findRow(window, "7x Gloves") ~= nil
         and W.findRow(window, "7x Gloves").desc.kind == "step")
@@ -1801,7 +1823,7 @@ T.section("planning mode", function()
     -- only for a profession the character has.
     T.check("what-if: not on screen without More options", not window.fromOneBox.frame:IsVisible())
     ui.fire(window.moreBtn, "OnClick")
-    T.eq("planning with More options: the header's blocks", stacked(window), "strip,planRow,targetRow,costBlock,searchRow,listTitle")
+    T.eq("planning with More options: the header's blocks", stacked(window), "strip,planRow,targetRow,costBlock,nextBlock,searchRow,listTitle")
     T.check("what-if: none for a profession not learned", not window.fromOneBox.frame:IsVisible())
     env.playerSkill, env.playerCap = 143, 150
     window:OpenPlanning("tailoring")
