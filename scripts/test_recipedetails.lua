@@ -58,7 +58,13 @@ for _, family in ipairs({ "forever", "classic" }) do
 
         -- A bar that is not there (cannot learn yet) leaves no threshold lines
         details:Show(recipe({ learned = true }), 100)
-        T.check(p .. "no thresholds: the reagents follow the bar", top(content.reagentsHeader) <= top(content.thresholdRows[1]) + GAP)
+        local empty = true
+        for i = 1, 4 do
+            if (content.thresholdRows[i].text or "") ~= "" then empty = false end
+        end
+        T.check(p .. "no thresholds: the four threshold lines are empty", empty)
+        T.eq(p .. "no thresholds: the reagents follow the bar's place, 12 below it",
+            top(content.reagentsHeader), bottomOf(content.diffBg, 8) + GAP)
 
         -- Copy
         local copy = content.copyBtn

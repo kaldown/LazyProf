@@ -717,7 +717,8 @@ T.eq("step: a short title is as wide as its text", row.title.width, 36)
 T.eq("step: its tag right after it", row.tag.points[1][4], 40 + 36 + 6)
 T.eq("step: a short title keeps 44", row.height, 44)
 
--- Review focus 2 and 4: wrapping as wholes, a chip without an icon
+-- Chips wrap as wholes (one that does not fit starts the next line, never
+-- breaks inside its name), and a chip without an icon shows none.
 list:SetWidth(340)
 list:Render({ { kind = "chips", onClick = function() clicked = clicked + 1 end,
     chips = { { icon = "i1", text = "120 Rugged Leather", tag = "buy 116", itemId = 8170 },

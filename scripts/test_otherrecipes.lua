@@ -181,7 +181,8 @@ for _, family in ipairs({ "forever", "classic" }) do
         press(env, "Other recipes (2)")
         T.eq(p .. "its close button: the next click opens it again", other.frame.shown, true)
 
-        -- Review focus 5: combat.
+        -- Combat hides the panel; it comes back with the window when combat
+        -- ends, showing the run as the plan has it then.
         env.ui.combat = true; env.ui.event("PLAYER_REGEN_DISABLED")
         T.eq(p .. "combat hides it", other.frame.shown, false)
         env.window:Update(pathAfterSkillUp())       -- a new path during combat

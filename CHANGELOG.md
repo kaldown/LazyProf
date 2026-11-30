@@ -13,7 +13,7 @@ The window is easier to read: every craft is a framed step, the cost is three bo
 - What it costs is three boxes: "You spend", "Back from selling" and "Net cost", with the notes (reagents, recipes, what your own stock saves) inside them. Amounts are shown with coin icons. "Level to" sits on one row with the slider.
 - A recipe that is still to be learned shows a "Learn first" strip in its step, with the price at the right. The closest alternative is named under the step with a "Compare" button.
 - The other recipes for a step open in a panel beside the window, each with a "Use" button, instead of a list inside the step. A click on a step, or its "Details" button, opens and closes it; its "Recipe details" and "Other recipes" buttons open their own panels.
-- The Shopping tab has three framed groups, each with its total: "Collect first", "Buy" and "Learn".
+- The Shopping tab has three framed groups: "Collect first", "Buy" and "Learn"; "Buy" and "Learn" carry their totals.
 - More options is a framed block of labelled rows. The extra-crafts option reads "Plan 15% extra crafts for bad luck". The window can no longer be made narrower than its usual width.
 
 ### Removed

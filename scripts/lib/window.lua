@@ -326,7 +326,7 @@ function M.findButton(window, text)
 end
 
 -- The row whose descriptor text contains `needle` (plain text).
--- (A Shopping note - "for steps 1 2, to make Bolt" - is about the row above
+-- (A Shopping note - "for steps [1][2], to make Bolt" - is about the row above
 -- it, and a frame's head - "Buy" - is about the rows under it: neither is
 -- ever the row looked for.)
 function M.findRow(window, needle)

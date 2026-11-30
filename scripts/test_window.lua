@@ -375,7 +375,9 @@ for _, family in ipairs({ "forever", "classic" }) do
             .. env.addon.db.profile.panelSizes.guide.height, "426x540")
         saveGuideSize(env, 426, 781)
         reopen(env)
-        -- Review focus 2 and 3: four gold digits at the minimum width
+        -- Amounts with four gold digits at the minimum width: a note's amount
+        -- that does not fit beside its label goes on a line of its own, the
+        -- net amount falls back to the strong font, and no amount is cut.
         env.account.spend, env.account.reagents, env.account.recipes, env.account.sale = 12345678, 12303663, 42015, 3234260
         env.window:Render()
         T.check(p .. "a note that does not fit puts its amount on its own line", noteAmountBelowLabel(env.window.costBoxes[1].notes[1]))

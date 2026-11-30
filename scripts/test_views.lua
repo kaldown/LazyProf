@@ -590,13 +590,23 @@ T.section("no pipe inside a colour code", function()
     local found = pipeHandedTo(source)
     T.check("no colour helper is handed a text with a pipe", found == nil, found)
     -- And what the views build: a pipe is only ever the start of a colour
-    -- code or its end.
+    -- code or its end, or part of a well-formed texture escape (|T...|t, the
+    -- tick in an owned row's Buy cell).
     local function scan(text)
-        local rest = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+        local rest = text:gsub("|T[^|]+|t", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
         return rest:find("|", 1, true) == nil
     end
+    T.check("the scan passes a texture escape", scan("buy " .. Views.TICK))
+    T.check("the scan still catches a stray pipe", not scan("a | b") and not scan("|Tbroken"))
+    -- (Some of one reagent owned, all of another: an owned row's Buy cell is
+    -- the tick, a texture escape.)
     local view = shopView(makePath({ sale = { mode = "vendor", values = { [1] = 30 }, sources = { [1] = "vendor" } } }),
-        { inventory = { [101] = 5 }, margin = 15, advanced = true, expanded = { ["craft:2"] = true } })
+        { inventory = { [101] = 5, [102] = 200 }, margin = 15, advanced = true, expanded = { ["craft:2"] = true } })
+    local ticked = false
+    for _, row in ipairs(Views.Shopping(view, {})) do
+        if row.cols and row.cols[3] == Views.TICK then ticked = true end
+    end
+    T.check("fixture: an owned row, its Buy cell the tick", ticked)
     local texts = {}
     for _, line in ipairs(Views.Receipt(view)) do
         texts[#texts + 1] = line.label
@@ -1997,6 +2007,14 @@ T.section("path list", function()
     -- ...and the run that uses them says where they come from.
     T.eq("made by an earlier run: the chip names it", chipTexts(rows, "step:2"), "15 MatShoulders [from 1, buy 5]")
     T.eq("in white: some is still to buy", table.concat(inCard(rows, "step:2", "chips").chips[1].color, ","), "1,1,1")
+    -- When the earlier run makes all of it (15 boots for 15 shoulders), the
+    -- chip is ticked and still names the run it comes from.
+    local allMade = listPath({ sale = sale, bootsMake = true })
+    allMade.steps[1].quantity, allMade.steps[2].quantity = 8, 7
+    local madeChip = inCard(Views.Path(shopView(allMade, { liveCap = 150, expanded = closed() }), ctx), "step:2", "chips").chips[1]
+    T.eq("made by an earlier run, all of it: ticked and named",
+        tostring(madeChip.check) .. " | " .. tostring(madeChip.tag) .. " | " .. madeChip.text, "true | from 1 | 15 MatShoulders")
+    T.eq("made by an earlier run, all of it: in green", table.concat(madeChip.color, ","), "0.4,1,0.4")
     T.eq("text: some used later", LazyProf.GuideText.UsedLater(4, 10), "4 of these go into later runs and are not sold.")
     T.eq("text: all used later", LazyProf.GuideText.UsedLater(10, 10), "All of these go into later runs and are not sold.")
     rows = list({ sale = sale }, { expanded = { [BOOTS_KEY] = true } })
