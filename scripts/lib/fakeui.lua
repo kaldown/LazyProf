@@ -58,6 +58,7 @@ function M.install(opts)
         function r:SetFontObject(f) self.font = f end
         function r:SetParent(p) self.parent = p end
         function r:GetParent() return self.parent end
+        function r:GetObjectType() return self.kind end
         function r:SetJustifyH(j) self.justifyH = j end
         function r:SetWordWrap(w) self.wordWrap = w end
         return r
@@ -158,6 +159,7 @@ function M.install(opts)
             self.regions[#self.regions + 1] = r
             return r
         end
+        function f:GetRegions() return unpack(self.regions) end
         function f:GetNormalTexture()
             self.normalTexture = self.normalTexture or newRegion("Texture", self)
             return self.normalTexture

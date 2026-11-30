@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: LPShots
+## Notes: Development tool for LazyProf: walks its window and takes screenshots. Not part of the addon.
+## Author: Kaldown
+## Version: 0.1.0
+## Dependencies: LazyProf
+## SavedVariables: LPShotsDB
+
+Walk.lua
+Panel.lua
