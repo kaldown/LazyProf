@@ -20,7 +20,7 @@ Each time:
 
 1. In game, open a profession (or nothing: the probe then opens planning on a trained profession
    and closes it again). Press **1** on the LPShots panel. The panel hides, the window changes tab
-   and opens runs by itself for about twenty seconds, and the game says "Screen Captured" for
+   and opens runs by itself for about half a minute, and the game says "Screen Captured" for
    each view. Leave the mouse off the window meanwhile.
 2. Press **2** (reload).
 3. On the computer: `make get`.

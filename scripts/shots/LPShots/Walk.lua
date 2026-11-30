@@ -227,6 +227,7 @@ local function Hover(self, pick)
 end
 
 -- Each scene sets its view up and says whether there is something to shoot.
+-- `late` (optional) runs once the view has settled and may still say no.
 local SCENES = {
     { name = "as-found", setup = function() return true end },
     { name = "crafts", setup = function(self) Base(self, "path", false) return true end },
@@ -254,19 +255,19 @@ SCENES[#SCENES + 1] = { name = "recipe-details", setup = function(self)
     end
     return false
 end }
-SCENES[#SCENES + 1] = { name = "crafts-bottom", setup = function(self)
-    Base(self, "path", false)
-    return ScrollToEnd(self.window)
-end }
+-- The end of a list: scrolled only after the view has settled, because the
+-- client works out how far a list scrolls a frame after it was drawn.
+SCENES[#SCENES + 1] = { name = "crafts-bottom",
+    setup = function(self) Base(self, "path", false) return true end,
+    late = function(self) return ScrollToEnd(self.window) end }
 SCENES[#SCENES + 1] = { name = "shopping", setup = function(self) Base(self, "shopping", false) return true end }
 SCENES[#SCENES + 1] = { name = "shopping-hover", setup = function(self)
     Base(self, "shopping", false)
     return Hover(self)
 end }
-SCENES[#SCENES + 1] = { name = "shopping-bottom", setup = function(self)
-    Base(self, "shopping", false)
-    return ScrollToEnd(self.window)
-end }
+SCENES[#SCENES + 1] = { name = "shopping-bottom",
+    setup = function(self) Base(self, "shopping", false) return true end,
+    late = function(self) return ScrollToEnd(self.window) end }
 SCENES[#SCENES + 1] = { name = "crafts-more", setup = function(self) Base(self, "path", true) return true end }
 SCENES[#SCENES + 1] = { name = "shopping-more", setup = function(self) Base(self, "shopping", true) return true end }
 
@@ -433,6 +434,11 @@ local function Shoot(self, scene)
     end)
 end
 
+local function Skipped(self, scene, ok, err)
+    Add(self, "")
+    Add(self, scene.name .. ": skipped" .. ((not ok) and (" (error: " .. tostring(err) .. ")") or ""))
+end
+
 Next = function(self)
     if not self.running then return end
     while true do
@@ -451,12 +457,24 @@ Next = function(self)
             Status(self, string.format("%s (%d of %d)", scene.name, self.at, #SCENES))
             local run = self.run
             C_Timer.After(SETTLE, function()
-                if self.run == run then Shoot(self, scene) end
+                if self.run ~= run or not self.running then return end
+                if not scene.late then
+                    Shoot(self, scene)
+                    return
+                end
+                local lateOk, lateShow = pcall(scene.late, self)
+                if lateOk and lateShow then
+                    C_Timer.After(SETTLE, function()
+                        if self.run == run then Shoot(self, scene) end
+                    end)
+                else
+                    Skipped(self, scene, lateOk, lateShow)
+                    Next(self)
+                end
             end)
             return
         end
-        Add(self, "")
-        Add(self, scene.name .. ": skipped" .. ((not ok) and (" (error: " .. tostring(show) .. ")") or ""))
+        Skipped(self, scene, ok, show)
     end
 end
 
