@@ -892,6 +892,15 @@ T.section("path tab", function()
         for _ in pairs(window.expanded) do n = n + 1 end
         return n
     end
+    -- The keys stored open, sorted and joined with ",".
+    local function openKeys()
+        local keys = {}
+        for key, on in pairs(window.expanded) do
+            if on then keys[#keys + 1] = key end
+        end
+        table.sort(keys)
+        return table.concat(keys, ",")
+    end
     window:Update(path())
 
     -- Nothing is open until the player opens it, the run they are on too.
@@ -968,13 +977,14 @@ T.section("path tab", function()
     ui.fire(W.findRow(window, "Shirt"), "OnClick", "LeftButton")
 
     -- Use (the Other recipes panel offers it): pin the recipe over the run's
-    -- range and plan again at once. The run keeps its open state under its
-    -- new recipe.
+    -- range and plan again at once. An open run's open state moves to its
+    -- new recipe: one step stays open.
     local ctx = window:Context()
     open(env, 1)
     local gloves = stageOf("19x Gloves")
     before = #env.recalcs
     ctx.onUseAlternative(gloves, altOf(gloves, W.CAPE))
+    T.eq("use on an open run: the open state moves to the new recipe", openKeys(), "craft:3")
     local pins = addon.CharStore:Profession("tailoring").pins
     T.check("use: a pin over the run's exact range", #pins == 1 and pins[1].from == 143 and pins[1].to == 160 and pins[1].recipeId == 3)
     T.eq("use: planned again at once", env.recalcs[#env.recalcs], "recipe pinned")
@@ -1015,22 +1025,34 @@ T.section("path tab", function()
     T.check("use on an opened run: a pin over that run's range",
         #pins == 1 and pins[1].from == 160 and pins[1].to == 200 and pins[1].recipeId == 4)
     T.eq("use on an opened run: planned once", #env.recalcs, before + 1)
+    T.eq("use on an opened run: only the new recipe is open", openKeys(), "craft:4")
     window:Update(vested)
     T.eq("the run under its new recipe", runRow(window, "Vest"), "40x Vest | 80s")
     T.eq("it is still open", openSteps(env), "2")
     ui.fire(W.findRow(window, "Your choice").button, "OnClick", "LeftButton")
     T.eq("reset there removes that pin", #addon.CharStore:Profession("tailoring").pins, 0)
 
-    -- Use on a closed run: it stays closed.
+    -- The planner's recipe back: closed, as the open state went to the Vest.
     window:Update(path())
-    T.eq("the planner's recipe is back, open as it was", openSteps(env), "2")
-    ui.fire(W.findRow(window, "Shirt"), "OnClick", "LeftButton")
+    T.eq("the planner's recipe is back, closed", openSteps(env), "")
+    T.eq("the Vest's key is still the open one", openKeys(), "craft:4")
+
+    -- Use on a closed run with nothing open: it stays closed.
+    open(env, 1); open(env, 1)
+    T.eq("fixture: nothing open", openKeys(), "")
     ctx.onUseAlternative(stageOf("40x Shirt"), altOf(stageOf("40x Shirt"), VEST))
     T.eq("use on a closed run: a pin", #addon.CharStore:Profession("tailoring").pins, 1)
+    T.eq("use on a closed run: nothing is opened", openKeys(), "")
     window:Update(vested)
     T.check("use on a closed run: the run is listed", W.findRow(window, "Vest") ~= nil)
     T.eq("use on a closed run: it stays closed", openSteps(env), "")
     addon.Pins.RemoveAt(addon.CharStore:Profession("tailoring").pins, 160)
+    window:Update(path())
+    open(env, 1)
+    ctx.onUseAlternative(stageOf("40x Shirt"), altOf(stageOf("40x Shirt"), VEST))
+    T.eq("use on a closed run while another is open: that one stays the open one", openKeys(), "craft:1")
+    addon.Pins.RemoveAt(addon.CharStore:Profession("tailoring").pins, 160)
+    open(env, 1)
 
     -- Many other recipes: none of them in the list; the opened step counts
     -- them on its button.

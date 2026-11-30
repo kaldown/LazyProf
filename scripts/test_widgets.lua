@@ -578,6 +578,15 @@ section("rowlist cards", function()
     T.eq("cards: an earlier frame is hidden", old.shown, false)
     T.eq("rail: gone too", list.railShown, false)
 
+    -- A card's frame dimmed from its first row (cardAlpha); a frame reused
+    -- without it is at full strength again.
+    list:Render({ { kind = "line", text = "done", card = "d", cardAlpha = 0.5 }, { kind = "line", text = "x", card = "d" } })
+    T.eq("cards: dimmed by cardAlpha", list.cards[1].frame.alpha, 0.5)
+    local dimmedFrame = list.cards[1].frame
+    list:Render({ { kind = "line", text = "next", card = "n" } })
+    T.check("fixture: the same frame", list.cards[1].frame == dimmedFrame)
+    T.eq("cards: full strength without cardAlpha", list.cards[1].frame.alpha, 1)
+
     -- A line with a box inside a card (the "Learn first" strip of a step):
     -- the card's frame under the box, the box under the row, badges on top.
     list:Render({

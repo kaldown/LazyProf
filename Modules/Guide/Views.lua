@@ -802,11 +802,12 @@ end
 -- (`learn` is the run's learn step, nil once learned); both craft counts when
 -- spare crafts changed the count; and the actions: Recipe details, the other
 -- recipes for the run's range (not on a finished run: nothing can be changed
--- there), and "Hide details".
+-- there), and "Hide details". A finished run's rows are dimmed with it.
 local function AddOpenedRun(rows, stage, learn, view, ctx, card, toggle)
     local path, recipe = view.path, stage.recipe
     local function add(row)
         row.card = card
+        if stage.done then row.alpha = 0.5 end
         rows[#rows + 1] = row
     end
 
@@ -911,7 +912,7 @@ local function AddRun(rows, stage, learn, isCurrent, number, index, crafted, vie
     local style = isCurrent and "current" or "plain"
     local unpriced = UnpricedToBuy(stage)
     -- A finished run (the what-if from skill 1 has them) keeps its cost: the
-    -- account still counts it. It is dimmed instead.
+    -- account still counts it. It is dimmed instead, frame and rows.
     local amount, amountColor, caption = StepAmount(stage, unpriced)
     local alpha = stage.done and 0.5 or 1
     local tooltip = CraftTooltip(stage, unpriced, unpriced and UnpricedAllMade(stage, crafted))
@@ -926,7 +927,7 @@ local function AddRun(rows, stage, learn, isCurrent, number, index, crafted, vie
         tag = isCurrent and "NOW" or nil,
         sub = string.format("Skill %d to %d - ", stage.fromDisplay, stage.toDisplay) .. ColorWords(Text.ColorChanges(stage)),
         amount = amount, amountColor = amountColor, caption = caption,
-        alpha = alpha, tooltip = tooltip, onClick = toggle,
+        alpha = alpha, cardAlpha = stage.done and 0.5 or nil, tooltip = tooltip, onClick = toggle,
     }
 
     if learn then

@@ -66,7 +66,9 @@
 --
 -- Cards and the rail (any kind): neighbouring rows with the same `card` value
 -- share one bordered frame (Widgets.CreateBox, style `cardStyle` of the
--- card's first row, default "plain") drawn under them; `badge` = { text,
+-- card's first row, default "plain") drawn under them, at the alpha
+-- `cardAlpha` of that first row (default 1: a finished step's frame is
+-- dimmed with its rows); `badge` = { text,
 -- style } puts a round badge on the rail at the left, level with the middle
 -- of that row (the rail exists while any descriptor has a badge). After a
 -- render list.cards holds { key, style, frame, top, height, first, last,
@@ -1019,6 +1021,8 @@ function RowList:Render(descriptors, toTop)
                 if y > 0 then y = y + CARD_GAP end
                 local frame = self.cardPool:Acquire()
                 frame:SetStyle(desc.cardStyle or "plain")
+                -- (Set on every acquire: a reused frame keeps no old alpha.)
+                frame:SetAlpha(desc.cardAlpha or 1)
                 frame:SetFrameLevel(self.levels.card)
                 frame:SetWidth(math.max(1, width - railX))
                 frame:SetPoint("TOPLEFT", self.content, "TOPLEFT", railX, -y)

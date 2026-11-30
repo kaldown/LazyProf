@@ -989,6 +989,22 @@ T.section("crafts tab: framed steps", function()
     T.eq("a finished run: dimmed", stepRows(rows)[1].alpha, 0.5)
     T.eq("a finished run: the next one is the current one", stepRows(rows)[1].cardStyle .. "/" .. stepRows(rows)[2].cardStyle,
         "plain/current")
+    -- A finished run is dimmed as a whole: its frame and every row in it,
+    -- opened or closed; the runs after it are not.
+    local function dimmed(list, card)
+        local all = #cardRows(list, card) > 0
+        for _, r in ipairs(cardRows(list, card)) do
+            if r.alpha ~= 0.5 then all = false end
+        end
+        return all
+    end
+    T.eq("a finished run: its frame dimmed", stepRows(rows)[1].cardAlpha, 0.5)
+    T.check("a finished run, opened: every row of it dimmed", dimmed(rows, "step:1"), kinds(cardRows(rows, "step:1")))
+    T.check("the run after it: its frame at full strength", stepRows(rows)[2].cardAlpha == nil)
+    T.check("the run after it: its rows too", countRows(cardRows(rows, "step:2"), function(r) return r.alpha == 0.5 end) == 0)
+    local closedDone = Views.Path(suedeView({ path = suedePath({ actualSkill = 295, planFromOne = true }) }), ctx)
+    T.check("a finished run, closed: every row of it dimmed", dimmed(closedDone, "step:1"), kinds(cardRows(closedDone, "step:1")))
+    T.eq("a finished run, closed: its frame dimmed", stepRows(closedDone)[1].cardAlpha, 0.5)
 
     -- A run without reagents still has its chips row, for the toggle.
     local glow = recipe(75, "Enchant Glow", 270, 280, 290, 300, { reagents = {} })

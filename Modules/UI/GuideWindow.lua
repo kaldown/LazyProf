@@ -1157,12 +1157,13 @@ function GuideWindow:Context()
             end
         end,
         -- "Use": pin the recipe over the run's range and plan again at once.
-        -- The run keeps the state the player gave it (opened or closed) under
-        -- its new recipe.
+        -- An open run stays open under its new recipe: the open state moves
+        -- to that recipe's key, so one step is still the only one open. A
+        -- closed run opens nothing.
         onUseAlternative = function(stage, alt)
-            local state = self.expanded[rowKey(stage)]
-            if state ~= nil then
-                self.expanded[rowKey({ kind = "craft", recipe = alt.recipe })] = state
+            if self.expanded[rowKey(stage)] then
+                for key in pairs(self.expanded) do self.expanded[key] = nil end
+                self.expanded[rowKey({ kind = "craft", recipe = alt.recipe })] = true
             end
             LazyProf.Pathfinder:PinRange(self.path.professionKey, stage.from, stage.to, alt.recipe.id)
             self:Recalculate("recipe pinned")
