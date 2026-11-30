@@ -109,7 +109,7 @@ for _, family in ipairs({ "forever", "classic" }) do
             pt[1] == "TOPLEFT" and pt[2] == env.anchor and pt[3] == "TOPRIGHT")
         T.eq(p .. "at the client's panel offset", pt[4], family == "forever" and 65 or 10)
         T.eq(p .. "default width", frame.width, 460)
-        T.eq(p .. "as tall as the profession window", frame.height, 500)
+        T.eq(p .. "beside a profession window lower than its minimum: as tall as the minimum", frame.height, 660)
 
         -- A row's tooltip sits beside the window, not on the row.
         local row = W.findRow(window, "Gloves")
@@ -120,8 +120,8 @@ for _, family in ipairs({ "forever", "classic" }) do
             ui.fire(row, "OnLeave")
         end
         T.check(p .. "resizable and clamped to the screen", frame.resizable == true)
-        T.eq(p .. "it cannot be made narrower than 460 or lower than 440",
-            frame.resizeBounds[1] .. "x" .. frame.resizeBounds[2], "460x440")
+        T.eq(p .. "it cannot be made narrower than 460 or lower than 660",
+            frame.resizeBounds[1] .. "x" .. frame.resizeBounds[2], "460x660")
 
         if family == "forever" then
             T.eq(p .. "native frame art", frame.NineSlice and frame.NineSlice.layout, "ButtonFrameTemplateNoPortrait")
@@ -367,6 +367,14 @@ for _, family in ipairs({ "forever", "classic" }) do
         T.eq(p .. "a saved 426 becomes 460", env.window.frame.width, 460)
         T.eq(p .. "its height is kept", env.window.frame.height, 781)
         T.eq(p .. "what is saved is left as it is", env.addon.db.profile.panelSizes.guide.width, 426)
+        -- a height saved under today's minimum is raised the same way
+        saveGuideSize(env, 426, 540)
+        reopen(env)
+        T.eq(p .. "a saved 426 x 540 becomes 460 x 660", env.window.frame.width .. "x" .. env.window.frame.height, "460x660")
+        T.eq(p .. "what is saved is left as it is, height too", env.addon.db.profile.panelSizes.guide.width .. "x"
+            .. env.addon.db.profile.panelSizes.guide.height, "426x540")
+        saveGuideSize(env, 426, 781)
+        reopen(env)
         -- Review focus 2 and 3: four gold digits at the minimum width
         env.account.spend, env.account.reagents, env.account.recipes, env.account.sale = 12345678, 12303663, 42015, 3234260
         env.window:Render()
@@ -376,6 +384,48 @@ for _, family in ipairs({ "forever", "classic" }) do
         -- The note's amount goes right-aligned on its own line.
         local note = env.window.costBoxes[1].notes[1]
         T.eq(p .. "the amount on its own line: right-aligned", note.amount.points[1][1] .. " " .. note.amount.points[1][4], "TOPRIGHT -8")
+    end)
+end
+
+-- The smallest window with every block of the header shown - planning, a
+-- profession the character has (so "Plan from skill 1" shows), More options,
+-- the Crafts tab (the line before the list, the search row), the cost as
+-- three boxes with a footnote - still leaves the list room for two closed
+-- steps and the gap between them (about 80 each, 8 apart).
+local LIST_ROOM_LEAST = 170
+for _, family in ipairs({ "forever", "classic" }) do
+    T.section(family .. " smallest window", function()
+        local p = family .. ": smallest: "
+        local env = W.load(family)
+        local window = env.window
+        env.account = screenshotsAccount()
+        env.stockSaves = 10216
+        env.addon.db.profile.showAdvanced = true
+        env.addon.db.profile.useMargin = true
+        env.planPath = function(key)
+            return W.path({ planning = true, professionKey = key, profession = "Tailoring",
+                sale = { mode = "vendor", values = {}, sources = {} } })
+        end
+        window:OpenPlanning("tailoring")
+        window:SelectTab("path")
+        local frame = window.frame
+        frame.width, frame.height = frame.resizeBounds[1], frame.resizeBounds[2]
+        window:Layout()
+        T.eq(p .. "fixture: every block of the header", stacked(window),
+            "optionsFrame,planRow,targetRow,costBlock,nextBlock,listTitle")
+        T.check(p .. "fixture: the what-if row", window.fromOneBox.frame:IsVisible())
+        T.check(p .. "fixture: the search row", window.searchBox.frame:IsVisible())
+        T.eq(p .. "fixture: three boxes", #window.cost.boxes, 3)
+        T.check(p .. "fixture: and a footnote", #window.cost.footnotes >= 1)
+        -- From the anchors Layout() sets: the list's top under the header,
+        -- its bottom above the window's bottom edge.
+        local list = window.list.frame
+        local room = frame.height - top(list) - list.points[2][5]
+        T.check(p .. "the list has room for two closed steps", room >= LIST_ROOM_LEAST, room)
+        -- Planning opens taller than the smallest window.
+        window.sized = nil
+        window:ApplySize()
+        T.check(p .. "planning opens taller than the smallest", frame.height > frame.resizeBounds[2], frame.height)
     end)
 end
 
@@ -1722,7 +1772,7 @@ T.section("states", function()
     env.shell:ResetClosed()
     window.sized = nil
     window:Update(W.path())
-    T.eq("a saved size under the minimum: the height is raised", frame.height, 440)
+    T.eq("a saved size under the minimum: the height is raised", frame.height, 660)
     T.eq("a saved size under the minimum: the width it had is kept", frame.width, 500)
     addon.db.profile.panelSizes.guide = { width = 300, height = 700 }
     window.sized = nil
@@ -1730,10 +1780,20 @@ T.section("states", function()
     T.eq("a saved width under the minimum is raised too", frame.width .. "x" .. frame.height, "460x700")
     addon.db.profile.panelSizes.guide = nil
     window.sized = nil
-    -- Docked beside a low profession window, the default height is the minimum.
+    -- Docked beside a low profession window, the default height is the
+    -- minimum; beside one between the minimum and 700, as tall as it; beside
+    -- a taller one, 700.
     env.anchor.height = 300
     window:Update(W.path())
-    T.eq("a low profession window: the window is as tall as its minimum", frame.height, 440)
+    T.eq("a low profession window: the window is as tall as its minimum", frame.height, 660)
+    env.anchor.height = 690
+    window.sized = nil
+    window:Update(W.path())
+    T.eq("a profession window of 690: as tall as it", frame.height, 690)
+    env.anchor.height = 952
+    window.sized = nil
+    window:Update(W.path())
+    T.eq("a tall profession window: 700", frame.height, 700)
     env.anchor.height = 500
     window.sized = nil
     window:Update(W.path())

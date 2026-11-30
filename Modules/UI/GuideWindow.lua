@@ -55,11 +55,13 @@ LazyProf.GuideWindow = GuideWindow
 -- raised to it, and the layout has one narrowest case to hold.)
 local DEFAULT_WIDTH = 460
 local MIN_WIDTH, MAX_WIDTH = 460, 640
--- (With every block of the header shown - More options in planning - the
--- list still has room for a handful of rows at the minimum height.)
-local MIN_HEIGHT, MAX_HEIGHT = 440, 900
+-- (With every block of the header shown - planning with More options and
+-- "Plan from skill 1", the line before the list, the cost's three boxes and
+-- a footnote - about 465 of the height is header; the minimum leaves the
+-- list room for two closed steps, planning opens with room for three.)
+local MIN_HEIGHT, MAX_HEIGHT = 660, 900
 local FALLBACK_HEIGHT = 480
-local PLANNING_HEIGHT = 540
+local PLANNING_HEIGHT = 740
 
 -- Header geometry. The window's content keeps MARGIN from its left and right
 -- edges; the status line sits under the title and the blocks start below it.
