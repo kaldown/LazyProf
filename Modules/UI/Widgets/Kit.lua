@@ -3,6 +3,7 @@
 -- round badges, full-size stock buttons and text buttons with an arrow.
 --
 --   Widgets.Fonts / Widgets.Font(role)        font names by role
+--   Widgets.OneLineWidth(fontString)          width of its text on one line
 --   Widgets.Coins(text)                       "65g 49s" -> text with coin icons
 --   Widgets.BOX_STYLES, Widgets.CreateBox(parent, style)
 --   Widgets.CreateBadge(parent, size)         badge:Set(text, "current" | "plain")
@@ -32,6 +33,17 @@ Widgets.Fonts = {
 function Widgets.Font(role)
     local name = Widgets.Fonts[role] or role
     return _G[name] or name
+end
+
+-- The width a font string's text takes on one line, whatever width the
+-- string was given (WoW Forever: GetUnboundedStringWidth,
+-- SimpleFontStringAPIDocumentation.lua:398; a client without it gives
+-- GetStringWidth).
+function Widgets.OneLineWidth(fontString)
+    if fontString.GetUnboundedStringWidth then
+        return fontString:GetUnboundedStringWidth() or 0
+    end
+    return fontString:GetStringWidth() or 0
 end
 
 -- Sizes (first guesses until a screenshot) --------------------------------------
@@ -159,7 +171,7 @@ function Widgets.SetButton(button, text, pressed)
     button:SetText(text)
     -- The same font measures the label as draws it.
     button.measure:SetText(text)
-    local width = button.measure:GetStringWidth() + Widgets.BUTTON_PAD
+    local width = Widgets.OneLineWidth(button.measure) + Widgets.BUTTON_PAD
     button:SetSize(math.max(Widgets.BUTTON_MIN_WIDTH, math.ceil(width)), Widgets.BUTTON_HEIGHT)
     if pressed then
         button:SetButtonState("PUSHED", true)
@@ -193,7 +205,7 @@ local ARROWS = {
 
 local function setTextButton(button, text, arrow)
     button.label:SetText(text)
-    local width = math.ceil(button.label:GetStringWidth())
+    local width = math.ceil(Widgets.OneLineWidth(button.label))
     if ARROWS[arrow] then
         button.arrow:SetTexture(ARROWS[arrow])
         button.arrow:Show()

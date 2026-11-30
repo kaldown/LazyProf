@@ -60,7 +60,6 @@ local MIN_WIDTH, MAX_WIDTH = 460, 640
 -- a footnote - about 465 of the height is header; the minimum leaves the
 -- list room for two closed steps, planning opens with room for three.)
 local MIN_HEIGHT, MAX_HEIGHT = 660, 900
-local FALLBACK_HEIGHT = 480
 local PLANNING_HEIGHT = 740
 
 -- Header geometry. The window's content keeps MARGIN from its left and right
@@ -387,17 +386,6 @@ local function SetColor(region, color)
     region:SetTextColor(color[1], color[2], color[3])
 end
 
--- The width a font string's text takes on one line, whatever width the
--- string was given (WoW Forever: GetUnboundedStringWidth,
--- SimpleFontStringAPIDocumentation.lua:398; a client without it gives
--- GetStringWidth).
-local function OneLineWidth(fontString)
-    if fontString.GetUnboundedStringWidth then
-        return fontString:GetUnboundedStringWidth() or 0
-    end
-    return fontString:GetStringWidth() or 0
-end
-
 -- A title line at the top of a block: the title in the title font at the
 -- left, a grey text at the right, a thin rule under them. textLeft /
 -- textRight and ruleLeft / ruleRight are insets from the block's sides.
@@ -431,7 +419,7 @@ function GuideWindow:Build()
 
     local frame = CreateFrame("Frame", "LazyProfGuideWindow", UIParent, "BackdropTemplate")
     self.frame = frame
-    frame:SetSize(DEFAULT_WIDTH, FALLBACK_HEIGHT)
+    frame:SetSize(DEFAULT_WIDTH, MIN_HEIGHT)
     frame:SetPoint("CENTER")
     frame:SetFrameStrata("MEDIUM")
     frame:SetFrameLevel(10)
@@ -730,7 +718,7 @@ function GuideWindow:ApplySize()
     if self.mode ~= "planning" then
         local anchor = LazyProf.Client:AnchorFrame()
         height = anchor and anchor.GetHeight and anchor:GetHeight() or 0
-        if not height or height <= 0 then height = FALLBACK_HEIGHT end
+        if not height or height <= 0 then height = MIN_HEIGHT end
         height = math.max(MIN_HEIGHT, math.min(700, height))
     end
     LazyProf.PanelShell:ApplySize(self.frame, DEFAULT_WIDTH, height, MIN_WIDTH, MIN_HEIGHT)
@@ -903,7 +891,7 @@ local function LayoutCostBox(box, data, width)
     local amount, font, line = box.amount, "strong", COST_AMOUNT_LINE
     if data.strong then
         amount:SetFontObject(Widgets.Font("total"))
-        if OneLineWidth(amount) <= inner then
+        if Widgets.OneLineWidth(amount) <= inner then
             font, line = "total", COST_TOTAL_LINE
         end
     end
@@ -911,7 +899,7 @@ local function LayoutCostBox(box, data, width)
     -- (After the font: a font object brings a colour of its own.)
     SetColor(amount, data.amountColor or WHITE)
     amount:ClearAllPoints()
-    amount:SetWidth(math.max(inner, math.ceil(OneLineWidth(amount))))
+    amount:SetWidth(math.max(inner, math.ceil(Widgets.OneLineWidth(amount))))
     amount:SetPoint("TOPLEFT", frame, "TOPLEFT", COST_PAD_X, -y)
     y = y + line + COST_SPACING
 
@@ -924,9 +912,9 @@ local function LayoutCostBox(box, data, width)
         if item.text then
             y = y + math.max(COST_LINE, note.label:GetStringHeight() or 0) + COST_SPACING
         else
-            local amountWidth = math.ceil(OneLineWidth(note.amount))
+            local amountWidth = math.ceil(Widgets.OneLineWidth(note.amount))
             note.amount:SetWidth(amountWidth)
-            if math.ceil(OneLineWidth(note.label)) + COST_NOTE_GAP + amountWidth > inner then
+            if math.ceil(Widgets.OneLineWidth(note.label)) + COST_NOTE_GAP + amountWidth > inner then
                 y = y + COST_LINE + COST_SPACING
             end
             note.amount:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -COST_PAD_X, -y)

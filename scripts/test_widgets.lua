@@ -865,5 +865,63 @@ T.eq("pick: its right texts end that room before the row's edge", list.rows[1].r
     T.eq("line: action gone", list.rows[1].action.shown, false)
 end)
 
+-- ===========================================================================
+-- 12. One-line measure, and rows reused with a longer text
+-- ===========================================================================
+section("one-line measure", function()
+    local ui = require("scripts.lib.fakeui").install({ family = "forever" })
+    local addon = { ClientFamily = "forever", Widgets = {} }
+    for _, path in ipairs({ "Modules/UI/Widgets/RowPool.lua", "Modules/UI/Widgets/Kit.lua", "Modules/UI/Widgets/RowList.lua" }) do
+        assert(loadfile(path))("LazyProf", addon)
+    end
+    local W = addon.Widgets
+    local parent = CreateFrame("Frame", nil, UIParent)
+
+    -- As the client does when it wraps: the measure is bounded by the width
+    -- the string was given earlier.
+    local function bounded(fs)
+        function fs:GetStringWidth()
+            local w = self:GetUnboundedStringWidth()
+            if self.width and self.width > 0 then return math.min(w, self.width) end
+            return w
+        end
+    end
+
+    local fs = parent:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    bounded(fs)
+    fs:SetText("Heavy Scorpid Leggings")
+    fs:SetWidth(30)
+    check("one-line: the bounded measure answers less", fs:GetStringWidth() == 30, tostring(fs:GetStringWidth()))
+    check("one-line: Widgets.OneLineWidth gives the whole text",
+        W.OneLineWidth(fs) == fs:GetUnboundedStringWidth() and W.OneLineWidth(fs) > 30, tostring(W.OneLineWidth(fs)))
+
+    local list = W.CreateRowList(parent, "KitReuse")
+    list:SetWidth(300)
+    list:Render({ { kind = "step", text = "15x Enchant Bracer - Greater Intellect", amount = "1g", caption = "reagents to buy", sub = "Skill 1 to 2" } })
+    local row = list.rows[1]
+    bounded(row.amount); bounded(row.caption)
+    list:Render({ { kind = "step", text = "15x Enchant Bracer - Greater Intellect", amount = "1g", caption = "reagents to buy", sub = "Skill 1 to 2" } })
+    local firstTitle = row.title.width
+    list:Render({ { kind = "step", text = "15x Enchant Bracer - Greater Intellect", amount = "1234g 56s 78c", caption = "reagents to buy", sub = "Skill 1 to 2" } })
+    row = list.rows[1]
+    check("step: a longer amount on a reused row is measured whole",
+        row.amount.width == math.ceil(row.amount:GetUnboundedStringWidth()), tostring(row.amount.width))
+    check("step: the title's room shrinks with it", row.title.width < firstTitle,
+        tostring(row.title.width) .. " vs " .. tostring(firstTitle))
+
+    list:Render({ { kind = "pick", text = "A long hat name for the pick row here", sub = "x", right = "+1s", right2 = "same", button = { text = "Use" } } })
+    row = list.rows[1]
+    bounded(row.right); bounded(row.right2)
+    list:Render({ { kind = "pick", text = "A long hat name for the pick row here", sub = "x", right = "+1s", right2 = "same", button = { text = "Use" } } })
+    local firstRoom = row.text.width
+    list:Render({ { kind = "pick", text = "A long hat name for the pick row here", sub = "x",
+        right = "+1234g 56s 78c", right2 = "same", button = { text = "Use" } } })
+    row = list.rows[1]
+    check("pick: a longer right text on a reused row is measured whole",
+        row.right.width == math.ceil(row.right:GetUnboundedStringWidth()), tostring(row.right.width))
+    check("pick: the name's room shrinks with it", row.text.width < firstRoom,
+        tostring(row.text.width) .. " vs " .. tostring(firstRoom))
+end)
+
 print(string.format("\n%d/%d checks passed", total - failures, total))
 os.exit(failures == 0 and 0 or 1)

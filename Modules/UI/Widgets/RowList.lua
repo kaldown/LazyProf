@@ -199,17 +199,6 @@ local function Coins(text)
     return Widgets.Coins and Widgets.Coins(text) or text
 end
 
--- The width a font string's text takes on one line, whatever width the
--- string was given (WoW Forever: GetUnboundedStringWidth,
--- SimpleFontStringAPIDocumentation.lua:398; a client without it gives
--- GetStringWidth).
-local function OneLineWidth(fontString)
-    if fontString.GetUnboundedStringWidth then
-        return fontString:GetUnboundedStringWidth() or 0
-    end
-    return fontString:GetStringWidth() or 0
-end
-
 -- The frame tooltips go beside, when the list was given one (a row, or the
 -- button on it).
 local function TooltipAnchor(owner)
@@ -379,7 +368,7 @@ end
 local function SetTag(tag, text, color)
     tag.text:SetText(Coins(text))
     SetColor(tag.text, color, TAG_GREY)
-    local width = math.ceil(tag.text:GetStringWidth()) + TAG_PAD
+    local width = math.ceil(Widgets.OneLineWidth(tag.text)) + TAG_PAD
     tag:SetSize(width, TAG_HEIGHT)
     return width
 end
@@ -539,8 +528,8 @@ KINDS.line = {
         for _, badge in ipairs(row.badges or {}) do badge:Hide() end
         if row.after then row.after:Hide() end
         if tail then
-            local rightRoom = (desc.right and desc.right ~= "") and (row.right:GetStringWidth() + 6) or 0
-            local textW = math.ceil(row.text:GetStringWidth())
+            local rightRoom = (desc.right and desc.right ~= "") and (Widgets.OneLineWidth(row.right) + 6) or 0
+            local textW = math.ceil(Widgets.OneLineWidth(row.text))
             textW = math.min(textW, math.max(40, width - x - rightOffset - rightRoom))
             row.text:ClearAllPoints()
             row.text:SetPoint("LEFT", row, "LEFT", x, 0)
@@ -711,12 +700,12 @@ KINDS.step = {
         row.amount:SetPoint("TOPRIGHT", row, "TOPRIGHT", -4, -6)
         row.amount:SetText(Coins(desc.amount or ""))
         SetColor(row.amount, desc.amountColor, { 1, 1, 1 })
-        local amountW = math.ceil(row.amount:GetStringWidth())
+        local amountW = math.ceil(Widgets.OneLineWidth(row.amount))
         row.amount:SetWidth(math.max(1, amountW))
         row.caption:ClearAllPoints()
         row.caption:SetPoint("TOPRIGHT", row, "TOPRIGHT", -4, -24)
         row.caption:SetText(Coins(desc.caption or ""))
-        local captionW = math.ceil(row.caption:GetStringWidth())
+        local captionW = math.ceil(Widgets.OneLineWidth(row.caption))
         row.caption:SetWidth(math.max(1, captionW))
         -- The title and the skill line share the room left of the amount /
         -- caption column.
@@ -731,7 +720,7 @@ KINDS.step = {
         if desc.tag then
             tagW = SetTag(row.tag, desc.tag, TAG_DARK) + TAG_GAP
         end
-        local titleW = math.min(math.ceil(OneLineWidth(row.title)), math.max(20, room - tagW))
+        local titleW = math.min(math.ceil(Widgets.OneLineWidth(row.title)), math.max(20, room - tagW))
         row.title:ClearAllPoints()
         row.title:SetPoint("TOPLEFT", row, "TOPLEFT", STEP_TEXT_X, -STEP_TITLE_TOP)
         row.title:SetWidth(math.max(1, titleW))
@@ -804,7 +793,7 @@ KINDS.chips = {
             chip.text:SetPoint("LEFT", chip, "LEFT", CHIP_TEXT_X, 0)
             chip.text:SetText(Coins(spec.text or ""))
             SetColor(chip.text, spec.color, { 1, 1, 1 })
-            local textW = math.ceil(chip.text:GetStringWidth())
+            local textW = math.ceil(Widgets.OneLineWidth(chip.text))
             chip.text:SetWidth(math.max(1, textW))
             local w = CHIP_TEXT_X + textW
             if spec.tag then
@@ -955,7 +944,7 @@ KINDS.pick = {
             fs:SetPoint("RIGHT", row, "RIGHT", -rightOffset, key == "right" and 8 or -8)
             fs:SetText(Coins(desc[key] or ""))
             SetColor(fs, desc[key .. "Color"], { 1, 1, 1 })
-            local w = math.ceil(fs:GetStringWidth())
+            local w = math.ceil(Widgets.OneLineWidth(fs))
             fs:SetWidth(math.max(1, w))
             rightW = math.max(rightW, w)
         end
