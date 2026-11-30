@@ -14,10 +14,18 @@ local T = require("scripts.lib.check").new()
 
 local PROBE = "scripts/shots/LPShots/"
 
--- A window environment with the probe loaded. opts.panel: load the panel too.
+-- A window environment with the probe loaded, and LazyProf's Other recipes
+-- panel as in game. opts.panel: load the probe's panel too. opts.details:
+-- the real recipe details panel instead of the suite's stand-in.
+-- opts.noOtherRecipes: a LazyProf build without the Other recipes panel.
 local function setup(opts)
     opts = opts or {}
-    local env = W.load("forever")
+    local files = {}
+    if not opts.noOtherRecipes then files[#files + 1] = "Modules/UI/OtherRecipes.lua" end
+    if opts.details then files[#files + 1] = "Modules/UI/RecipeDetails.lua" end
+    local env = W.load("forever", files)
+    if not opts.noOtherRecipes then env.addon.OtherRecipes:Initialize() end
+    if opts.details then env.addon.RecipeDetails:Initialize() end
     local ui = env.ui
     _G.LazyProf = env.addon
     env.shots = 0          -- Screenshot() calls
@@ -53,11 +61,78 @@ local function setup(opts)
     return env
 end
 
--- The live window on the suite's Tailoring path, with a list that fits (no
--- scrolling) unless `scrolls` gives a range.
-local function live(env, scrolls)
-    env.window:Update(W.path())
+-- The live window on the suite's Tailoring path (or `path`), with a list
+-- that fits (no scrolling) unless `scrolls` gives a range.
+local function live(env, scrolls, path)
+    env.window:Update(path or W.path())
     env.window.list.frame.scrollRange = scrolls or 0
+end
+
+local HAT = W.recipe(5, "Hat", 100, 150, 160, 170)
+HAT.itemId = 9005
+
+-- The suite's Tailoring path with two other recipes for the Gloves' run
+-- (step 1, skill 143 to 160): the Cape and the Hat. No other run has any.
+local function altPath()
+    local p = W.path()
+    p.prices = { [101] = 100, [102] = 200, [103] = 300, [105] = 100 }
+    p.steps[1].alternatives = {
+        { recipe = W.CAPE, score = 1, color = "orange", expectedSkillups = 1, craftCost = 300 },
+        { recipe = HAT, score = 2, color = "orange", expectedSkillups = 1, craftCost = 100 },
+    }
+    return p
+end
+
+-- A shopping list with a bit of everything: wool to take from the bank and
+-- to buy (sold by a vendor), bolts the character makes from it, dye it
+-- already has and a recipe to learn.
+local function shoppingAccount()
+    local function row(itemId, name, need, have, toBuy, extra)
+        local r = { itemId = itemId, name = name, icon = "icon", need = need, have = have, inBags = have, sources = {},
+            toBuy = toBuy, unitPrice = 100, cost = toBuy * 100, craftable = false, crafted = false }
+        for k, v in pairs(extra or {}) do r[k] = v end
+        return r
+    end
+    local missing = {
+        fromBank = { { itemId = 101, name = "Wool", icon = "icon", have = 40, missing = 40 } },
+        fromMail = {}, fromAuctions = {}, fromGuildBank = {}, fromAlts = {}, toCraft = {}, fromAH = {},
+        recipeCosts = 350, recipeRows = { { recipe = W.CAPE, name = "Cape", cost = 350, sourceInfo = { type = "vendor", cost = 350 } } },
+        rows = {
+            row(101, "Wool", 260, 100, 160, { isVendor = true }),
+            row(102, "Bolt", 55, 0, 0, { craftable = true, crafted = true, craftRecipeName = "Bolt of Wool", craftQuantity = 55,
+                children = { { itemId = 101, name = "Wool", need = 165 } } }),
+            row(104, "Dye", 12, 12, 0),
+        },
+        buyTotal = 16000,
+    }
+    return { missing = missing, reagents = 16000, recipes = 350, spend = 16350, sale = 0, net = 16350 }
+end
+
+-- The row of step n on the Crafts tab.
+local function stepRow(window, n)
+    for _, row in ipairs(window.list.rows) do
+        local d = row.desc
+        if d.kind == "step" and d.badge and d.badge.text == tostring(n) then return row end
+    end
+end
+-- Step n opened by a click on its row (when it is closed).
+local function open(env, n)
+    local row = stepRow(env.window, n)
+    if not row.desc.open then env.ui.fire(row, "OnClick", "LeftButton") end
+end
+-- A click on a button of the window's list.
+local function press(env, text)
+    local _, button = W.findButton(env.window, text)
+    assert(button, "no button " .. text)
+    env.ui.fire(button, "OnClick", "LeftButton")
+end
+-- The numbers of the steps drawn open, in order.
+local function openSteps(window)
+    local out = {}
+    for _, row in ipairs(window.list.rows) do
+        if row.desc.kind == "step" and row.desc.open then out[#out + 1] = row.desc.badge.text end
+    end
+    return table.concat(out, ",")
 end
 
 -- Run the walk to its end. answer(n): what the n-th screenshot is answered
@@ -89,6 +164,27 @@ local function report(run)
     return table.concat(run.lines, "\n")
 end
 
+-- What the report says of one scene: the lines under its "== NN name =="
+-- up to the blank line before the next scene (nil when it was not shot).
+local function scene(run, name)
+    local out
+    for _, line in ipairs(run.lines) do
+        if out then
+            if line == "" then break end
+            out[#out + 1] = line
+        elseif line:match("^== %d+ (.-) ==$") == name then
+            out = {}
+        end
+    end
+    return out and (table.concat(out, "\n") .. "\n") or nil
+end
+
+local function shot(run, name)
+    for _, s in ipairs(run.shots) do
+        if s.name == name then return s end
+    end
+end
+
 local function has(calls, name)
     for _, call in ipairs(calls) do
         if call == name then return true end
@@ -98,14 +194,16 @@ end
 
 T.section("the walk shoots every view of the live window", function()
     local env = setup()
-    live(env)
+    env.account = shoppingAccount()
+    live(env, nil, altPath())
     local ok, why = env.walk:Start({})
     T.check("the walk starts", ok, why)
     T.check("the walk ends", drive(env))
     local run = _G.LPShotsDB and _G.LPShotsDB.run
     T.check("the run is kept in the saved table", type(run) == "table")
     T.eq("scenes shot, in order", names(run),
-        "as-found,crafts,crafts-open-1,crafts-open-2,crafts-hover,recipe-details,shopping,crafts-more,shopping-more")
+        "as-found,crafts,crafts-open-1,crafts-open-2,crafts-hover,recipe-details,other-recipes,"
+        .. "shopping,shopping-hover,crafts-more,shopping-more")
     T.eq("one screenshot per scene", env.shots, #run.shots)
     T.eq("every screenshot answered ok", run.shots[3].result, "ok")
     T.eq("the clock of a screenshot is kept", run.shots[1].clock, "113026_181500")
@@ -113,10 +211,55 @@ T.section("the walk shoots every view of the live window", function()
     T.check("the report names the client build", text:find("1.60.0", 1, true) ~= nil, text)
     T.check("the report has the screen size", text:find("2560x1440", 1, true) ~= nil)
     T.check("the report lists a run of the Crafts tab", text:find("Gloves", 1, true) ~= nil)
-    T.check("the report has the opened run's button", text:find("[Recipe details]", 1, true) ~= nil)
+    T.check("the report has the opened run's buttons", text:find("[Recipe details] [Other recipes (2)]", 1, true) ~= nil, text)
     T.check("the report has the hover's tooltip", text:find("tooltip:", 1, true) ~= nil)
     T.check("the report says which scenes were skipped", text:find("crafts-bottom: skipped", 1, true) ~= nil)
     T.check("recipe details was asked for", has(env.calls, "details"))
+
+    -- The Other recipes panel: step 1 (the run with other recipes) opened
+    -- and its "Other recipes" pressed; the report has the window's header
+    -- and list, and then the panel's rows.
+    local other = scene(run, "other-recipes")
+    T.check("the scene is reported", other ~= nil, text)
+    other = other or ""
+    T.check("the line before the list", other:find("\nnext: shop | Before you craft: take 40 Wool from the bank, ", 1, true) ~= nil, other)
+    T.check("the title over the list", other:find("\nlist: Your plan | 2 recipes, 59 crafts\n", 1, true) ~= nil)
+    T.check("the list's frames: how many", other:find("\nframes: 3\n", 1, true) ~= nil)
+    T.check("a frame: its number, style, rows and badge", other:find("\n  1 current rows 1-4 badge 1\n  2 plain rows 5-6 badge 2\n"
+        .. "  3 gap rows 7-7\nrows: 8, ", 1, true) ~= nil, other)
+    T.check("the opened step's buttons", other:find("actions h=28 | [Recipe details] [Other recipes (2)]", 1, true) ~= nil)
+    T.check("the panel", other:find("\npanel: Other recipes\n", 1, true) ~= nil)
+    local panel = other:match("\npanel: Other recipes\n(.*)$") or ""
+    T.check("the panel's frames", panel:find("^frames: 1\n  1 current rows 2%-2\n") ~= nil, panel)
+    T.check("the panel's rows: the step first", panel:find("\n  [1] group h=24 | Step 1 | skill 143 to 160\n", 1, true) ~= nil)
+    T.check("the panel's rows: the plan's run", panel:find("\n  [2] pick h=40 | 19x Gloves | In your plan | ", 1, true) ~= nil)
+    T.check("the panel's rows: an other recipe with its Use button",
+        panel:find("\n  [4] pick h=40 | Hat | you know it | +2s | 2 crafts more  [Use]\n", 1, true) ~= nil, panel)
+    for _, name in ipairs({ "as-found", "crafts", "recipe-details", "shopping", "crafts-more" }) do
+        T.check("no panel in the scene " .. name, (scene(run, name) or "panel:"):find("panel:", 1, true) == nil)
+    end
+    T.eq("the panel is closed again", env.addon.OtherRecipes.frame.shown, false)
+end)
+
+T.section("the other recipes' scene is skipped when there is nothing to show", function()
+    local env = setup()
+    live(env)    -- no run of the suite's path has other recipes
+    T.check("the walk starts", env.walk:Start({}))
+    T.check("the walk ends", drive(env))
+    local text = report(_G.LPShotsDB.run)
+    T.check("no run with other recipes: skipped", text:find("\nother-recipes: skipped\n", 1, true) ~= nil, text)
+    T.check("the panel was not opened", not env.addon.OtherRecipes.frame.shown)
+    T.eq("the open step is put back (none)", openSteps(env.window), "")
+
+    env = setup({ noOtherRecipes = true })   -- an older LazyProf
+    live(env, nil, altPath())
+    T.check("without the panel: the walk starts", env.walk:Start({}))
+    T.check("without the panel: the walk ends", drive(env))
+    local run = _G.LPShotsDB.run
+    text = report(run)
+    T.check("without the panel: skipped, no error", text:find("\nother-recipes: skipped\n", 1, true) ~= nil, text)
+    T.eq("without the panel: the other scenes", names(run),
+        "as-found,crafts,crafts-open-1,crafts-open-2,crafts-hover,recipe-details,shopping,crafts-more,shopping-more")
 end)
 
 T.section("a list that scrolls is also shot at its end", function()
@@ -134,7 +277,7 @@ end)
 
 T.section("the walk leaves the window as it found it", function()
     local env = setup()
-    live(env)
+    live(env, nil, altPath())
     env.window:SelectTab("shopping", true)
     env.addon.db.profile.showAdvanced = true
     env.window:Render()
@@ -153,17 +296,58 @@ T.section("the walk leaves the window as it found it", function()
     T.eq("the remembered tab is not changed", env.addon.CharStore:Get().lastTab, lastTab)
     T.check("the tooltip is hidden", not env.ui.tooltip.shown)
     T.check("recipe details is closed again", has(env.calls, "detailsHide"))
+    T.check("the panel was shot", names(_G.LPShotsDB.run):find("other-recipes", 1, true) ~= nil)
+    T.eq("the Other recipes panel is closed again", env.addon.OtherRecipes.frame.shown, false)
     T.check("the window is still shown", env.window.frame:IsShown())
+end)
+
+T.section("the open step, both panels and the scroll offsets are put back", function()
+    local env = setup({ details = true })
+    live(env, 120, altPath())
+    local window, other, details = env.window, env.addon.OtherRecipes, env.addon.RecipeDetails
+    -- Before the walk: recipe details on the Shirt (step 2's button), then
+    -- step 1 opened with its Other recipes panel, both lists scrolled.
+    open(env, 2)
+    press(env, "Recipe details")
+    open(env, 1)
+    press(env, "Other recipes (2)")
+    T.check("fixture: both panels shown", other.frame.shown and details.frame.shown)
+    T.check("fixture: recipe details on the Shirt", details.currentRecipe == W.SHIRT)
+    window.list.frame:SetVerticalScroll(30)
+    other.list.frame:SetVerticalScroll(12)
+    env.calls = {}
+    T.check("the walk starts", env.walk:Start({}))
+    T.check("the walk ends", drive(env))
+    local run = _G.LPShotsDB.run
+    T.check("the panel's own scene was shot", shot(run, "other-recipes") ~= nil, names(run))
+    T.check("the view as found has the panel", (scene(run, "as-found") or ""):find("\npanel: Other recipes\n", 1, true) ~= nil)
+    T.check("the next view has not", (scene(run, "crafts") or "panel:"):find("panel:", 1, true) == nil)
+    T.eq("the tab", window.tab, "path")
+    T.eq("More options", env.addon.db.profile.showAdvanced, false)
+    T.eq("the open step: step 1 again, and only it", openSteps(window), "1")
+    T.eq("the panel is shown again", other.frame.shown, true)
+    T.eq("on the step it showed", other.from, 143)
+    local _, button = W.findButton(window, "Other recipes (2)")
+    T.eq("the step's button is held down again", button and button.buttonState, "PUSHED")
+    T.eq("recipe details is shown again", details.frame.shown, true)
+    T.check("on the recipe it showed", details.currentRecipe == W.SHIRT, details.currentRecipe and details.currentRecipe.name)
+    T.eq("the list's scroll offset", window.list.frame:GetVerticalScroll(), 30)
+    T.eq("the panel's scroll offset", other.list.frame:GetVerticalScroll(), 12)
+    for _, forbidden in ipairs({ "pin", "unpin", "target", "recalc", "plan" }) do
+        T.check("no '" .. forbidden .. "' call", not has(env.calls, forbidden))
+    end
 end)
 
 T.section("the walk presses nothing that changes a plan", function()
     local env = setup()
-    live(env)
+    live(env, nil, altPath())
     env.walk:Start({})
     drive(env)
+    T.check("fixture: the panel with its Use buttons was shot", names(_G.LPShotsDB.run):find("other-recipes", 1, true) ~= nil)
     for _, forbidden in ipairs({ "pin", "unpin", "target", "recalc", "plan" }) do
         T.check("no '" .. forbidden .. "' call", not has(env.calls, forbidden))
     end
+    T.eq("no recipe is pinned", #env.addon.CharStore:Profession("tailoring").pins, 0)
     T.eq("no craft-or-buy choice is stored", next(env.addon.CharStore:Get().craftChoices or {}), nil)
 end)
 
@@ -246,10 +430,14 @@ end)
 
 T.section("frame rectangles are reported in screen pixels", function()
     local env = setup()
-    live(env)
+    live(env, nil, altPath())
     local frame = env.window.frame
     function frame:GetRect() return 100, 200, 380, 500 end
     function frame:GetEffectiveScale() return 0.75 end
+    -- The Other recipes panel at the window's right (when it is shown).
+    local panel = env.addon.OtherRecipes.frame
+    function panel:GetRect() return 486, 260, 368, 440 end
+    function panel:GetEffectiveScale() return 0.75 end
     env.walk:Start({})
     drive(env)
     local run = _G.LPShotsDB.run
@@ -258,6 +446,12 @@ T.section("frame rectangles are reported in screen pixels", function()
     T.eq("screen size kept with the shot", run.shots[1].screen, "2560 1440")
     T.check("the rectangle is in the report",
         report(run):find("LazyProfGuideWindow px=141,456,534,703", 1, true) ~= nil, report(run))
+    local otherShot = shot(run, "other-recipes")
+    T.eq("the panel's scene: its crop takes in the panel", otherShot and otherShot.crop, "141 456 1060 703")
+    T.check("the panel's rectangle is in its scene",
+        (scene(run, "other-recipes") or ""):find("\nframe: LazyProfOtherRecipes px=683,456,518,619\n", 1, true) ~= nil,
+        scene(run, "other-recipes"))
+    T.eq("no other scene's crop does", shot(run, "recipe-details").crop, "141 456 534 703")
 end)
 
 T.section("rows are reported as drawn, with cut texts marked", function()
@@ -269,12 +463,20 @@ T.section("rows are reported as drawn, with cut texts marked", function()
             function region:IsTruncated() return true end
         end
     end
+    -- A chip is a frame of its own on its row: its cut name is marked too.
+    local chips
+    for _, r in ipairs(env.window.list.rows) do
+        if r.desc.kind == "chips" and not chips then chips = r end
+    end
+    local chipText = chips.chips[1].text
+    function chipText:IsTruncated() return true end
     env.walk:Start({})
     drive(env)
     local text = report(_G.LPShotsDB.run)
     T.check("a step: its number, title, tag, sub-line and amount",
         text:find("step 1 h=44 | 19x Gloves | NOW | Skill 143 to 160 - orange until 150, then yellow | 19s", 1, true) ~= nil, text)
     T.check("a cut text is marked", text:find('TRUNC:"19x Gloves"', 1, true) ~= nil)
+    T.check("a cut text on a chip is marked", text:find('[buy 19]  TRUNC:"19 MatGloves"', 1, true) ~= nil)
     T.check("a chips row: each chip with what is to do", text:find("chips h=24 | 19 MatGloves [buy 19] ; ", 1, true) == nil
         and text:find("chips h=24 | 19 MatGloves [buy 19]", 1, true) ~= nil, text)
     T.check("an opened step's actions row: its buttons", text:find("actions h=28 | [Recipe details]", 1, true) ~= nil, text)
@@ -310,37 +512,47 @@ T.section("the line before the list is reported in plain letters", function()
     env.window.list.frame.scrollRange = 0
     env.walk:Start({})
     drive(env)
-    local text = report(_G.LPShotsDB.run)
+    local run = _G.LPShotsDB.run
+    local text = report(run)
     T.check("the line: kind and text", text:find("next: shop | Before you craft: buy 2 recipes.", 1, true) ~= nil, text)
-    T.check("on the Shopping view there is none", select(2, text:gsub("next: ", "")) < select(2, text:gsub("tab: ", "")))
+    T.check("on the Crafts view", (scene(run, "crafts") or ""):find("\nnext: shop | ", 1, true) ~= nil)
+    local shopping = 0
+    for _, s in ipairs(run.shots) do
+        if s.name:find("^shopping") then
+            shopping = shopping + 1
+            T.check("on the Shopping view there is none: " .. s.name, (scene(run, s.name) or "next:"):find("next:", 1, true) == nil)
+        end
+    end
+    T.check("fixture: Shopping views were shot", shopping >= 2, names(run))
 end)
 
 T.section("the Shopping tab is reported frame by frame, notes with their badges", function()
     local env = setup()
-    local function row(itemId, name, need, have, toBuy, extra)
-        local r = { itemId = itemId, name = name, icon = "icon", need = need, have = have, inBags = have, sources = {},
-            toBuy = toBuy, unitPrice = 100, cost = toBuy * 100, craftable = false, crafted = false }
-        for k, v in pairs(extra or {}) do r[k] = v end
-        return r
-    end
-    local missing = {
-        fromBank = { { itemId = 101, name = "Wool", icon = "icon", have = 40, missing = 40 } },
-        fromMail = {}, fromAuctions = {}, fromGuildBank = {}, fromAlts = {}, toCraft = {}, fromAH = {},
-        recipeCosts = 350, recipeRows = { { recipe = W.CAPE, name = "Cape", cost = 350, sourceInfo = { type = "vendor", cost = 350 } } },
-        rows = {
-            row(101, "Wool", 260, 100, 160),
-            row(102, "Bolt", 55, 0, 0, { craftable = true, crafted = true, craftRecipeName = "Bolt of Wool", craftQuantity = 55,
-                children = { { itemId = 101, name = "Wool", need = 165 } } }),
-            row(104, "Dye", 12, 12, 0),
-        },
-        buyTotal = 16000,
-    }
-    env.account = { missing = missing, reagents = 16000, recipes = 350, spend = 16350, sale = 0, net = 16350 }
+    env.account = shoppingAccount()
     live(env)
+    -- Where the client draws a table row's texts (GetLeft): the name, the
+    -- four columns, the mark last - though the row makes the mark first.
+    env.window:SelectTab("shopping")
+    for _, r in ipairs(env.window.list.rows) do
+        if r.desc.kind == "cols" then
+            local lefts = { [r.text] = 22, [r.mark] = 380 }
+            for i, col in ipairs(r.cols) do lefts[col] = 170 + 30 * i end
+            for region, left in pairs(lefts) do
+                function region:GetLeft() return left end
+            end
+        end
+    end
+    env.window:SelectTab("path")
     env.walk:Start({})
     T.check("the walk ends", drive(env))
     local run = _G.LPShotsDB.run
     local text = report(run)
+    T.check("a table row: its texts left to right, as drawn",
+        text:find("cols h=18 | Wool | 260 | 100 | 160 | 1g 60s | vendor\n", 1, true) ~= nil, text)
+    T.check("an owned reagent's tick in its Buy cell", text:find("cols h=18 | Dye | 12 | 12 | ok | -\n", 1, true) ~= nil)
+    T.check("the title over the list", text:find("\nlist: Your shopping list | 1 reagent and 1 recipe to buy\n", 1, true) ~= nil)
+    T.check("the Shopping tab's frames", (scene(run, "shopping") or ""):find("\nframes: 3\n  1 plain rows 1-", 1, true) ~= nil,
+        scene(run, "shopping"))
     T.check("a frame's head: its title and its total", text:find("group h=24 | Buy | 1g 60s\n", 1, true) ~= nil, text)
     T.check("a frame's head without a total", text:find("group h=24 | Collect first\n", 1, true) ~= nil)
     T.check("the Learn frame's head", text:find("group h=24 | Learn | 3s 50c\n", 1, true) ~= nil)

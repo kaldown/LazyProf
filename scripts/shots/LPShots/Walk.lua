@@ -1,17 +1,21 @@
 -- LPShots/Walk.lua
 --
 -- Development tool, not part of the LazyProf package. Walks the LazyProf
--- window the way a player would look at it - each tab, a few opened runs, a
--- tooltip, More options - takes one screenshot per view with the game's own
--- Screenshot(), and keeps a text report of what every view showed in
--- LPShotsDB (written to disk at the next reload).
+-- window the way a player would look at it - each tab, a few opened steps, a
+-- tooltip, recipe details, the Other recipes panel, More options - takes one
+-- screenshot per view with the game's own Screenshot(), and keeps a text
+-- report of what every view showed in LPShotsDB (written to disk at the next
+-- reload).
 --
 -- What it may touch (and nothing else): the window's tab, More options, the
--- click of a Crafts run, the "Recipe details" button, a row's hover, the
--- list's scroll offset, and planning when it opened planning itself. It
--- never presses Use, Reset, a craft / buy choice or Buy, and never changes
--- the target, the strategy, selling, the search or a size. When it ends
--- (or is stopped by combat) it puts back what it changed.
+-- click of a Crafts step, the "Recipe details" and "Other recipes" buttons
+-- of an opened step, a row's hover, the list's scroll offset, and planning
+-- when it opened planning itself. It never presses Use, Reset, a craft / buy
+-- choice, Buy or "Shopping list" (it sets the tab itself), and never changes
+-- the target, the strategy, selling, the search or a size. When it ends (or
+-- is stopped by combat) it puts back what it changed: the tab, More options,
+-- the open step, the scroll offsets, recipe details and the Other recipes
+-- panel.
 
 local ADDON_NAME, NS = ...
 
@@ -23,19 +27,31 @@ local GAP = 1.2        -- seconds between screenshots (the file name carries sec
 local TIMEOUT = 5      -- seconds to wait for the screenshot's event
 local MAX_OPEN = 3     -- runs opened one at a time
 local DETAILS_BUTTON = "Recipe details"
-local FRAMES = { "LazyProfRecipeDetails", "LazyProfMerchantPanel", "LazyProfBrowser", "GameTooltip" }
+local OTHER_BUTTON = "Other recipes"   -- "Other recipes (N)"
+local FRAMES = { "LazyProfOtherRecipes", "LazyProfRecipeDetails", "LazyProfMerchantPanel", "LazyProfBrowser", "GameTooltip" }
 
 local function Addon()
     return _G.LazyProf
 end
 
--- Plain text: coin icons back to letters ("65g 49s 63c"), colour codes,
--- other textures and links stripped.
+-- The Other recipes panel beside the window, when this build of LazyProf
+-- has it (older builds do not).
+local function OtherPanel(addon)
+    local other = addon and addon.OtherRecipes
+    if type(other) == "table" and other.ShownFrom and other.Show and other.Hide and other.IsShownFor then
+        return other
+    end
+    return nil
+end
+
+-- Plain text: coin icons back to letters ("65g 49s 63c"), the tick of an
+-- owned reagent as "ok", colour codes, other textures and links stripped.
 local COIN_LETTERS = { Gold = "g", Silver = "s", Copper = "c" }
 local function Plain(s)
     if s == nil then return "" end
     s = tostring(s)
     s = s:gsub("|TInterface\\MoneyFrame\\UI%-(%a+)Icon[^|]*|t", function(kind) return COIN_LETTERS[kind] or "" end)
+    s = s:gsub("|TInterface\\RaidFrame\\ReadyCheck%-Ready[^|]*|t", "ok")
     s = s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("|A.-|a", "")
     s = s:gsub("|H.-|h(.-)|h", "%1"):gsub("|n", " / "):gsub("\r?\n", " / ")
     return s
@@ -98,14 +114,33 @@ local function Texts(frame)
     return found
 end
 
+-- The frames a row keeps more of its texts on (a step's tag, chips and
+-- their tags, buttons, text buttons, badges), those shown.
+local function ChildFrames(row)
+    local out = {}
+    local function add(frame)
+        if type(frame) == "table" and frame.IsShown and frame:IsShown() then out[#out + 1] = frame end
+    end
+    for _, key in ipairs({ "tag", "toggle", "action", "button", "button2" }) do add(row[key]) end
+    for _, key in ipairs({ "chips", "buttons", "badges" }) do
+        for _, frame in ipairs(type(row[key]) == "table" and row[key] or {}) do
+            add(frame)
+            if type(frame) == "table" then add(frame.tag) end
+        end
+    end
+    return out
+end
+
 -- A row as text. A step is "step <number> | <title> | <tag> | <sub-line> |
 -- <amount>", a chips row "chips | <text> [<tag, or ok>] ; ...", an actions row
 -- "actions | [<button>] ...", a frame's head "group | <title> | <total>", a
--- line with badges (a Shopping note) "line | <text> [1][2]<text after them>",
--- from their descriptors (a badge is a frame of its own, not a text of the
--- row); any other row its texts as drawn, left to right (its descriptor's
--- when the client gives no regions). Cut texts of the row are marked
--- whatever its kind.
+-- recipe of the Other recipes panel "pick | <name> | <sub-line> | <right> |
+-- <right2>" (the empty ones left out), a line with badges (a Shopping note)
+-- "line | <text> [1][2]<text after them>", from their descriptors (a badge
+-- is a frame of its own, not a text of the row); any other row its texts as
+-- drawn, left to right (its descriptor's when the client gives no regions).
+-- Cut texts are marked whatever the kind: the row's own and those on its
+-- child frames (ChildFrames).
 local function RowLine(index, row)
     local desc = row.desc or {}
     local kind = tostring(desc.kind or "line")
@@ -114,10 +149,21 @@ local function RowLine(index, row)
         parts[#parts + 1] = t.text
         if t.truncated then cut[#cut + 1] = t.text end
     end
+    for _, child in ipairs(ChildFrames(row)) do
+        for _, t in ipairs(Texts(child)) do
+            if t.truncated then cut[#cut + 1] = t.text end
+        end
+    end
     local head = kind
     if kind == "step" then
         head = "step " .. Plain(desc.badge and desc.badge.text)
         parts = { Plain(desc.text), Plain(desc.tag), Plain(desc.sub), Plain(desc.amount) }
+    elseif kind == "pick" then
+        parts = {}
+        for _, key in ipairs({ "text", "sub", "right", "right2" }) do
+            local text = Plain(desc[key])
+            if text ~= "" then parts[#parts + 1] = text end
+        end
     elseif kind == "chips" then
         local chips = {}
         for _, chip in ipairs(desc.chips or {}) do
@@ -216,8 +262,9 @@ local function Status(self, text)
     if self.opts.onStatus then self.opts.onStatus(text) end
 end
 
--- Put the window in a known state: nothing hovered, nothing opened, the tab
--- and More options as asked.
+-- Put the window in a known state: nothing hovered, nothing opened, no
+-- Other recipes panel, the tab and More options as asked. (Recipe details
+-- is closed when the walk opened it; shown before the walk, it stays.)
 local function Base(self, tab, advanced)
     local addon, window = self.addon, self.window
     if self.hovered then
@@ -229,6 +276,8 @@ local function Base(self, tab, advanced)
         addon.RecipeDetails:Hide()
         self.detailsOpened = false
     end
+    local other = OtherPanel(addon)
+    if other and other:ShownFrom() then other:Hide() end
     for key in pairs(window.expanded) do window.expanded[key] = nil end
     if (addon.db.profile.showAdvanced and true or false) ~= (advanced and true or false) then
         window:OnMoreOptions()
@@ -249,6 +298,23 @@ local function OpenRun(self, index)
     if not row then return false end
     RunScript(row, "OnClick", "LeftButton")
     return true
+end
+
+-- The button of an opened step's actions row whose label starts with
+-- `label`, or nil.
+local function ActionButton(window, label)
+    for _, row in ipairs(Rows(window)) do
+        local d = row.desc
+        if d and d.kind == "actions" and type(row.buttons) == "table" then
+            for i, spec in ipairs(d.buttons or {}) do
+                local text = tostring(spec.text or "")
+                if text:sub(1, #label) == label and type(row.buttons[i]) == "table" then
+                    return row.buttons[i]
+                end
+            end
+        end
+    end
+    return nil
 end
 
 local function Hover(self, pick)
@@ -279,22 +345,39 @@ SCENES[#SCENES + 1] = { name = "crafts-hover", setup = function(self)
     Base(self, "path", false)
     return Hover(self, IsRunRow)
 end }
--- "Recipe details" is the first button of an opened step's actions row.
+-- "Recipe details" is a button of an opened step's actions row.
 SCENES[#SCENES + 1] = { name = "recipe-details", setup = function(self)
     Base(self, "path", false)
     if not OpenRun(self, 1) then return false end
-    for _, row in ipairs(Rows(self.window)) do
-        local d = row.desc
-        local spec = d and d.kind == "actions" and d.buttons and d.buttons[1]
-        local button = type(row.buttons) == "table" and row.buttons[1]
-        if spec and spec.text == DETAILS_BUTTON and type(button) == "table" then
-            RunScript(button, "OnClick", "LeftButton")
-            self.detailsOpened = not self.before.detailsShown
-            return true
-        end
-    end
-    return false
+    local button = ActionButton(self.window, DETAILS_BUTTON)
+    if not button then return false end
+    RunScript(button, "OnClick", "LeftButton")
+    self.detailsOpened = not self.before.detailsShown
+    return true
 end }
+-- The Other recipes panel: the first step that has other recipes opened
+-- (one after the other until a step shows the button) and its "Other
+-- recipes (N)" pressed. Checked again once the view has settled: the panel
+-- draws its rows when it shows, and their icons with the items' data.
+SCENES[#SCENES + 1] = { name = "other-recipes",
+    setup = function(self)
+        Base(self, "path", false)
+        local other = OtherPanel(self.addon)
+        if not other then return false end
+        for i = 1, #RunRows(self.window) do
+            OpenRun(self, i)
+            local button = ActionButton(self.window, OTHER_BUTTON)
+            if button then
+                RunScript(button, "OnClick", "LeftButton")
+                return other:ShownFrom() ~= nil
+            end
+        end
+        return false
+    end,
+    late = function(self)
+        local other = OtherPanel(self.addon)
+        return other ~= nil and other:ShownFrom() ~= nil
+    end }
 -- The end of a list: scrolled only after the view has settled, because the
 -- client works out how far a list scrolls a frame after it was drawn.
 SCENES[#SCENES + 1] = { name = "crafts-bottom",
@@ -310,6 +393,28 @@ SCENES[#SCENES + 1] = { name = "shopping-bottom",
     late = function(self) return ScrollToEnd(self.window) end }
 SCENES[#SCENES + 1] = { name = "crafts-more", setup = function(self) Base(self, "path", true) return true end }
 SCENES[#SCENES + 1] = { name = "shopping-more", setup = function(self) Base(self, "shopping", true) return true end }
+
+-- A row list as report lines: "frames: <count>" and one line per frame
+-- (rows sharing a card) "<n> <style> rows <first>-<last>" with " badge
+-- <text>" when it has one on the rail; then "rows: <count>, scrolled <offset>
+-- of <range>" and one line per row (RowLine).
+local function ListLines(self, list)
+    local cards = list and list.cards or {}
+    Add(self, "frames: " .. #cards)
+    for i, card in ipairs(cards) do
+        local badge = card.badge and card.badge.text and card.badge.text.GetText and Plain(card.badge.text:GetText()) or ""
+        Add(self, string.format("  %d %s rows %s-%s%s", i, tostring(card.style), tostring(card.first), tostring(card.last),
+            badge ~= "" and (" badge " .. badge) or ""))
+    end
+    local frame = list and list.frame
+    local rows = list and list.rows or {}
+    Add(self, string.format("rows: %d, scrolled %s of %s", #rows,
+        tostring(frame and Round(frame:GetVerticalScroll() or 0) or "?"),
+        tostring(frame and frame.GetVerticalScrollRange and Round(frame:GetVerticalScrollRange() or 0) or "?")))
+    for i, row in ipairs(rows) do
+        Add(self, RowLine(i, row))
+    end
+end
 
 -- What the view shows, as report lines. Returns the crop rectangle: the
 -- union of every LazyProf frame and the tooltip (the cropping script adds a
@@ -369,13 +474,19 @@ local function Describe(self)
     if window.nextBlock and window.nextBlock:IsShown() and window.nextStep then
         Add(self, "next:", window.nextStep.kind .. " | " .. (shown(window.nextBlock.text) or ""))
     end
-    local list = window.list and window.list.frame
-    local rows = Rows(window)
-    Add(self, string.format("rows: %d, scrolled %s of %s", #rows,
-        tostring(list and Round(list:GetVerticalScroll() or 0) or "?"),
-        tostring(list and list.GetVerticalScrollRange and Round(list:GetVerticalScrollRange() or 0) or "?")))
-    for i, row in ipairs(rows) do
-        Add(self, RowLine(i, row))
+    -- The title over the list: "list: <title> | <right>" (only while it shows).
+    local title = window.listTitle
+    if title and title:IsShown() then
+        Add(self, "list:", (shown(title.title) or "") .. " | " .. (shown(title.right) or ""))
+    end
+    ListLines(self, window.list)
+    -- The Other recipes panel beside the window, while it shows: its title,
+    -- then its list the same way.
+    local other = OtherPanel(self.addon)
+    local panel = other and other.frame
+    if panel and panel.IsShown and panel:IsShown() then
+        Add(self, "panel:", shown(panel.title) or "?")
+        ListLines(self, other.list)
     end
     local tip = TooltipLines()
     if #tip > 0 then
@@ -404,6 +515,15 @@ local function PickProfession(addon, window)
     return options[1] and options[1].value
 end
 
+-- The craft run of the view drawn last that starts at `from` (how the Other
+-- recipes panel tells its run), or nil.
+local function CraftRun(window, from)
+    for _, stage in ipairs(window.view and window.view.stages or {}) do
+        if stage.kind == "craft" and stage.from == from then return stage end
+    end
+    return nil
+end
+
 local function Restore(self)
     local addon, window, before = self.addon, self.window, self.before
     if self.hovered then
@@ -411,10 +531,26 @@ local function Restore(self)
         self.hovered = nil
     end
     if _G.GameTooltip and _G.GameTooltip.Hide then _G.GameTooltip:Hide() end
-    if self.detailsOpened and addon.RecipeDetails then
-        addon.RecipeDetails:Hide()
+    -- The Other recipes panel: closed, or on the run it showed.
+    local other = OtherPanel(addon)
+    if other then
+        local stage = before.otherFrom and CraftRun(window, before.otherFrom)
+        if stage then
+            if not other:IsShownFor(stage) then other:Show(stage) end
+        elseif other:ShownFrom() then
+            other:Hide()
+        end
+    end
+    -- Recipe details: closed when the walk opened it; shown before the walk,
+    -- on the recipe it showed (the colours then at the profession's skill).
+    local details = addon.RecipeDetails
+    if self.detailsOpened and details then
+        details:Hide()
     end
     self.detailsOpened = false
+    if before.detailsRecipe and details and details.Show and details.currentRecipe ~= before.detailsRecipe then
+        details:Show(before.detailsRecipe)
+    end
     -- The opened runs belong to the profession that was shown: put back
     -- before planning is closed, which switches to another profession's.
     local expanded = before.expandedTable
@@ -432,6 +568,9 @@ local function Restore(self)
         end
     else
         window.tab = before.tab
+    end
+    if before.otherScroll and other and other:ShownFrom() and other.list and other.list.frame then
+        other.list.frame:SetVerticalScroll(before.otherScroll)
     end
 end
 
@@ -617,14 +756,21 @@ function Walk:Start(opts)
     end
 
     local details = addon.RecipeDetails and addon.RecipeDetails.frame
+    local detailsShown = (details and details.IsShown and details:IsShown()) and true or false
     local list = window.list and window.list.frame
+    local other = OtherPanel(addon)
+    local otherFrom = other and other:ShownFrom() or nil
+    local otherList = otherFrom and other.list and other.list.frame
     self.before = {
         tab = window.tab,
         advanced = addon.db.profile.showAdvanced,
         expanded = Copy(window.expanded),
         expandedTable = window.expanded,
         scroll = list and list:GetVerticalScroll() or 0,
-        detailsShown = (details and details.IsShown and details:IsShown()) and true or false,
+        detailsShown = detailsShown,
+        detailsRecipe = detailsShown and addon.RecipeDetails.currentRecipe or nil,
+        otherFrom = otherFrom,
+        otherScroll = otherList and otherList:GetVerticalScroll() or nil,
     }
     self.running = true
     if self.opts.onStart then self.opts.onStart() end
