@@ -521,5 +521,77 @@ section("kit", function()
     T.eq("fake ui: a texture counts as two characters, a colour code as none", r:GetStringWidth(), (1 + 2 + 1 + 2) * 6)
 end)
 
+-- ===========================================================================
+-- 10. Row list: cards, rail, coins, tooltip anchor
+-- ===========================================================================
+section("rowlist cards", function()
+    local T = {
+        eq = function(name, got, want)
+            check(name, got == want, "got " .. tostring(got) .. ", want " .. tostring(want))
+        end,
+        check = check,
+    }
+    local ui = require("scripts.lib.fakeui").install({ family = "forever" })
+    local addon = { ClientFamily = "forever", Widgets = {} }
+    for _, path in ipairs({ "Modules/UI/Widgets/RowPool.lua", "Modules/UI/Widgets/Kit.lua", "Modules/UI/Widgets/RowList.lua" }) do
+        assert(loadfile(path))("LazyProf", addon)
+    end
+    local W = addon.Widgets
+    local parent = CreateFrame("Frame", nil, UIParent)
+    local list = W.CreateRowList(parent, "KitCards")
+    list:SetWidth(400)
+    local rows = {
+        { kind = "line", text = "a", card = "one", cardStyle = "current", badge = { text = "1", style = "current" } },
+        { kind = "line", text = "b", card = "one" },
+        { kind = "line", text = "c", card = "two", badge = { text = "2", style = "plain" } },
+        { kind = "line", text = "hint" },
+    }
+    list:Render(rows)
+    T.eq("cards: one frame per group", #list.cards, 2)
+    T.eq("cards: the first holds rows 1 and 2", list.cards[1].first .. "-" .. list.cards[1].last, "1-2")
+    T.eq("cards: its style", list.cards[1].frame.style, "current")
+    T.eq("cards: no style given is plain", list.cards[2].frame.style, "plain")
+    T.eq("cards: as tall as its rows and padding", list.cards[1].height, 20 + 20 + 2 * 6)
+    T.eq("cards: 8 between frames", list.cards[2].top - (list.cards[1].top + list.cards[1].height), 8)
+    T.eq("cards: rows start inside the frame", list.rows[1].points[1][4], 26 + 8)
+    T.eq("cards: and are narrower by rail and padding", list.rows[1].width, 400 - 26 - 16)
+    T.eq("cards: a row outside starts at the rail", list.rows[4].points[1][4], 26)
+    T.eq("cards: a row after a card has the gap above", -list.rows[4].points[1][5],
+        list.cards[2].top + list.cards[2].height + 8)
+    T.check("cards: the frame is under its rows", list.cards[1].frame.level < list.rows[1].level)
+    T.eq("rail: shown", list.railShown, true)
+    T.eq("rail: the second badge", list.cards[2].badge.text.text, "2")
+    T.eq("rail: its style", list.cards[2].badge.style, "plain")
+    T.eq("rail: the line is drawn with two badges", list.rail.shown, true)
+
+    list:Render({ { kind = "line", text = "a", card = "x" } })
+    T.eq("rail: none without badges", list.railShown, false)
+    T.eq("rail: no line either", list.rail.shown, false)
+    T.eq("cards: rows start at the padding then", list.rows[1].points[1][4], 8)
+
+    local many = {}
+    for i = 1, 30 do many[i] = { kind = "line", text = "s" .. i, card = "c" .. i, badge = { text = tostring(i) } } end
+    list:Render(many)
+    local old = list.cards[30].frame
+    list:Render({ { kind = "line", text = "plain" } })
+    T.eq("cards: none left after a plain render", #list.cards, 0)
+    T.eq("cards: an earlier frame is hidden", old.shown, false)
+    T.eq("rail: gone too", list.railShown, false)
+
+    local desc = { kind = "line", text = "Sells for 1g each", right = "5s", tooltip = { { text = "Cost 2c" } } }
+    list:Render({ desc })
+    T.check("coins: in a row's text", list.rows[1].text.text:find("UI-GoldIcon", 1, true) ~= nil)
+    T.check("coins: in its right text", list.rows[1].right.text:find("UI-SilverIcon", 1, true) ~= nil)
+    T.eq("coins: the descriptor keeps the plain text", desc.text, "Sells for 1g each")
+    ui.fire(list.rows[1], "OnEnter")
+    T.eq("tooltip: stock anchor without one set", ui.tooltip.anchor, "ANCHOR_RIGHT")
+    list:SetTooltipAnchor(parent)
+    ui.fire(list.rows[1], "OnEnter")
+    T.eq("tooltip: no stock anchor", ui.tooltip.anchor, "ANCHOR_NONE")
+    T.eq("tooltip: top at the row's top", ui.tooltip.points[1][1] .. ui.tooltip.points[1][3], "TOPTOP")
+    T.eq("tooltip: beside the anchor frame", ui.tooltip.points[2][2], parent)
+    T.check("coins: in tooltip lines", ui.tooltip.lines[1].text:find("UI-CopperIcon", 1, true) ~= nil)
+end)
+
 print(string.format("\n%d/%d checks passed", total - failures, total))
 os.exit(failures == 0 and 0 or 1)

@@ -359,7 +359,8 @@ function M.install(opts)
 
     -- Tooltip: records what was put in it since the last SetOwner.
     local tooltip = setmetatable({ lines = {} }, { __index = methodFallback })
-    function tooltip:SetOwner(owner, anchor) self.owner, self.anchor, self.lines, self.itemId = owner, anchor, {}, nil end
+    function tooltip:SetOwner(owner, anchor) self.owner, self.anchor, self.lines, self.itemId, self.points = owner, anchor, {}, nil, {} end
+    function tooltip:SetPoint(...) self.points = self.points or {}; self.points[#self.points + 1] = { ... } end
     function tooltip:AddLine(text, r, g, b, wrap) self.lines[#self.lines + 1] = { text = text, r = r, g = g, b = b, wrap = wrap } end
     function tooltip:AddDoubleLine(left, right) self.lines[#self.lines + 1] = { text = left, right = right } end
     function tooltip:SetItemByID(id) self.itemId = id end

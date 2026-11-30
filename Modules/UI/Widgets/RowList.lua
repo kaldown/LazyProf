@@ -45,6 +45,16 @@
 --   a row that only fills its last column has the room of the empty ones.
 -- "sep": a thin line.
 --
+-- Cards and the rail (any kind): neighbouring rows with the same `card` value
+-- share one bordered frame (Widgets.CreateBox, style `cardStyle` of the
+-- card's first row, default "plain") drawn under them; `badge` = { text,
+-- style } puts a round badge on the rail at the left, level with the middle
+-- of that row (the rail exists while any descriptor has a badge). After a
+-- render list.cards holds { key, style, frame, top, height, first, last,
+-- badge } per card (first / last index list.rows). Every text a row sets and
+-- every tooltip line goes through Widgets.Coins; row.desc keeps the plain
+-- text. list:SetTooltipAnchor(frame) puts the tooltips right of that frame.
+--
 -- The scroll bar is only there while something scrolls: the stock scroll
 -- frame hides and shows it by itself once the frame carries
 -- scrollBarHideable (WoW Forever: Blizzard UI source 1.60.1,
@@ -64,6 +74,15 @@ local DEFAULT_HEIGHT = { line = 20, cols = 18, sep = 8 }
 local SUB_HEIGHT = 16
 local SUB_INDENT = 18
 local SUB_COLOR = { 0.7, 0.7, 0.7 }
+
+-- Card layout (first guesses until a screenshot).
+local CARD_GAP = 8
+local CARD_PAD_X = 8
+local CARD_PAD_Y = 6
+local RAIL_WIDTH = 26
+local RAIL_THICKNESS = 2
+local RAIL_COLOR = { 0.36, 0.30, 0.18, 1 }
+Widgets.RowListMetrics = { CARD_GAP = CARD_GAP, CARD_PAD_X = CARD_PAD_X, CARD_PAD_Y = CARD_PAD_Y, RAIL_WIDTH = RAIL_WIDTH }
 
 -- Column geometry of a "cols" row: the widths of its right-aligned columns,
 -- left to right, and what is kept free right of the last one (the mark
@@ -102,9 +121,31 @@ local function SetBackground(row, color)
     end
 end
 
+local function Coins(text)
+    return Widgets.Coins and Widgets.Coins(text) or text
+end
+
+-- The frame tooltips go beside, when the list was given one (a row, or the
+-- button on it).
+local function TooltipAnchor(owner)
+    local list = owner.rowList
+    if not list and owner.GetParent then
+        local parent = owner:GetParent()
+        list = parent and parent.rowList
+    end
+    return list and list.tooltipAnchor
+end
+
 local function ShowTooltip(owner, desc)
     if not (desc.itemId or desc.tooltip) then return end
-    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    local anchor = TooltipAnchor(owner)
+    if anchor then
+        GameTooltip:SetOwner(owner, "ANCHOR_NONE")
+        GameTooltip:SetPoint("TOP", owner, "TOP", 0, 0)
+        GameTooltip:SetPoint("LEFT", anchor, "RIGHT", 2, 0)
+    else
+        GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    end
     if desc.itemId then
         GameTooltip:SetItemByID(desc.itemId)
         if desc.tooltip and #desc.tooltip > 0 then
@@ -112,7 +153,7 @@ local function ShowTooltip(owner, desc)
         end
     end
     for _, line in ipairs(desc.tooltip or {}) do
-        GameTooltip:AddLine(line.text or line[1], line.r or line[2] or 1, line.g or line[3] or 1,
+        GameTooltip:AddLine(Coins(line.text or line[1]), line.r or line[2] or 1, line.g or line[3] or 1,
             line.b or line[4] or 1, true)
     end
     GameTooltip:Show()
@@ -231,7 +272,7 @@ KINDS.line = {
             row.lead:ClearAllPoints()
             row.lead:SetPoint("LEFT", row, "LEFT", x, 0)
             row.lead:SetWidth(leadWidth)
-            row.lead:SetText(desc.lead)
+            row.lead:SetText(Coins(desc.lead))
             SetColor(row.lead, desc.leadColor, { 1, 0.82, 0 })
             row.lead:Show()
             x = x + leadWidth
@@ -245,7 +286,7 @@ KINDS.line = {
 
         row.right:ClearAllPoints()
         row.right:SetPoint("RIGHT", row, "RIGHT", -rightOffset, 0)
-        row.right:SetText(desc.right or "")
+        row.right:SetText(Coins(desc.right or ""))
         SetColor(row.right, desc.rightColor, { 1, 1, 1 })
 
         row.text:SetFontObject(Font(desc.font or "GameFontHighlightSmall"))
@@ -257,7 +298,7 @@ KINDS.line = {
             row.text:SetPoint("RIGHT", row, "RIGHT", -rightOffset, 0)
         end
         row.text:SetWordWrap(desc.wrap and true or false)
-        row.text:SetText(desc.text or "")
+        row.text:SetText(Coins(desc.text or ""))
         SetColor(row.text, desc.color, desc.sub and SUB_COLOR or { 1, 1, 1 })
 
         -- A wrapped line is as tall as its text needs.
@@ -304,7 +345,7 @@ KINDS.cols = {
             row.lead:ClearAllPoints()
             row.lead:SetPoint("LEFT", row, "LEFT", x, 0)
             row.lead:SetWidth(leadWidth)
-            row.lead:SetText(desc.lead)
+            row.lead:SetText(Coins(desc.lead))
             SetColor(row.lead, desc.leadColor, { 1, 0.82, 0 })
             row.lead:Show()
             x = x + leadWidth
@@ -342,7 +383,7 @@ KINDS.cols = {
                 col:ClearAllPoints()
                 col:SetWidth(widths[i])
                 col:SetPoint("RIGHT", row, "RIGHT", -right, 0)
-                col:SetText(value)
+                col:SetText(Coins(value))
                 SetColor(col, desc.colColors and desc.colColors[i], header and { 1, 0.82, 0 } or { 1, 1, 1 })
                 col:Show()
                 right = right + widths[i]
@@ -356,7 +397,7 @@ KINDS.cols = {
         row.text:ClearAllPoints()
         row.text:SetPoint("LEFT", row, "LEFT", x, 0)
         row.text:SetPoint("RIGHT", row, "RIGHT", -textEnd - 2, 0)
-        row.text:SetText(desc.text or "")
+        row.text:SetText(Coins(desc.text or ""))
         SetColor(row.text, desc.color, header and { 1, 0.82, 0 } or { 1, 1, 1 })
         if not layout.mark then
             ApplyButton(row, "button", nil, 0, height)
@@ -370,7 +411,7 @@ KINDS.cols = {
             ApplyButton(row, "button", spec, 2, height)
         else
             ApplyButton(row, "button", nil, 0, height)
-            row.mark:SetText(desc.mark or "")
+            row.mark:SetText(Coins(desc.mark or ""))
         end
         return height
     end,
@@ -413,6 +454,17 @@ function Widgets.CreateRowList(parent, name)
         bar:Hide()
         list.barHides = true
     end
+    list.rail = list.content:CreateTexture(nil, "BACKGROUND")
+    list.rail:SetColorTexture(RAIL_COLOR[1], RAIL_COLOR[2], RAIL_COLOR[3], RAIL_COLOR[4])
+    list.rail:Hide()
+    list.railShown = false
+    list.cards = {}
+    list.cardPool = Widgets.RowPool.New(function()
+        return Widgets.CreateBox(list.content, "plain")
+    end)
+    list.badgePool = Widgets.RowPool.New(function()
+        return Widgets.CreateBadge(list.content)
+    end)
     for kind, def in pairs(KINDS) do
         list.pools[kind] = Widgets.RowPool.New(function()
             return def.build(list.content)
@@ -428,20 +480,66 @@ function RowList:SetWidth(width)
     self.content:SetWidth(width)
 end
 
+-- Frames of rows that share a card go under the rows, badges above them.
+function RowList:SetTooltipAnchor(frame)
+    self.tooltipAnchor = frame
+end
+
 function RowList:Render(descriptors, toTop)
     for _, pool in pairs(self.pools) do
         pool:ReleaseAll()
     end
+    self.cardPool:ReleaseAll()
+    self.badgePool:ReleaseAll()
     self.rows = {}
+    self.cards = {}
+    local railX = 0
+    for _, desc in ipairs(descriptors) do
+        if desc.badge then railX = RAIL_WIDTH break end
+    end
+    self.railShown = railX > 0
+    local base = self.content:GetFrameLevel() or 1
     local width = self.width or self.frame:GetWidth() or 0
     local y = 0
-    for _, desc in ipairs(descriptors) do
+    local open          -- the card being filled
+    local badgeYs = {}  -- vertical centres of the badges
+    local function closeCard()
+        if not open then return end
+        y = y + CARD_PAD_Y
+        open.height = y - open.top
+        open.frame:SetHeight(open.height)
+        open = nil
+    end
+    for index, desc in ipairs(descriptors) do
         local def = KINDS[desc.kind] or KINDS.line
         local row = self.pools[KINDS[desc.kind] and desc.kind or "line"]:Acquire()
         local sub = desc.sub and def == KINDS.line
         local indent = desc.indent or (sub and SUB_INDENT or 0)
         local height = desc.height or (sub and SUB_HEIGHT) or DEFAULT_HEIGHT[desc.kind] or DEFAULT_HEIGHT.line
+        -- Cards open and close here, so every row kind gets them.
+        if desc.card then
+            if not (open and open.key == desc.card) then
+                closeCard()
+                if y > 0 then y = y + CARD_GAP end
+                local frame = self.cardPool:Acquire()
+                frame:SetStyle(desc.cardStyle or "plain")
+                frame:SetFrameLevel(base)
+                frame:SetWidth(math.max(1, width - railX))
+                frame:SetPoint("TOPLEFT", self.content, "TOPLEFT", railX, -y)
+                frame:Show()
+                open = { key = desc.card, style = frame.style, frame = frame, top = y, first = #self.rows + 1 }
+                self.cards[#self.cards + 1] = open
+                y = y + CARD_PAD_Y
+            end
+        elseif open then
+            closeCard()
+            y = y + CARD_GAP
+        end
+        local inset = railX + (open and CARD_PAD_X or 0)
+        local avail = width - inset - (open and CARD_PAD_X or 0)
         row.desc = desc
+        row.rowList = self
+        row:SetFrameLevel(base + 1)
         row:SetAlpha(desc.alpha or 1)
         if not def.plain then
             SetBackground(row, desc.bg)
@@ -449,14 +547,35 @@ function RowList:Render(descriptors, toTop)
         end
         -- Placed and shown before it is filled, so wrapped text is measured
         -- on a row that has its place and width.
-        row:SetWidth(math.max(1, width - indent))
+        row:SetWidth(math.max(1, avail - indent))
         row:SetHeight(height)
-        row:SetPoint("TOPLEFT", self.content, "TOPLEFT", indent, -y)
+        row:SetPoint("TOPLEFT", self.content, "TOPLEFT", inset + indent, -y)
         row:Show()
-        height = def.apply(row, desc, width - indent, height)
+        height = def.apply(row, desc, avail - indent, height)
         row:SetHeight(height)
         self.rows[#self.rows + 1] = row
+        if open then open.last = #self.rows end
+        if desc.badge then
+            local badge = self.badgePool:Acquire()
+            local centre = y + height / 2
+            badge:Set(desc.badge.text or "", desc.badge.style)
+            badge:SetFrameLevel(base + 2)
+            badge:SetPoint("CENTER", self.content, "TOPLEFT", RAIL_WIDTH / 2, -centre)
+            badge:Show()
+            badgeYs[#badgeYs + 1] = centre
+            if open and not open.badge then open.badge = badge end
+        end
         y = y + height
+    end
+    closeCard()
+    if #badgeYs >= 2 then
+        local first, last = badgeYs[1], badgeYs[#badgeYs]
+        self.rail:ClearAllPoints()
+        self.rail:SetPoint("TOPLEFT", self.content, "TOPLEFT", RAIL_WIDTH / 2 - RAIL_THICKNESS / 2, -first)
+        self.rail:SetSize(RAIL_THICKNESS, last - first)
+        self.rail:Show()
+    else
+        self.rail:Hide()
     end
     self.content:SetHeight(math.max(y + 8, 1))
     if toTop then
