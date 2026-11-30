@@ -104,8 +104,9 @@ end
 
 -- The icon of the item a recipe makes: the question mark while the item's
 -- data has not arrived (then also true: the icon is still missing), nil for
--- a recipe that makes no item (an enchant).
-local function RunIcon(recipe)
+-- a recipe that makes no item (an enchant). (Also the icon of an other
+-- recipe in the Other recipes panel.)
+function Stages.RunIcon(recipe)
     if not recipe.itemId then return nil end
     local _, _, icon = Utils.GetItemInfo(recipe.itemId)
     if icon then return icon end
@@ -326,7 +327,7 @@ end
 --                  path.sale.values; none: nothing is counted as sold)
 -- Returns stages, summary (Stages.Totals of all stages plus currentIndex).
 -- A craft stage carries, among others, `icon` (the crafted item's icon, see
--- RunIcon; `iconMissing` = true while it is the question mark because the
+-- Stages.RunIcon; `iconMissing` = true while it is the question mark because the
 -- item's data has not arrived) and `materials` (the Materials rows of its shown quantity, each
 -- with `madeBy`: the earlier craft stages that supplied part of it).
 function Stages.Build(path, opts)
@@ -403,7 +404,7 @@ function Stages.Build(path, opts)
                         fromDisplay = math.floor(step.skillStart), toDisplay = math.floor(step.skillStart),
                     }
                 end
-                local icon, iconMissing = RunIcon(recipe)
+                local icon, iconMissing = Stages.RunIcon(recipe)
                 current = {
                     kind = "craft", recipe = recipe, bridge = step.bridge and true or nil,
                     icon = icon, iconMissing = iconMissing,

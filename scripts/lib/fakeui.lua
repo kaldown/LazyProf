@@ -52,8 +52,18 @@ function M.install(opts)
         function r:SetSize(w, h) self.width, self.height = w, h end
         function r:GetWidth() return self.width or 0 end
         function r:GetHeight() return self.height or 0 end
-        function r:GetStringWidth() return self.text and #tostring(self.text) * 6 or 0 end
-        function r:GetUnboundedStringWidth() return self.text and #tostring(self.text) * 6 or 0 end
+        -- Six pixels a character; a colour code and |r count for nothing, a
+        -- texture escape for two characters. In the large font (16 against
+        -- the 12 these six pixels stand for) nine: what is drawn in it is
+        -- money, whose digits and font-high coin icons run wide.
+        local LARGE_FONT, LARGE_WIDTH = "GameFontNormalLarge", 9
+        local function measure(text, font)
+            if not text then return 0 end
+            local s = tostring(text):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "XX")
+            return #s * (font == LARGE_FONT and LARGE_WIDTH or 6)
+        end
+        function r:GetStringWidth() return measure(self.text, self.font) end
+        function r:GetUnboundedStringWidth() return measure(self.text, self.font) end
         function r:GetStringHeight() return self.stringHeight or 0 end
         function r:SetFontObject(f) self.font = f end
         function r:SetParent(p) self.parent = p end
@@ -352,7 +362,8 @@ function M.install(opts)
 
     -- Tooltip: records what was put in it since the last SetOwner.
     local tooltip = setmetatable({ lines = {} }, { __index = methodFallback })
-    function tooltip:SetOwner(owner, anchor) self.owner, self.anchor, self.lines, self.itemId = owner, anchor, {}, nil end
+    function tooltip:SetOwner(owner, anchor) self.owner, self.anchor, self.lines, self.itemId, self.points = owner, anchor, {}, nil, {} end
+    function tooltip:SetPoint(...) self.points = self.points or {}; self.points[#self.points + 1] = { ... } end
     function tooltip:AddLine(text, r, g, b, wrap) self.lines[#self.lines + 1] = { text = text, r = r, g = g, b = b, wrap = wrap } end
     function tooltip:AddDoubleLine(left, right) self.lines[#self.lines + 1] = { text = left, right = right } end
     function tooltip:SetItemByID(id) self.itemId = id end

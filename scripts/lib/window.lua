@@ -8,8 +8,8 @@
 --   local env = W.load("forever")     -- env.addon, env.ui, env.window (the GuideWindow module)
 --   env.calls                          -- names of stubbed calls, in order
 --   W.recipe(...), W.step(...), W.path(extra)
---   W.rowTexts(window), W.findRow(window, text), W.findButton(window, text)
---   W.receiptTexts(window)
+--   W.rowTexts(window), W.findRow(window, text), W.findButton(window, text) -> row, button
+--   W.costTexts(window), W.plain(text)
 
 local fakeui = require("scripts.lib.fakeui")
 
@@ -69,6 +69,7 @@ local FILES = {
     "Modules/Guide/Views.lua",
     "Modules/UI/Widgets/PanelShell.lua",
     "Modules/UI/Widgets/RowPool.lua",
+    "Modules/UI/Widgets/Kit.lua",
     "Modules/UI/Widgets/Dropdown.lua",
     "Modules/UI/Widgets/Controls.lua",
     "Modules/UI/Widgets/Slider.lua",
@@ -219,59 +220,130 @@ function M.load(family, extraFiles)
     return env
 end
 
--- Texts of the list's rows, one per line (lead, text and right text).
+-- A line's text with its badges, "[1][2]", and the text after them:
+-- "for steps [1][2], to make Bolt".
+local function LineText(d)
+    local text = d.text or ""
+    if d.badges and #d.badges > 0 then
+        local badges = {}
+        for _, badge in ipairs(d.badges) do
+            badges[#badges + 1] = "[" .. tostring(type(badge) == "table" and badge.text or badge) .. "]"
+        end
+        text = text .. " " .. table.concat(badges)
+    end
+    return text .. (d.after or "")
+end
+
+-- Texts of the list's rows, one per line: a step as "<number> | <title> |
+-- <amount>"; a chips row as its chips, "<text> [<tag, or ok>]" joined with
+-- " / "; an actions row as its buttons, "[<text>]"; any other row as its lead,
+-- text (a line's badges and the text after them included, LineText),
+-- columns and right text joined with " | " (a frame's head: "<title> |
+-- <total>").
 function M.rowTexts(window)
     local out = {}
     for _, row in ipairs(window.list.rows) do
         local d = row.desc
         local parts = {}
-        if d.lead then parts[#parts + 1] = d.lead end
-        parts[#parts + 1] = d.text or ""
-        if d.cols then parts[#parts + 1] = table.concat(d.cols, ",") end
-        if d.right and d.right ~= "" then parts[#parts + 1] = d.right end
+        if d.kind == "step" then
+            parts = { d.badge and d.badge.text or "", d.text or "", d.amount or "" }
+        elseif d.kind == "chips" then
+            local chips = {}
+            for _, chip in ipairs(d.chips or {}) do chips[#chips + 1] = chip.text .. " [" .. (chip.tag or "ok") .. "]" end
+            parts[1] = table.concat(chips, " / ")
+        elseif d.kind == "actions" then
+            local buttons = {}
+            for _, button in ipairs(d.buttons or {}) do buttons[#buttons + 1] = "[" .. button.text .. "]" end
+            parts[1] = table.concat(buttons, " ")
+        else
+            if d.lead then parts[#parts + 1] = d.lead end
+            parts[#parts + 1] = LineText(d)
+            if d.cols then parts[#parts + 1] = table.concat(d.cols, ",") end
+            if d.right and d.right ~= "" then parts[#parts + 1] = d.right end
+        end
         out[#out + 1] = table.concat(parts, " | ")
     end
     return out
 end
 
--- The receipt's lines as shown, one per line: label, amount and note joined
--- with " | " (a line that is only a note is just the note).
-function M.receiptTexts(window)
+-- A text as the views wrote it: the coin icons the widget layer put in
+-- turned back into letters ("65g 49s 63c"), colour codes left out.
+local COIN_LETTERS = { Gold = "g", Silver = "s", Copper = "c" }
+function M.plain(text)
+    if type(text) ~= "string" then return text end
+    text = text:gsub("|TInterface\\MoneyFrame\\UI%-(%a+)Icon[^|]*|t", function(kind) return COIN_LETTERS[kind] or "" end)
+    return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+end
+
+-- What the cost block shows, one line per box: its caption, its amount and
+-- its notes (a note's label and amount joined with a space) joined with
+-- " | "; then one line per footnote. Nothing while the block is hidden.
+function M.costTexts(window)
     local out = {}
-    for _, row in ipairs(window.receiptRows or {}) do
-        local parts = {}
-        for _, key in ipairs({ "label", "amount", "note" }) do
-            local region = row[key]
-            if region.shown and region.text and region.text ~= "" then
-                parts[#parts + 1] = region.text
-            end
+    if not (window.costBlock and window.costBlock.shown) then return out end
+    local function text(region)
+        if region and region.shown ~= false and region.text and region.text ~= "" then
+            return M.plain(region.text)
         end
-        if #parts > 0 then
+    end
+    for _, box in ipairs(window.costBoxes or {}) do
+        if box.frame.shown then
+            local parts = {}
+            parts[#parts + 1] = text(box.caption)
+            parts[#parts + 1] = text(box.amount)
+            for _, note in ipairs(box.notes) do
+                local label, amount = text(note.label), text(note.amount)
+                if label then parts[#parts + 1] = label .. (amount and (" " .. amount) or "") end
+            end
             out[#out + 1] = table.concat(parts, " | ")
         end
+    end
+    for _, foot in ipairs(window.costFoot or {}) do
+        out[#out + 1] = text(foot)
     end
     return out
 end
 
--- The row that carries a button with this text.
+-- The row that carries a button with this text, and the button's frame: the
+-- row's own button (`button`), one of an actions row's buttons, a line's
+-- action, or the toggle of a chips or actions row ("Details", "Hide details").
 function M.findButton(window, text)
     for _, row in ipairs(window.list.rows) do
-        local button = row.desc.button
-        if button and button.text == text then
-            return row
+        local d = row.desc
+        if d.button and d.button.text == text then
+            return row, row.button
+        end
+        for i, spec in ipairs(d.buttons or {}) do
+            if spec.text == text then return row, row.buttons[i] end
+        end
+        if d.action and d.action.text == text then
+            return row, row.action
+        end
+        if d.toggle and d.toggle.text == text then
+            return row, row.toggle
         end
     end
 end
 
 -- The row whose descriptor text contains `needle` (plain text).
--- (A Shopping note - "for 2. Shirt, to make Bolt" - is about the row above
--- it and is never the row looked for.)
+-- (A Shopping note - "for steps [1][2], to make Bolt" - is about the row above
+-- it, and a frame's head - "Buy" - is about the rows under it: neither is
+-- ever the row looked for.)
 function M.findRow(window, needle)
     for _, row in ipairs(window.list.rows) do
         local d = row.desc
-        if not d.note and ((d.text and d.text:find(needle, 1, true)) or (d.lead and d.lead:find(needle, 1, true))) then
+        if not d.note and d.kind ~= "group"
+            and ((d.text and d.text:find(needle, 1, true)) or (d.lead and d.lead:find(needle, 1, true))) then
             return row
         end
+    end
+end
+
+-- The head row of the frame with this title ("Collect first", "Buy",
+-- "Learn" on the Shopping tab), or nil.
+function M.findGroup(window, title)
+    for _, row in ipairs(window.list.rows) do
+        if row.desc.kind == "group" and row.desc.text == title then return row end
     end
 end
 

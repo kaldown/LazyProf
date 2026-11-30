@@ -7,9 +7,9 @@ Development helpers. Nothing here is part of the addon package (`.pkgmeta` leave
 
 | Piece | What it does |
 |---|---|
-| `LPShots/` | A second, small addon for WoW Forever (interface 16001). It shows a panel with two numbered buttons and a line that says which one is next. **1** walks the LazyProf window - the Crafts and Shopping tabs, the first runs opened one at a time, a tooltip, recipe details, the end of a list that scrolls, both tabs with More options - and takes one screenshot per view with the game's own screenshot call. **2** reloads the interface, which is when the game writes the report to disk. |
+| `LPShots/` | A second, small addon for WoW Forever (interface 16001). It shows a panel with two numbered buttons and a line that says which one is next. **1** walks the LazyProf window - the Crafts and Shopping tabs, the first steps opened one at a time, a tooltip, recipe details, the Other recipes panel, the end of a list that scrolls, both tabs with More options (see "The views" below) - and takes one screenshot per view with the game's own screenshot call. **2** reloads the interface, which is when the game writes the report to disk. |
 | `shots.sh` | `get`: copies the probe's report (`LPShots.lua`), LazyProf's saved file (`LazyProf.lua`) and the screenshots of the last hour into `exchange/inbox/get-<date>-<time>/`. `install` / `remove`: the link in the game's AddOns folder. `report`: the two scripts below on the newest copy. `file`: report, then move the folder to `exchange/ui/<date>-<topic>/`. |
-| `report.lua` | `LPShots.lua` to `report.txt` (title, status, receipt, every row as drawn, cut texts marked `TRUNC`, tooltip lines, frame rectangles in pixels) and `shots.tsv`. |
+| `report.lua` | `LPShots.lua` to `report.txt` (what every view showed, see "The report" below) and `shots.tsv`. |
 | `crop.py` | Cuts each screenshot to the LazyProf frames (`cropped/NN-scene.png`). Needs Pillow. |
 
 ## Use
@@ -28,8 +28,8 @@ Each time:
 
 1. In game, open a profession. The panel appears beside the LazyProf window and says
    "Step 1 of 2: press 1", with button 1 marked green. Press **1**. The panel hides, the window
-   changes tab and opens runs by itself for about half a minute, and the game says "Screen
-   Captured" for each view. Leave the mouse off the window meanwhile.
+   changes tab, opens steps and the Other recipes panel by itself for about half a minute, and
+   the game says "Screen Captured" for each view. Leave the mouse off the window meanwhile.
 2. When it is done a sound plays, the panel is back and says "Step 2 of 2: press 2 now", with
    button 2 marked green. Press **2** (reload). After the reload a green line on the screen and
    in the chat says the report is saved.
@@ -44,15 +44,63 @@ alone is enough to hand over a single view.
 `make shots-file TOPIC=crafts-tab-lw-282` does the report (if it is not there yet) and moves the
 folder to `exchange/ui/<date>-<topic>/`, where looked-at screenshots are kept.
 
+## The views
+
+In this order; a view with nothing to show is skipped, and the report says so
+(`crafts-open-3: skipped`).
+
+| Scene | What it shows |
+|---|---|
+| `as-found` | The window as the player left it. |
+| `crafts` | The Crafts tab, nothing opened, More options off. |
+| `crafts-open-1` to `-3` | The first three steps, each opened on its own. |
+| `crafts-hover` | The tooltip of the first step. |
+| `recipe-details` | Step 1 opened and its "Recipe details" pressed: the panel beside the window. |
+| `other-recipes` | The first step that has other recipes opened and its "Other recipes (N)" pressed: the panel beside the window. Skipped when no step has any, or when the LazyProf build has no such panel. |
+| `crafts-bottom` | The end of the Crafts tab (only when the list scrolls). |
+| `shopping` | The Shopping tab. |
+| `shopping-hover` | The tooltip of the first Shopping row that has one. |
+| `shopping-bottom` | The end of the Shopping tab (only when the list scrolls). |
+| `crafts-more`, `shopping-more` | Both tabs with More options. |
+| `probe-panel` | The probe's own panel, after the walk. |
+
+## The report
+
+Per view, under `== NN scene ==`:
+
+- `frame: <name> px=<x>,<y>,<w>,<h>`: each LazyProf frame on screen (the window, its tabs, recipe
+  details, the Other recipes panel, the merchant panel, the browser, the tooltip) in screen
+  pixels; the screenshot is cut to them all.
+- `title:`, `status:`, `tab: <tab>  more options: <on|off>`.
+- `cost: <caption> | <amount> | <note>; <note>` per box of the cost, `cost note: <text>` per
+  footnote.
+- `next: <kind> | <text>`: the line before the list ("Before you craft: ..."), Crafts tab only.
+- `list: <title> | <right>`: the title over the list ("Your plan | 2 recipes, 59 crafts").
+- `frames: <count>`, then one line per frame of rows: `<n> <style> rows <first>-<last>`, and
+  `badge <number>` when it has a number on the rail.
+- `rows: <count>, scrolled <offset> of <range>`, then one line per row, `[<n>] <kind> h=<height> |
+  ...`: a step `step <number> | <title> | <tag> | <sub-line> | <amount>`; a reagents row
+  `chips | <text> [<buy N, or ok>] ; ...`; the buttons of an opened step `actions | [<button>]
+  ...`; a frame's head `group | <title> | <total>`; a recipe in the Other recipes panel `pick |
+  <name> | <sub-line> | <right> | <right2>` (the empty ones left out); a Shopping note `line | <text> [1][2]<text after>`;
+  any other row its texts as drawn, left to right (an owned reagent's tick reads `ok`). Then the
+  row's buttons `[Use]`, `(opened)` on an opened step, and `TRUNC:"<text>"` for every text that
+  is cut short, on the row or on one of its chips, tags or buttons.
+- `panel: Other recipes` while that panel shows, then its `frames:` and `rows:` the same way.
+- `tooltip:` and its lines, while a tooltip shows.
+- `shot: <ok|failed|no answer> at <clock>`.
+
 ## Adding a view or more detail
 
 The walk is a list of scenes in `LPShots/Walk.lua` (`SCENES`). A scene has a `name`, a `setup`
 that brings the window into the view and returns whether there is something to shoot, and
-optionally a `late` step that runs once the view has settled (used for scrolling to a list's end).
-Start a scene from `Base(self, tab, moreOptions)`, which closes what the scene before it opened.
-What a view is reported as is written by `Describe` (frames, title, status, receipt, rows,
-tooltip) and `RowLine` (one row); add lines there when a report should say more. The panel's own
-texts and its switch are in `LPShots/Panel.lua`.
+optionally a `late` step that runs once the view has settled (used for scrolling to a list's end,
+and to check that the Other recipes panel still shows). Start a scene from `Base(self, tab,
+moreOptions)`, which closes what the scene before it opened. What a view is reported as is
+written by `Describe` (frames, title, status, cost, the line before the list, the list's title,
+the panel, tooltip), `ListLines` (a list: its frames and rows) and `RowLine` (one row); add lines
+there when a report should say more. The panel's own texts and its switch are in
+`LPShots/Panel.lua`.
 
 Keep to the rule below: a new scene may read anything, but may only press what changes nothing
 the player keeps. `scripts/test_shots.lua` runs the whole walk against the real window, so add
@@ -61,11 +109,14 @@ into the game from this repository, so after a change a `/reload` is enough.
 
 ## What the probe touches
 
-Only the window's tab, More options, the click of a Crafts run, the "Recipe details" button, a
-row's hover, the list's scroll offset, and planning when it opened planning itself. It never
-presses Use, Reset, a craft / buy choice or Buy, and never changes the target, the strategy,
-selling, the search or a size. At its end, or when combat stops it, the tab, the opened runs,
-More options and the scroll offset are as they were. It does not start in combat.
+Only the window's tab, More options, the click of a Crafts step, the "Recipe details" and "Other
+recipes" buttons of an opened step, a row's hover, the list's scroll offset, and planning when it
+opened planning itself. It never presses Use, Reset, a craft / buy choice, Buy or "Shopping list"
+(it sets the tab itself), and never changes the target, the strategy, selling, the search or a
+size. At its end, or when combat stops it, the tab, the open step, More options and the scroll
+offsets are as they were; the Other recipes panel is closed, or shown on the step it showed;
+recipe details is closed when the walk opened it, or shown on the recipe it showed (its colours
+then at the profession's skill). It does not start in combat.
 
 ## Settings
 

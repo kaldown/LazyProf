@@ -1,7 +1,7 @@
 -- scripts/test_window.lua
 --
 -- The LazyProf window: built once, docked beside the profession window; its
--- header (status, More options, target box and slider, receipt), the Path
+-- header (status, More options, target box and slider, the cost), the Path
 -- and Shopping tabs, the notice state, the closed state, combat hide and
 -- restore, planning mode. Driven on both client families with the fake UI.
 --
@@ -18,7 +18,7 @@ local function top(frame)
 end
 
 -- The header's blocks, top down.
-local BLOCKS = { "strip", "planRow", "targetRow", "receipt", "searchRow", "shopRow" }
+local BLOCKS = { "optionsFrame", "planRow", "targetRow", "costBlock", "nextBlock", "listTitle" }
 
 -- The names of the blocks shown, in order - when each starts where the one
 -- above it ends and the list starts below the last. Otherwise what is wrong.
@@ -40,14 +40,42 @@ local function stacked(window)
     return table.concat(names, ",")
 end
 
--- A run's row in the craft list, as "<count>x <recipe> | skill,cost".
+-- A run's step on the Crafts tab, as "<count>x <recipe> | <amount>".
 local function runRow(window, name)
     for _, row in ipairs(window.list.rows) do
         local d = row.desc
-        if d.kind == "cols" and d.layout == "crafts" and d.stage and d.stage.recipe.name == name then
-            return d.text .. " | " .. table.concat(d.cols, ",")
+        if d.kind == "step" and d.stage and d.stage.recipe.name == name then
+            return d.text .. " | " .. d.amount
         end
     end
+end
+
+-- The row of step n on the Crafts tab.
+local function stepRow(window, n)
+    for _, row in ipairs(window.list.rows) do
+        local d = row.desc
+        if d.kind == "step" and d.badge and d.badge.text == tostring(n) then return row end
+    end
+end
+
+-- A click on step n's row: opens it, or closes it when it is open.
+local function open(env, n)
+    env.ui.fire(stepRow(env.window, n), "OnClick", "LeftButton")
+end
+
+-- The numbers of the steps shown open, joined with ",".
+local function openSteps(env)
+    local out = {}
+    for _, row in ipairs(env.window.list.rows) do
+        local d = row.desc
+        if d.kind == "step" and d.open then out[#out + 1] = d.badge.text end
+    end
+    return table.concat(out, ",")
+end
+
+-- The button with this text on the list (W.findButton's frame).
+local function button(window, text)
+    return select(2, W.findButton(window, text))
 end
 
 local function count(list, value)
@@ -80,11 +108,20 @@ for _, family in ipairs({ "forever", "classic" }) do
         T.check(p .. "docked: TOPLEFT to the profession window's TOPRIGHT",
             pt[1] == "TOPLEFT" and pt[2] == env.anchor and pt[3] == "TOPRIGHT")
         T.eq(p .. "at the client's panel offset", pt[4], family == "forever" and 65 or 10)
-        T.eq(p .. "default width", frame.width, 420)
-        T.eq(p .. "as tall as the profession window", frame.height, 500)
+        T.eq(p .. "default width", frame.width, 460)
+        T.eq(p .. "beside a profession window lower than its minimum: as tall as the minimum", frame.height, 660)
+
+        -- A row's tooltip sits beside the window, not on the row.
+        local row = W.findRow(window, "Gloves")
+        T.check(p .. "fixture: a row with a tooltip", row ~= nil)
+        if row then
+            ui.fire(row, "OnEnter")
+            T.eq(p .. "a row's tooltip sits beside the window", ui.tooltip.anchor, "ANCHOR_NONE")
+            ui.fire(row, "OnLeave")
+        end
         T.check(p .. "resizable and clamped to the screen", frame.resizable == true)
-        T.eq(p .. "it cannot be made narrower than 380 or lower than 440",
-            frame.resizeBounds[1] .. "x" .. frame.resizeBounds[2], "380x440")
+        T.eq(p .. "it cannot be made narrower than 460 or lower than 660",
+            frame.resizeBounds[1] .. "x" .. frame.resizeBounds[2], "460x660")
 
         if family == "forever" then
             T.eq(p .. "native frame art", frame.NineSlice and frame.NineSlice.layout, "ButtonFrameTemplateNoPortrait")
@@ -94,13 +131,36 @@ for _, family in ipairs({ "forever", "classic" }) do
             T.check(p .. "tooltip-style backdrop", frame.backdrop ~= nil)
         end
 
-        -- Header: status, the options switch, the target, the receipt
+        -- Header: status, the options switch, the target, the cost
         T.eq(p .. "title", frame.title.text, "LazyProf - Tailoring")
         T.eq(p .. "status line", window.status.text, "Skill 143 / 300")
+        T.eq(p .. "status line: in the strong font", window.status.font, "GameFontHighlight")
         T.eq(p .. "the options switch", window.moreBtn.text, "More options")
-        T.check(p .. "the options strip is closed", not window.strip.shown)
+        T.eq(p .. "the options switch: a full-size button", window.moreBtn.height, 22)
+        T.eq(p .. "the options switch: in the normal font", window.moreBtn.normalFont, "GameFontNormal")
+        T.eq(p .. "the options switch: as wide as its label needs", window.moreBtn.width, #"More options" * 6 + 24)
+        T.check(p .. "the options strip is closed", not window.optionsFrame.shown)
         T.eq(p .. "target label", window.targetLabel.text, "Level to")
+        T.eq(p .. "target label: in the title font", window.targetLabel.font, "GameFontNormal")
         T.eq(p .. "target box shows the target", window.targetInput.frame.text, "300")
+        -- "Level to" on one row: the label, the box, the low end, the
+        -- slider, the high end, each placed after the one before.
+        local function after(region) return region.points[1] and region.points[1][2] end
+        T.eq(p .. "level row: one row", window.targetRow.height, 34)
+        T.check(p .. "level row: label, box, low end, slider, high end",
+            after(window.targetLabel) == window.targetRow and after(window.targetInput.frame) == window.targetLabel
+            and after(window.sliderMin) == window.targetInput.frame and after(window.slider.frame) == window.sliderMin
+            and window.slider.frame.points[2][2] == window.sliderMax and after(window.sliderMax) == window.targetRow)
+        T.check(p .. "level row: the ends sit beside the track, not under it",
+            window.sliderMin.points[1][1] == "LEFT" and window.sliderMax.points[1][1] == "RIGHT"
+            and window.slider.frame.points[1][3] == "RIGHT" and window.slider.frame.points[2][3] == "LEFT")
+        local centred = true
+        for _, region in ipairs({ window.targetLabel, window.targetInput.frame, window.sliderMin, window.slider.frame, window.sliderMax }) do
+            for _, pt in ipairs(region.points) do
+                if pt[5] ~= 0 then centred = false end
+            end
+        end
+        T.check(p .. "level row: all on its centre line", centred)
         local slider = window.slider.frame
         T.eq(p .. "a slider", slider.ftype, "Slider")
         if family == "forever" then
@@ -111,10 +171,37 @@ for _, family in ipairs({ "forever", "classic" }) do
         T.eq(p .. "slider: from the real skill to the last cap", slider.min .. "-" .. slider.max, "143-300")
         T.eq(p .. "slider: at the target", slider.value, 300)
         T.eq(p .. "slider: end labels", window.sliderMin.text .. " " .. window.sliderMax.text, "143 300")
-        local receipt = W.receiptTexts(window)
-        T.eq(p .. "receipt: what is spent", receipt[1], "You spend | 0c | excluding gaps")
-        T.eq(p .. "receipt: nothing else", #receipt, 1)
-        T.eq(p .. "the header's blocks", stacked(window), "targetRow,receipt")
+        local cost = W.costTexts(window)
+        T.eq(p .. "cost: what is spent", cost[1], "You spend | 0c | excluding gaps")
+        T.eq(p .. "cost: nothing else", #cost, 1)
+        T.eq(p .. "cost: its title", window.costBlock.title.text .. " | " .. window.costBlock.right.text, "What it costs | to reach 300")
+        T.check(p .. "cost: its title has the list title's look", window.costBlock.title.font == window.listTitle.title.font
+            and window.costBlock.right.font == window.listTitle.right.font and window.costBlock.rule ~= nil
+            and window.costBlock.right.color[1] == window.listTitle.right.color[1])
+        T.eq(p .. "the header's blocks", stacked(window), "targetRow,costBlock,nextBlock,listTitle")
+        T.eq(p .. "the line is shown on Crafts", env.window.nextBlock.shown, true)
+        T.eq(p .. "the line: the run is ready", env.window.nextBlock.text.text, "Ready: craft 19x Gloves.")
+        T.eq(p .. "the line: framed in green", env.window.nextBlock.box.style, "ready")
+        T.check(p .. "the line: ready has no button", not env.window.nextBlock.button.shown)
+        -- A line with a button: the text wraps before it and the block grows with the text.
+        do
+            local block = window.nextBlock
+            window:FillNext({ kind = "shop", button = true, text = "Before you craft: buy 2 reagents and 1 recipe." })
+            block.text.stringHeight = 36
+            local h = window:LayoutNext(window.frame:GetWidth())
+            T.check(p .. "the line: the button is shown, amber frame", block.button.shown and block.box.style == "learn")
+            T.eq(p .. "the line: the text ends before the button", block.text.width,
+                window.frame:GetWidth() - 24 - 16 - block.button:GetWidth() - 8)
+            T.eq(p .. "the line: as tall as three lines of text need", h, 4 + 36 + 12 + 2)
+            window:FillNext(nil)
+            T.check(p .. "the line: no step clears the text and the button", block.text.text == "" and not block.button.shown)
+            window:Render()
+        end
+        ui.fire(env.window.nextBlock.button, "OnClick")
+        T.eq(p .. "its button selects Shopping", env.window.tab, "shopping")
+        T.eq(p .. "and the line is not on Shopping", env.window.nextBlock.shown, false)
+        ui.fire(window.tabs.buttons[1], "OnClick")
+        T.eq(p .. "back on Crafts: the line is back", env.window.nextBlock.shown, true)
 
         -- Two tabs; the path list first
         T.eq(p .. "two tabs", #window.TABS, 2)
@@ -122,19 +209,37 @@ for _, family in ipairs({ "forever", "classic" }) do
         T.eq(p .. "their labels", window.tabs.buttons[1].text .. "," .. window.tabs.buttons[2].text, "Crafts,Shopping")
         T.eq(p .. "opens on the Crafts tab (its key is still path)", window.tab, "path")
         local rows = W.rowTexts(window)
-        T.eq(p .. "crafts: recipes, crafts and column titles", rows[1], "2 recipes, 59 crafts | skill,cost")
-        T.eq(p .. "crafts: the run the player is on, numbered", rows[2], "1 | 19x Gloves | 143-160,19s")
-        T.eq(p .. "crafts: closed, with what it uses", rows[3], "|cFFFFFFFF19 MatGloves (buy 19)|r")
-        T.eq(p .. "crafts: the next run", rows[4], "2 | 40x Shirt | 160-200,80s")
-        T.eq(p .. "crafts: the gap", rows[6], "No recipe for 200-300: train elsewhere or missing data")
-        T.eq(p .. "crafts: the hint", rows[7], "Click a craft for its other recipes and details.")
-        T.eq(p .. "crafts: nothing more", #rows, 7)
-        T.eq(p .. "crafts: the run's row has its number column", window.list.rows[2].lead.text, "1")
-        T.check(p .. "no search box without More options", not window.searchRow.shown)
+        T.eq(p .. "list title", env.window.listTitle.title.text .. " | " .. env.window.listTitle.right.text, "Your plan | 2 recipes, 59 crafts")
+        T.check(p .. "list title: shown, with its rule", window.listTitle.shown and window.listTitle.rule ~= nil)
+        T.eq(p .. "list title: the right text in grey", window.listTitle.right.color[1], 0.7)
+        T.eq(p .. "the list sits in a box", env.window.listBox.style, "well")
+        local box, listPoints = window.listBox.points, window.list.frame.points
+        T.check(p .. "the box reaches 4 beyond the list", box[1][1] == "TOPLEFT" and box[1][2] == window.list.frame
+            and box[1][4] == -4 and box[1][5] == 4 and box[2][1] == "BOTTOMRIGHT" and box[2][4] == 4 and box[2][5] == -4)
+        T.check(p .. "the box under the list", window.listBox.level < window.list.frame.level)
+        T.eq(p .. "frames on the list", #env.window.list.cards >= 2, true)
+        T.eq(p .. "crafts: the run the player is on, numbered", rows[1], "1 | 19x Gloves | 19s")
+        T.eq(p .. "crafts: closed, with what it uses", rows[2], "19 MatGloves [buy 19]")
+        T.eq(p .. "crafts: the next run", rows[3], "2 | 40x Shirt | 80s")
+        T.eq(p .. "crafts: the gap", rows[5], "No recipe for 200-300: train elsewhere or missing data")
+        T.eq(p .. "crafts: the hint", rows[6], "Details shows a step's costs and its other recipes.")
+        T.eq(p .. "crafts: nothing more", #rows, 6)
+        T.eq(p .. "crafts: the step's number on the rail", window.list.cards[1].badge.text.text, "1")
+        T.eq(p .. "crafts: the step the player is on in its gold frame", window.list.cards[1].frame.style, "current")
+        T.eq(p .. "crafts: a step's frame holds its rows", window.list.cards[1].first .. "-" .. window.list.cards[1].last, "1-2")
+        -- One step open at a time.
+        open(env, 1); open(env, 2)
+        T.eq(p .. "opening the second closes the first", openSteps(env), "2")
+        -- Recipe details from the action row
+        ui.fire(button(window, "Recipe details"), "OnClick", "LeftButton")
+        T.eq(p .. "Recipe details opens the panel", env.details.recipe, W.SHIRT)
+        open(env, 2)
+        T.eq(p .. "a click on the open step closes it", openSteps(env), "")
+        T.check(p .. "no search box without More options", not window.searchBox.frame:IsVisible())
         ui.fire(window.tabs.buttons[2], "OnClick")
         T.eq(p .. "a tab click switches", window.tab, "shopping")
-        T.eq(p .. "shopping: the list", W.rowTexts(window)[1], "No reagents needed in this path.")
-        T.check(p .. "no hide-owned box without More options", not window.shopRow.shown)
+        T.eq(p .. "shopping: the list", table.concat(W.rowTexts(window), " / "), "Buy | nothing to buy / No reagents needed in this path.")
+        T.check(p .. "no hide-owned box without More options", not window.hideOwnedBox.frame:IsVisible())
         ui.fire(window.tabs.buttons[1], "OnClick")
         T.eq(p .. "and back", window.tab, "path")
 
@@ -166,12 +271,16 @@ for _, family in ipairs({ "forever", "classic" }) do
         T.eq(p .. "release: planned once", #env.recalcs, 1)
         T.eq(p .. "release: with the new target", env.targetArgs[2], 200)
         ui.fire(window.moreBtn, "OnClick")
-        T.check(p .. "More options opens the strip", window.strip.shown and window.moreBtn.text == "Fewer options")
+        T.check(p .. "More options opens the strip", window.optionsFrame.shown and window.moreBtn.text == "Fewer options")
         local selling = family == "forever" and window.sellingDropdown.button.overrideText or window.sellingDropdown.frame.ddText
         T.eq(p .. "selling shows the setting", selling, "Vendor")
-        T.eq(p .. "strategy shown selected", window.strategyGroup:GetSelected(), "cheapest")
+        T.eq(p .. "no strategy group", env.window.strategyGroup, nil)
+        T.eq(p .. "no Cheapest / Fastest button", ui.count(function(f)
+            return f.text == "Fastest" or f.text == "Cheapest" end), 0)
+        T.eq(p .. "settings: no strategy select", env.addon.options and env.addon.options.args.general.args.strategy, nil)
+        T.eq(p .. "settings: no strategy warning", env.addon.options and env.addon.options.args.general.args.strategyWarning, nil)
         ui.fire(window.moreBtn, "OnClick")
-        T.check(p .. "and closes it again", not window.strip.shown)
+        T.check(p .. "and closes it again", not window.optionsFrame.shown)
 
         -- A second update builds nothing new.
         window:Update(W.path())
@@ -181,7 +290,150 @@ for _, family in ipairs({ "forever", "classic" }) do
     end)
 end
 
-T.section("receipt", function()
+-- The screenshots' account (2026-11-30, Leatherworking 282): spend 65g 49s
+-- 63c, of it recipes 4g 20s 15c; 32g 34s 26c back from a vendor; the stock
+-- saves 1g 2s 16c (env.stockSaves).
+local function screenshotsAccount()
+    return { missing = { rows = {}, recipeRows = {}, buyTotal = 612948, recipeCosts = 42015 },
+        reagents = 612948, recipes = 42015, spend = 654963, sale = 323426, net = 331537 }
+end
+
+-- A size saved the way PanelShell:SaveSize saves it: the frame dragged to
+-- that size, then saved.
+local function saveGuideSize(env, width, height)
+    local frame = env.window.frame
+    local w, h = frame.width, frame.height
+    frame.width, frame.height = width, height
+    env.shell:SaveSize(frame)
+    frame.width, frame.height = w, h
+end
+
+-- The window as the next session finds it: sized afresh from what is saved.
+local function reopen(env)
+    env.window.sized = nil
+    env.window:Update(env.window.path)
+end
+
+-- A { label, amount } note whose amount went on a line of its own, under
+-- its label.
+local function noteAmountBelowLabel(note)
+    return note.amount.shown ~= false and top(note.amount) > top(note.label),
+        "label at " .. top(note.label) .. ", amount at " .. top(note.amount)
+end
+
+-- Every amount shown in the boxes (each box's own and its notes') is at
+-- least as wide as its text, and stays inside its box (8 in from each side).
+local function noRegionNarrowerThanItsText(boxes)
+    for i, box in ipairs(boxes) do
+        if box.frame.shown then
+            local regions = { box.amount }
+            for _, note in ipairs(box.notes) do
+                if note.amount.shown ~= false and (note.amount.text or "") ~= "" then
+                    regions[#regions + 1] = note.amount
+                end
+            end
+            for _, region in ipairs(regions) do
+                local text = W.plain(region.text)
+                if (region.width or 0) < region:GetStringWidth() then
+                    return false, "box " .. i .. ": " .. text .. " is " .. region:GetStringWidth() .. " wide in " .. tostring(region.width)
+                end
+                if region.width > box.frame.width - 16 then
+                    return false, "box " .. i .. ": " .. text .. " is wider than the box's inside"
+                end
+            end
+        end
+    end
+    return true
+end
+
+-- The cost as one sum in three boxes, on both families.
+for _, family in ipairs({ "forever", "classic" }) do
+    T.section(family .. " cost boxes", function()
+        local p = family .. ": "
+        local env = W.load(family)
+        env.account = screenshotsAccount()
+        env.stockSaves = 10216
+        env.window:Update(W.path({ sale = { mode = "vendor", values = {}, sources = {} }, complete = true, gaps = {} }))
+        T.eq(p .. "boxes drawn", table.concat(W.costTexts(env.window), "\n"),
+            "You spend | 65g 49s 63c | reagents 61g 29s 48c | recipes 4g 20s 15c\n" ..
+            "Back from selling | 32g 34s 26c | crafts sold to a vendor\n" ..
+            "Net cost | 33g 15s 37c | your own stock saves 1g 2s 16c")
+        T.eq(p .. "the result's box is the gold one", env.window.costBoxes[3].frame.style, "current")
+        T.eq(p .. "the result in the large font", env.window.costBoxes[3].amount.font, "GameFontNormalLarge")
+        T.eq(p .. "default width", env.window.frame.width, 460)
+        -- a size saved by an older build is raised (write it in the shape PanelShell:SaveSize writes)
+        saveGuideSize(env, 426, 781)
+        reopen(env)
+        T.eq(p .. "a saved 426 becomes 460", env.window.frame.width, 460)
+        T.eq(p .. "its height is kept", env.window.frame.height, 781)
+        T.eq(p .. "what is saved is left as it is", env.addon.db.profile.panelSizes.guide.width, 426)
+        -- a height saved under today's minimum is raised the same way
+        saveGuideSize(env, 426, 540)
+        reopen(env)
+        T.eq(p .. "a saved 426 x 540 becomes 460 x 660", env.window.frame.width .. "x" .. env.window.frame.height, "460x660")
+        T.eq(p .. "what is saved is left as it is, height too", env.addon.db.profile.panelSizes.guide.width .. "x"
+            .. env.addon.db.profile.panelSizes.guide.height, "426x540")
+        saveGuideSize(env, 426, 781)
+        reopen(env)
+        -- Amounts with four gold digits at the minimum width: a note's amount
+        -- that does not fit beside its label goes on a line of its own, the
+        -- net amount falls back to the strong font, and no amount is cut.
+        env.account.spend, env.account.reagents, env.account.recipes, env.account.sale = 12345678, 12303663, 42015, 3234260
+        env.window:Render()
+        T.check(p .. "a note that does not fit puts its amount on its own line", noteAmountBelowLabel(env.window.costBoxes[1].notes[1]))
+        T.eq(p .. "the net amount falls back to the strong font", env.window.costBoxes[3].amount.font, "GameFontHighlight")
+        T.check(p .. "no amount is narrower than its text", noRegionNarrowerThanItsText(env.window.costBoxes))
+        -- The note's amount goes right-aligned on its own line.
+        local note = env.window.costBoxes[1].notes[1]
+        T.eq(p .. "the amount on its own line: right-aligned", note.amount.points[1][1] .. " " .. note.amount.points[1][4], "TOPRIGHT -8")
+    end)
+end
+
+-- The smallest window with every block of the header shown - planning, a
+-- profession the character has (so "Plan from skill 1" shows), More options,
+-- the Crafts tab (the line before the list, the search row), the cost as
+-- three boxes with a footnote - still leaves the list room for two closed
+-- steps and the gap between them (about 80 each, 8 apart).
+local LIST_ROOM_LEAST = 170
+for _, family in ipairs({ "forever", "classic" }) do
+    T.section(family .. " smallest window", function()
+        local p = family .. ": smallest: "
+        local env = W.load(family)
+        local window = env.window
+        env.account = screenshotsAccount()
+        env.stockSaves = 10216
+        env.addon.db.profile.showAdvanced = true
+        env.addon.db.profile.useMargin = true
+        env.planPath = function(key)
+            return W.path({ planning = true, professionKey = key, profession = "Tailoring",
+                sale = { mode = "vendor", values = {}, sources = {} } })
+        end
+        window:OpenPlanning("tailoring")
+        window:SelectTab("path")
+        local frame = window.frame
+        frame.width, frame.height = frame.resizeBounds[1], frame.resizeBounds[2]
+        window:Layout()
+        T.eq(p .. "fixture: every block of the header", stacked(window),
+            "optionsFrame,planRow,targetRow,costBlock,nextBlock,listTitle")
+        T.check(p .. "fixture: the what-if row", window.fromOneBox.frame:IsVisible())
+        T.check(p .. "fixture: the search row", window.searchBox.frame:IsVisible())
+        T.eq(p .. "fixture: three boxes", #window.cost.boxes, 3)
+        T.check(p .. "fixture: and a footnote", #window.cost.footnotes >= 1)
+        -- From the anchors Layout() sets: the list's top under the header,
+        -- its bottom above the window's bottom edge.
+        local list = window.list.frame
+        local room = frame.height - top(list) - list.points[2][5]
+        T.check(p .. "the list has room for two closed steps", room >= LIST_ROOM_LEAST, room)
+        -- Planning opens taller than the smallest window.
+        window.sized = nil
+        window:ApplySize()
+        T.check(p .. "planning opens taller than the smallest", frame.height > frame.resizeBounds[2], frame.height)
+    end)
+end
+
+-- The cost block in detail: the title, three boxes sharing a row as one
+-- sum, the footnotes under them, and what long texts do to it.
+T.section("cost block", function()
     local env = W.load("forever")
     local window = env.window
     env.account = { missing = { rows = {}, recipeRows = {}, buyTotal = 131000, recipeCosts = 12000 },
@@ -189,96 +441,146 @@ T.section("receipt", function()
     env.stockSaves = 31500
     local sale = { mode = "vendor", values = {}, sources = {} }
     window:Update(W.path({ sale = sale, complete = true, gaps = {} }))
-    local lines = W.receiptTexts(window)
-    T.eq("spend, with its two parts", lines[1], "You spend | 14g 30s | reagents 13g 10s + recipes 1g 20s")
-    T.eq("what comes back", lines[2], "Back from selling | -1g 90s | crafts sold to a vendor")
+    local lines = W.costTexts(window)
+    T.eq("spend, with its two parts", lines[1], "You spend | 14g 30s | reagents 13g 10s | recipes 1g 20s")
+    T.eq("what comes back, without a minus", lines[2], "Back from selling | 1g 90s | crafts sold to a vendor")
     T.eq("the net, with what the stock saves", lines[3], "Net cost | 12g 40s | your own stock saves 3g 15s")
-    T.eq("three lines", #lines, 3)
-    local rows = window.receiptRows
-    T.eq("money that comes back is green", rows[2].amount.color[1], 0.4)
-    T.eq("amounts are right-aligned", rows[1].amount.justifyH, "RIGHT")
-    T.check("notes wrap instead of being cut", rows[1].note.wordWrap == true)
-    T.check("labels and amounts are never cut", rows[1].label.wordWrap == false and rows[1].amount.wordWrap == false)
+    T.eq("three boxes, no footnote", #lines, 3)
+    local boxes = window.costBoxes
+    -- The amounts are the receipt's (Views.CostBoxes only reshapes its lines).
+    local receipt = env.addon.GuideViews.Receipt(window.view)
+    T.eq("the amounts are the receipt's", W.plain(boxes[1].amount.text) .. " " .. W.plain(boxes[2].amount.text) .. " "
+        .. W.plain(boxes[3].amount.text), receipt[1].amount .. " " .. receipt[2].amount:sub(2) .. " " .. receipt[3].amount)
+    T.check("amounts carry coin icons", boxes[1].amount.text:find("UI-GoldIcon", 1, true) ~= nil
+        and boxes[2].amount.text:find("UI-SilverIcon", 1, true) ~= nil)
+    T.check("so do the notes", boxes[1].notes[1].amount.text:find("UI-GoldIcon", 1, true) ~= nil
+        and boxes[3].notes[1].amount.text:find("UI-GoldIcon", 1, true) ~= nil)
+    T.check("what the stock saves: an amount of its own, kept whole", boxes[3].notes[1].amount.shown ~= false
+        and boxes[3].notes[1].amount.wordWrap == false and W.plain(boxes[3].notes[1].label.text) == "your own stock saves")
+    T.eq("the title over them", window.costBlock.title.text, "What it costs")
+    T.eq("in the title font", window.costBlock.title.font, "GameFontNormal")
 
-    -- The amounts sit in one column, the notes in one column after it.
-    local function right(region) local pt = region.points[#region.points]; return pt[4] end
-    local function left(region) local pt = region.points[#region.points]; return pt[4] end
-    T.check("amounts share a right edge", right(rows[1].amount) == right(rows[2].amount) and right(rows[2].amount) == right(rows[3].amount))
-    T.check("notes share a left edge", left(rows[2].note) == left(rows[3].note))
-    T.check("the notes start after the amounts", left(rows[2].note) > right(rows[2].amount))
-    T.check("the amount column has room for an amount to the copper",
-        right(rows[1].amount) - left(rows[1].label) >= rows[2].label:GetStringWidth() + 84)
-    T.eq("a note is as wide as what is left of the window", rows[2].note.width, 420 - 12 - left(rows[2].note))
+    -- The result is the strong box (gold frame); captions grey, the
+    -- result's gold; amounts in the strong font, the result's in the large one.
+    local function rgb(region) return table.concat(region.color, ",", 1, 3) end
+    T.eq("styles", boxes[1].frame.style .. "," .. boxes[2].frame.style .. "," .. boxes[3].frame.style, "plain,plain,current")
+    T.eq("captions in the body font", boxes[1].caption.font, "GameFontHighlightSmall")
+    T.eq("a caption in grey", rgb(boxes[1].caption), "0.7,0.7,0.7")
+    T.eq("the result's caption in gold", rgb(boxes[3].caption), "1,0.82,0")
+    T.eq("amounts in the strong font", boxes[1].amount.font .. "," .. boxes[2].amount.font, "GameFontHighlight,GameFontHighlight")
+    T.eq("the result's in the large font", boxes[3].amount.font, "GameFontNormalLarge")
+    T.eq("what is spent in white", rgb(boxes[1].amount), "1,1,1")
+    T.eq("money that comes back in green", rgb(boxes[2].amount), "0.4,1,0.4")
+    T.eq("the net cost in gold", rgb(boxes[3].amount), "1,0.82,0")
+    T.eq("notes in the body font", boxes[1].notes[1].label.font .. "," .. boxes[1].notes[1].amount.font,
+        "GameFontHighlightSmall,GameFontHighlightSmall")
+    T.eq("notes in grey", rgb(boxes[2].notes[1].label), "0.7,0.7,0.7")
+    T.check("amounts never wrap", boxes[1].amount.wordWrap == false and boxes[1].notes[1].amount.wordWrap == false)
+    T.check("a note's text wraps", boxes[2].notes[1].label.wordWrap == true)
+    T.check("a caption wraps", boxes[1].caption.wordWrap == true)
+    T.check("a text note has no amount", boxes[2].notes[1].amount.shown == false)
 
-    -- A note longer than the room beside its amount would break inside an
-    -- amount ("... recipes 11g 5s" / "85c"): it goes on its own line under
-    -- the label, whole, and the next line moves down.
-    T.check("fixture: the spend note is wider than the room beside it",
-        rows[1].note:GetStringWidth() > 420 - 12 - left(rows[2].note), rows[1].note:GetStringWidth())
-    T.eq("a long note: under its label, a little in", left(rows[1].note), 12 + 10)
-    T.eq("a long note: one line down", top(rows[1].note) - top(rows[1].label), 16)
-    T.eq("a long note: as wide as the window allows", rows[1].note.width, 420 - 24 - 10)
-    T.eq("a long note: the next line moves down by it", top(rows[2].label) - top(rows[1].label), 32)
+    -- The sum's signs between the boxes: the strong font, grey.
+    local ops = window.costOperators
+    T.eq("the signs", ops[1].text .. " " .. ops[2].text, "- =")
+    T.eq("the signs in the strong font", ops[1].font, "GameFontHighlight")
+    T.eq("the signs in grey", rgb(ops[1]), "0.7,0.7,0.7")
 
-    -- An amount wider than the column makes the column wider: it is never
-    -- drawn over the label, and the notes move right with it.
-    local noteLeft, amountRight = left(rows[2].note), right(rows[1].amount)
-    env.account.spend = 123456789012
-    window:Refresh()
-    T.eq("fixture: an amount wider than 84", rows[1].amount.text, "12345678g 90s 12c")
-    local wide = rows[1].amount:GetStringWidth()
-    T.check("fixture: by the test's measure", wide > 84, wide)
-    T.eq("a wide amount: the column grows to hold it", right(rows[1].amount), amountRight + (wide - 84))
-    T.check("a wide amount: it starts right of the widest label",
-        right(rows[1].amount) - wide >= left(rows[2].label) + rows[2].label:GetStringWidth())
-    T.eq("a wide amount: the notes move right with it", left(rows[2].note), noteLeft + (wide - 84))
-    T.check("a wide amount: every amount still shares the right edge", right(rows[2].amount) == right(rows[1].amount))
-    env.account.spend = 143000
-    window:Refresh()
-    T.eq("back to an ordinary amount: the column is 84 again", right(rows[1].amount), amountRight)
+    -- One row from margin to margin: what is left after the signs (14 each)
+    -- and the 4 between the parts, shared 1.15 : 0.95 : 1.2.
+    local function x(region) return region.points[1][4] end
+    T.eq("the row starts at the margin", x(boxes[1].frame), 12)
+    T.eq("the widths", boxes[1].frame.width .. "," .. boxes[2].frame.width .. "," .. boxes[3].frame.width, "136,112,144")
+    T.eq("the row ends at the margin", x(boxes[3].frame) + boxes[3].frame.width, 460 - 12)
+    T.eq("the minus in the middle of its place", x(ops[1]), 12 + 136 + 4 + 7)
+    T.eq("the middle box after it", x(boxes[2].frame), 12 + 136 + 4 + 14 + 4)
+    T.eq("the equals sign", x(ops[2]), x(boxes[2].frame) + 112 + 4 + 7)
+    T.check("one top for the boxes", top(boxes[1].frame) == top(boxes[2].frame) and top(boxes[2].frame) == top(boxes[3].frame))
+    T.check("the boxes under the title", top(boxes[1].frame) >= 22)
+    T.check("as tall as the tallest", boxes[1].frame.height == boxes[2].frame.height
+        and boxes[2].frame.height == boxes[3].frame.height)
+    T.eq("8 in and 6 down inside a box", boxes[1].caption.points[1][4] .. "," .. boxes[1].caption.points[1][5], "8,-6")
+    T.eq("captions as wide as the inside", boxes[2].caption.width, 112 - 16)
+    -- A note that fits: label left, amount right, on one line.
+    local note = boxes[1].notes[1]
+    T.check("a note that fits: one line", top(note.amount) == top(note.label))
+    T.eq("its amount at the right", note.amount.points[1][1] .. " " .. note.amount.points[1][4], "TOPRIGHT -8")
 
-    -- A note that does not fit wraps under the note column: the block grows
-    -- and the list moves down with it.
-    local height, listTop = window.receipt.height, top(window.list.frame)
-    rows[1].note.stringHeight = 40
+    -- What the stock saves does not fit beside its label in the net box: its
+    -- amount takes a line of its own, whole. That makes the net box the
+    -- tallest (74: the spend box with its two notes is 70).
+    T.check("what the stock saves: its amount on a line of its own", noteAmountBelowLabel(boxes[3].notes[1]))
+    T.eq("fixture: the net box sets the row", boxes[1].frame.height, 74)
+
+    -- A caption or a note that wraps makes its box taller, and the row, the
+    -- block and the list's top with it.
+    local height, listTop = window.costBlock.height, top(window.list.frame)
+    boxes[1].caption.stringHeight = 26
     window:Layout()
-    T.eq("a wrapped note makes the receipt taller", window.receipt.height, height + 26)
-    T.eq("and the list starts lower", top(window.list.frame), listTop + 26)
-    T.eq("the next line moves down too", top(rows[2].label) - top(rows[1].label), 58)
-    rows[1].note.stringHeight = nil
+    -- (14 more for the caption makes the spend box 84, 10 taller than the row was.)
+    T.eq("a caption on two lines: the block grows", window.costBlock.height, height + 10)
+    T.eq("the list starts lower", top(window.list.frame), listTop + 10)
+    T.check("the other boxes as tall as it", boxes[2].frame.height == boxes[1].frame.height
+        and boxes[3].frame.height == boxes[1].frame.height)
+    boxes[1].caption.stringHeight = nil
+    -- (The back box has one note: 28 more for it makes the back box 84, 10
+    -- taller than the row was.)
+    boxes[2].notes[1].label.stringHeight = 40
     window:Layout()
-    T.eq("back to one line each", window.receipt.height, height)
-
-    -- At the minimum width the notes are narrower, never negative.
-    window.frame.width = 380
+    T.eq("a note on three lines: the block grows by what its box outgrows the row", window.costBlock.height, height + 10)
+    T.check("the row follows that box", boxes[1].frame.height == boxes[2].frame.height)
+    boxes[2].notes[1].label.stringHeight = nil
     window:Layout()
-    T.check("minimum width: the notes still have room", rows[1].note.width >= 60)
-    T.eq("minimum width: blocks still stacked", stacked(window), "targetRow,receipt")
-    window.frame.width = 420
+    T.eq("back to one line each", window.costBlock.height, height)
 
-    -- Lines that are only a note span the window.
+    -- Wider: the boxes share the room.
+    window.frame.width = 640
+    window:Layout()
+    T.eq("wider: the row still ends at the margin", x(boxes[3].frame) + boxes[3].frame.width, 640 - 12)
+    T.check("wider: the boxes keep their order of size", boxes[3].frame.width > boxes[1].frame.width
+        and boxes[1].frame.width > boxes[2].frame.width)
+    window.frame.width = 460
+    window:Layout()
+
+    -- Lines without an amount are footnotes under the boxes.
     env.account = { missing = { rows = {}, recipeRows = {}, buyTotal = 5000, recipeCosts = 0 },
         reagents = 5000, recipes = 0, spend = 5000, sale = 0, net = 5000 }
     env.addon.db.profile.useMargin = true
     env.priceLines = { { text = "Prices: TSM 2", r = 0.6, g = 0.6, b = 0.6 },
         { text = "1 reagent has no price at all - scan the auction house (needs TSM or Auctionator).", r = 1, g = 0.5, b = 0, problem = true } }
     window:Update(W.path({ complete = true, gaps = {} }))
-    lines = W.receiptTexts(window)
-    T.eq("no sale counted: one amount", lines[1], "You spend | 50s")
-    T.eq("what the stock saves gets its own line", lines[2], "Your own stock saves 3g 15s")
+    lines = W.costTexts(window)
+    T.eq("no sale counted: one box", lines[1], "You spend | 50s")
+    T.eq("what the stock saves under it", lines[2], "Your own stock saves 3g 15s")
     T.eq("spare crafts are named", lines[3], "Includes 15% spare crafts")
-    T.eq("a price problem is said in the receipt", lines[4],
+    T.eq("a price problem is said", lines[4],
         "1 reagent has no price at all - scan the auction house (needs TSM or Auctionator).")
-    T.eq("in orange", rows[4].note.color[2], 0.5)
-    T.eq("a note-only line starts at the left edge", left(rows[2].note), left(rows[1].label))
-    T.eq("and is as wide as the window allows", rows[4].note.width, 420 - 24)
-    T.check("its label and amount are hidden", rows[2].label.shown == false and rows[2].amount.shown == false)
+    T.eq("nothing else", #lines, 4)
+    local foot = window.costFoot
+    T.eq("the problem in orange", foot[3].color[2], 0.5)
+    T.eq("the others in grey", rgb(foot[1]), "0.7,0.7,0.7")
+    T.eq("footnotes in the body font", foot[1].font, "GameFontHighlightSmall")
+    T.check("they wrap", foot[3].wordWrap == true)
+    T.eq("from the margin", x(foot[1]), 12)
+    T.eq("as wide as the row", foot[3].width, 460 - 24)
+    T.check("under the boxes", top(foot[1]) >= top(boxes[1].frame) + boxes[1].frame.height)
+    T.check("one under the other", top(foot[2]) > top(foot[1]) and top(foot[3]) > top(foot[2]))
+    T.eq("one box: the whole row", boxes[1].frame.width, 460 - 24)
+    T.eq("one box: the result, gold", boxes[1].frame.style, "current")
+    T.check("one box: no signs", ops[1].shown == false and ops[2].shown == false)
+    T.check("one box: the others hidden", boxes[2].frame.shown == false and boxes[3].frame.shown == false)
+    local h = window.costBlock.height
+    foot[3].stringHeight = 36
+    window:Layout()
+    T.eq("a footnote on three lines makes the block taller", window.costBlock.height, h + 24)
+    foot[3].stringHeight = nil
     env.addon.db.profile.useMargin = false
+    env.priceLines = nil
 
-    -- Nothing left to plan: no receipt, the target stays.
+    -- Nothing left to plan: no block, the target stays.
     window:Update(W.path({ steps = {}, gaps = {}, totalCost = 0, nothingLeft = true, actualSkill = 225, currentSkill = 225, targetSkill = 225 }))
-    T.eq("target reached: no receipt lines", #W.receiptTexts(window), 0)
-    T.check("target reached: the receipt takes no room", not window.receipt.shown)
+    T.eq("target reached: no cost lines", #W.costTexts(window), 0)
+    T.check("target reached: the block takes no room", not window.costBlock.shown)
     T.eq("target reached: the list says so", W.rowTexts(window)[1], "Target reached: skill 225, target 225.")
     T.check("target reached: the slider stays, so the target can be raised",
         window.targetRow.shown and window.slider.frame.enabled == true)
@@ -464,7 +766,7 @@ T.section("target: unheard releases, shown again, half-typed", function()
     local box, slider = window.targetInput.frame, window.slider
     local handle = slider.frame
     local function shown()
-        return slider:GetValue() .. " " .. box.text .. " " .. tostring(W.receiptTexts(window)[1])
+        return slider:GetValue() .. " " .. box.text .. " " .. tostring(W.costTexts(window)[1])
     end
 
     -- The button is let go outside the slider, which hears no mouse-up: the
@@ -481,7 +783,7 @@ T.section("target: unheard releases, shown again, half-typed", function()
     T.check("let go unheard: no longer held", slider:IsHeld() == false)
     -- The redraw that found it draws the path the commit brought, not the
     -- one it started with.
-    T.eq("let go unheard: handle, box and receipt show the new path", shown(), "200 200 You spend | 2g")
+    T.eq("let go unheard: handle, box and cost show the new path", shown(), "200 200 You spend | 2g")
     T.eq("let go unheard: the slider's range is the new path's", window.target.value, 200)
     window:Refresh()
     ui.fire(handle, "OnMouseUp", "LeftButton")
@@ -581,30 +883,30 @@ T.section("more options", function()
     window:Update(W.path())
 
     -- Off by default: only how far, what it costs and the list.
-    T.check("off by default", profile.showAdvanced == false and not window.strip.shown)
-    T.check("off: no strategy buttons, spare crafts, selling or price line on screen",
-        not window.strategyGroup.frame:IsVisible() and not window.marginBox.frame:IsVisible()
+    T.check("off by default", profile.showAdvanced == false and not window.optionsFrame.shown)
+    T.check("off: no spare crafts, selling or price line on screen",
+        not window.marginBox.frame:IsVisible()
         and not window.sellingDropdown.frame:IsVisible() and not window.pricesBtn:IsVisible())
     T.check("off: no search box", not window.searchBox.frame:IsVisible())
     T.check("off: the view says so", window.view.advanced == false)
 
     ui.fire(window.moreBtn, "OnClick")
     T.check("on: remembered in the settings", profile.showAdvanced == true)
-    T.check("on: the strip is shown", window.strip.shown)
+    T.check("on: the strip is shown", window.optionsFrame.shown)
     T.eq("on: the switch says how to go back", window.moreBtn.text, "Fewer options")
     T.check("on: the view says so", window.view.advanced == true)
-    T.eq("on: the header's blocks", stacked(window), "strip,targetRow,receipt,searchRow")
+    T.eq("on: the header's blocks", stacked(window), "optionsFrame,targetRow,costBlock,nextBlock,listTitle")
     T.check("on: everything in the strip is on screen",
-        window.strategyGroup.frame:IsVisible() and window.marginBox.frame:IsVisible()
+        window.marginBox.frame:IsVisible()
         and window.sellingDropdown.frame:IsVisible() and window.pricesBtn:IsVisible())
-    ui.fire(window.list.rows[2], "OnClick", "LeftButton")
-    T.eq("on: an opened run gets its advanced line", W.rowTexts(window)[4], "orange until 150, then yellow; 1s per craft")
-    ui.fire(window.list.rows[2], "OnClick", "LeftButton")
-    T.check("fixture: closed again", W.rowTexts(window)[4] == "2 | 40x Shirt | 160-200,80s")
+    open(env, 1)
+    T.eq("on: an opened run gets its advanced line", W.rowTexts(window)[2], "1s per craft")
+    open(env, 1)
+    T.check("fixture: closed again", W.rowTexts(window)[3] == "2 | 40x Shirt | 80s")
 
     -- The price line lives in the strip only.
     T.eq("price line", window.prices.text, "Prices: TSM 2")
-    T.check("price line: part of the strip", window.pricesBtn.parent == window.strip)
+    T.check("price line: part of the strip", window.pricesBtn.parent == window.optionsFrame)
     env.priceSummary = { total = 2, stale = 1, unpriced = 0, loading = 0 }
     env.priceLines = { { text = "Prices: Auctionator 2", r = 0.6, g = 0.6, b = 0.6 },
         { text = "Auctionator prices up to 5 days old", r = 1, g = 0.5, b = 0, problem = true } }
@@ -612,31 +914,25 @@ T.section("more options", function()
     T.eq("price line: orange when stale", window.prices.color[2], 0.5)
     ui.fire(window.pricesBtn, "OnEnter")
     T.check("price line: tooltip lists the lines", ui.tooltip:Text():find("5 days old", 1, true) ~= nil)
-    T.eq("a price problem is also said in the receipt", W.receiptTexts(window)[2], "Auctionator prices up to 5 days old")
+    T.eq("a price problem is also said under the cost", W.costTexts(window)[2], "Auctionator prices up to 5 days old")
     env.priceSummary, env.priceLines = nil, nil
     window:Update(W.path())
 
-    -- Strategy
-    T.eq("strategy shown selected", window.strategyGroup:GetSelected(), "cheapest")
-    local before = #env.recalcs
-    ui.fire(window.strategyGroup.buttons.fastest, "OnClick")
-    T.eq("strategy: the setting changes", profile.strategy, "fastest")
-    T.eq("strategy: a new path is asked for", env.recalcs[#env.recalcs], "strategy change")
-    T.eq("strategy: once", #env.recalcs, before + 1)
-
+    local before
     -- Spare crafts
-    T.eq("spare crafts: the label carries the percentage", window.marginBox.label.text, "Spare crafts (15%)")
+    T.eq("spare crafts: the label carries the percentage", window.marginBox.label.text, "Plan 15% extra crafts for bad luck")
     T.check("spare crafts: unticked", window.marginBox:GetChecked() == false)
     before = #env.recalcs
     window.marginBox.frame.checked = true
     ui.fire(window.marginBox.frame, "OnClick")
     T.check("spare crafts: the setting changes", profile.useMargin == true)
     T.eq("spare crafts: no recalculation (recipes do not change)", #env.recalcs, before)
-    T.eq("spare crafts: rows show the larger count", W.rowTexts(window)[2], "1 | 22x Gloves | 143-160,22s")
-    T.eq("spare crafts: the receipt says so", W.receiptTexts(window)[2], "Includes 15% spare crafts")
+    T.eq("spare crafts: rows show the larger count", W.rowTexts(window)[1], "1 | 22x Gloves | 22s")
+    T.eq("spare crafts: so does the list title", window.listTitle.right.text, "2 recipes, 68 crafts")
+    T.eq("spare crafts: the cost says so", W.costTexts(window)[2], "Includes 15% spare crafts")
     profile.marginPercent = 20
     window:Refresh()
-    T.eq("spare crafts: the label follows the setting", window.marginBox.label.text, "Spare crafts (20%)")
+    T.eq("spare crafts: the label follows the setting", window.marginBox.label.text, "Plan 20% extra crafts for bad luck")
     profile.marginPercent = 15
     window.marginBox.frame.checked = false
     ui.fire(window.marginBox.frame, "OnClick")
@@ -663,19 +959,23 @@ T.section("more options", function()
     T.eq("selling: auction house", profile.saleValueMode, "auction")
 
     -- Search: with More options, on the Path tab only.
-    T.check("search box shown on the Path tab", window.searchRow.shown and window.searchBox.frame:IsVisible())
+    T.check("search box shown on the Path tab", window.searchBox.frame:IsVisible())
     window.searchBox.frame.text = "CA"
     ui.fire(window.searchBox.frame, "OnTextChanged", true)
     local rows = W.rowTexts(window)
+    T.eq("search: the line before the list gives way", window.nextBlock.shown, false)
     T.eq("search: results replace the list", rows[1], "Cape | Requires 100")
     T.eq("search: count line", rows[2], "1 result")
+    T.eq("search: the list title says so", window.listTitle.title.text .. " | " .. window.listTitle.right.text, "Recipes found | 1")
     ui.fire(window.list.rows[1], "OnClick", "LeftButton")
     T.eq("search: a result opens the recipe details", env.details and env.details.recipe.name, "Cape")
     ui.fire(window.tabs.buttons[2], "OnClick")
-    T.check("search: no box on the Shopping tab", not window.searchRow.shown)
-    T.check("hide-owned box shown on the Shopping tab", window.shopRow.shown and window.hideOwnedBox.frame:IsVisible())
-    T.eq("shopping: the header's blocks", stacked(window), "strip,targetRow,receipt,shopRow")
-    T.eq("shopping: the search does not reach its list", W.rowTexts(window)[1], "No reagents needed in this path.")
+    T.check("search: no box on the Shopping tab", not window.searchBox.frame:IsVisible())
+    T.check("hide-owned box shown on the Shopping tab", window.hideOwnedBox.frame:IsVisible())
+    T.eq("shopping: the header's blocks", stacked(window), "optionsFrame,targetRow,costBlock,listTitle")
+    T.eq("shopping: the search does not reach its list", W.rowTexts(window)[2], "No reagents needed in this path.")
+    T.eq("shopping: its own title", window.listTitle.title.text .. " | " .. window.listTitle.right.text,
+        "Your shopping list | nothing to buy")
     ui.fire(window.tabs.buttons[1], "OnClick")
     T.eq("search: kept when coming back", W.rowTexts(window)[1], "Cape | Requires 100")
 
@@ -684,13 +984,15 @@ T.section("more options", function()
     ui.fire(window.moreBtn, "OnClick")
     T.check("off again: remembered", profile.showAdvanced == false)
     T.eq("off again: the switch", window.moreBtn.text, "More options")
-    T.check("off again: strip and search box gone", not window.strip.shown and not window.searchRow.shown)
-    T.eq("off again: the path is listed, not the search results", W.rowTexts(window)[1], "2 recipes, 59 crafts | skill,cost")
-    T.eq("off again: the header's blocks", stacked(window), "targetRow,receipt")
+    T.check("off again: strip and search box gone", not window.optionsFrame.shown and not window.searchBox.frame:IsVisible())
+    T.eq("off again: the path is listed, not the search results", W.rowTexts(window)[1], "1 | 19x Gloves | 19s")
+    T.eq("off again: the plan's title", window.listTitle.title.text, "Your plan")
+    T.eq("off again: the header's blocks", stacked(window), "targetRow,costBlock,nextBlock,listTitle")
     ui.fire(window.moreBtn, "OnClick")
     T.eq("on again: the search is back with its box", W.rowTexts(window)[1], "Cape | Requires 100")
     ui.fire(window.searchBox.clear, "OnClick")
-    T.eq("search: clearing brings the path back", W.rowTexts(window)[1], "2 recipes, 59 crafts | skill,cost")
+    T.eq("search: clearing brings the path back", W.rowTexts(window)[1], "1 | 19x Gloves | 19s")
+    T.eq("search: and its title", window.listTitle.title.text, "Your plan")
 
     -- The search belongs to the profession.
     window.searchBox.frame.text = "sh"
@@ -698,7 +1000,7 @@ T.section("more options", function()
     T.eq("search: typed for tailoring", W.rowTexts(window)[1], "Shirt | Requires 150")
     window:Update(W.path({ profession = "Alchemy", professionKey = "alchemy" }))
     T.eq("another profession: its own, empty search", window.searchBox:GetText(), "")
-    T.eq("another profession: its path", W.rowTexts(window)[1], "2 recipes, 59 crafts | skill,cost")
+    T.eq("another profession: its path", W.rowTexts(window)[1], "1 | 19x Gloves | 19s")
     T.eq("another profession: title", window.frame.title.text, "LazyProf - Alchemy")
     window:Update(W.path())
     T.eq("back: the search typed for it", window.searchBox:GetText(), "sh")
@@ -709,8 +1011,20 @@ T.section("more options", function()
     env2.addon.db.profile.showAdvanced = true
     env2.window:Update(W.path())
     T.check("a new window opens with the options it was left with",
-        env2.window.strip.shown and env2.window.moreBtn.text == "Fewer options")
+        env2.window.optionsFrame.shown and env2.window.moreBtn.text == "Fewer options")
 end)
+
+-- The rows of the More options frame shown last: their keys, or their labels.
+local function optionKeys(window)
+    local out = {}
+    for _, row in ipairs(window.optionRows or {}) do out[#out + 1] = row.key end
+    return table.concat(out, ",")
+end
+local function optionLabels(window)
+    local out = {}
+    for _, row in ipairs(window.optionRows or {}) do out[#out + 1] = row.label.text end
+    return table.concat(out, ",")
+end
 
 -- What More options shows depends on where the window is and what it has to
 -- show; the boxes say what is saved.
@@ -722,18 +1036,43 @@ T.section("more options: what shows where, and what is ticked", function()
 
     -- Docked: no "Plan from skill 1", which is a what-if of planning.
     window:Update(W.path())
-    T.check("docked, More options on: the strip is there", window.strip.shown and window.strategyGroup.frame:IsVisible())
+    T.check("docked, More options on: the strip is there", window.optionsFrame.shown and window.marginBox.frame:IsVisible())
     T.check("docked: no \"Plan from skill 1\"", not window.fromOneBox.frame:IsVisible())
+    T.eq("rows on Crafts", optionKeys(window), "margin,selling,search")
+    T.eq("labels", optionLabels(window), "Spare crafts,Selling crafts to,Find a recipe")
+    T.eq("the spare-crafts text", window.marginBox.label.text, "Plan 15% extra crafts for bad luck")
+    T.eq("the frame is as tall as its rows", window.optionsFrame.height, 3 * 26 + 14 + 2 * 6)
+    do
+        -- The text fits its room at the default width: from where it starts
+        -- (label column, then the check box) to the frame's inner right edge.
+        local m = window.OPTIONS_METRICS
+        local frameWidth = window.frame:GetWidth() - 2 * m.margin
+        local room = frameWidth - m.padX - (m.padX + m.labelWidth + window.marginBox.frame:GetWidth())
+        local width = window.marginBox.label:GetStringWidth()
+        T.check("the spare-crafts text fits its room at width " .. window.frame:GetWidth(), width <= room,
+            width .. " > " .. room)
+    end
+    T.check("the price line is inside the frame", window.pricesBtn.parent == window.optionsFrame)
+    ui.fire(window.tabs.buttons[2], "OnClick")
+    T.eq("rows on Shopping", optionKeys(window), "margin,selling,hideOwned")
+    T.check("Shopping: the search is out of sight, the box there",
+        not window.searchBox.frame:IsVisible() and window.hideOwnedBox.frame:IsVisible())
+    ui.fire(window.tabs.buttons[1], "OnClick")
+    profile.showAdvanced = false
+    window:Update(W.path())
+    T.check("More options off: no frame", not window.optionsFrame.shown)
+    profile.showAdvanced = true
+    window:Update(W.path())
 
     -- A profession without recipe data: its notice, and nothing of the
     -- options, although they are switched on.
     window:ShowNotice("No recipe data for Engineering yet.")
     T.eq("notice with More options on: the notice", W.rowTexts(window)[1], "No recipe data for Engineering yet.")
     T.check("notice with More options on: no strip, no search, no hide-owned box, no switch",
-        not window.strip.shown and not window.searchRow.shown and not window.shopRow.shown and not window.moreBtn.shown)
+        not window.optionsFrame.shown and not window.searchBox.frame:IsVisible() and not window.hideOwnedBox.frame:IsVisible() and not window.moreBtn.shown)
     T.eq("notice with More options on: no header block at all", stacked(window), "")
     ui.fire(window.tabs.buttons[2], "OnClick")
-    T.check("notice on the Shopping tab: the same", not window.strip.shown and not window.shopRow.shown)
+    T.check("notice on the Shopping tab: the same", not window.optionsFrame.shown and not window.hideOwnedBox.frame:IsVisible())
     ui.fire(window.tabs.buttons[1], "OnClick")
 
     -- The boxes are ticked from what is saved, each time the window is drawn.
@@ -769,20 +1108,16 @@ T.section("more options: what shows where, and what is ticked", function()
     window:Update(W.path())             -- the open profession's path: kept, planning stays
     window:OpenPlanning("alchemy")
     local recalcs, plans = #env.recalcs, #env.planCalls
-    ui.fire(window.strategyGroup.buttons.fastest, "OnClick")
-    T.eq("strategy in planning, a profession window open: the open profession is planned again", #env.recalcs, recalcs + 1)
-    T.eq("with the reason", env.recalcs[#env.recalcs], "strategy change")
     fakeui.openMenu(window.sellingDropdown.button).radios[3].setSelected()
-    T.eq("selling in planning, a profession window open: the same", #env.recalcs, recalcs + 2)
+    T.eq("selling in planning, a profession window open: the open profession is planned again", #env.recalcs, recalcs + 1)
     T.eq("with its reason", env.recalcs[#env.recalcs], "sale value change")
     T.eq("planning itself is left to that recalculation", #env.planCalls, plans)
     -- No profession window: only planning is planned again.
     env.open = false
     recalcs, plans = #env.recalcs, #env.planCalls
-    ui.fire(window.strategyGroup.buttons.cheapest, "OnClick")
     fakeui.openMenu(window.sellingDropdown.button).radios[1].setSelected()
     T.eq("no profession window: the live planner is not asked", #env.recalcs, recalcs)
-    T.eq("no profession window: planning is planned again, once each", #env.planCalls, plans + 2)
+    T.eq("no profession window: planning is planned again", #env.planCalls, plans + 1)
 end)
 
 -- The window is laid out again when it is shown: what was measured while it
@@ -794,7 +1129,7 @@ T.section("shown again: laid out and drawn again", function()
         reagents = 100, recipes = 50, spend = 150, sale = 0, net = 150 }
     window:Update(W.path({ complete = true, gaps = {} }))
     local frame = window.frame
-    local height, listTop = window.receipt.height, top(window.list.frame)
+    local height, listTop = window.costBlock.height, top(window.list.frame)
     local draws = 0
     local render = window.list.Render
     window.list.Render = function(...)
@@ -802,12 +1137,12 @@ T.section("shown again: laid out and drawn again", function()
         return render(...)
     end
     frame:Hide()
-    -- On screen the note turns out to need three lines.
-    window.receiptRows[1].note.stringHeight = 40
-    T.eq("hidden: nothing is laid out", window.receipt.height, height)
+    -- On screen the caption turns out to need three lines.
+    window.costBoxes[1].caption.stringHeight = 36
+    T.eq("hidden: nothing is laid out", window.costBlock.height, height)
     frame:Show()
-    T.eq("shown: the receipt is measured again", window.receipt.height, height + 26)
-    T.eq("shown: the list starts where the header now ends", top(window.list.frame), listTop + 26)
+    T.eq("shown: the cost is measured again", window.costBlock.height, height + 24)
+    T.eq("shown: the list starts where the header now ends", top(window.list.frame), listTop + 24)
     T.eq("shown: the list is drawn again", draws, 1)
     frame:Show()
     T.eq("already shown: nothing is done twice", draws, 1)
@@ -833,62 +1168,117 @@ T.section("path tab", function()
         if p.steps[3] then p.steps[3].alternatives = shirtAlts end
         return p
     end
+    -- The stage of a run's step, and one of its alternatives.
+    local function stageOf(name)
+        return W.findRow(window, name).desc.stage
+    end
+    local function altOf(stage, recipe)
+        for _, alt in ipairs(stage.alternatives) do
+            if alt.recipe == recipe then return alt end
+        end
+    end
+    local function expandedKeys()
+        local n = 0
+        for _ in pairs(window.expanded) do n = n + 1 end
+        return n
+    end
+    -- The keys stored open, sorted and joined with ",".
+    local function openKeys()
+        local keys = {}
+        for key, on in pairs(window.expanded) do
+            if on then keys[#keys + 1] = key end
+        end
+        table.sort(keys)
+        return table.concat(keys, ",")
+    end
     window:Update(path())
 
     -- Nothing is open until the player opens it, the run they are on too.
-    T.check("the current run is closed by default", W.findRow(window, "Other recipes for 143-160") == nil)
+    T.eq("the current run is closed by default", openSteps(env), "")
     T.check("nothing is stored for that", next(window.expanded) == nil)
     local made = #W.rowTexts(window)
     ui.fire(W.findRow(window, "19x Gloves"), "OnClick", "LeftButton")
-    T.check("a click opens it", W.findRow(window, "Other recipes for 143-160") ~= nil and #W.rowTexts(window) > made)
+    T.check("a click opens it", openSteps(env) == "1" and #W.rowTexts(window) > made)
+    T.check("opened: its details in its frame", W.findRow(window, "Reagent") ~= nil and W.findRow(window, "Reagent").desc.card == "step:1")
+    T.check("opened: no chips in it any more", (function()
+        for _, row in ipairs(window.list.rows) do
+            if row.desc.kind == "chips" and row.desc.card == "step:1" then return false end
+        end
+        return true
+    end)())
     ui.fire(W.findRow(window, "19x Gloves"), "OnClick", "LeftButton")
-    T.check("another click closes it", W.findRow(window, "Other recipes for 143-160") == nil)
+    T.eq("another click closes it", openSteps(env), "")
     window:Update(path())
-    T.check("closed: kept over a new path", W.findRow(window, "Other recipes for 143-160") == nil)
+    T.eq("closed: kept over a new path", openSteps(env), "")
     -- A skill-up moves the run's start; it is still the same run.
     window:Update(path({ currentSkill = 150, actualSkill = 150,
         steps = { W.step(W.GLOVES, 150, 160, 12, 1200, { alternatives = alts }), W.step(W.SHIRT, 160, 200, 40, 8000) } }))
-    T.eq("closed: the run after a skill-up", W.rowTexts(window)[2], "1 | 12x Gloves | 150-160,12s")
-    T.check("closed: kept after the skill-up", W.findRow(window, "Other recipes") == nil)
+    T.eq("closed: the run after a skill-up", W.rowTexts(window)[1], "1 | 12x Gloves | 12s")
+    T.eq("closed: kept after the skill-up", openSteps(env), "")
     window:Update(path())
-    ui.fire(W.findRow(window, "19x Gloves"), "OnClick", "LeftButton")
-    T.check("a click opens it again", W.findRow(window, "Other recipes for 143-160") ~= nil)
+    open(env, 1)
+    T.eq("a click opens it again", openSteps(env), "1")
 
-    -- Any other run: a click opens it, another closes it.
-    T.check("another run is closed by default", W.findRow(window, "Other recipes for 160-200") == nil)
+    -- Another step: a click opens it, and closes the one that was open.
     ui.fire(W.findRow(window, "Shirt"), "OnClick", "LeftButton")
-    T.check("a click opens it in place", W.findRow(window, "Other recipes for 160-200") ~= nil)
+    T.eq("opening another step closes the first", openSteps(env), "2")
+    T.eq("one step is kept open", expandedKeys(), 1)
     window:Refresh()
-    T.check("open: kept over a redraw", W.findRow(window, "Other recipes for 160-200") ~= nil)
+    T.eq("open: kept over a redraw", openSteps(env), "2")
     window:Update(path())
-    T.check("open: kept over a new path", W.findRow(window, "Other recipes for 160-200") ~= nil)
+    T.eq("open: kept over a new path", openSteps(env), "2")
 
     -- What is open belongs to the profession.
     window:Update(path({ profession = "Alchemy", professionKey = "alchemy" }))
-    T.check("another profession starts with its own rows closed", W.findRow(window, "Other recipes for 160-200") == nil)
+    T.eq("another profession starts with its own steps closed", openSteps(env), "")
     window:Update(path())
-    T.check("back: the row is open as it was left", W.findRow(window, "Other recipes for 160-200") ~= nil)
-    ui.fire(W.findRow(window, "Shirt"), "OnClick", "LeftButton")
-    T.check("a second click closes it", W.findRow(window, "Other recipes for 160-200") == nil)
+    T.eq("back: the step is open as it was left", openSteps(env), "2")
+    ui.fire(button(window, "Hide details"), "OnClick")
+    T.eq("Hide details closes it", openSteps(env), "")
+    ui.fire(button(window, "Details"), "OnClick")
+    T.eq("Details opens its step", openSteps(env), "1")
+    open(env, 1)
 
-    -- A closed run offers its closest alternative under its row.
-    local inline = W.findRow(window, "or: Vest")
-    T.check("the closest alternative is offered under the closed run", inline ~= nil and inline.desc.sub == true)
-    T.eq("with a Use button", inline and inline.button.text, "Use")
-    T.eq("drawn as a sub-line", inline and inline.height, 16)
-    ui.fire(W.findRow(window, "Shirt"), "OnClick", "LeftButton")
-    T.check("not while the run is open: the same recipe is listed inside", W.findRow(window, "or: Vest") == nil)
-    ui.fire(W.findRow(window, "Shirt"), "OnClick", "LeftButton")
-
-    -- Recipe details from an opened run.
-    ui.fire(W.findButton(window, "Recipe details").button, "OnClick", "LeftButton")
-    T.eq("recipe details of the opened run", env.details and env.details.recipe.name, "Gloves")
-
-    -- Use: pin the recipe over the run's range and plan again at once.
-    local useRow = W.findRow(window, "Cape")
-    T.check("an alternative of the opened run with a Use button", useRow ~= nil and useRow.button.text == "Use")
+    -- A closed step offers its closest alternative in its frame, with
+    -- Compare to see the other recipes; no Use button in the list.
+    local inline = W.findRow(window, "Close alternative: Vest")
+    T.check("the closest alternative is offered in the closed step", inline ~= nil and inline.desc.card == "step:2")
+    T.eq("its text", inline and inline.desc.text, "Close alternative: Vest, same cost")
+    T.check("with Compare", inline and inline.action and inline.action.shown and inline.desc.action.text == "Compare")
+    T.check("and no button", inline and inline.desc.button == nil)
     local before = #env.recalcs
-    ui.fire(useRow.button, "OnClick", "LeftButton")
+    ui.fire(inline.action, "OnClick")
+    T.eq("Compare without the Other recipes panel: nothing happens", #env.recalcs, before)
+    addon.OtherRecipes = {
+        Toggle = function(_, stage) env.otherFor = stage end,
+        ShownFrom = function() return nil end, Refresh = function() end, Hide = function() end,
+        WaitsForIcon = function() return false end,
+    }
+    ui.fire(inline.action, "OnClick")
+    T.eq("Compare opens the Other recipes panel on that step", env.otherFor and env.otherFor.recipe, W.SHIRT)
+    T.check("nothing in the list offers Use", W.findButton(window, "Use") == nil)
+    ui.fire(W.findRow(window, "Shirt"), "OnClick", "LeftButton")
+    T.check("not while the step is open: Other recipes does that", W.findRow(window, "Close alternative") == nil)
+
+    -- The opened step's actions.
+    ui.fire(button(window, "Recipe details"), "OnClick", "LeftButton")
+    T.eq("recipe details of the opened run", env.details and env.details.recipe.name, "Shirt")
+    env.otherFor = nil
+    ui.fire(button(window, "Other recipes (1)"), "OnClick", "LeftButton")
+    T.eq("Other recipes opens the panel on that step", env.otherFor and env.otherFor.recipe, W.SHIRT)
+    addon.OtherRecipes = nil
+    T.check("Other recipes without the panel: nothing happens", pcall(ui.fire, button(window, "Other recipes (1)"), "OnClick", "LeftButton"))
+    ui.fire(W.findRow(window, "Shirt"), "OnClick", "LeftButton")
+
+    -- Use (the Other recipes panel offers it): pin the recipe over the run's
+    -- range and plan again at once. An open run's open state moves to its
+    -- new recipe: one step stays open.
+    local ctx = window:Context()
+    open(env, 1)
+    local gloves = stageOf("19x Gloves")
+    before = #env.recalcs
+    ctx.onUseAlternative(gloves, altOf(gloves, W.CAPE))
+    T.eq("use on an open run: the open state moves to the new recipe", openKeys(), "craft:3")
     local pins = addon.CharStore:Profession("tailoring").pins
     T.check("use: a pin over the run's exact range", #pins == 1 and pins[1].from == 143 and pins[1].to == 160 and pins[1].recipeId == 3)
     T.eq("use: planned again at once", env.recalcs[#env.recalcs], "recipe pinned")
@@ -900,10 +1290,14 @@ T.section("path tab", function()
     pinned.steps[2] = W.step(W.CAPE, 150, 160, 12, 3600)
     pinned.totalCost = 13700
     window:Update(pinned)
-    T.eq("use: the run is listed under its new recipe", W.rowTexts(window)[2], "1 | 19x Cape | 143-160,57s")
+    T.eq("use: the run is listed under its new recipe", W.rowTexts(window)[1], "1 | 19x Cape | 57s")
+    T.eq("use: still open", openSteps(env), "1")
     local resetRow = W.findRow(window, "Your choice")
     T.check("use: the pinned run offers Reset", resetRow ~= nil and resetRow.button.text == "Reset")
-    T.check("use: the planner's own choice is now an alternative", W.findRow(window, "Gloves") ~= nil)
+    T.check("use: its Reset at the full size, as the panel's", resetRow.button.height == 22 and resetRow.height >= 26
+        and resetRow.button.normalFont == "GameFontNormal", resetRow.button.height .. " on " .. resetRow.height)
+    T.check("use: the planner's own choice is now one of its other recipes", W.findButton(window, "Other recipes (1)") ~= nil
+        and altOf(stageOf("19x Cape"), W.GLOVES) ~= nil)
 
     before = #env.recalcs
     ui.fire(resetRow.button, "OnClick", "LeftButton")
@@ -911,40 +1305,53 @@ T.section("path tab", function()
     T.eq("reset: planned again at once", env.recalcs[#env.recalcs], "pin removed")
     T.eq("reset: once", #env.recalcs, before + 1)
     window:Update(path())
-    T.eq("reset: the planner's recipe is back", W.rowTexts(window)[2], "1 | 19x Gloves | 143-160,19s")
+    T.eq("reset: the planner's recipe is back", W.rowTexts(window)[1], "1 | 19x Gloves | 19s")
     T.check("reset: no pinned line", W.findRow(window, "Your choice") == nil)
 
-    -- Use from an opened run that is not the current one: it stays open
-    -- under its new recipe.
+    -- Use on an opened run that is not the current one: it stays open under
+    -- its new recipe.
     local vested = path()
     vested.steps[3] = W.step(VEST, 160, 200, 40, 8000, { alternatives = shirtAlts })
     ui.fire(W.findRow(window, "Shirt"), "OnClick", "LeftButton")
-    local vestRow = W.findRow(window, "Vest")
-    T.check("an opened run lists its alternatives", vestRow ~= nil and vestRow.desc.sub ~= true and vestRow.button.text == "Use")
+    T.eq("fixture: the Shirt step is the open one", openSteps(env), "2")
+    local shirt = stageOf("40x Shirt")
     before = #env.recalcs
-    ui.fire(vestRow.button, "OnClick", "LeftButton")
+    ctx.onUseAlternative(shirt, altOf(shirt, VEST))
     pins = addon.CharStore:Profession("tailoring").pins
-    T.check("use in an opened run: a pin over that run's range",
+    T.check("use on an opened run: a pin over that run's range",
         #pins == 1 and pins[1].from == 160 and pins[1].to == 200 and pins[1].recipeId == 4)
-    T.eq("use in an opened run: planned once", #env.recalcs, before + 1)
+    T.eq("use on an opened run: planned once", #env.recalcs, before + 1)
+    T.eq("use on an opened run: only the new recipe is open", openKeys(), "craft:4")
     window:Update(vested)
-    T.eq("the run under its new recipe", runRow(window, "Vest"), "40x Vest | 160-200,80s")
-    T.check("it is still open", W.findRow(window, "Other recipes for 160-200") ~= nil)
+    T.eq("the run under its new recipe", runRow(window, "Vest"), "40x Vest | 80s")
+    T.eq("it is still open", openSteps(env), "2")
     ui.fire(W.findRow(window, "Your choice").button, "OnClick", "LeftButton")
     T.eq("reset there removes that pin", #addon.CharStore:Profession("tailoring").pins, 0)
 
-    -- Use from the line under a closed run: the run stays closed.
+    -- The planner's recipe back: closed, as the open state went to the Vest.
     window:Update(path())
-    T.check("the planner's recipe is back, open as it was", W.findRow(window, "Other recipes for 160-200") ~= nil)
-    ui.fire(W.findRow(window, "Shirt"), "OnClick", "LeftButton")
-    ui.fire(W.findRow(window, "or: Vest").button, "OnClick", "LeftButton")
-    T.eq("use under a closed run: a pin", #addon.CharStore:Profession("tailoring").pins, 1)
-    window:Update(vested)
-    T.check("use under a closed run: the run is listed", W.findRow(window, "Vest") ~= nil)
-    T.check("use under a closed run: it stays closed", W.findRow(window, "Other recipes for 160-200") == nil)
-    addon.Pins.RemoveAt(addon.CharStore:Profession("tailoring").pins, 160)
+    T.eq("the planner's recipe is back, closed", openSteps(env), "")
+    T.eq("the Vest's key is still the open one", openKeys(), "craft:4")
 
-    -- Show all
+    -- Use on a closed run with nothing open: it stays closed.
+    open(env, 1); open(env, 1)
+    T.eq("fixture: nothing open", openKeys(), "")
+    ctx.onUseAlternative(stageOf("40x Shirt"), altOf(stageOf("40x Shirt"), VEST))
+    T.eq("use on a closed run: a pin", #addon.CharStore:Profession("tailoring").pins, 1)
+    T.eq("use on a closed run: nothing is opened", openKeys(), "")
+    window:Update(vested)
+    T.check("use on a closed run: the run is listed", W.findRow(window, "Vest") ~= nil)
+    T.eq("use on a closed run: it stays closed", openSteps(env), "")
+    addon.Pins.RemoveAt(addon.CharStore:Profession("tailoring").pins, 160)
+    window:Update(path())
+    open(env, 1)
+    ctx.onUseAlternative(stageOf("40x Shirt"), altOf(stageOf("40x Shirt"), VEST))
+    T.eq("use on a closed run while another is open: that one stays the open one", openKeys(), "craft:1")
+    addon.Pins.RemoveAt(addon.CharStore:Profession("tailoring").pins, 160)
+    open(env, 1)
+
+    -- Many other recipes: none of them in the list; the opened step counts
+    -- them on its button.
     local many = path()
     local list = {}
     for i = 1, 6 do
@@ -953,21 +1360,47 @@ T.section("path tab", function()
     many.steps[1].alternatives = list
     many.prices = setmetatable({}, { __index = function() return 100 end })
     window:Update(many)
-    local showAll = W.findRow(window, "Show all 6")
-    T.check("alternatives: three listed, the rest behind Show all", showAll ~= nil and W.findRow(window, "Alt4") == nil)
-    T.eq("alternatives: Recipe details on the same line", showAll and showAll.button.text, "Recipe details")
-    ui.fire(showAll, "OnClick", "LeftButton")
-    T.check("alternatives: Show all lists every one in place", W.findRow(window, "Alt6") ~= nil and W.findRow(window, "Show fewer") ~= nil)
-    window:Update(many)
-    T.check("alternatives: kept over a new path", W.findRow(window, "Alt6") ~= nil)
-    ui.fire(W.findRow(window, "Show fewer"), "OnClick", "LeftButton")
-    T.check("alternatives: Show fewer", W.findRow(window, "Alt6") == nil and W.findRow(window, "Show all 6") ~= nil)
+    open(env, 1)
+    T.check("other recipes: none listed in the list", W.findRow(window, "Alt1") == nil and W.findRow(window, "Alt6") == nil)
+    T.check("other recipes: counted on the step's button", W.findButton(window, "Other recipes (6)") ~= nil)
+    T.check("other recipes: no Show all", W.findRow(window, "Show all") == nil)
+    open(env, 1)
 
     -- Stock: a redraw from the stored path takes it off.
     window:Update(path())
     window.path.inventory = { [101] = 19 }
     window:Refresh()
-    T.eq("refresh: stock is taken off the run's cost", W.rowTexts(window)[2], "1 | 19x Gloves | 143-160,0c")
+    T.eq("refresh: stock is taken off the run's cost", W.rowTexts(window)[1], "1 | 19x Gloves | nothing to buy")
+end)
+
+-- A close alternative's line wraps rather than cutting its difference: at
+-- the window's minimum width a long name with a learn fee takes two lines.
+T.section("a close alternative wraps at the minimum width", function()
+    local env = W.load("forever")
+    local window = env.window
+    local leggings = W.recipe(5, "Heavy Scorpid Leggings", 150, 200, 210, 220,
+        { unlearned = true, sourceInfo = { type = "ah", price = 9, source = "TSM" } })
+    local p = W.path()
+    p.prices = { [101] = 100, [102] = 200, [103] = 300, [105] = 200 }
+    p.steps[3].alternatives = {
+        { recipe = W.SHIRT, score = 1, color = "orange", expectedSkillups = 1 },
+        { recipe = leggings, score = 2, color = "orange", expectedSkillups = 1 },
+    }
+    window:Update(p)
+    window.frame.width = window.frame.resizeBounds[1]
+    window:Refresh()
+    local name = "Close alternative: Heavy Scorpid Leggings"
+    local row = W.findRow(window, name)
+    T.eq("fixture: a long name with its fee", row and row.desc.text, "Close alternative: Heavy Scorpid Leggings (learn 9c), +9c")
+    T.check("it wraps", row.desc.wrap == true and row.text.wordWrap == true)
+    T.check("fixture: longer than one line at this width", row.text:GetUnboundedStringWidth() > row.text.width)
+    T.check("its text ends before Compare", row.text.width + row.action.width <= row.width, row.text.width .. "+" .. row.action.width)
+    -- On screen it takes two lines: the row grows with it.
+    row.text.stringHeight = 28
+    window:Refresh()
+    row = W.findRow(window, name)
+    T.check("the row grows with its text", row.height > 20, row.height)
+    T.eq("the difference is kept whole", row.text.text:find("+9", 1, true) ~= nil, true)
 end)
 
 -- Without the Syndicator addon only the carried bags count; with bank or
@@ -1052,30 +1485,46 @@ T.section("shopping tab", function()
     T.check("the view's list is the account's", window.view.missing == missing)
 
     local rows = W.rowTexts(window)
-    T.eq("collect first block", rows[1], "Collect first")
+    T.eq("collect first frame", rows[1], "Collect first")
     T.eq("from bank, with its purpose", rows[2], "From bank | 40x Wool |cFF888888(for bolts)|r")
     T.eq("from alts, with the character", rows[3], "From alts | 20x Wool |cFF888888(Bankalt:20)|r")
+    T.eq("then the Buy frame, its total at its head", rows[4], "Buy | 2g 49s")
     T.eq("table header", rows[5], "Reagent | Need,Have,Buy,Cost")
     T.eq("to buy, the dearest first", rows[6], "Wool | 260,100,160,1g 60s")
-    T.eq("under it, what it is for", rows[7], "for 1. Gloves, to make Bolt")
+    T.eq("under it, the steps it is for", rows[7], "for step [1], to make Bolt")
     T.check("drawn as a low sub-line", window.list.rows[7].desc.note == true and window.list.rows[7].height == 14)
+    T.eq("its badge drawn after the text", window.list.rows[7].badges[1].text.text, "1")
     T.eq("a vendor reagent", rows[8], "Thread | 96,12,84,84s")
     T.eq("the cheapest of those to buy", rows[9], "Bar | 5,0,5,5s")
     T.eq("a reagent with no price is last of them", rows[10], "Dust | 4,0,4,?")
     T.eq("then a crafted reagent: nothing to buy", rows[11], "Bolt | 55,0,-,")
-    T.eq("the craft it is for", rows[12], "for 2. Shirt")
+    T.eq("the step it is for", rows[12], "for step [2]")
     T.eq("its sub-reagent indented beneath", rows[13], "Wool | 165,,,")
-    T.eq("then an owned reagent", rows[14], "Dye | 12,12,-,-")
-    T.eq("the reagents total in the list", rows[15], "Reagents to buy | ,,,2g 49s")
-    T.eq("the recipes to learn", rows[17], "Recipes to learn")
-    T.eq("a recipe with where it comes from and its price", rows[18], "Cape - vendor | ,,,3s 50c")
-    T.eq("the recipes total", rows[19], "Recipes | ,,,3s 50c")
+    T.eq("then the owned reagents under their title", rows[14], "You already have")
+    T.eq("an owned reagent: a tick for its Buy", rows[15], "Dye | 12,12," .. addon.GuideViews.TICK .. ",-")
+    T.eq("then the Learn frame, its total at its head", rows[16], "Learn | 3s 50c")
+    T.eq("a recipe with its price", rows[17], "Cape | ,,,3s 50c")
+    T.eq("under it, where it comes from (no step of the path uses it)", rows[18], "vendor")
+    T.eq("nothing else", #rows, 18)
     T.eq("vendor mark", W.findRow(window, "Thread").mark.text, "vendor")
+    -- Three frames, each its own card.
+    local cards = {}
+    for _, card in ipairs(window.list.cards) do cards[#cards + 1] = card.key .. ":" .. (card.last - card.first + 1) end
+    T.eq("three frames, every row of a group in its own", table.concat(cards, ","), "collect:3,buy:12,learn:3")
+    T.eq("the frames' heads", W.findGroup(window, "Collect first").desc.icon .. " " .. W.findGroup(window, "Buy").desc.icon
+        .. " " .. W.findGroup(window, "Learn").desc.icon, addon.GuideViews.ICON_COLLECT .. " " .. addon.GuideViews.ICON_BUY
+        .. " " .. addon.GuideViews.ICON_LEARN)
+    T.check("no sum rows", W.findRow(window, "Reagents to buy") == nil and W.findRow(window, "Recipes") == nil)
 
-    -- The receipt above it is the list added up.
-    local receipt = W.receiptTexts(window)
-    T.eq("receipt: the two totals of the list", receipt[1], "You spend | 2g 52s 50c | reagents 2g 49s + recipes 3s 50c (excluding gaps)")
-    T.eq("receipt: a reagent without a price is said", receipt[2], "1 reagent on the list has no price - the amounts leave it out.")
+    -- The cost above it is the list added up: its two parts are the two
+    -- frames' totals.
+    local cost = W.costTexts(window)
+    T.eq("cost: the two totals of the list", cost[1], "You spend | 2g 52s 50c | reagents 2g 49s | recipes 3s 50c | excluding gaps")
+    T.eq("cost: reagents is Buy's total", "reagents " .. W.plain(W.findGroup(window, "Buy").right.text),
+        (cost[1]:match("| (reagents [^|]-) |")))
+    T.eq("cost: recipes is Learn's total", "recipes " .. W.plain(W.findGroup(window, "Learn").right.text),
+        (cost[1]:match("| (recipes [^|]-) |")))
+    T.eq("cost: a reagent without a price is said", cost[2], "1 reagent on the list has no price - the amounts leave it out.")
 
     -- The craft / buy buttons and the hide-owned filter are advanced controls:
     -- without More options the filter does not act, and only a reagent with
@@ -1086,13 +1535,13 @@ T.section("shopping tab", function()
     end
     T.check("no craft / buy button without More options on an automatic reagent", not hasButton("Bolt"))
     T.check("a choice made keeps its button without More options", hasButton("Bar"))
-    T.check("no hide-owned box either", not window.shopRow.shown)
+    T.check("no hide-owned box either", not window.hideOwnedBox.frame:IsVisible())
     addon.CharStore:Get().hideOwned = true
     window:Refresh()
     T.check("hide what I have does not act then", W.findRow(window, "Dye") ~= nil)
     addon.CharStore:Get().hideOwned = nil
     ui.fire(window.moreBtn, "OnClick")
-    T.check("More options: the hide-owned box is there", window.shopRow.shown and window.hideOwnedBox.frame:IsVisible())
+    T.check("More options: the hide-owned box is there", window.hideOwnedBox.frame:IsVisible())
     T.eq("crafted: the button says so", W.findRow(window, "Bolt").button.text, "I craft it")
     T.eq("bought by choice: the button says so", W.findRow(window, "Bar").button.text, "I buy it")
     T.check("no button on a reagent the character cannot make", not hasButton("Thread"))
@@ -1106,7 +1555,7 @@ T.section("shopping tab", function()
     ui.fire(W.findRow(window, "Bar").button, "OnClick", "RightButton")
     T.check("right-click goes back to automatic", addon.CharStore:Get().craftChoices[105] == nil)
     T.eq("the path is not planned again", #env.recalcs, recalcs)
-    T.eq("the list and the receipt are worked out again each time", #env.accountCalls, accounts + 3)
+    T.eq("the list and the cost are worked out again each time", #env.accountCalls, accounts + 3)
 
     -- Hide what I have
     ui.fire(W.findRow(window, "Thread"), "OnEnter")
@@ -1114,6 +1563,7 @@ T.section("shopping tab", function()
     window.hideOwnedBox.frame.checked = true
     ui.fire(window.hideOwnedBox.frame, "OnClick")
     T.check("hide what I have: owned rows go", W.findRow(window, "Dye") == nil)
+    T.check("hide what I have: and their title", W.findRow(window, "You already have") == nil)
     T.check("hide what I have: crafted rows stay", W.findRow(window, "Bolt") ~= nil)
     T.check("hide what I have: remembered for the character", addon.CharStore:Get().hideOwned == true)
     ui.fire(window.moreBtn, "OnClick")
@@ -1122,7 +1572,8 @@ T.section("shopping tab", function()
     T.check("More options on: the saved choice is back", W.findRow(window, "Dye") == nil and window.hideOwnedBox:GetChecked())
     window.hideOwnedBox.frame.checked = false
     ui.fire(window.hideOwnedBox.frame, "OnClick")
-    T.check("hide what I have: off again", W.findRow(window, "Dye") ~= nil)
+    T.check("hide what I have: off again", W.findRow(window, "Dye") ~= nil and W.findRow(window, "You already have") ~= nil)
+    T.check("hide what I have: unticked is stored as no choice", addon.CharStore:Get().hideOwned == nil)
 
     -- Spare crafts reach the list.
     addon.db.profile.useMargin = true
@@ -1135,11 +1586,14 @@ T.section("shopping tab", function()
         recipeCosts = 0, recipeRows = {}, rows = { row(104, "Dye", 12, 12, 0) }, buyTotal = 0 }
     account()
     window:Render()
-    T.eq("no reagent left to buy says so", W.rowTexts(window)[1], "No reagents left to buy.")
-    T.eq("and the receipt is at nothing", W.receiptTexts(window)[1], "You spend | 0c | excluding gaps")
+    T.eq("nothing to buy: said at the Buy frame's head", W.rowTexts(window)[1], "Buy | nothing to buy")
+    T.eq("in green", table.concat(W.findGroup(window, "Buy").right.color, ",", 1, 3), "0.4,1,0.4")
+    T.eq("no reagent left to buy says so", W.rowTexts(window)[2], "No reagents left to buy.")
+    T.eq("and the cost is at nothing", W.costTexts(window)[1], "You spend | 0c | excluding gaps")
+    T.eq("no recipe to learn: no Learn frame", W.findGroup(window, "Learn"), nil)
     missing.rows = {}
     window:Render()
-    T.eq("no reagents at all", W.rowTexts(window)[1], "No reagents needed in this path.")
+    T.eq("no reagents at all", W.rowTexts(window)[2], "No reagents needed in this path.")
 
     -- A stock change redraws the list.
     fresh()
@@ -1252,18 +1706,18 @@ T.section("states", function()
     window:ShowNotice("No recipe data for Engineering yet.")
     T.check("notice: shown", frame.shown and frame.showsNotice == true)
     T.eq("notice: one row with the text", W.rowTexts(window)[1], "No recipe data for Engineering yet.")
-    T.check("notice: nothing of the header is left", not window.moreBtn.shown and not window.strip.shown
-        and not window.targetRow.shown and not window.receipt.shown and not window.searchRow.shown and not window.shopRow.shown)
+    T.check("notice: nothing of the header is left", not window.moreBtn.shown and not window.optionsFrame.shown
+        and not window.targetRow.shown and not window.costBlock.shown and not window.optionsFrame.shown and not window.searchBox.frame:IsVisible() and not window.hideOwnedBox.frame:IsVisible())
     T.eq("notice: plain title", frame.title.text, "LazyProf")
     T.eq("notice: no status", window.status.text, "")
-    T.eq("notice: no receipt", #W.receiptTexts(window), 0)
+    T.eq("notice: no cost", #W.costTexts(window), 0)
     T.eq("notice: the list starts right under the title", stacked(window), "")
     window:Update(W.path())
-    T.check("a path replaces the notice", window.targetRow.shown and window.receipt.shown and window.moreBtn.shown
+    T.check("a path replaces the notice", window.targetRow.shown and window.costBlock.shown and window.moreBtn.shown
         and frame.showsNotice == nil)
 
     -- The next recipe is unlearned and the profession window hides unlearned
-    -- recipes: its run, open because the player is on it, says so.
+    -- recipes: its step says so.
     env.hidden = true
     local unlearned = W.recipe(9, "Boots", 100, 150, 160, 170, { unlearned = true, sourceInfo = { type = "trainer", cost = 100 } })
     local function unlearnedPath()
@@ -1272,10 +1726,12 @@ T.section("states", function()
     end
     window:Update(unlearnedPath())
     local rows = W.rowTexts(window)
-    T.eq("the run that is next", rows[2], "1 | 19x Boots | 143-160,19s")
-    T.eq("what has to be done first, under it", rows[3], "Learn first: trainer, 1s")
-    T.check("that line is a sub-line", window.list.rows[3].desc.sub == true)
-    T.check("the filter hint is in the opened run", W.findRow(window, "hides unlearned recipes") ~= nil)
+    T.eq("the run that is next", rows[1], "1 | 19x Boots | 19s")
+    T.eq("what has to be done first, under it", rows[2], "Learn first: trainer | 1s")
+    T.check("that line is the step's learn strip", window.list.rows[2].desc.box == "learn"
+        and window.list.rows[2].box.shown and window.list.rows[2].box.style == "learn")
+    T.check("the filter hint is in the step", W.findRow(window, "hides unlearned recipes") ~= nil
+        and W.findRow(window, "hides unlearned recipes").desc.card == "step:1")
     env.hidden = false
     window:Update(unlearnedPath())
     T.check("no hint when the filter shows unlearned recipes", W.findRow(window, "hides unlearned recipes") == nil)
@@ -1325,22 +1781,32 @@ T.section("states", function()
 
     -- A size saved by a build that allowed a smaller window is raised to the
     -- minimum when the window takes it.
-    addon.db.profile.panelSizes.guide = { width = 400, height = 360 }
+    addon.db.profile.panelSizes.guide = { width = 500, height = 360 }
     env.shell:ResetClosed()
     window.sized = nil
     window:Update(W.path())
-    T.eq("a saved size under the minimum: the height is raised", frame.height, 440)
-    T.eq("a saved size under the minimum: the width it had is kept", frame.width, 400)
+    T.eq("a saved size under the minimum: the height is raised", frame.height, 660)
+    T.eq("a saved size under the minimum: the width it had is kept", frame.width, 500)
     addon.db.profile.panelSizes.guide = { width = 300, height = 700 }
     window.sized = nil
     window:Update(W.path())
-    T.eq("a saved width under the minimum is raised too", frame.width .. "x" .. frame.height, "380x700")
+    T.eq("a saved width under the minimum is raised too", frame.width .. "x" .. frame.height, "460x700")
     addon.db.profile.panelSizes.guide = nil
     window.sized = nil
-    -- Docked beside a low profession window, the default height is the minimum.
+    -- Docked beside a low profession window, the default height is the
+    -- minimum; beside one between the minimum and 700, as tall as it; beside
+    -- a taller one, 700.
     env.anchor.height = 300
     window:Update(W.path())
-    T.eq("a low profession window: the window is as tall as its minimum", frame.height, 440)
+    T.eq("a low profession window: the window is as tall as its minimum", frame.height, 660)
+    env.anchor.height = 690
+    window.sized = nil
+    window:Update(W.path())
+    T.eq("a profession window of 690: as tall as it", frame.height, 690)
+    env.anchor.height = 952
+    window.sized = nil
+    window:Update(W.path())
+    T.eq("a tall profession window: 700", frame.height, 700)
     env.anchor.height = 500
     window.sized = nil
     window:Update(W.path())
@@ -1356,7 +1822,7 @@ T.section("states", function()
     env.shell:ResetPositions()
     T.check("reset: saved spot and size forgotten",
         addon.db.profile.panelPositions.guide == nil and addon.db.profile.panelSizes.guide == nil)
-    T.eq("reset: default width back", frame.width, 420)
+    T.eq("reset: default width back", frame.width, 460)
     local pt = frame.points[#frame.points]
     T.check("reset: docked again", pt[2] == env.anchor)
 
@@ -1403,16 +1869,17 @@ T.section("learn and rank steps", function()
 
     -- Every run closed (nothing is open until the player opens it).
     local rows = W.rowTexts(window)
-    T.eq("craft up to the cap", rows[2], "1 | 7x Gloves | 143-150,7s")
-    T.eq("the rank step at the cap, a thin row of its own", rows[4], "Train the next rank before 150")
-    T.eq("the crossing fragment starts the next run", rows[5], "2 | 3x Gloves | 150-152,3s")
-    T.eq("the run of a recipe still to learn costs its reagents only", rows[7], "3 | 73x Boots | 152-225,73s")
-    T.eq("learning it is a line under the run, with the fee", rows[8], "Learn first: vendor, 15s")
-    T.check("as a sub-line", window.list.rows[8].desc.sub == true and window.list.rows[8].height == 16)
-    T.eq("then what the run uses", window.list.rows[9].desc.uses, true)
-    T.eq("the next cap", rows[10], "Train the next rank before 225")
-    T.eq("the run after it", rows[11], "4 | 75x Boots | 225-300,75s")
-    T.eq("nothing else but its uses line and the hint", #rows, 13)
+    T.eq("craft up to the cap", rows[1], "1 | 7x Gloves | 7s")
+    T.eq("the rank step at the cap, a frame of its own", rows[3], "Train the next rank before 150")
+    T.check("without a number", window.list.rows[3].desc.badge == nil and window.list.rows[3].desc.card ~= nil)
+    T.eq("the crossing fragment starts the next run", rows[4], "2 | 3x Gloves | 3s")
+    T.eq("the run of a recipe still to learn costs its reagents only", rows[6], "3 | 73x Boots | 73s")
+    T.eq("learning it is a strip in the step, with the fee", rows[7], "Learn first: vendor | 15s")
+    T.check("as a learn strip", window.list.rows[7].desc.box == "learn" and window.list.rows[7].desc.card == "step:3")
+    T.eq("then what the run uses", window.list.rows[8].desc.kind, "chips")
+    T.eq("the next cap", rows[9], "Train the next rank before 225")
+    T.eq("the run after it", rows[10], "4 | 75x Boots | 75s")
+    T.eq("nothing else but its reagents and the hint", #rows, 12)
 
     -- The rank row's tooltip is the rank sentence.
     ui.fire(W.findRow(window, "Train the next rank before 150"), "OnEnter")
@@ -1422,12 +1889,31 @@ T.section("learn and rank steps", function()
     T.check("rank row: a later cap is not", ui.tooltip:Text():find(
         "Skill cap 225: train the next rank at a Tailoring trainer before you reach 225.", 1, true) ~= nil, ui.tooltip:Text())
 
+    -- A recipe split by a rank step: two runs, one key; only the run
+    -- clicked opens.
+    open(env, 4)
+    T.eq("split recipe: the second run opens alone", openSteps(env), "4")
+    T.eq("split recipe: its place is kept", window.expanded["craft:9"], 2)
+    open(env, 3)
+    T.eq("split recipe: then the first alone", openSteps(env), "3")
+    open(env, 3)
+    T.eq("split recipe: closed again", openSteps(env), "")
+    -- Use moves the open state to the new recipe and keeps the place.
+    open(env, 4)
+    window:Context().onUseAlternative(stepRow(window, 4).desc.stage, { recipe = W.CAPE })
+    T.eq("use on the second run: its place goes with it", window.expanded["craft:3"], 2)
+    T.eq("use on the second run: the only key", window.expanded["craft:9"], nil)
+    addon.Pins.RemoveAt(addon.CharStore:Profession("tailoring").pins, 225)
+    open(env, 4)
+    open(env, 4)
+
     -- An opened run of a recipe still to learn says how to learn it.
     ui.fire(W.findRow(window, "Boots"), "OnClick", "LeftButton")
+    T.eq("learn: only the run clicked is open", openSteps(env), "3")
     T.check("learn: source kind", W.findRow(window, "Sold by a vendor.") ~= nil)
     T.check("learn: fee", W.findRow(window, "Cost: 15s") ~= nil)
     T.check("learn: required skill", W.findRow(window, "Requires skill 150") ~= nil)
-    ui.fire(W.findButton(window, "Recipe details").button, "OnClick", "LeftButton")
+    ui.fire(button(window, "Recipe details"), "OnClick", "LeftButton")
     T.eq("learn: recipe details offered", env.details.recipe.name, "Boots")
     ui.fire(W.findRow(window, "Boots"), "OnClick", "LeftButton")
 
@@ -1461,11 +1947,13 @@ T.section("planning mode", function()
     T.eq("planning: title", frame.title.text, "LazyProf - Tailoring")
     T.eq("planning: status of a profession not learned", window.status.text, "Not learned yet - planned from skill 1")
     T.check("planning: profession picker shown without More options", window.planRow.shown
-        and window.professionDropdown.frame:IsVisible() and not window.strip.shown)
+        and window.professionDropdown.frame:IsVisible() and not window.optionsFrame.shown)
     T.eq("planning: picker names the profession", window.professionDropdown.button.overrideText, "Tailoring")
-    T.eq("planning: the header's blocks", stacked(window), "planRow,targetRow,receipt")
+    T.eq("planning: the header's blocks", stacked(window), "planRow,targetRow,costBlock,nextBlock,listTitle")
     T.eq("planning: the path is the planner's for that profession", env.planCalls[1].key, "tailoring")
-    T.eq("planning: tabs work as when docked", W.rowTexts(window)[1], "2 recipes, 59 crafts | skill,cost")
+    T.check("planning: tabs work as when docked", W.findRow(window, "7x Gloves") ~= nil
+        and W.findRow(window, "7x Gloves").desc.kind == "step")
+    T.eq("planning: the list title", window.listTitle.title.text .. " | " .. window.listTitle.right.text, "Your plan | 2 recipes, 59 crafts")
     T.eq("planning: a profession not learned is planned from 1", window.slider.frame.min .. "-" .. window.slider.frame.max, "1-300")
 
     -- The picker lists professions that have data and opens the chosen one.
@@ -1481,12 +1969,14 @@ T.section("planning mode", function()
     -- only for a profession the character has.
     T.check("what-if: not on screen without More options", not window.fromOneBox.frame:IsVisible())
     ui.fire(window.moreBtn, "OnClick")
-    T.eq("planning with More options: the header's blocks", stacked(window), "strip,planRow,targetRow,receipt,searchRow")
+    T.eq("planning with More options: the header's blocks", stacked(window), "optionsFrame,planRow,targetRow,costBlock,nextBlock,listTitle")
     T.check("what-if: none for a profession not learned", not window.fromOneBox.frame:IsVisible())
     env.playerSkill, env.playerCap = 143, 150
     window:OpenPlanning("tailoring")
     T.eq("learned: status with the cap the client reports", window.status.text, "Skill 143 / 150")
     T.check("learned: what-if offered, off", window.fromOneBox.frame:IsVisible() and not window.fromOneBox:GetChecked())
+    T.eq("rows in planning", optionKeys(window), "margin,selling,fromOne,search")
+    T.eq("planning: the what-if's label", optionLabels(window), "Spare crafts,Selling crafts to,What if,Find a recipe")
     T.eq("learned: the slider starts at the real skill", window.slider.frame.min, 143)
     window.fromOneBox.frame.checked = true
     ui.fire(window.fromOneBox.frame, "OnClick")
@@ -1510,10 +2000,8 @@ T.section("planning mode", function()
     T.eq("slider: dragging plans nothing", #env.planCalls, plans + 1)
     ui.fire(window.slider.frame, "OnMouseUp", "LeftButton")
     T.eq("slider: letting go plans planning again", #env.planCalls, plans + 2)
-    ui.fire(window.strategyGroup.buttons.fastest, "OnClick")
-    T.eq("strategy: planning is planned again", #env.planCalls, plans + 3)
     fakeui.openMenu(window.sellingDropdown.button).radios[3].setSelected()
-    T.eq("selling: planning is planned again", #env.planCalls, plans + 4)
+    T.eq("selling: planning is planned again", #env.planCalls, plans + 3)
     T.eq("none of them asked the live planner", #env.recalcs, recalcs)
     ui.fire(window.moreBtn, "OnClick")
 
@@ -1593,8 +2081,8 @@ T.section("planning mode", function()
     window:OpenPlanning("mining")
     T.eq("no data: says so", W.rowTexts(window)[1], "No recipe data for Mining yet.")
     T.check("no data: the picker stays usable", window.planRow.shown and window.professionDropdown.frame:IsVisible())
-    T.check("no data: nothing else of the header is left", not window.moreBtn.shown and not window.strip.shown
-        and not window.targetRow.shown and not window.receipt.shown)
+    T.check("no data: nothing else of the header is left", not window.moreBtn.shown and not window.optionsFrame.shown
+        and not window.targetRow.shown and not window.costBlock.shown)
     T.eq("no data: the header's blocks", stacked(window), "planRow")
     window:OpenPlanning("tailoring")
     T.check("a profession with data brings them back", window.targetRow.shown and window.targetInput.frame:IsVisible())
@@ -1648,7 +2136,8 @@ T.section("visited trainers", function()
 
     -- Nothing remembered: nobody is named.
     T.check("rank row: no trainer named before any visit", rankTooltip():find("trainers you have visited", 1, true) == nil)
-    T.check("the line under the run names the fee", W.findRow(window, "Learn first: trainer, 2s 50c") ~= nil)
+    T.check("the strip in the step names the fee", W.findRow(window, "Learn first: trainer") ~= nil
+        and W.findRow(window, "Learn first: trainer").desc.right == "2s 50c")
     T.check("opened run: no trainer named before any visit", W.findRow(window, "Trainers you visited") == nil)
     T.check("a remembered fee says where it comes from", W.findRow(window, "Cost: 2s 50c (as charged at a trainer you visited)") ~= nil)
 
@@ -1705,19 +2194,19 @@ T.section("docking and planning order", function()
     local frame = window.frame
 
     -- Resizing lays the header out again and keeps the spot the frame was sized at.
-    local noteWidth = function() return window.receiptRows[1].note.width end
+    local boxWidth = function() return window.costBoxes[1].frame.width end
     env.account = { missing = { rows = {}, recipeRows = {}, buyTotal = 100, recipeCosts = 50 },
         reagents = 100, recipes = 50, spend = 150, sale = 0, net = 150 }
-    -- (No gaps: the note fits beside its amount at the default width.)
+    -- (Nothing sells: the spend is the only box and takes the whole row.)
     window:Update(W.path({ complete = true, gaps = {} }))
-    local before = noteWidth()
+    local before = boxWidth()
     frame.width, frame.height, frame.left, frame.top = 600, 600, 120, 880
     ui.fire(window.resizeGrip, "OnMouseUp")
-    T.eq("resize: the receipt's notes get the new room", noteWidth(), before + 180)
+    T.eq("resize: the cost gets the new room", boxWidth(), before + 140)
     T.eq("resize: the list follows", window.list.width, 600 - 44)
     T.eq("resize: the spot is saved with the size", addon.db.profile.panelPositions.guide.x, 120)
     env.shell:ResetPositions()
-    T.eq("reset: the header follows the default width again", noteWidth(), before)
+    T.eq("reset: the header follows the default width again", boxWidth(), before)
 
     -- Planning the profession whose window is open: its own path follows too.
     env.playerSkill, env.playerCap = 143, 300
@@ -1859,7 +2348,7 @@ T.section("a redraw missed while hidden", function()
     end
     env.account = account(50000)
     window:Update(W.path({ complete = true, gaps = {} }))
-    T.eq("fixture: before combat", W.receiptTexts(window)[1], "You spend | 5g")
+    T.eq("fixture: before combat", W.costTexts(window)[1], "You spend | 5g")
     ui.event("PLAYER_REGEN_DISABLED")
     ui.combat = true
     T.check("fixture: combat hides the window", not window.frame.shown)
@@ -1868,7 +2357,7 @@ T.section("a redraw missed while hidden", function()
     ui.combat = false
     ui.event("PLAYER_REGEN_ENABLED")
     T.check("fixture: shown again after combat", window.frame.shown)
-    T.eq("after combat: the stock that came during combat is shown", W.receiptTexts(window)[1], "You spend | 1g")
+    T.eq("after combat: the stock that came during combat is shown", W.costTexts(window)[1], "You spend | 1g")
 end)
 
 -- The view carries the strategy in force, for the status line.
@@ -1915,7 +2404,7 @@ T.section("icons waiting for item data", function()
         T.check(p .. "still waits for the one not loaded", window:WaitsForIcon(9002) == true)
         local icon
         for _, row in ipairs(window.list.rows) do
-            if row.desc and row.desc.layout == "crafts" and row.desc.stage and row.desc.stage.recipe == gloves then
+            if row.desc and row.desc.kind == "step" and row.desc.stage.recipe == gloves then
                 icon = row.desc.icon
             end
         end
@@ -1938,7 +2427,7 @@ T.section("icons waiting for item data", function()
         window:OnSearch("")
         local shirtIcon
         for _, row in ipairs(window.list.rows) do
-            if row.desc and row.desc.layout == "crafts" and row.desc.stage and row.desc.stage.recipe == shirt then
+            if row.desc and row.desc.kind == "step" and row.desc.stage.recipe == shirt then
                 shirtIcon = row.desc.icon
             end
         end

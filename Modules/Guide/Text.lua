@@ -12,25 +12,24 @@ function Text.GapText(gap)
         math.floor(gap.from), math.floor(gap.to))
 end
 
--- "<qty>x <recipe>", with a suffix when a green recipe bridges a gap. Works
--- for a path step and for a craft stage.
-function Text.StepRecipeText(step)
+-- "<qty>x <recipe>". Works for a path step and for a craft stage.
+function Text.RecipeCount(step)
     local name = step.recipe and step.recipe.name or "Unknown"
-    local text = string.format("%dx %s", step.quantity, name)
+    return string.format("%dx %s", step.quantity, name)
+end
+
+-- "<qty>x <recipe>", with a suffix when a green recipe bridges a gap (the
+-- arrow's tooltip, the Other recipes panel; a step on the Crafts tab says it
+-- at the end of its skill line instead). Works for a path step and for a
+-- craft stage.
+function Text.StepRecipeText(step)
+    local text = Text.RecipeCount(step)
     if step.bridge then
         text = text .. " (green: no better recipe)"
     end
     return text
 end
 Text.StageTitle = Text.StepRecipeText
-
--- "143-165" for a craft or gap stage, "150" for a learn or rank step.
-function Text.StageRange(stage)
-    if stage.kind == "learn" or stage.kind == "rank" then
-        return tostring(stage.at)
-    end
-    return string.format("%d-%d", stage.fromDisplay, stage.toDisplay)
-end
 
 -- Where a craft stage changes colour: "orange until 150, yellow until 162,
 -- then green", or "orange all the way".
@@ -128,21 +127,17 @@ function Text.LearnShort(stage, profile)
     return nil
 end
 
--- The line under a recipe run whose recipe is still to learn: "Learn first:
--- trainer, 4s" - where it comes from and the fee (to the copper: it is part
--- of what is spent) when it is known. Where
--- nothing may be said about the source (the VANILLA profile, or a source kind
--- there are no words for) it says only to learn it, without a fee.
-function Text.LearnFirst(stage, profile)
+-- The "Learn first" strip of a step on the Crafts tab: where the recipe comes
+-- from, without the fee (the strip shows that at its right, to the copper, and
+-- only where the source may be named). Where nothing may be said about the
+-- source (the VANILLA profile, or a source kind there are no words for) it
+-- says only to learn it.
+function Text.LearnWhere(stage, profile)
     local short = Text.LearnShort(stage, profile)
     if not short then
         return "Learn the recipe first"
     end
-    local text = "Learn first: " .. short
-    if (stage.fee or 0) > 0 then
-        text = text .. ", " .. Text.Money(stage.fee)
-    end
-    return text
+    return "Learn first: " .. short
 end
 
 -- The body of a learn step's card: { { text, color = "plain" | "good" | "warn" | "cost" }, ... }.

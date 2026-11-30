@@ -94,6 +94,7 @@ Modules\Shopping\PurchaseQueue.lua
 # Modules - UI
 Modules\UI\Widgets\PanelShell.lua
 Modules\UI\Widgets\RowPool.lua
+Modules\UI\Widgets\Kit.lua
 Modules\UI\Widgets\Dropdown.lua
 Modules\UI\Widgets\Controls.lua
 Modules\UI\Widgets\Slider.lua
@@ -103,6 +104,7 @@ Modules\UI\Arrow\Strategies\ArrowTooltip.lua
 Modules\UI\Arrow\ArrowManager.lua
 Modules\UI\GuideWindow.lua
 Modules\UI\RecipeDetails.lua
+Modules\UI\OtherRecipes.lua
 Modules\UI\MerchantPanel.lua
 Modules\UI\ProfessionBrowser.lua
 Modules\UI\MinimapButton.lua

@@ -139,7 +139,7 @@ own fallback values); then the vendor sell estimate. Closing the auction house e
 What to do: `loading` items fill in by themselves as the client loads item data (`/reload`
 if they stay); `noPrice`, `stale` or `DISAGREE` items need a fresh auction scan (Auctionator)
 or a desktop-app sync (TSM). The arrow tooltip shows the same summary and warnings, so does
-the price line of the window (under More options; hover it), the receipt shows the first
+the price line of the window (under More options; hover it), the cost boxes show the first
 warning in orange, and the tooltip of a reagent row shows that item's price and source.
 
 ### `/lp diag merchant` - what a merchant sells, and what would be bought
@@ -451,7 +451,7 @@ the kept route is not the one with the lowest `net` (within the `keep margin` fo
 
 ### "Back from selling" Says "still loading"
 
-**Symptoms:** The receipt's "Back from selling" line ends with "still loading", or shows
+**Symptoms:** The "Back from selling" box ends with "still loading", or shows
 `0c` at first
 
 What a crafted item sells for to a vendor comes from the game's item data. Until the client
@@ -474,12 +474,12 @@ With "Selling" set to "Do not count" the line is not shown at all.
 |--------|-----|
 | Guide and Steps tabs | The **Crafts** tab: one numbered row per craft, with what it uses under it. Click a craft to open it in place; the opened craft shows what the Guide card showed (reagents, how to learn the recipe, the other recipes with "Use"). The craft you are on is highlighted; nothing is open until you click it. |
 | The coloured path bar | No bar. The Crafts tab shows every run with its skill range in skill order, a "Train the next rank before N" row at each rank still to train, and gaps as red rows. |
-| Range dropdown | **"Level to"**: set the target to the end of a bracket and the path, the receipt and the shopping list cover only that part. |
-| The footer with its totals | The **receipt** above the tabs: "You spend", "Back from selling", "Net cost". |
+| Range dropdown | **"Level to"**: set the target to the end of a bracket and the path, the cost boxes and the shopping list cover only that part. |
+| The footer with its totals | The **cost boxes** above the tabs: "You spend", "Back from selling", "Net cost". |
 | Prev / Current step / Next | Click any craft of the Crafts tab to open it. |
 | "Target" box | "Level to", with a slider under the number box. A typed number counts on Enter. |
-| "With margin" | "Spare crafts", under More options. |
-| Cheapest / Fastest, the price line, the recipe search, "Hide what I have", "I craft it / I buy it", "Plan from skill 1" | Under **More options** (the button on the right of the status line; it stays as you left it). |
+| "With margin" | "Plan 15% extra crafts for bad luck", under More options. |
+| The price line, the recipe search, "Hide what I have", "I craft it / I buy it", "Plan from skill 1" | Under **More options** (the button on the right of the status line; it stays as you left it). |
 | "Use this" / "Pinned" | "Use" / "Your choice" (with "Reset") in the opened row. |
 
 A window that was last on the Guide or Steps tab opens on Path.
@@ -489,9 +489,9 @@ A window that was last on the Guide or Steps tab opens on Path.
 **Symptoms:** Costs read "1g 2s 3c" where they used to read "1g 2s"
 
 Every amount that is part of a sum is written to the copper, so that what the window shows
-adds up: the receipt, the cost columns of both tabs, "Learn first" fees, the recipe rows and
-the totals, and the merchant panel. "You spend" equals "Reagents to buy" plus "Recipes" on
-the Shopping tab, and the merchant panel's rows add up to "Buy all". The cost columns and
+adds up: the cost boxes, the cost of each step, "Learn first" fees, the recipe rows and
+the totals, and the merchant panel. "You spend" equals the total in the head of the
+"Buy" group plus the total in the head of the "Learn" group on the Shopping tab, and the merchant panel's rows add up to "Buy all". The cost columns and
 the merchant panel's rows used to show only the two largest units, and then they did not.
 Only comparisons stay short: the difference shown for an alternative ("+14s") and the cost
 per craft in an opened row (More options).
@@ -520,18 +520,20 @@ means the skill is at the profession's last cap.
 
 ### Alternatives Not Showing
 
-**Symptoms:** A craft of the Crafts tab has no "or: ..." line under it, or an opened row has no
-"Other recipes" section
+**Symptoms:** A step of the Crafts tab has no "Close alternative" line under it, or its "Other
+recipes" button is missing
 
 **Check:**
-1. The "or:" line is only an offer of the closest alternative. It appears when that
+1. The "Close alternative" line (with its "Compare" button) is only an offer of the closest
+   alternative. It appears when that
    alternative costs you less than the run, or at most 10% more. It is not shown on an
    opened row (the same recipe is listed inside), on a recipe you chose yourself, on a
    finished run, on a run with a reagent that has no price, or on a run that pays for
    itself.
 
-2. Does the run have other candidates at all? Open the row: "Other recipes for N-M" lists
-   the best three and "Show all N" the rest.
+2. Does the run have other candidates at all? Open the step and click "Other recipes (N)":
+   the panel beside the window lists them, each with a "Use" button. The button is missing
+   when there are none, and on a finished run.
    - Enable "Pathfinder Scoring" debug category
    - Look for `=== Scoring candidates at skill X ===`
    - If only 1 recipe scored, no alternatives exist at that skill level
@@ -664,7 +666,6 @@ WoW Client: <Retail/Classic/TBC/Anniversary>
 ```
 
 ## Settings (if relevant)
-- Strategy: Cheapest/Fastest
 - Level to: <target>, Spare crafts: yes/no
 - Selling: Vendor/Auction house/Do not count
 - Include bank/alts/guild bank: yes/no, Syndicator installed: yes/no

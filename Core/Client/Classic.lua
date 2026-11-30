@@ -468,6 +468,16 @@ function Client:KnowsSpell(spellId)
     return known(spellId) and true or false
 end
 
+-- Whether the game's colour-blind mode is on (the global GetCVarBool; false
+-- where the call is missing). Asked at every call. Money shown with letters
+-- instead of coin icons when it is on. The call answers a boolean (nil while
+-- the variable is not set) on the clients built on today's engine, 1 or nil
+-- on the 2010-era client; never 0 or "0". Any true value counts.
+function Client:ColorblindMode()
+    if not GetCVarBool then return false end
+    return GetCVarBool("colorblindMode") and true or false
+end
+
 -- Item tooltips are read on WoW Forever only (/lp diag spec); the owner plays
 -- that client, and the Classic tooltip scan is not worth its code here.
 function Client:ItemTooltipText(_itemId)

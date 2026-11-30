@@ -151,7 +151,7 @@ T.section("making, with a recipe to pay for", function()
     local account = PF:Account(Stages.ShoppingSteps(stages), {}, {}, PRICES)
     account.stockSaves = 0
     local view = { path = path, stages = stages, summary = totals, account = account, missing = account.missing,
-        profile = "FOREVER", expanded = {}, showAllAlts = {}, saleLoading = 0 }
+        profile = "FOREVER", expanded = {}, saleLoading = 0 }
     local shown = Shown.amounts(Views, view)
     T.eq("fixture: the cost column", totals.columnPay, 20 * 500 + 10 * 10 + 5 * 100)
     T.eq("fixture: the reagents the list buys", account.reagents, 65 * 100 + 10 * 10)
@@ -278,7 +278,7 @@ T.section("receipt invariants on the snapshot fixtures", function()
                 account.stockSaves = LP.Pathfinder:StockSaving(LP.Stages.ShoppingSteps(stages), prices, account.spend)
                 local view = { path = path, stages = stages, summary = totals, account = account, missing = account.missing,
                     sale = { mode = "vendor", values = values, sources = {} }, saleLoading = 0, profile = "FOREVER",
-                    expanded = {}, showAllAlts = {}, marginPercent = margin > 0 and margin or nil, skill = case.from }
+                    expanded = {}, marginPercent = margin > 0 and margin or nil, skill = case.from }
                 local shown = Shown.amounts(LP.GuideViews, view)
                 if not crafted then
                     T.eq(label .. "nothing made: the cost column is the reagents amount", totals.columnPay, account.reagents)
@@ -291,8 +291,9 @@ T.section("receipt invariants on the snapshot fixtures", function()
                 T.eq(label .. "shown: the note's parts add up to You spend",
                     (shown.noteReagents or shown.spend) + (shown.noteRecipes or 0), shown.spend)
                 T.eq(label .. "shown: net is spend less back", shown.net, shown.spend + shown.back)
-                T.eq(label .. "shown: Reagents to buy is the Cost cells added up", shown.reagentsTotal, shown.cells)
-                T.eq(label .. "shown: Recipes is the recipe rows added up", shown.recipesTotal or 0, shown.recipeRows)
+                T.eq(label .. "shown: the Buy frame's total is the Cost cells added up", shown.reagentsTotal, shown.cells)
+                T.eq(label .. "shown: and the reagents amount", shown.reagentsTotal, account.reagents)
+                T.eq(label .. "shown: the Learn frame's total is the recipe rows added up", shown.recipesTotal or 0, shown.recipeRows)
                 T.eq(label .. "shown: the learn sub-lines' fees are the recipes amount", shown.fees, account.recipes)
                 T.eq(label .. "shown: cost column + learn fees - what making saves = You spend",
                     shown.column + shown.fees - shown.making, shown.spend)

@@ -200,7 +200,8 @@ function MerchantPanel:Render()
     local height = 0
     for _, row in ipairs(self.list.rows) do height = height + row:GetHeight() end
     self.frame:SetHeight(CHROME_HEIGHT + math.max(ROW_HEIGHT, math.min(height, MAX_ROWS * ROW_HEIGHT)))
-    self.buyAllBtn:SetText(Views.MerchantBuyAll(self.plan, state))
+    -- (Coin icons, as the panel's rows show money.)
+    self.buyAllBtn:SetText(LazyProf.Widgets.Coins(Views.MerchantBuyAll(self.plan, state)))
     self.buyAllBtn:SetEnabled(not state.busy and #self.plan.entries > 0)
 end
 

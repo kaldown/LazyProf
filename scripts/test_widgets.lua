@@ -443,10 +443,484 @@ section("toc", function()
     local toc = fh:read("*a")
     fh:close()
     local panelAt = toc:find("Modules\\UI\\GuideWindow.lua", 1, true)
-    for _, name in ipairs({ "RowPool", "Dropdown", "Controls", "Slider", "Tabs", "RowList" }) do
+    for _, name in ipairs({ "RowPool", "Kit", "Dropdown", "Controls", "Slider", "Tabs", "RowList" }) do
         local at = toc:find("Modules\\UI\\Widgets\\" .. name .. ".lua", 1, true)
         check("toc: " .. name .. " loads before the window", at and panelAt and at < panelAt)
     end
+end)
+
+-- ===========================================================================
+-- 9. The kit: fonts, coin amounts, boxes, badges, buttons (on the shared fake UI)
+-- ===========================================================================
+section("kit", function()
+    local T = {
+        eq = function(name, got, want)
+            check("kit: " .. name, got == want, "got " .. tostring(got) .. ", want " .. tostring(want))
+        end,
+    }
+    local ui = require("scripts.lib.fakeui").install({ family = "forever" })
+    local addon = { ClientFamily = "forever", Widgets = {} }
+    for _, path in ipairs({ "Modules/UI/Widgets/RowPool.lua", "Modules/UI/Widgets/Kit.lua" }) do
+        assert(loadfile(path))("LazyProf", addon)
+    end
+    local W = addon.Widgets
+    local parent = CreateFrame("Frame", nil, UIParent)
+
+    local G = "|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t"
+    local S = "|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t"
+    local C = "|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t"
+    T.eq("coins: three units", W.Coins("65g 49s 63c"), "65" .. G .. " 49" .. S .. " 63" .. C)
+    T.eq("coins: a sign stays", W.Coins("+3g 35s"), "+3" .. G .. " 35" .. S)
+    T.eq("coins: in a sentence", W.Coins("Sells for 1g 39s 78c each (vendor)"),
+        "Sells for 1" .. G .. " 39" .. S .. " 78" .. C .. " each (vendor)")
+    T.eq("coins: a craft count is not money", W.Coins("12x Blue Suede Shoulders"), "12x Blue Suede Shoulders")
+    T.eq("coins: a reagent count is not money", W.Coins("120 Rugged Leather (buy 116)"), "120 Rugged Leather (buy 116)")
+    T.eq("coins: a percent sign is harmless", W.Coins("Plan 15% extra crafts"), "Plan 15% extra crafts")
+    T.eq("coins: right after a colour code", W.Coins("|cff66ff6640s|r"), "|cff66ff6640" .. S .. "|r")
+    T.eq("coins: a colour code's own digits stay", W.Coins("|cff12345cDye|r"), "|cff12345cDye|r")
+    T.eq("coins: not a string", W.Coins(nil), nil)
+    addon.Client = { ColorblindMode = function() return true end }
+    T.eq("coins: letters stay in colour-blind mode", W.Coins("5g 2s"), "5g 2s")
+    -- Every text a row sets goes through here: one without money (no digit
+    -- right before g, s or c) comes back at once, the client not asked.
+    local asked = 0
+    addon.Client = { ColorblindMode = function() asked = asked + 1; return false end }
+    T.eq("coins: a text without money comes back as it is", W.Coins("12x Blue Suede Shoulders (buy 116)"),
+        "12x Blue Suede Shoulders (buy 116)")
+    T.eq("coins: and the client is not asked", asked, 0)
+    T.eq("coins: a text with money still converts", W.Coins("5g 2s"), "5" .. G .. " 2" .. S)
+    T.eq("coins: then the client is asked once", asked, 1)
+    addon.Client = nil
+
+    T.eq("fonts: a role", W.Font("title"), "GameFontNormal")
+    T.eq("fonts: a font name passes through", W.Font("GameFontRed"), "GameFontRed")
+
+    local box = W.CreateBox(parent, "current")
+    T.eq("box: the tooltip border", box.backdrop.edgeFile, "Interface\\Tooltips\\UI-Tooltip-Border")
+    T.eq("box: gold edge when current", table.concat(box.backdropBorderColor, ","), "1,0.82,0,1")
+    box:SetStyle("nonsense")
+    T.eq("box: an unknown style is plain", box.style, "plain")
+
+    local badge = W.CreateBadge(parent)
+    badge:Set("2", "current")
+    T.eq("badge: its number", badge.text.text, "2")
+    T.eq("badge: 20 across", badge.width, 20)
+    T.eq("badge: its style", badge.style, "current")
+
+    local clicked = 0
+    local b = W.CreateButton(parent, "Use", function() clicked = clicked + 1 end)
+    T.eq("button: 22 high", b.height, 22)
+    T.eq("button: never narrower than 58", b.width, 58)
+    T.eq("button: the normal font", b.normalFont, "GameFontNormal")
+    ui.fire(b, "OnClick")
+    T.eq("button: a click calls back", clicked, 1)
+    W.SetButton(b, "Other recipes (42)", true)
+    T.eq("button: as wide as its label + 24", b.width, 18 * 6 + 24)
+    T.eq("button: held down when pressed", b.buttonState, "PUSHED")
+
+    local link = W.CreateTextButton(parent)
+    link:Set("Details", "down")
+    T.eq("text button: its label", link.label.text, "Details")
+    T.eq("text button: the down arrow", link.arrow.texture, "Interface\\Buttons\\Arrow-Down-Up")
+    link:Set("Compare")
+    T.eq("text button: no arrow asked, none shown", link.arrow.shown, false)
+
+    local r = ui.newRegion("FontString")
+    r:SetText("5" .. G .. " |cff66ff66ab|r")
+    T.eq("fake ui: a texture counts as two characters, a colour code as none", r:GetStringWidth(), (1 + 2 + 1 + 2) * 6)
+end)
+
+-- ===========================================================================
+-- 10. Row list: cards, rail, coins, tooltip anchor
+-- ===========================================================================
+section("rowlist cards", function()
+    local T = {
+        eq = function(name, got, want)
+            check(name, got == want, "got " .. tostring(got) .. ", want " .. tostring(want))
+        end,
+        check = check,
+    }
+    local ui = require("scripts.lib.fakeui").install({ family = "forever" })
+    local addon = { ClientFamily = "forever", Widgets = {} }
+    for _, path in ipairs({ "Modules/UI/Widgets/RowPool.lua", "Modules/UI/Widgets/Kit.lua", "Modules/UI/Widgets/RowList.lua" }) do
+        assert(loadfile(path))("LazyProf", addon)
+    end
+    local W = addon.Widgets
+    local parent = CreateFrame("Frame", nil, UIParent)
+    local list = W.CreateRowList(parent, "KitCards")
+    list:SetWidth(400)
+    local rows = {
+        { kind = "line", text = "a", card = "one", cardStyle = "current", badge = { text = "1", style = "current" } },
+        { kind = "line", text = "b", card = "one" },
+        { kind = "line", text = "c", card = "two", badge = { text = "2", style = "plain" } },
+        { kind = "line", text = "hint" },
+    }
+    list:Render(rows)
+    T.eq("cards: one frame per group", #list.cards, 2)
+    T.eq("cards: the first holds rows 1 and 2", list.cards[1].first .. "-" .. list.cards[1].last, "1-2")
+    T.eq("cards: its style", list.cards[1].frame.style, "current")
+    T.eq("cards: no style given is plain", list.cards[2].frame.style, "plain")
+    T.eq("cards: as tall as its rows and padding", list.cards[1].height, 20 + 20 + 2 * 6)
+    T.eq("cards: 8 between frames", list.cards[2].top - (list.cards[1].top + list.cards[1].height), 8)
+    T.eq("cards: rows start inside the frame", list.rows[1].points[1][4], 26 + 8)
+    T.eq("cards: and are narrower by rail and padding", list.rows[1].width, 400 - 26 - 16)
+    T.eq("cards: a row outside starts at the rail", list.rows[4].points[1][4], 26)
+    T.eq("cards: a row after a card has the gap above", -list.rows[4].points[1][5],
+        list.cards[2].top + list.cards[2].height + 8)
+    T.check("cards: the frame is under its rows", list.cards[1].frame.level < list.rows[1].level)
+    T.eq("rail: shown", list.railShown, true)
+    T.eq("rail: the second badge", list.cards[2].badge.text.text, "2")
+    T.eq("rail: its style", list.cards[2].badge.style, "plain")
+    T.eq("rail: the line is drawn with two badges", list.rail.shown, true)
+
+    list:Render({ { kind = "line", text = "a", card = "x" } })
+    T.eq("rail: none without badges", list.railShown, false)
+    T.eq("rail: no line either", list.rail.shown, false)
+    T.eq("cards: rows start at the padding then", list.rows[1].points[1][4], 8)
+
+    local many = {}
+    for i = 1, 30 do many[i] = { kind = "line", text = "s" .. i, card = "c" .. i, badge = { text = tostring(i) } } end
+    list:Render(many)
+    local old = list.cards[30].frame
+    list:Render({ { kind = "line", text = "plain" } })
+    T.eq("cards: none left after a plain render", #list.cards, 0)
+    T.eq("cards: an earlier frame is hidden", old.shown, false)
+    T.eq("rail: gone too", list.railShown, false)
+
+    -- A card's frame dimmed from its first row (cardAlpha); a frame reused
+    -- without it is at full strength again.
+    list:Render({ { kind = "line", text = "done", card = "d", cardAlpha = 0.5 }, { kind = "line", text = "x", card = "d" } })
+    T.eq("cards: dimmed by cardAlpha", list.cards[1].frame.alpha, 0.5)
+    local dimmedFrame = list.cards[1].frame
+    list:Render({ { kind = "line", text = "next", card = "n" } })
+    T.check("fixture: the same frame", list.cards[1].frame == dimmedFrame)
+    T.eq("cards: full strength without cardAlpha", list.cards[1].frame.alpha, 1)
+
+    -- A line with a box inside a card (the "Learn first" strip of a step):
+    -- the card's frame under the box, the box under the row, badges on top.
+    list:Render({
+        { kind = "line", text = "step", card = "s", badge = { text = "1" } },
+        { kind = "line", text = "Learn first: trainer", card = "s", box = "learn" },
+    })
+    local strip = list.rows[2]
+    T.check("levels: the card's frame under the strip's box", list.cards[1].frame.level < strip.box.level,
+        list.cards[1].frame.level .. " / " .. strip.box.level)
+    T.check("levels: the box under its row", strip.box.level < strip.level, strip.box.level .. " / " .. strip.level)
+    T.check("levels: the rail's badge above the rows", list.cards[1].badge.level > list.rows[1].level)
+    -- The box is a child of the list's content, not of its row: it takes the
+    -- row's alpha itself (a finished step's "Learn first" strip is dimmed
+    -- with the step), and full strength again on a row without one.
+    list:Render({
+        { kind = "line", text = "step", card = "s", cardAlpha = 0.5, alpha = 0.5 },
+        { kind = "line", text = "Learn first: trainer", card = "s", box = "learn", alpha = 0.5 },
+    })
+    strip = list.rows[2]
+    T.eq("box: dimmed with its row", strip.box.alpha, 0.5)
+    list:Render({
+        { kind = "line", text = "step", card = "s" },
+        { kind = "line", text = "Learn first: trainer", card = "s", box = "learn" },
+    })
+    T.check("fixture: the same box", list.rows[2].box == strip.box)
+    T.eq("box: full strength on a row without an alpha", list.rows[2].box.alpha, 1)
+
+    local desc = { kind = "line", text = "Sells for 1g each", right = "5s", tooltip = { { text = "Cost 2c" } } }
+    list:Render({ desc })
+    T.check("coins: in a row's text", list.rows[1].text.text:find("UI-GoldIcon", 1, true) ~= nil)
+    T.check("coins: in its right text", list.rows[1].right.text:find("UI-SilverIcon", 1, true) ~= nil)
+    T.eq("coins: the descriptor keeps the plain text", desc.text, "Sells for 1g each")
+    ui.fire(list.rows[1], "OnEnter")
+    T.eq("tooltip: stock anchor without one set", ui.tooltip.anchor, "ANCHOR_RIGHT")
+    list:SetTooltipAnchor(parent)
+    ui.fire(list.rows[1], "OnEnter")
+    T.eq("tooltip: no stock anchor", ui.tooltip.anchor, "ANCHOR_NONE")
+    T.eq("tooltip: top at the row's top", ui.tooltip.points[1][1] .. ui.tooltip.points[1][3], "TOPTOP")
+    T.eq("tooltip: beside the anchor frame", ui.tooltip.points[2][2], parent)
+    T.check("coins: in tooltip lines", ui.tooltip.lines[1].text:find("UI-CopperIcon", 1, true) ~= nil)
+end)
+
+-- ===========================================================================
+-- 11. Row list: step, chips, actions, group and pick rows, line extras
+-- ===========================================================================
+section("rowlist kinds", function()
+    local T = {
+        eq = function(name, got, want)
+            check(name, got == want, "got " .. tostring(got) .. ", want " .. tostring(want))
+        end,
+        check = check,
+    }
+    local ui = require("scripts.lib.fakeui").install({ family = "forever" })
+    local addon = { ClientFamily = "forever", Widgets = {} }
+    for _, path in ipairs({ "Modules/UI/Widgets/RowPool.lua", "Modules/UI/Widgets/Kit.lua", "Modules/UI/Widgets/RowList.lua" }) do
+        assert(loadfile(path))("LazyProf", addon)
+    end
+    local W = addon.Widgets
+    local parent = CreateFrame("Frame", nil, UIParent)
+    local list = W.CreateRowList(parent, "KitKinds")
+list:SetWidth(300)
+local toggled, clicked = 0, 0
+list:Render({ { kind = "step", icon = "icon1", text = "12x Blue Suede Shoulders", color = { 1, 1, 0 }, tag = "NOW",
+    sub = "Skill 282 to 290", amount = "26g 87s 68c", caption = "reagents to buy",
+    onClick = function() clicked = clicked + 1 end } })
+local row = list.rows[1]
+T.eq("step: 44 high", row.height, 44)
+T.eq("step: its title", row.title.text, "12x Blue Suede Shoulders")
+T.eq("step: the tag", row.tag.text.text, "NOW")
+T.check("step: the amount as coins", row.amount.text:find("UI-GoldIcon", 1, true) ~= nil)
+T.eq("step: the caption", row.caption.text, "reagents to buy")
+ui.fire(row, "OnClick", "LeftButton")
+T.eq("step: a click reaches the row", clicked, 1)
+list:Render({ { kind = "step", text = "10x Blue Suede Hat" } })
+T.eq("step: no tag asked, none shown", list.rows[1].tag.shown, false)
+
+-- A step's skill line wraps in the room left of the amount / caption column;
+-- the row grows with it, 44 the least.
+local longSub = { kind = "step", text = "73x Boots", amount = "73s", caption = "reagents to buy",
+    sub = "Skill 152 to 225 - orange until 175, yellow until 200, then green" }
+list:Render({ longSub })
+row = list.rows[1]
+T.check("step: the skill line wraps", row.sub.wordWrap == true)
+-- (on the fake UI the caption is 15 characters, 90 wide)
+T.eq("step: in the room left of the amount and caption", row.sub.width, 300 - 40 - (90 + 12))
+T.check("fixture: longer than its room", row.sub:GetUnboundedStringWidth() > row.sub.width)
+row.sub.stringHeight = 36   -- three lines on screen
+list:Render({ longSub })
+T.eq("step: the row grows with its skill line", list.rows[1].height, 24 + 36 + 8)
+row.sub.stringHeight = 12   -- one line
+list:Render({ { kind = "step", text = "12x Shoulders", amount = "27g", caption = "reagents to buy", sub = "Skill 282 to 290" } })
+T.eq("step: a one-line skill line keeps 44", list.rows[1].height, 44)
+row.sub.stringHeight = nil
+
+-- A step's title wraps in the same room (left of the amount / caption
+-- column) instead of being cut; its tag stays after it, level with its last
+-- line, never over the amount; the skill line moves down under a title on
+-- two lines and the row grows. A short title keeps its line and the row 44.
+local longTitle = { kind = "step", text = "15x Enchant Bracer - Greater Intellect", tag = "NOW",
+    amount = "1g 2s 3c", caption = "reagents to buy", sub = "Skill 1 to 2" }
+list:Render({ longTitle })
+row = list.rows[1]
+T.check("step: the title wraps", row.title.wordWrap == true)
+-- (room 300 - 40 - (90 + 12) = 158, the tag's plate 18 + 10 and 6 before it)
+T.eq("step: the title's room is left of the column, less the tag", row.title.width, 158 - 34)
+T.check("fixture: the title is longer than its room", row.title:GetUnboundedStringWidth() > row.title.width)
+T.eq("step: the tag after the title", row.tag.points[1][4], 40 + 124 + 6)
+T.check("step: the tag never over the amount", row.tag.points[1][4] + row.tag.width <= 300 - 4 - row.amount.width)
+T.eq("step: a title on one line keeps 44", row.height, 44)
+row.title.stringHeight = 28   -- two lines on screen
+list:Render({ longTitle })
+T.eq("step: the row grows with its title", list.rows[1].height, (6 + 28 + 4) + 0 + 8)
+T.eq("step: the skill line under the title's last line", list.rows[1].sub.points[1][5], -(6 + 28 + 4))
+T.eq("step: the tag level with the title's last line", list.rows[1].tag.points[1][5], -(6 + 28 - 7))
+row.title.stringHeight = nil
+list:Render({ { kind = "step", text = "7x Hat", tag = "NOW", amount = "27g", caption = "reagents to buy", sub = "Skill 1 to 2" } })
+row = list.rows[1]
+T.eq("step: a short title is as wide as its text", row.title.width, 36)
+T.eq("step: its tag right after it", row.tag.points[1][4], 40 + 36 + 6)
+T.eq("step: a short title keeps 44", row.height, 44)
+
+-- Chips wrap as wholes (one that does not fit starts the next line, never
+-- breaks inside its name), and a chip without an icon shows none.
+list:SetWidth(340)
+list:Render({ { kind = "chips", onClick = function() clicked = clicked + 1 end,
+    chips = { { icon = "i1", text = "120 Rugged Leather", tag = "buy 116", itemId = 8170 },
+              { text = "12 Rune Thread", tag = "buy 12" },
+              { icon = "i3", text = "24 Blue Dye", check = true, color = { 0.4, 1, 0.4 } } },
+    toggle = { text = "Details", onClick = function() toggled = toggled + 1 end } } })
+row = list.rows[1]
+-- widths on the fake UI: 184, 154 and 102; room 340 - (42 + 16) - 8 = 274
+T.eq("chips: the second starts a new line", row.chips[2].points[1][5], -20)
+T.eq("chips: at the left edge", row.chips[2].points[1][4], 0)
+T.eq("chips: the third joins it", row.chips[3].points[1][4], 154 + 14)
+T.eq("chips: the row grows", row.height, 2 * 20 + 4)
+T.eq("chips: no icon, none shown", row.chips[2].icon.shown, false)
+T.eq("chips: the tag", row.chips[1].tag.text.text, "buy 116")
+T.eq("chips: a tick when covered", row.chips[3].check.shown, true)
+ui.fire(row.chips[1], "OnEnter")
+T.eq("chips: the item's tooltip", ui.tooltip.itemId, 8170)
+ui.fire(row.toggle, "OnClick")
+T.eq("chips: the toggle calls back", toggled, 1)
+
+list:Render({ { kind = "actions", buttons = { { text = "Recipe details", onClick = function() clicked = 10 end },
+    { text = "Other recipes (42)", pressed = true } }, toggle = { text = "Hide details", up = true } } })
+row = list.rows[1]
+T.eq("actions: 22 high buttons", row.buttons[1].height, 22)
+T.eq("actions: the second is held down", row.buttons[2].buttonState, "PUSHED")
+T.eq("actions: the up arrow", row.toggle.arrow.texture, "Interface\\Buttons\\Arrow-Up-Up")
+ui.fire(row.buttons[1], "OnClick")
+T.eq("actions: a button calls back", clicked, 10)
+
+list:Render({ { kind = "group", icon = "bag", text = "Buy", right = "61g 29s 48c" } })
+T.eq("group: its title", list.rows[1].text.text, "Buy")
+T.check("group: the total as coins", list.rows[1].right.text:find("UI-GoldIcon", 1, true) ~= nil)
+
+local used = 0
+list:Render({ { kind = "pick", icon = "i", text = "Heavy Scorpid Leggings", sub = "to learn: 55s 90c",
+    right = "+3g 35s", right2 = "same crafts", button = { text = "Use", onClick = function() used = used + 1 end } } })
+row = list.rows[1]
+T.eq("pick: 40 high", row.height, 40)
+T.eq("pick: a full-size button", row.button.height, 22)
+T.eq("pick: second right line", row.right2.text, "same crafts")
+ui.fire(row.button, "OnClick")
+T.eq("pick: Use calls back", used, 1)
+
+-- A pick row's name and its line under it wrap left of the right texts and
+-- the button instead of being cut; the row grows with them, 40 the least.
+local longPick = { kind = "pick", icon = "i", text = "Heavy Scorpid Leggings of the Long Name", sub = "to learn: 55s 90c",
+    right = "+3g 35s", right2 = "same crafts", button = { text = "Use" } }
+list:Render({ longPick })
+row = list.rows[1]
+-- (room 340 - 36 - (4 + 58 + 8) - (66 + 8) = 160: the button and the wider right text)
+T.check("pick: the name wraps", row.text.wordWrap == true)
+T.eq("pick: in the room left of the right texts and the button", row.text.width, 160)
+T.check("fixture: the name is longer than its room", row.text:GetUnboundedStringWidth() > row.text.width)
+T.check("pick: its line under it wraps too", row.sub.wordWrap == true and row.sub.width == 160)
+T.eq("pick: one line each keeps 40", row.height, 40)
+row.text.stringHeight = 28   -- two lines on screen
+list:Render({ longPick })
+T.eq("pick: the row grows with its name", list.rows[1].height, (6 + 28 + 3) + 0 + 6)
+T.eq("pick: the line under it moves down", list.rows[1].sub.points[1][5], -(6 + 28 + 3))
+row.text.stringHeight = nil
+row.sub.stringHeight = 24     -- the line under it on two lines
+list:Render({ longPick })
+T.eq("pick: the row grows with the line under the name", list.rows[1].height, 23 + 24 + 6)
+row.sub.stringHeight = nil
+
+-- A wrapped line with an action: its text ends before the action.
+list:SetWidth(300)
+list:Render({ { kind = "line", wrap = true, text = "Close alternative: Heavy Scorpid Leggings (learn 9c), +9c",
+    action = { text = "Compare" } } })
+row = list.rows[1]
+T.eq("line: a wrapped text ends before its action", row.text.width, 300 - 4 - (4 + row.action.width + 6))
+T.check("line: and wraps", row.text.wordWrap == true)
+
+local compared = 0
+list:Render({ { kind = "line", box = "learn", text = "for steps", badges = { "1", "2" }, after = ", to make Bolt",
+    action = { text = "Compare", onClick = function() compared = compared + 1 end } } })
+row = list.rows[1]
+T.eq("line: a box of that style", row.box.style, "learn")
+T.eq("line: two badges", row.badges[2].text.text, "2")
+T.eq("line: badges are 14", row.badges[1].width, 14)
+T.eq("line: the text after them", row.after.text, ", to make Bolt")
+ui.fire(row.action, "OnClick")
+T.eq("line: the action calls back", compared, 1)
+list:Render({ { kind = "line", text = "item", link = "|Hitem:8170|h[Rugged Leather]|h",
+    action = { text = "Compare", onClick = function() compared = compared + 1 end } } })
+ui.shift = true
+ui.fire(list.rows[1], "OnClick", "LeftButton")
+ui.shift = false
+T.eq("line: shift-click still links the item", ui.linked, "|Hitem:8170|h[Rugged Leather]|h")
+ui.fire(list.rows[1].action, "OnClick")
+T.eq("line: and the action still fires", compared, 2)
+list:Render({ { kind = "line", text = "plain" } })
+T.eq("line: a reused row drops its box", list.rows[1].box.shown, false)
+
+-- A line's button with full = true is the kit's full-size stock button (22
+-- high, the normal font, as wide as its label needs) on a row of 26 at
+-- least; without it, the small button as before (the same row serves both).
+local resets = 0
+list:Render({ { kind = "line", text = "Your choice", button = { text = "Reset", full = true, onClick = function() resets = resets + 1 end } } })
+row = list.rows[1]
+local fullButton = row.button
+T.eq("line: a full button is 22 high", fullButton.height, 22)
+T.eq("line: in the normal font", fullButton.normalFont, "GameFontNormal")
+T.eq("line: as wide as its label needs (the least width)", fullButton.width, 58)
+T.eq("line: the row is 26 at least", row.height, 26)
+T.check("line: right-aligned at the row's edge", fullButton.points[1][1] == "RIGHT" and fullButton.points[1][4] == -4)
+ui.fire(fullButton, "OnClick", "LeftButton")
+T.eq("line: the full button calls back", resets, 1)
+list:Render({ { kind = "line", text = "Bolt", button = { text = "Use", width = 40 } } })
+row = list.rows[1]
+T.check("line: the same row gets its small button back", row.button ~= fullButton and row.button.height == 20
+    and row.button.width == 40 and row.button.shown)
+T.eq("line: the full one hidden", fullButton.shown, false)
+T.eq("line: and the row 20 again", row.height, 20)
+list:Render({ { kind = "line", text = "Your choice", button = { text = "Reset", full = true } } })
+T.check("line: and the full one again after it", list.rows[1].button == fullButton and fullButton.shown == true)
+list:Render({ { kind = "line", text = "plain" } })
+T.check("line: a reused row hides a full button", fullButton.shown == false)
+
+-- rightInset keeps that many pixels free at a line's right end, before its
+-- right text (the panel's column title over a pick row's difference column).
+list:Render({ { kind = "line", text = "Recipe", right = "Cost against the plan", rightInset = 66 } })
+T.eq("line: rightInset keeps its room free", list.rows[1].right.points[1][4], -(4 + 66))
+list:Render({ { kind = "line", text = "Recipe", right = "Cost" } })
+T.eq("line: none without it", list.rows[1].right.points[1][4], -4)
+T.eq("metrics: the room a pick row keeps for its button", W.RowListMetrics.PICK_BUTTON_ROOM,
+    W.BUTTON_MIN_WIDTH + 8)
+list:Render({ { kind = "pick", text = "Hat", right = "+1s", button = { text = "Use" } } })
+T.eq("pick: its right texts end that room before the row's edge", list.rows[1].right.points[1][4],
+    -(4 + W.RowListMetrics.PICK_BUTTON_ROOM))
+
+    -- a pooled row carries nothing over to the next kind it serves
+    list:Render({ { kind = "chips", chips = { { text = "a", check = true } }, toggle = { text = "T" } } })
+    list:Render({ { kind = "chips", chips = {} } })
+    T.eq("chips: a reused row hides the old chip", list.rows[1].chips[1].shown, false)
+    T.eq("chips: and its toggle", list.rows[1].toggle.shown, false)
+    list:Render({ { kind = "actions", buttons = { { text = "A" } } } })
+    list:Render({ { kind = "actions", buttons = {} } })
+    T.eq("actions: a reused row hides the old button", list.rows[1].buttons[1].shown, false)
+    list:Render({ { kind = "line", text = "x", badges = { "1" }, after = "y", action = { text = "L" } } })
+    list:Render({ { kind = "line", text = "x" } })
+    T.eq("line: badges gone", list.rows[1].badges[1].shown, false)
+    T.eq("line: after gone", list.rows[1].after.shown, false)
+    T.eq("line: action gone", list.rows[1].action.shown, false)
+end)
+
+-- ===========================================================================
+-- 12. One-line measure, and rows reused with a longer text
+-- ===========================================================================
+section("one-line measure", function()
+    local ui = require("scripts.lib.fakeui").install({ family = "forever" })
+    local addon = { ClientFamily = "forever", Widgets = {} }
+    for _, path in ipairs({ "Modules/UI/Widgets/RowPool.lua", "Modules/UI/Widgets/Kit.lua", "Modules/UI/Widgets/RowList.lua" }) do
+        assert(loadfile(path))("LazyProf", addon)
+    end
+    local W = addon.Widgets
+    local parent = CreateFrame("Frame", nil, UIParent)
+
+    -- As the client does when it wraps: the measure is bounded by the width
+    -- the string was given earlier.
+    local function bounded(fs)
+        function fs:GetStringWidth()
+            local w = self:GetUnboundedStringWidth()
+            if self.width and self.width > 0 then return math.min(w, self.width) end
+            return w
+        end
+    end
+
+    local fs = parent:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    bounded(fs)
+    fs:SetText("Heavy Scorpid Leggings")
+    fs:SetWidth(30)
+    check("one-line: the bounded measure answers less", fs:GetStringWidth() == 30, tostring(fs:GetStringWidth()))
+    check("one-line: Widgets.OneLineWidth gives the whole text",
+        W.OneLineWidth(fs) == fs:GetUnboundedStringWidth() and W.OneLineWidth(fs) > 30, tostring(W.OneLineWidth(fs)))
+
+    local list = W.CreateRowList(parent, "KitReuse")
+    list:SetWidth(300)
+    list:Render({ { kind = "step", text = "15x Enchant Bracer - Greater Intellect", amount = "1g", caption = "reagents to buy", sub = "Skill 1 to 2" } })
+    local row = list.rows[1]
+    bounded(row.amount); bounded(row.caption)
+    list:Render({ { kind = "step", text = "15x Enchant Bracer - Greater Intellect", amount = "1g", caption = "reagents to buy", sub = "Skill 1 to 2" } })
+    local firstTitle = row.title.width
+    list:Render({ { kind = "step", text = "15x Enchant Bracer - Greater Intellect", amount = "1234g 56s 78c", caption = "reagents to buy", sub = "Skill 1 to 2" } })
+    row = list.rows[1]
+    check("step: a longer amount on a reused row is measured whole",
+        row.amount.width == math.ceil(row.amount:GetUnboundedStringWidth()), tostring(row.amount.width))
+    check("step: the title's room shrinks with it", row.title.width < firstTitle,
+        tostring(row.title.width) .. " vs " .. tostring(firstTitle))
+
+    list:Render({ { kind = "pick", text = "A long hat name for the pick row here", sub = "x", right = "+1s", right2 = "same", button = { text = "Use" } } })
+    row = list.rows[1]
+    bounded(row.right); bounded(row.right2)
+    list:Render({ { kind = "pick", text = "A long hat name for the pick row here", sub = "x", right = "+1s", right2 = "same", button = { text = "Use" } } })
+    local firstRoom = row.text.width
+    list:Render({ { kind = "pick", text = "A long hat name for the pick row here", sub = "x",
+        right = "+1234g 56s 78c", right2 = "same", button = { text = "Use" } } })
+    row = list.rows[1]
+    check("pick: a longer right text on a reused row is measured whole",
+        row.right.width == math.ceil(row.right:GetUnboundedStringWidth()), tostring(row.right.width))
+    check("pick: the name's room shrinks with it", row.text.width < firstRoom,
+        tostring(row.text.width) .. " vs " .. tostring(firstRoom))
 end)
 
 print(string.format("\n%d/%d checks passed", total - failures, total))

@@ -4,6 +4,29 @@ All notable changes to LazyProf will be documented in this file.
 
 ## [Unreleased]
 
+The window is easier to read: every craft is a framed step, the cost is three boxes, and the other recipes open in a panel of their own.
+
+### Changed
+
+- The Crafts tab shows each craft as a framed, numbered step. The step you are on has a gold frame and a "NOW" mark. A step shows its icon, "12x Blue Suede Shoulders" with its skill range and the colour changes ("yellow until 290, then green"), and what is still to buy. Under it, its reagents with how much you need and what is still to do: "buy 116", "make 14", "from 1", or a green tick when you have them (a reagent that an earlier step makes keeps its "from N" tag beside the tick). A reagent name no longer breaks across lines.
+- A line above the list, "Before you craft", says what to do first: collect from the bank or mail, buy, make a reagent, learn a recipe, or "Ready: craft 7x ...". A "Shopping list" button takes you to the Shopping tab.
+- What it costs is three boxes: "You spend", "Back from selling" and "Net cost", with the notes (reagents, recipes, what your own stock saves) inside them. Amounts are shown with coin icons. "Level to" sits on one row with the slider.
+- A recipe that is still to be learned shows a "Learn first" strip in its step, with the price at the right. The closest alternative is named under the step with a "Compare" button.
+- The other recipes for a step open in a panel beside the window, each with a "Use" button, instead of a list inside the step. A click on a step, or its "Details" button, opens and closes it; its "Recipe details" and "Other recipes" buttons open their own panels.
+- The Shopping tab has three framed groups: "Collect first", "Buy" and "Learn"; "Buy" and "Learn" carry their totals.
+- More options is a framed block of labelled rows. The extra-crafts option reads "Plan 15% extra crafts for bad luck". The window can no longer be made narrower than its usual width.
+
+### Removed
+
+- The choice between Cheapest and Fastest, from the window and from the settings. The path is always the cheapest one; a profile that was saved on Fastest uses Cheapest.
+
+### Fixed
+
+- A reagent name no longer breaks in the middle ("24 Blue" / "Dye").
+- Recipe details no longer overlaps its difficulty bar, and no longer names a source ("Learn from ...", "Unknown source") for a recipe you already know. It moves aside for the Other recipes panel and back.
+- The tooltip of a Shopping row no longer covers the top right of the window.
+- A recipe that a rank step splits into two steps opens only the step you clicked.
+
 ## [0.12.1] - 2026-11-27
 
 Cheapest picks the better of two recipes that both pay for themselves, and the Crafts tab gets a few fixes.

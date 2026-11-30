@@ -19,10 +19,12 @@
 --   skill, cap                   the real skill and the live cap (nil when unknown)
 --   priceSummary, priceLines     PriceManager:PathSummary / SummaryLines of the path
 --   marginPercent                nil when the margin is off
---   expanded                     { [Views.RowKey(stage)] = true | false } runs the
---                                player opened or closed
---   showAllAlts                  { [Views.RowKey(stage)] = true } runs that list
---                                every alternative
+--   expanded                     { [Views.RowKey(stage)] = place } the run the player
+--                                opened: its place among the runs of its recipe
+--                                (Views.RunPlaces; a stored true counts as 1). The
+--                                window keeps one open.
+--   otherRecipesFrom             the start skill (stage.from) of the run the Other
+--                                recipes panel shows, or nil
 --   profile, liveCap             the client profile ("VANILLA", ...) and the cap the
 --                                character works under
 --   hiddenRecipeId               the next recipe when the profession window hides it
@@ -50,13 +52,7 @@ local GREEN = { 0.4, 1, 0.4 }
 local ORANGE = { 1, 0.5, 0 }
 local GAP_RED = { 1, 0.5, 0.4 }
 
-local BG_ROW = { 0.15, 0.15, 0.15, 0.3 }
 local BG_ROW_HOVER = { 0.25, 0.25, 0.25, 0.6 }
-local BG_CURRENT = { 0.35, 0.28, 0.05, 0.55 }
-local BG_CURRENT_HOVER = { 0.45, 0.36, 0.1, 0.7 }
-local BG_CURRENT_SUB = { 0.35, 0.28, 0.05, 0.35 }   -- the lines under the current run: the same tint, dimmer
-local BG_GAP = { 0.35, 0.1, 0.1, 0.35 }
-local BG_GAP_HOVER = { 0.45, 0.15, 0.15, 0.6 }
 local BG_SUB = { 0.12, 0.12, 0.12, 0.5 }
 
 -- An amount to the copper (whole copper only: a price per item of a bundle
@@ -72,14 +68,6 @@ end
 
 local function Grey(text)
     return "|cFF888888" .. text .. "|r"
-end
-
-local function White(text)
-    return "|cFFFFFFFF" .. text .. "|r"
-end
-
-local function Orange(text)
-    return "|cFFFF8000" .. text .. "|r"
 end
 
 -- "1", "1 and 4", "1, 3 and 4".
@@ -128,8 +116,9 @@ function Views.Header(view)
         end
         header.status = status
     end
-    -- The strategy buttons sit under More options: a path that is not the
-    -- cheapest says so here.
+    -- The window has no control for the strategy (the settings put a stored
+    -- Fastest back to Cheapest when they load); a path planned with Fastest
+    -- all the same says so here.
     if view.strategy == "fastest" then
         header.status = header.status .. " - fastest path"
     end
@@ -175,6 +164,7 @@ local function SoldAs(view, mode)
 end
 
 local GAPS_NOTE = "excluding gaps"
+local STOCK_SAVES = "your own stock saves"
 
 -- What the path costs, as the lines of a receipt. Built from the account of
 -- the whole path (view.account: the shopping list of the stages' quantities,
@@ -241,7 +231,7 @@ function Views.Receipt(view)
               amountColor = GREEN, note = Text.SoldNote(SoldAs(view, mode)) .. (loading and ", still loading" or "") })
         local net = spent - back
         add({ key = "net", label = net < 0 and "Net gain" or "Net cost", amount = Money(math.abs(net)),
-              amountColor = net < 0 and GREEN or WHITE, note = saved and ("your own stock saves " .. saved) or nil })
+              amountColor = net < 0 and GREEN or WHITE, note = saved and (STOCK_SAVES .. " " .. saved) or nil })
     elseif saved then
         add({ key = "stock", note = "Your own stock saves " .. saved })
     end
@@ -295,6 +285,77 @@ function Views.Receipt(view)
         add({ key = "problem", note = problem, color = ORANGE })
     end
     return lines
+end
+
+-- The receipt drawn as boxes that read as one sum: "You spend - Back from
+-- selling = Net cost". The receipt's lines reshaped, never an amount worked
+-- out a second way (the two parts under the spend are the account fields the
+-- receipt's own note is written from). Returns
+--   title, right   "What it costs", "to reach <target>"
+--   boxes          one per receipt line with an amount, in order:
+--                  { key, caption, amount, amountColor, strong, notes }
+--                  caption  the line's label; amount its amount (what comes
+--                           back without its minus: the sign between the boxes
+--                           says it is taken off)
+--                  strong   the result: the net, or the spend when it is the
+--                           only box
+--                  notes    { label, amount } (label left, amount right) or
+--                           { text } (wraps):
+--                           spend: "reagents" and "recipes" when a recipe
+--                                  costs something, then "excluding gaps"
+--                           back:  how the crafts were sold (", still loading")
+--                           net:   what the owned stock saves, when it does
+--                                  ("your own stock saves" and the amount)
+--   operators      the signs between the boxes: "-" and "=" for three, none for one
+--   footnotes      the receipt's lines without an amount, in order: { text, color }
+-- No path, no account, or nothing left: no boxes (and no title).
+function Views.CostBoxes(view)
+    local empty = { boxes = {}, operators = {}, footnotes = {} }
+    local lines = Views.Receipt(view)
+    if #lines == 0 then return empty end
+    local account = view.account
+    local cost = {
+        title = "What it costs", right = "to reach " .. tostring(view.path.targetSkill),
+        boxes = {}, operators = {}, footnotes = {},
+    }
+    for _, line in ipairs(lines) do
+        if line.amount then
+            local box = { key = line.key, caption = line.label, amount = line.amount,
+                          amountColor = line.amountColor or WHITE, notes = {} }
+            if line.key == "spend" then
+                if (account.recipes or 0) > 0 then
+                    box.notes[#box.notes + 1] = { label = "reagents", amount = Money(account.reagents) }
+                    box.notes[#box.notes + 1] = { label = "recipes", amount = Money(account.recipes) }
+                end
+                if line.gaps then
+                    box.notes[#box.notes + 1] = { text = GAPS_NOTE }
+                end
+            elseif line.key == "back" then
+                box.amount = (line.amount:gsub("^%-", ""))
+                box.amountColor = GREEN
+                box.notes[1] = { text = line.note }
+            elseif line.key == "net" then
+                box.strong = true
+                box.amountColor = line.label == "Net gain" and GREEN or GOLD
+                -- (The receipt's note, label and amount apart: the amount
+                -- moves whole to a line of its own when the box is narrow.)
+                if line.note then
+                    box.notes[1] = { label = STOCK_SAVES, amount = Money(Round(account.stockSaves)) }
+                end
+            end
+            cost.boxes[#cost.boxes + 1] = box
+        else
+            cost.footnotes[#cost.footnotes + 1] = { text = line.note, color = line.color }
+        end
+    end
+    if #cost.boxes == 1 then
+        -- The spend alone is the result.
+        cost.boxes[1].strong = true
+        cost.boxes[1].amountColor = GOLD
+    elseif #cost.boxes == 3 then
+        cost.operators = { "-", "=" }
+    end
+    return cost
 end
 
 -- Target ------------------------------------------------------------------------
@@ -394,6 +455,9 @@ end
 -- Tooltips and wording of the path's rows ------------------------------------------
 
 local BRIDGE_TEXT = "No orange or yellow recipe is available here, so this green recipe keeps you leveling."
+-- The end of a bridge step's skill line on the Crafts tab (its title is the
+-- plain recipe; the skill line, which wraps, says why it is there).
+local BRIDGE_SUB = " (no better recipe)"
 
 -- Tooltip of a craft run. unpriced: a reagent the run still has to get has
 -- no price to buy it, so no cost is stated; made: every such reagent is made
@@ -494,8 +558,6 @@ function Views.SearchResults(matches, ctx)
 end
 
 -- Alternatives and trainers ----------------------------------------------------------
-
-local ALTERNATIVES_SHOWN = 3
 
 -- An alternative that cannot bring the skill to the end of the stage
 -- (alt.covers == false): how far it gets, in place of differences that would
@@ -618,11 +680,22 @@ function Views.RowKey(stage)
     return stage.key
 end
 
-local OPEN_INDENT = 14
-local CRAFT_COLUMNS = { "skill", "cost" }
-local CRAFT_NUMBER_WIDTH = 18   -- the number column of a craft's row
-local CRAFT_SUB_INDENT = 36     -- the lines under a craft start under its name (40, RowList)
-local CRAFTS_HINT = "Click a craft for its other recipes and details."
+local DETAILS_HINT = "Details shows a step's costs and its other recipes."
+local STEP_CAPTION = "reagents to buy"
+
+-- The icon of a step's "Learn first" strip.
+Views.ICON_LEARN = "Interface\\Icons\\INV_Scroll_03"
+
+-- Each colour word of a text in its own colour ("yellow until 290, then
+-- green": the step's sub-line). Colours are Views.DIFFICULTY_COLOR's.
+local function ColorWords(text)
+    return (text:gsub("%a+", function(word)
+        local c = DIFFICULTY_COLOR[word]
+        if not c then return nil end
+        return string.format("|cff%02x%02x%02x%s|r", math.floor(c[1] * 255 + 0.5), math.floor(c[2] * 255 + 0.5),
+            math.floor(c[3] * 255 + 0.5), word)
+    end))
+end
 
 -- The craft runs of a stage list, numbered in order (the numbers the Crafts
 -- tab shows and the Shopping tab refers to):
@@ -657,15 +730,32 @@ function Views.CraftIndex(stages)
     return index
 end
 
--- What a run uses, one part per reagent: "<need> <name>", then in brackets
--- the earlier runs that make some of it ("from 1"), what is still to get
--- ("buy 14", or "make 14" when the shopping list makes it) and "no price"
--- when it has to be bought without a price ("no buy price" when it is made
--- and has none). Green: owned stock and earlier runs cover it; white: some
--- of it is to get; orange: to get, and no price to buy it.
--- `crafted` = { [itemId] = true } for the shopping list's crafted rows.
-local function UsesText(stage, numberOf, crafted)
-    local parts = {}
+-- Each craft run's place among the runs of its recipe (its Views.RowKey) in
+-- a stage list, counted from 1: a rank step can split one recipe into two
+-- runs, and only the run the player opened is drawn open.
+-- Returns { [stage] = place }.
+function Views.RunPlaces(stages)
+    local places, seen = {}, {}
+    for _, stage in ipairs(stages or {}) do
+        if stage.kind == "craft" then
+            local key = Views.RowKey(stage)
+            seen[key] = (seen[key] or 0) + 1
+            places[stage] = seen[key]
+        end
+    end
+    return places
+end
+
+-- What a run uses, one chip per reagent in recipe order: "<need> <name>",
+-- and in its tag what is still to do - the earlier runs that make some of it
+-- ("from 1"), what is still to get ("buy 14", or "make 14" when the shopping
+-- list makes it) and "no price" when it has to be bought without a price
+-- ("no buy price" when it is made and has none) - joined with ", "; no tag
+-- when there is nothing to say. Green with a tick: owned stock and earlier
+-- runs cover it; white: some of it is to get; orange: to get, and no price to
+-- buy it. `crafted` = { [itemId] = true } for the shopping list's crafted rows.
+local function ReagentChips(stage, numberOf, crafted)
+    local chips = {}
     for _, mat in ipairs(stage.materials or {}) do
         local notes = {}
         if mat.made and mat.madeBy then
@@ -697,17 +787,21 @@ local function UsesText(stage, numberOf, crafted)
                 end
             end
         end
-        local text = tostring(mat.need) .. " " .. tostring(mat.name or "Unknown")
-        if #notes > 0 then text = text .. " (" .. table.concat(notes, ", ") .. ")" end
+        local chip = {
+            text = tostring(mat.need) .. " " .. tostring(mat.name or "Unknown"),
+            tag = #notes > 0 and table.concat(notes, ", ") or nil,
+            icon = mat.icon, itemId = mat.itemId,
+        }
         if mat.missing <= 0 then
-            parts[#parts + 1] = Green(text)
+            chip.check, chip.color = true, GREEN
         elseif unpriced then
-            parts[#parts + 1] = Orange(text)
+            chip.color = ORANGE
         else
-            parts[#parts + 1] = White(text)
+            chip.color = WHITE
         end
+        chips[#chips + 1] = chip
     end
-    return table.concat(parts, ", ")
+    return chips
 end
 
 -- Where the player is in the list: the current stage, or the run (or gap)
@@ -732,7 +826,7 @@ local function UnpricedToBuy(stage)
 end
 
 -- Every reagent of the run without a price to buy it is one the shopping
--- list makes (`crafted` as in UsesText).
+-- list makes (`crafted` as in ReagentChips).
 local function UnpricedAllMade(stage, crafted)
     local any = false
     for _, mat in ipairs(stage.materials or {}) do
@@ -744,19 +838,23 @@ local function UnpricedAllMade(stage, crafted)
     return any
 end
 
--- "+14s", a green "-40s", or `same` when there is no difference.
-local function CostDifference(copper, same)
+-- An alternative's cost against the run's, for the player: "+3g 35s" in
+-- white, a green "-40s", a grey "same cost". Returns the text and its colour.
+local function CostDifference(copper)
     local amount = Round(math.abs(copper))
-    if amount == 0 then return same end
-    if copper < 0 then return Green("-" .. Short(amount)) end
-    return "+" .. Short(amount)
+    if amount == 0 then return "same cost", GREY end
+    if copper < 0 then return "-" .. Short(amount), GREEN end
+    return "+" .. Short(amount), WHITE
 end
 
--- "+4 crafts", a green "-1 craft", or a grey "same crafts".
+-- An alternative's crafts against the run's: a green "3 crafts fewer" or
+-- "1 craft fewer", a white "4 crafts more" or "1 craft more", a grey "same
+-- crafts". Returns the text and its colour.
 local function CraftsDifference(n)
-    if n == 0 then return Grey("same crafts") end
-    local text = string.format("%+d %s", n, math.abs(n) == 1 and "craft" or "crafts")
-    return n < 0 and Green(text) or text
+    if n == 0 then return "same crafts", GREY end
+    local count = math.abs(n)
+    local text = string.format("%d %s %s", count, count == 1 and "craft" or "crafts", n < 0 and "fewer" or "more")
+    return text, n < 0 and GREEN or WHITE
 end
 
 -- An alternative's name. One whose recipe is still to learn says so, with the
@@ -794,58 +892,40 @@ local function CloseAlternative(stage)
     return nil
 end
 
--- One of the "Other recipes" of an opened run: the difference in cost for the
--- player (after what the crafts sell for) and in crafts, and a Use button.
-local function PathAlternativeRow(stage, alt, view, ctx)
-    local right
-    if alt.covers == false then
-        right = Grey(ReachText(stage, alt))
-    elseif alt.priced then
-        right = CostDifference(alt.costDelta, Grey("same cost")) .. "  " .. CraftsDifference(alt.craftsDelta)
-    else
-        right = Grey("no price")
-    end
-    return {
-        kind = "line", alt = alt, indent = 6, text = AlternativeName(alt, view.profile),
-        color = Views.DifficultyColor(alt.color), right = right, alpha = alt.unavailable and 0.5 or 1,
-        bg = BG_SUB, hoverBg = BG_ROW_HOVER, tooltip = AlternativeTooltip(alt, stage, view.profile),
-        onClick = function() ctx.onShowRecipe(alt.recipe, stage.fromDisplay) end,
-        button = { text = "Use", width = 40, tooltip = UseTooltip(alt), onClick = function() ctx.onUseAlternative(stage, alt) end },
-    }
-end
-
--- What an opened run shows under its row, indented: with More options the
--- colour changes, the cost per craft and what the run costs at market prices
--- when owned stock lowers it (the colour changes only when a price is
--- missing); "Your choice" and Reset on a pinned run; why a green recipe is
--- there; the reagent table; what a craft sells for; how to learn the recipe
--- while that is still to do (`learn` is the run's learn step, nil once
--- learned); both craft counts when spare crafts changed the count; the other
+-- What an opened step shows in its frame, in place of its reagents: with More
+-- options the cost per craft and what the run costs at market prices when
+-- owned stock lowers it (no row while a price is missing); "Your choice" and
+-- Reset on a pinned run; why a green recipe is there; the reagent table;
+-- what a craft sells for; how to learn the recipe while that is still to do
+-- (`learn` is the run's learn step, nil once learned); both craft counts when
+-- spare crafts changed the count; and the actions: Recipe details, the other
 -- recipes for the run's range (not on a finished run: nothing can be changed
--- there); and a last line with the Recipe details button.
-local function AddOpenedRun(rows, stage, learn, view, ctx)
+-- there), and "Hide details". A finished run's rows are dimmed with it.
+local function AddOpenedRun(rows, stage, learn, view, ctx, card, toggle)
     local path, recipe = view.path, stage.recipe
     local function add(row)
-        row.indent = (row.indent or 0) + OPEN_INDENT
+        row.card = card
+        if stage.done then row.alpha = 0.5 end
         rows[#rows + 1] = row
     end
 
-    if view.advanced then
-        local parts = { Text.ColorChanges(stage) }
-        if not UnpricedToBuy(stage) then
-            if stage.quantity > 0 then
-                parts[#parts + 1] = Short(stage.outOfPocketCost / stage.quantity) .. " per craft"
-            end
-            if stage.outOfPocketCost < stage.cost then
-                parts[#parts + 1] = Money(stage.cost) .. " at market prices for the run"
-            end
+    if view.advanced and not UnpricedToBuy(stage) then
+        local parts = {}
+        if stage.quantity > 0 then
+            parts[#parts + 1] = Short(stage.outOfPocketCost / stage.quantity) .. " per craft"
         end
-        add({ kind = "line", height = 16, wrap = true, color = GREY, text = table.concat(parts, "; ") })
+        if stage.outOfPocketCost < stage.cost then
+            parts[#parts + 1] = Money(stage.cost) .. " at market prices for the run"
+        end
+        if #parts > 0 then
+            add({ kind = "line", height = 16, wrap = true, color = GREY, text = table.concat(parts, "; ") })
+        end
     end
     if stage.pinned then
         add({
             kind = "line", text = "Your choice", color = { 0.4, 0.7, 1 },
-            button = { text = "Reset", width = 54, onClick = function() ctx.onResetPin(stage) end,
+            -- (Full size, as the same action in the Other recipes panel.)
+            button = { text = "Reset", full = true, onClick = function() ctx.onResetPin(stage) end,
                 tooltip = { { text = "Let the planner choose again", r = 1, g = 1, b = 1 } } },
         })
     end
@@ -892,59 +972,65 @@ local function AddOpenedRun(rows, stage, learn, view, ctx)
               text = string.format("%d crafts expected, %d with spare crafts", stage.baseQuantity, stage.quantity) })
     end
 
-    local last = {
-        kind = "line", text = "",
-        button = { text = "Recipe details", width = 96, onClick = function() ctx.onShowRecipe(recipe, stage.fromDisplay) end },
+    local buttons = {
+        { text = "Recipe details", onClick = function() ctx.onShowRecipe(recipe, stage.fromDisplay) end },
     }
     local alts = stage.alternatives or {}
     if #alts > 0 and not stage.done then
-        add({ kind = "line", font = "GameFontNormalSmall", color = GOLD,
-              text = string.format("Other recipes for %d-%d", stage.fromDisplay, stage.toDisplay) })
-        local all = (type(view.showAllAlts) == "table" and view.showAllAlts[Views.RowKey(stage)]) and true or false
-        for i = 1, all and #alts or math.min(ALTERNATIVES_SHOWN, #alts) do
-            add(PathAlternativeRow(stage, alts[i], view, ctx))
-        end
-        if #alts > ALTERNATIVES_SHOWN then
-            last.text = all and "Show fewer" or ("Show all " .. #alts)
-            last.color = { 0.5, 0.6, 0.8 }
-            last.hoverBg = BG_ROW_HOVER
-            last.onClick = function() ctx.onShowAllAlts(stage, not all) end
-        end
+        buttons[2] = {
+            text = "Other recipes (" .. #alts .. ")", pressed = (view.otherRecipesFrom == stage.from),
+            onClick = function() ctx.onOtherRecipes(stage) end,
+        }
     end
-    add(last)
+    add({ kind = "actions", stage = stage, buttons = buttons, toggle = { text = "Hide details", up = true, onClick = toggle } })
 end
 
--- The row of a craft run, its sub-lines and, when it is open, its content.
--- `number` is the run's number in the list; `index` is Views.CraftIndex of
--- the stages and `crafted` the shopping list's crafted items (UsesText).
-local function AddRun(rows, stage, learn, isCurrent, number, index, crafted, view, ctx)
+-- What a step costs, at its right: the reagents still to buy, "nothing to
+-- buy" when there are none, "?" when one of them has no price to buy it.
+-- Returns the amount, its colour (nil: white) and the caption under it.
+local function StepAmount(stage, unpriced)
+    if unpriced then
+        return "?", ORANGE, STEP_CAPTION
+    end
+    if Round(stage.outOfPocketCost) <= 0 then
+        return "nothing to buy", GREEN, nil
+    end
+    return Money(stage.outOfPocketCost), nil, STEP_CAPTION
+end
+
+-- A craft run as a framed step: its header row, the "Learn first" strip
+-- while its recipe is still to learn, then - closed - its reagents as chips
+-- (with the hint when the profession window hides the recipe, and the close
+-- alternative), or - opened - what AddOpenedRun shows. Every row carries the
+-- card "step:<number>". `number` is the run's number in the list; `index` is
+-- Views.CraftIndex of the stages and `crafted` the shopping list's crafted
+-- items (ReagentChips); `place` the run's place among its recipe's runs
+-- (Views.RunPlaces).
+local function AddRun(rows, stage, learn, isCurrent, number, place, index, crafted, view, ctx)
     local recipe = stage.recipe
+    local card = "step:" .. number
+    local style = isCurrent and "current" or "plain"
     local unpriced = UnpricedToBuy(stage)
     -- A finished run (the what-if from skill 1 has them) keeps its cost: the
-    -- account still counts it. It is dimmed instead.
-    local cost, costColor = Money(stage.outOfPocketCost), nil
-    if unpriced then
-        cost, costColor = "?", ORANGE
-    elseif stage.outOfPocketCost < stage.cost then
-        costColor = GREEN
-    end
+    -- account still counts it. It is dimmed instead, frame and rows.
+    local amount, amountColor, caption = StepAmount(stage, unpriced)
     local alpha = stage.done and 0.5 or 1
     local tooltip = CraftTooltip(stage, unpriced, unpriced and UnpricedAllMade(stage, crafted))
     tooltip[#tooltip + 1] = { text = "Click to open or close", r = 0.5, g = 0.5, b = 0.5 }
     -- Closed until the player opens it. A click asks for the other state.
-    local open = (view.expanded and view.expanded[Views.RowKey(stage)]) and true or false
+    local stored = view.expanded and view.expanded[Views.RowKey(stage)]
+    if stored == true then stored = 1 end
+    local open = stored == place
     local function toggle() ctx.onToggleExpand(stage, not open) end
-    -- The sub-lines of the run the player is on share its highlight.
-    local subBg = isCurrent and BG_CURRENT_SUB or nil
     rows[#rows + 1] = {
-        kind = "cols", layout = "crafts", stage = stage, open = open,
-        lead = tostring(number), leadWidth = CRAFT_NUMBER_WIDTH, icon = stage.icon,
-        text = Text.StepRecipeText(stage),
-        color = Views.DifficultyColor(stage.color),
-        cols = { Text.StageRange(stage), cost },
-        colColors = costColor and { [2] = costColor } or nil,
-        bg = isCurrent and BG_CURRENT or BG_ROW, hoverBg = isCurrent and BG_CURRENT_HOVER or BG_ROW_HOVER,
-        alpha = alpha, tooltip = tooltip, onClick = toggle,
+        kind = "step", card = card, cardStyle = style, badge = { text = tostring(number), style = style },
+        stage = stage, open = open, icon = stage.icon,
+        text = Text.RecipeCount(stage), color = Views.DifficultyColor(stage.color),
+        tag = isCurrent and "NOW" or nil,
+        sub = string.format("Skill %d to %d - ", stage.fromDisplay, stage.toDisplay) .. ColorWords(Text.ColorChanges(stage))
+            .. (stage.bridge and BRIDGE_SUB or ""),
+        amount = amount, amountColor = amountColor, caption = caption,
+        alpha = alpha, cardAlpha = stage.done and 0.5 or nil, tooltip = tooltip, onClick = toggle,
     }
 
     if learn then
@@ -952,46 +1038,48 @@ local function AddRun(rows, stage, learn, isCurrent, number, index, crafted, vie
         for _, line in ipairs(Text.LearnLines(learn, view.profile, view.path.profession)) do
             learnTip[#learnTip + 1] = { text = line.text, r = 0.7, g = 0.7, b = 0.7 }
         end
-        rows[#rows + 1] = { kind = "line", sub = true, stage = learn, text = Text.LearnFirst(learn, view.profile),
-                            indent = CRAFT_SUB_INDENT, color = LEARN_COLOR, alpha = learn.done and 0.5 or 1,
-                            tooltip = learnTip, onClick = toggle, bg = subBg }
-    end
-
-    if stage.materials and #stage.materials > 0 then
+        -- The fee only where the source may be named (Text.LearnShort says
+        -- nothing where it may not: the VANILLA profile).
+        local fee = (Text.LearnShort(learn, view.profile) and (learn.fee or 0) > 0) and Money(learn.fee) or nil
         rows[#rows + 1] = {
-            kind = "line", sub = true, uses = true, wrap = true, stage = stage, indent = CRAFT_SUB_INDENT,
-            text = UsesText(stage, index.numberOf, crafted), alpha = alpha, onClick = toggle, bg = subBg,
+            kind = "line", card = card, box = "learn", icon = Views.ICON_LEARN, stage = learn,
+            text = Text.LearnWhere(learn, view.profile), right = fee, color = LEARN_COLOR, rightColor = LEARN_COLOR,
+            alpha = learn.done and 0.5 or 1, tooltip = learnTip, onClick = toggle,
         }
     end
 
     if open then
-        AddOpenedRun(rows, stage, (learn and not learn.done) and learn or nil, view, ctx)
+        AddOpenedRun(rows, stage, (learn and not learn.done) and learn or nil, view, ctx, card, toggle)
         return
     end
-    -- Said once, under the run with the "Learn first" line (a rank step can
+    rows[#rows + 1] = {
+        kind = "chips", card = card, stage = stage, chips = ReagentChips(stage, index.numberOf, crafted),
+        toggle = { text = "Details", onClick = toggle }, onClick = toggle, alpha = alpha,
+    }
+    -- Said once, in the run with the "Learn first" strip (a rank step can
     -- split a recipe into several runs); inside an opened run the same text
     -- is part of its learn lines.
     if learn and view.hiddenRecipeId and view.hiddenRecipeId == recipe.id then
-        rows[#rows + 1] = { kind = "line", sub = true, wrap = true, stage = stage, indent = CRAFT_SUB_INDENT,
-                            color = ORANGE, text = HIDDEN_TEXT, alpha = alpha, onClick = toggle, bg = subBg }
+        rows[#rows + 1] = { kind = "line", card = card, wrap = true, stage = stage, color = ORANGE, text = HIDDEN_TEXT,
+                            alpha = alpha, onClick = toggle }
     end
     local alt = CloseAlternative(stage)
     if alt then
-        -- (The difference is the row's right-hand text, so a long recipe
-        -- name is cut short before the amount is.)
+        -- (Inside the grey line only a saving has a colour of its own.)
+        local difference, differenceColor = CostDifference(alt.costDelta)
+        if differenceColor == GREEN then difference = Green(difference) end
+        -- (It wraps rather than cut the difference at its end.)
         rows[#rows + 1] = {
-            kind = "line", sub = true, stage = stage, alt = alt, color = GREY, indent = CRAFT_SUB_INDENT,
-            text = "or: " .. AlternativeName(alt, view.profile),
-            right = CostDifference(alt.costDelta, "same cost"), rightColor = GREY, bg = subBg,
+            kind = "line", card = card, stage = stage, alt = alt, color = GREY, wrap = true,
+            text = "Close alternative: " .. AlternativeName(alt, view.profile) .. ", " .. difference,
             tooltip = AlternativeTooltip(alt, stage, view.profile),
-            onClick = function() ctx.onShowRecipe(alt.recipe, stage.fromDisplay) end,
-            button = { text = "Use", width = 40, tooltip = UseTooltip(alt), onClick = function() ctx.onUseAlternative(stage, alt) end },
+            action = { text = "Compare", onClick = function() ctx.onOtherRecipes(stage) end },
         }
     end
 end
 
--- "Train the next rank before 150": a thin row. Its tooltip is the rank
--- sentence and the trainers of the profession the player has visited.
+-- "Train the next rank before 150": a frame of its own. Its tooltip is the
+-- rank sentence and the trainers of the profession the player has visited.
 local function RankRow(stage, view)
     local path = view.path
     local tooltip = { { text = Text.RankLine(stage, view.liveCap, path.profession, path.hasProfession), r = 1, g = 1, b = 1 } }
@@ -999,49 +1087,36 @@ local function RankRow(stage, view)
     for i, row in ipairs(Views.TrainerRows(path, nil, label)) do
         tooltip[#tooltip + 1] = { text = (i > 1 and "  " or "") .. row.text, r = 0.7, g = 0.7, b = 0.7 }
     end
-    return { kind = "line", stage = stage, height = 18, text = Text.RankShort(stage), color = GOLD,
-             alpha = stage.done and 0.5 or 1, tooltip = tooltip }
+    return { kind = "line", card = "rank:" .. stage.key, stage = stage, height = 18, text = Text.RankShort(stage),
+             color = GOLD, alpha = stage.done and 0.5 or 1, tooltip = tooltip }
 end
 
+-- A range no recipe covers: a red-tinted frame of its own, "NOW" at its right
+-- while the player is in it.
 local function GapRow(stage, isCurrent)
     return {
-        kind = "line", stage = stage, text = (isCurrent and "> " or "") .. Text.GapText(stage), color = GAP_RED,
-        bg = isCurrent and BG_CURRENT or BG_GAP, hoverBg = isCurrent and BG_CURRENT_HOVER or BG_GAP_HOVER,
+        kind = "line", card = "gap:" .. stage.key, cardStyle = "gap", stage = stage,
+        text = Text.GapText(stage), color = GAP_RED,
+        right = isCurrent and "NOW" or nil, rightColor = isCurrent and GOLD or nil,
         alpha = stage.done and 0.5 or 1, tooltip = GapTooltip(stage),
     }
 end
 
--- The Crafts tab: the path as one list of numbered crafts in skill order.
--- A header row ("2 recipes, 8 crafts" and the column titles), then per craft
--- run a row - its number, the crafted item's icon, "7x <recipe>" in the
--- run's colour, skill range, cost - with sub-lines under it: what has to be
--- learned first, what the run uses (UsesText), why the arrow cannot point at
--- it when the profession window hides the recipe, and the closest
--- alternative. Rank steps and gaps are thin rows of their own, without a
--- number. A last dim line says a click shows more. A click opens a run in
--- place (AddOpenedRun).
--- Row descriptors the list widget has to know beyond today's:
---   layout = "crafts" on "cols" rows: two columns - skill range, cost - and
---                     a number (lead) before the icon; the header row
---                     carries the titles
---   layout = "nomark" on the reagent table of an opened run: need / have /
---                     buy / cost without the mark column
---   sub = true        on "line" rows: a sub-line of the row above it (smaller,
---                     indented, grey unless `color` is given): "Learn first:
---                     trainer, 4s"; the uses line (`uses = true`, wraps, its
---                     parts coloured); and "or: <recipe>" with the difference
---                     in cost on the right ("+14s") and a Use button
--- Rows also carry `stage` (and `alt` on alternatives) for the caller, and a
--- run's row `open` (true | false): whether it is shown opened.
--- The run the player is on is highlighted, and so are the sub-lines under
--- it (a little dimmer).
+-- The Crafts tab: the path in skill order, each craft run a framed, numbered
+-- step (AddRun) - the run the player is on singled out ("current" frame and
+-- badge, "NOW") - with rank steps and gaps as frames of their own without a
+-- number. A last dim line says what Details shows. (The title above the list,
+-- "2 recipes, 8 crafts", is Views.ListTitle.)
+-- Rows carry `stage` for the caller (and `alt` on the close alternative); a
+-- step's row also `open` (true | false): whether it is shown opened.
 -- State is kept under Views.RowKey(stage), which does not change when the
 -- path is planned again from another skill:
---   view.expanded[key]      true = open; false or nil = closed
---   view.showAllAlts[key]   every alternative of that run is listed
+--   view.expanded[key]       the place (Views.RunPlaces) of the recipe's run
+--                            that is open (true: the first); nil = closed
+--   view.otherRecipesFrom    the start skill (stage.from) of the run the
+--                            Other recipes panel shows: its button is pressed
 -- ctx: onToggleExpand(stage, open) - `open` is the state the click asks for -
--- onShowRecipe(recipe, skill), onUseAlternative(stage, alt),
--- onResetPin(stage), onShowAllAlts(stage, on).
+-- onShowRecipe(recipe, skill), onOtherRecipes(stage), onResetPin(stage).
 function Views.Path(view, ctx)
     local path = view.path
     if not path then return {} end
@@ -1058,10 +1133,9 @@ function Views.Path(view, ctx)
     for _, row in ipairs(view.missing and view.missing.rows or {}) do
         if row.crafted then crafted[row.itemId] = true end
     end
-    local header = string.format("%d %s, %d %s", index.recipes, index.recipes == 1 and "recipe" or "recipes",
-        index.crafts, index.crafts == 1 and "craft" or "crafts")
-    local rows = { { kind = "cols", layout = "crafts", header = true, text = header, cols = CRAFT_COLUMNS } }
+    local rows = {}
     local current = CurrentRow(view)
+    local places = Views.RunPlaces(stages)
     local learn = nil   -- the learn step waiting for its run's row
     for _, stage in ipairs(stages) do
         if stage.kind == "learn" then
@@ -1069,7 +1143,7 @@ function Views.Path(view, ctx)
         elseif stage.kind == "craft" then
             local itsLearn = (learn and learn.recipe.id == stage.recipe.id) and learn or nil
             learn = nil
-            AddRun(rows, stage, itsLearn, stage == current, index.numberOf[stage], index, crafted, view, ctx)
+            AddRun(rows, stage, itsLearn, stage == current, index.numberOf[stage], places[stage], index, crafted, view, ctx)
         elseif stage.kind == "rank" then
             rows[#rows + 1] = RankRow(stage, view)
         elseif stage.kind == "gap" then
@@ -1077,8 +1151,129 @@ function Views.Path(view, ctx)
         end
     end
     if next(index.numberOf) then
-        rows[#rows + 1] = { kind = "line", height = 18, color = DIM, text = CRAFTS_HINT }
+        rows[#rows + 1] = { kind = "line", height = 18, color = DIM, text = DETAILS_HINT }
     end
+    return rows
+end
+
+-- The title above the list, { title, right }:
+--   found given     "Recipes found" and how many (a recipe search shows them)
+--   "path"          "Your plan", "2 recipes, 22 crafts" ("" without a craft run)
+--   "shopping"      "Your shopping list", what is left to buy: "2 reagents and
+--                   1 recipe to buy", "nothing to buy" (reagents: shopping rows
+--                   with something to buy; recipes: the list's recipe rows)
+-- No path, or nothing left: both empty (the window shows no title then).
+function Views.ListTitle(view, tab, found)
+    if found then
+        return { title = "Recipes found", right = tostring(found) }
+    end
+    local path = view and view.path
+    if not path or path.nothingLeft then
+        return { title = "", right = "" }
+    end
+    if tab == "shopping" then
+        local missing = view.missing or {}
+        local reagents = 0
+        for _, row in ipairs(missing.rows or {}) do
+            if (row.toBuy or 0) > 0 then reagents = reagents + 1 end
+        end
+        local recipes = #(missing.recipeRows or {})
+        local parts = {}
+        if reagents > 0 then
+            parts[#parts + 1] = string.format("%d %s", reagents, reagents == 1 and "reagent" or "reagents")
+        end
+        if recipes > 0 then
+            parts[#parts + 1] = string.format("%d %s", recipes, recipes == 1 and "recipe" or "recipes")
+        end
+        return { title = "Your shopping list",
+                 right = #parts > 0 and (table.concat(parts, " and ") .. " to buy") or "nothing to buy" }
+    end
+    local index = Views.CraftIndex(view.stages)
+    local right = ""
+    if next(index.numberOf) then
+        right = string.format("%d %s, %d %s", index.recipes, index.recipes == 1 and "recipe" or "recipes",
+            index.crafts, index.crafts == 1 and "craft" or "crafts")
+    end
+    return { title = "Your plan", right = right }
+end
+
+-- Other recipes panel ------------------------------------------------------------
+
+-- Whether an alternative's recipe is known, and what learning it costs: "you
+-- know it", "to learn: 55s 90c" when a fee is known, else "to learn" (no fee
+-- on the VANILLA profile: AlternativeName's rule).
+local function LearnNote(alt, profile)
+    if alt.recipe.learned then return "you know it" end
+    if alt.fee > 0 and profile ~= "VANILLA" then
+        return "to learn: " .. Money(alt.fee)
+    end
+    return "to learn"
+end
+
+-- The rows of the Other recipes panel beside the window: what else could
+-- cover the craft run `stage` of `view`, against what the plan does there.
+--   a section title, "Step 1" with "skill 282 to 290" at the right
+--   the plan's own run in a gold frame (card "plan"): its icon, "12x Blue
+--     Suede Shoulders" in its colour, "In your plan" ("Your choice" and Reset
+--     on a pinned run) and its cost as its step shows it
+--   the column titles, "Recipe" and "Cost against the plan"
+--   one row per alternative, every one of them in the stage's order (usable,
+--     covering the run and cheapest first): the crafted item's icon
+--     (Stages.RunIcon, `iconMissing` while it is the question mark), the name
+--     in its difficulty colour, whether it is known or to learn, and at the
+--     right what it changes for the player - the cost over the run over the
+--     crafts (CostDifference, CraftsDifference), or how far it gets when it
+--     cannot cover the run, or "no price"; half strength when it cannot be
+--     obtained; a click shows its recipe details, Use puts it into the plan
+--   a last line saying what Use does
+-- Rows carry `stage`, and `alt` on an alternative's row.
+-- ctx: onShowRecipe(recipe, skill), onUseAlternative(stage, alt), onResetPin(stage).
+function Views.OtherRecipes(view, stage, ctx)
+    local number = Views.CraftIndex(view.stages).numberOf[stage]
+    local range = string.format("%d to %d", stage.fromDisplay, stage.toDisplay)
+    local rows = {
+        { kind = "group", stage = stage, text = "Step " .. tostring(number or ""), right = "skill " .. range, rightColor = GREY },
+    }
+    local amount, amountColor = StepAmount(stage, UnpricedToBuy(stage))
+    rows[#rows + 1] = {
+        kind = "pick", card = "plan", cardStyle = "current", stage = stage, icon = stage.icon,
+        text = Text.StepRecipeText(stage), color = Views.DifficultyColor(stage.color),
+        sub = stage.pinned and "Your choice" or "In your plan",
+        right = amount, rightColor = amountColor,
+        button = stage.pinned and {
+            text = "Reset", onClick = function() ctx.onResetPin(stage) end,
+            tooltip = { { text = "Let the planner choose again", r = 1, g = 1, b = 1 } },
+        } or nil,
+    }
+    -- (The cost's title stands over the differences, not over the Use
+    -- buttons: it keeps the room the pick rows keep for theirs.)
+    local metrics = LazyProf.Widgets and LazyProf.Widgets.RowListMetrics
+    rows[#rows + 1] = { kind = "line", font = "GameFontNormalSmall", color = GOLD, text = "Recipe",
+                        right = "Cost against the plan", rightColor = GOLD,
+                        rightInset = metrics and metrics.PICK_BUTTON_ROOM }
+    for _, alt in ipairs(stage.alternatives or {}) do
+        local icon, iconMissing = LazyProf.Stages.RunIcon(alt.recipe)
+        local row = {
+            kind = "pick", stage = stage, alt = alt, icon = icon, iconMissing = iconMissing,
+            text = alt.recipe.name or "Unknown", color = Views.DifficultyColor(alt.color),
+            sub = LearnNote(alt, view.profile),
+            alpha = alt.unavailable and 0.5 or nil,
+            tooltip = AlternativeTooltip(alt, stage, view.profile),
+            onClick = function() ctx.onShowRecipe(alt.recipe, stage.fromDisplay) end,
+            button = { text = "Use", tooltip = UseTooltip(alt), onClick = function() ctx.onUseAlternative(stage, alt) end },
+        }
+        if alt.covers == false then
+            row.right, row.rightColor = ReachText(stage, alt), GREY
+        elseif alt.priced then
+            row.right, row.rightColor = CostDifference(alt.costDelta)
+            row.right2, row.right2Color = CraftsDifference(alt.craftsDelta)
+        else
+            row.right, row.rightColor = "no price", GREY
+        end
+        rows[#rows + 1] = row
+    end
+    rows[#rows + 1] = { kind = "line", wrap = true, color = GREY,
+                        text = "Use puts the recipe into the plan for skill " .. range .. " and plans again." }
     return rows
 end
 
@@ -1099,6 +1294,93 @@ local COLLECT = {
       warning = "Shared resource - others may need these" },
     { list = "fromAlts", label = "From alts", color = { 0.8, 0.6, 1 } },
 }
+
+-- The line over the list on the Crafts tab: what to do before crafting.
+-- Returns { kind, text, button } or nil (no path, nothing left, or the player
+-- is on a gap). First that applies:
+--   shop    anything to fetch, buy or make: "Before you craft: take 64 Blue
+--           Dye from the bank, then buy 2 reagents and 1 recipe." (button =
+--           true: it points at the Shopping tab)
+--   learn   the step the player is on is a recipe to learn
+--   rank    the step the player is on is a rank to train
+--   ready   the player is on a craft run: "Ready: craft 12x Gloves."
+local FETCH_PLACES = {
+    { list = "fromBank", place = "the bank" },
+    { list = "fromMail", place = "the mail" },
+    { list = "fromAuctions", place = "your auctions" },
+    { list = "fromGuildBank", place = "the guild bank" },
+    { list = "fromAlts", place = "your alts" },
+}
+
+local function Plural(n, one, many)
+    return string.format("%d %s", n, n == 1 and one or many)
+end
+
+function Views.NextStep(view)
+    local path = view and view.path
+    if not path or path.nothingLeft then return nil end
+    local missing = view.missing or {}
+
+    local parts = {}
+    local fetched, only, place = 0, nil, nil
+    for _, section in ipairs(FETCH_PLACES) do
+        for _, mat in ipairs(missing[section.list] or {}) do
+            fetched = fetched + 1
+            only, place = mat, section.place
+        end
+    end
+    if fetched == 1 then
+        parts[#parts + 1] = string.format("take %d %s from %s", only.missing or 0, only.name or "Unknown", place)
+    elseif fetched > 1 then
+        parts[#parts + 1] = string.format("collect %d items", fetched)
+    end
+
+    local reagents, made, madeRow = 0, 0, nil
+    for _, row in ipairs(missing.rows or {}) do
+        if row.crafted then
+            made = made + 1
+            madeRow = row
+        end
+        if (row.toBuy or 0) > 0 then
+            reagents = reagents + 1
+        end
+    end
+    local recipes = #(missing.recipeRows or {})
+    if reagents > 0 and recipes > 0 then
+        parts[#parts + 1] = string.format("buy %s and %s", Plural(reagents, "reagent", "reagents"),
+            Plural(recipes, "recipe", "recipes"))
+    elseif reagents > 0 then
+        parts[#parts + 1] = "buy " .. Plural(reagents, "reagent", "reagents")
+    elseif recipes > 0 then
+        parts[#parts + 1] = "buy " .. Plural(recipes, "recipe", "recipes")
+    end
+    if made == 1 then
+        parts[#parts + 1] = string.format("make %d %s", madeRow.craftQuantity or 0, madeRow.name or "Unknown")
+    elseif made > 1 then
+        parts[#parts + 1] = "make " .. Plural(made, "reagent", "reagents")
+    end
+    if #parts > 0 then
+        return { kind = "shop", button = true,
+                 text = "Before you craft: " .. table.concat(parts, ", then ") .. "." }
+    end
+
+    local stages = view.stages or {}
+    local index = view.summary and view.summary.currentIndex
+    local stage = index and stages[index]
+    if not stage then return nil end
+    if stage.kind == "learn" then
+        return { kind = "learn", text = "Before you craft: learn " .. tostring(stage.recipe and stage.recipe.name) .. "." }
+    elseif stage.kind == "rank" then
+        local short = Text.RankShort(stage)
+        return { kind = "rank", text = "Before you craft: " .. short:sub(1, 1):lower() .. short:sub(2) .. "." }
+    end
+    local run = CurrentRow(view)
+    if run and run.kind == "craft" then
+        return { kind = "ready", text = string.format("Ready: craft %dx %s.", run.quantity or 0,
+            tostring(run.recipe and run.recipe.name)) }
+    end
+    return nil
+end
 
 local function CollectRow(section, mat)
     local text = string.format("%dx %s", mat.missing, mat.name or "Unknown")
@@ -1171,42 +1453,29 @@ local function ChoiceButton(row, ctx)
     }
 end
 
--- What a reagent of the shopping list is for, by the Crafts tab's numbers:
--- "for 2. Blue Suede Shoes" (one recipe; "for 1 and 4. <recipe>" when it has
--- two runs), "for crafts 1, 3 and 4" (several recipes), "to make Bolt of
--- Linen Cloth" (needed only to make a reagent the list crafts), or both
--- joined. nil when nothing uses it. `index` is Views.CraftIndex of the
--- stages, `parents` { [itemId] = { name, ... } } the crafted rows each item
--- is made into.
+-- What a reagent of the shopping list is for, by the Crafts tab's numbers
+-- (drawn as small badges after the text): { text = "for steps", badges =
+-- { "1", "3" } } ("for step" for one), with after = ", to make Bolt of Linen
+-- Cloth" when it is also made into a reagent the list crafts; { text = "to
+-- make Bolt of Linen Cloth" } when it is needed only for that. nil when
+-- nothing uses it. `index` is Views.CraftIndex of the stages, `parents`
+-- { [itemId] = { name, ... } } the crafted rows each item is made into.
 local function ShoppingNote(itemId, index, parents)
-    local parts = {}
-    local uses = index.usedBy[itemId]
-    if uses and #uses > 0 then
-        local numbers, seenNumber, recipes, distinct, name = {}, {}, {}, 0, nil
-        for _, use in ipairs(uses) do
-            if not seenNumber[use.number] then
-                seenNumber[use.number] = true
-                numbers[#numbers + 1] = tostring(use.number)
-            end
-            local recipe = use.stage.recipe
-            if not recipes[recipe.id] then
-                recipes[recipe.id] = true
-                distinct = distinct + 1
-                name = name or recipe.name
-            end
-        end
-        if distinct == 1 then
-            parts[#parts + 1] = "for " .. Views.JoinAnd(numbers) .. ". " .. tostring(name or "Unknown")
-        else
-            parts[#parts + 1] = "for crafts " .. Views.JoinAnd(numbers)
+    local numbers, seen = {}, {}
+    for _, use in ipairs(index.usedBy[itemId] or {}) do
+        if not seen[use.number] then
+            seen[use.number] = true
+            numbers[#numbers + 1] = tostring(use.number)
         end
     end
     local makes = parents[itemId]
-    if makes and #makes > 0 then
-        parts[#parts + 1] = "to make " .. Views.JoinAnd(makes)
+    local made = (makes and #makes > 0) and ("to make " .. Views.JoinAnd(makes)) or nil
+    if #numbers > 0 then
+        return { text = #numbers == 1 and "for step" or "for steps", badges = numbers, after = made and (", " .. made) or nil }
+    elseif made then
+        return { text = made }
     end
-    if #parts == 0 then return nil end
-    return table.concat(parts, ", ")
+    return nil
 end
 
 -- `uses` (optional): the craft runs that use the item (CraftIndex.usedBy).
@@ -1257,11 +1526,12 @@ local function ByName(a, b)
     return (a.itemId or 0) < (b.itemId or 0)
 end
 
--- A line of the shopping table that sums a column: the label, and the amount
--- under the Cost column.
-local function TotalRow(label, copper)
-    return { kind = "cols", total = true, text = label, color = GOLD, cols = { "", "", "", Money(copper or 0) } }
-end
+-- The heads of the Shopping tab's frames (the Learn frame has the scroll of
+-- the Crafts tab's "Learn first" strip, Views.ICON_LEARN), and the Buy cell
+-- of a reagent already owned: a tick, drawn by the client from a texture.
+Views.ICON_COLLECT = "Interface\\Icons\\INV_Misc_Bag_08"
+Views.ICON_BUY = "Interface\\Icons\\INV_Misc_Coin_01"
+Views.TICK = "|TInterface\\RaidFrame\\ReadyCheck-Ready:12|t"
 
 -- Said on top of the Shopping tab when only the carried bags could count
 -- although bank or alt stock was asked for: the stock scan's
@@ -1270,29 +1540,40 @@ end
 Views.BAGS_ONLY_LINE = "Only the bags of this character are counted. Install Syndicator to count your bank and alts too."
 
 -- The shopping list. view.missing is the shopping list of the whole path
--- (the account's, Pathfinder:CalculateMissingMaterials of every run). In order:
+-- (the account's, Pathfinder:CalculateMissingMaterials of every run). In
+-- order:
 --   a grey line when only the bags count though bank or alt stock was asked
---     for (Views.BAGS_ONLY_LINE above)
---   "Collect first": owned stock that is not in the bags
---   the table (need / have / buy / cost, a "vendor" mark): reagents with
---     something left to buy, the dearest first and those without a price
---     last; then the reagents the character makes, each with what it is made
---     from beneath it; then the reagents already owned, dimmed, by name.
---     Under each reagent a grey note says what it is for (ShoppingNote: the
---     Crafts tab's numbers of the runs that use it, from view.stages; or
---     the crafted reagent it is made into); `note = true` on that row
---   "Reagents to buy": the sum of the Cost column (missing.buyTotal)
---   "Recipes to learn": a row per recipe that costs something, with where it
---     comes from (never on the VANILLA profile) and its price in gold, and
---     the sum of the gold; a currency price is named beside the source and
---     the cost cell of a recipe paid for with a currency alone is empty
--- The two sums are the two parts of the receipt's "You spend".
+--     for (Views.BAGS_ONLY_LINE above), in no frame
+-- then up to three frames (rows sharing a `card`), in the order the player
+-- acts, each under a "group" head row:
+--   "Collect first" (card "collect", no total), when there is anything to
+--     fetch: owned stock that is not in the bags, one row per item and place
+--   "Buy" (card "buy"), always: its total is missing.buyTotal, the sum of
+--     the Cost column, or "nothing to buy" in green when no row has anything
+--     left to buy. In it: "No reagents needed in this path." when the path
+--     needs none; else "No reagents left to buy." (green) when nothing is
+--     left to buy, then the table (need / have / buy / cost, a "vendor"
+--     mark): reagents with something left to buy, the dearest first and
+--     those without a price last; then the reagents the character makes,
+--     each with what it is made from beneath it; then, under the dim title
+--     "You already have", the reagents already owned, dimmed, by name, their
+--     Buy cell a tick (Views.TICK). Under each reagent a grey note says what
+--     it is for (ShoppingNote: "for steps" and the Crafts tab's numbers of
+--     the runs that use it, from view.stages, as badges; or the crafted
+--     reagent it is made into)
+--   "Learn" (card "learn"), when a recipe costs something: its total is
+--     missing.recipeCosts (gold only). A row per recipe with its price in
+--     gold (empty for a currency alone), and under it a note: where it comes
+--     from (Text.LearnShort, never on the VANILLA profile; else the
+--     currency) and "for step" with the number of the recipe's first run
+-- The two totals are the two parts of the receipt's "You spend".
 -- With More options (view.advanced) a reagent the character can make has its
--- craft / buy button, and view.hideOwned hides the owned rows; without it
--- the filter does not act, because the checkbox that would undo it is
--- hidden, and only a reagent with a choice the player made keeps its button.
+-- craft / buy button, and view.hideOwned hides the owned rows and their
+-- title; without it the filter does not act, because the checkbox that
+-- would undo it is hidden, and only a reagent with a choice the player made
+-- keeps its button.
 -- Row fields beyond the list widget's: `item` (the shopping row), `recipe`
--- (on recipe rows), `total = true` (on the two sum rows).
+-- (on recipe rows), `note = true` (on every note line).
 -- ctx (optional; without it the rows have nothing to click):
 -- onCraftChoice(row, "craft" | "buy" | nil), onShowRecipe(recipe).
 function Views.Shopping(view, ctx)
@@ -1303,6 +1584,10 @@ function Views.Shopping(view, ctx)
     end
     local missing = view.missing or {}
     local rows = {}
+    local function add(row, card)
+        row.card = card
+        rows[#rows + 1] = row
+    end
 
     if view.stockMeta and view.stockMeta.bagsOnly then
         rows[#rows + 1] = { kind = "line", wrap = true, color = GREY, text = Views.BAGS_ONLY_LINE }
@@ -1315,19 +1600,29 @@ function Views.Shopping(view, ctx)
         end
     end
     if #collect > 0 then
-        rows[#rows + 1] = { kind = "line", font = "GameFontNormalSmall", color = GOLD, text = "Collect first" }
-        for _, row in ipairs(collect) do rows[#rows + 1] = row end
-        rows[#rows + 1] = { kind = "sep" }
+        add({ kind = "group", icon = Views.ICON_COLLECT, text = "Collect first" }, "collect")
+        for _, row in ipairs(collect) do add(row, "collect") end
     end
 
+    local index = Views.CraftIndex(view.stages)
     local items = missing.rows or {}
+    local toBuyRows = 0
+    for _, row in ipairs(items) do
+        if row.toBuy > 0 then toBuyRows = toBuyRows + 1 end
+    end
+    local head = { kind = "group", icon = Views.ICON_BUY, text = "Buy" }
+    if toBuyRows > 0 then
+        head.right = Money(missing.buyTotal)
+    else
+        head.right, head.rightColor = "nothing to buy", GREEN
+    end
+    add(head, "buy")
+
     if #items == 0 then
-        rows[#rows + 1] = { kind = "line", height = 26, color = DIM, text = "No reagents needed in this path." }
+        add({ kind = "line", height = 26, color = DIM, text = "No reagents needed in this path." }, "buy")
     else
         local toBuy, crafted, owned = {}, {}, {}
-        local toBuyRows = 0
         for _, row in ipairs(items) do
-            if row.toBuy > 0 then toBuyRows = toBuyRows + 1 end
             if row.crafted then
                 crafted[#crafted + 1] = row
             elseif row.toBuy > 0 then
@@ -1343,8 +1638,7 @@ function Views.Shopping(view, ctx)
             owned = {}
         end
 
-        -- What each reagent is for (ShoppingNote).
-        local index = Views.CraftIndex(view.stages)
+        -- What each reagent is made into (ShoppingNote).
         local parents = {}
         for _, row in ipairs(items) do
             for _, child in ipairs(row.crafted and row.children or {}) do
@@ -1358,7 +1652,8 @@ function Views.Shopping(view, ctx)
         end
 
         local table_ = {}
-        local function addItem(row, alpha)
+        local function addItem(row, isOwned)
+            local alpha = isOwned and 0.55 or nil
             local buy = row.toBuy > 0 and tostring(row.toBuy) or "-"
             local cost
             if row.toBuy <= 0 then
@@ -1368,6 +1663,7 @@ function Views.Shopping(view, ctx)
             else
                 cost = Money(row.cost)
             end
+            if isOwned then buy = Views.TICK end
             local desc = {
                 kind = "cols", item = row, icon = row.icon, text = row.name,
                 cols = { tostring(row.need), tostring(row.have), buy, cost },
@@ -1389,7 +1685,8 @@ function Views.Shopping(view, ctx)
             local note = ShoppingNote(row.itemId, index, parents)
             if note then
                 table_[#table_ + 1] = {
-                    kind = "line", sub = true, note = true, indent = 16, height = 14, text = note,
+                    kind = "line", sub = true, note = true, indent = 16, height = 14,
+                    text = note.text, badges = note.badges, after = note.after,
                     bg = BG_SUB, hoverBg = BG_ROW_HOVER, alpha = alpha,
                     itemId = row.itemId, link = row.link, tooltip = desc.tooltip,
                 }
@@ -1406,27 +1703,36 @@ function Views.Shopping(view, ctx)
         end
         for _, row in ipairs(toBuy) do addItem(row) end
         for _, row in ipairs(crafted) do addItem(row) end
-        for _, row in ipairs(owned) do addItem(row, 0.55) end
+        if #owned > 0 then
+            table_[#table_ + 1] = { kind = "line", color = DIM, text = "You already have" }
+            for _, row in ipairs(owned) do addItem(row, true) end
+        end
 
         if toBuyRows == 0 then
             -- (Of reagents: a recipe may still have to be bought.)
-            rows[#rows + 1] = { kind = "line", color = GREEN, text = "No reagents left to buy." }
+            add({ kind = "line", color = GREEN, text = "No reagents left to buy." }, "buy")
         end
         if #table_ > 0 then
-            rows[#rows + 1] = Views.ReagentHeader()
-            for _, desc in ipairs(table_) do rows[#rows + 1] = desc end
-            rows[#rows + 1] = TotalRow("Reagents to buy", missing.buyTotal)
+            add(Views.ReagentHeader(), "buy")
+            for _, desc in ipairs(table_) do add(desc, "buy") end
         end
     end
 
     local recipeRows = missing.recipeRows or {}
     if #recipeRows > 0 then
-        rows[#rows + 1] = { kind = "sep" }
-        rows[#rows + 1] = { kind = "line", font = "GameFontNormalSmall", color = GOLD, text = "Recipes to learn" }
+        add({ kind = "group", icon = Views.ICON_LEARN, text = "Learn", right = Money(missing.recipeCosts) }, "learn")
+        -- The step a recipe is for: the first run of it in the list.
+        local firstRun = {}
+        for _, stage in ipairs(view.stages or {}) do
+            local id = stage.kind == "craft" and stage.recipe and stage.recipe.id
+            if id ~= nil and firstRun[id] == nil then
+                firstRun[id] = index.numberOf[stage]
+            end
+        end
         for _, entry in ipairs(recipeRows) do
             local learn = { recipe = entry.recipe, sourceInfo = entry.sourceInfo }
             -- The cost column is gold only: a currency amount does not fit
-            -- there and is no part of the total under it. It is named with
+            -- there and is no part of the total above it. It is named with
             -- where the recipe comes from ("vendor, 12 Merchant's Favor"),
             -- or alone where the source may not be named.
             local price = (entry.cost or 0) > 0 and Money(entry.cost) or ""
@@ -1435,14 +1741,25 @@ function Views.Shopping(view, ctx)
             for _, line in ipairs(Text.LearnLines(learn, view.profile, path and path.profession)) do
                 tooltip[#tooltip + 1] = { text = line.text, r = 0.7, g = 0.7, b = 0.7 }
             end
-            rows[#rows + 1] = {
-                kind = "cols", recipe = entry.recipe, text = tostring(entry.name) .. (where and (" - " .. where) or ""),
+            local onClick = ctx.onShowRecipe and function() ctx.onShowRecipe(entry.recipe) end or nil
+            add({
+                kind = "cols", recipe = entry.recipe, text = tostring(entry.name),
                 cols = { "", "", "", price },
-                bg = BG_SUB, hoverBg = BG_ROW_HOVER, tooltip = tooltip,
-                onClick = ctx.onShowRecipe and function() ctx.onShowRecipe(entry.recipe) end or nil,
-            }
+                bg = BG_SUB, hoverBg = BG_ROW_HOVER, tooltip = tooltip, onClick = onClick,
+            }, "learn")
+            local number = entry.recipe and firstRun[entry.recipe.id]
+            local text, badges = where, nil
+            if number then
+                text = where and (where .. ", for step") or "for step"
+                badges = { tostring(number) }
+            end
+            if text then
+                add({
+                    kind = "line", sub = true, note = true, indent = 16, height = 14, text = text, badges = badges,
+                    bg = BG_SUB, hoverBg = BG_ROW_HOVER, tooltip = tooltip, onClick = onClick,
+                }, "learn")
+            end
         end
-        rows[#rows + 1] = TotalRow("Recipes", missing.recipeCosts)
     end
     return rows
 end

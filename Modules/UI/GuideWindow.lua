@@ -1,8 +1,9 @@
 -- Modules/UI/GuideWindow.lua
 -- The LazyProf window: one framed window with two tabs, Crafts and Shopping,
 -- under a shared header that answers how far (the target: a number box and a
--- slider from the real skill to the last cap) and what it costs (the receipt).
--- Everything else in the header - strategy, spare crafts, what crafts are
+-- slider from the real skill to the last cap) and what it costs (three boxes
+-- that read as one sum: You spend - Back from selling = Net cost).
+-- Everything else in the header - spare crafts, what crafts are
 -- counted as selling for, where prices come from, the recipe search, "Hide
 -- what I have" - is behind the "More options" switch.
 --
@@ -18,12 +19,20 @@
 --
 -- The header is a stack of blocks, placed top down by Layout() from what is
 -- shown, so the list starts under whatever is there:
---   strip       More options: strategy, spare crafts, selling, the price line
+--   optionsFrame  More options: one bordered frame of labelled rows (spare
+--               crafts, selling, the what-if, the recipe search, "Hide what I
+--               have"), the price line last
 --   planRow     planning: the profession dropdown
---   targetRow   "Level to", the number box, the slider and its end labels
---   receipt     the receipt's lines (Views.Receipt)
---   searchRow   More options, Crafts tab: the recipe search
---   shopRow     More options, Shopping tab: "Hide what I have"
+--   targetRow   "Level to", the number box, the low end, the slider and the
+--               high end, on one row
+--   costBlock   "What it costs" over the cost's boxes and their footnotes
+--               (Views.CostBoxes)
+--   nextBlock   Crafts tab: the line that says what to do before crafting
+--               (Views.NextStep), in a framed box, with a "Shopping list"
+--               button when there is something to fetch or buy
+--   listTitle   the title over the list (Views.ListTitle) with a rule under
+--               it; hidden while there is none
+-- The list itself sits in a dark box (listBox) a little larger than it.
 --
 -- The path is never planned again while the slider's handle is moved: moving
 -- only rewrites the number in the box, letting go commits once.
@@ -32,6 +41,9 @@
 -- built as plain data by Modules/Guide/Views.lua from the stages of the path
 -- (Modules/Guide/Stages.lua) and drawn by Widgets/RowList.lua. Position,
 -- closed state and combat hide/restore belong to Widgets/PanelShell.lua.
+-- The Other recipes panel beside the window (Modules/UI/OtherRecipes.lua)
+-- is told of every view drawn (it follows its run, or closes) and closes
+-- when the window closes or takes another profession's path.
 local ADDON_NAME, LazyProf = ...
 local Utils = LazyProf.Utils
 local SALE_MODE = LazyProf.Constants.SALE_MODE
@@ -39,34 +51,61 @@ local SALE_MODE = LazyProf.Constants.SALE_MODE
 local GuideWindow = {}
 LazyProf.GuideWindow = GuideWindow
 
-local DEFAULT_WIDTH = 420
-local MIN_WIDTH, MAX_WIDTH = 380, 640
--- (With every block of the header shown - More options in planning - the
--- list still has room for a handful of rows at the minimum height.)
-local MIN_HEIGHT, MAX_HEIGHT = 440, 900
-local FALLBACK_HEIGHT = 480
-local PLANNING_HEIGHT = 540
+-- (The minimum is the default: a size saved smaller by an older build is
+-- raised to it, and the layout has one narrowest case to hold.)
+local DEFAULT_WIDTH = 460
+local MIN_WIDTH, MAX_WIDTH = 460, 640
+-- (With every block of the header shown - planning with More options and
+-- "Plan from skill 1", the line before the list, the cost's three boxes and
+-- a footnote - about 465 of the height is header; the minimum leaves the
+-- list room for two closed steps, planning opens with room for three.)
+local MIN_HEIGHT, MAX_HEIGHT = 660, 900
+local PLANNING_HEIGHT = 740
 
 -- Header geometry. The window's content keeps MARGIN from its left and right
 -- edges; the status line sits under the title and the blocks start below it.
 local MARGIN = 12
 local STATUS_CENTER = 38          -- the status line and the options switch share this centre line
 local HEADER_TOP = 52
-local MORE_WIDTH, MORE_HEIGHT = 104, 20
-local STRIP_HEIGHT = 76           -- strategy row, selling row, price line
+-- More options: a frame of rows, a label and a control on each.
+local OPTIONS_PAD_X, OPTIONS_PAD_Y = 8, 6   -- inside the frame
+local OPTIONS_ROW = 26            -- one row
+local OPTIONS_LABEL_WIDTH = 118   -- the label column
+local OPTIONS_PRICE_LINE = 14     -- the price line under the rows
+local OPTIONS_DROPDOWN_WIDTH = 110
+local OPTIONS_DROPDOWN_SHIFT = 16 -- the menu button's art reaches this far left of its frame
+-- (Shown to the tests, which check a text against its room.)
+GuideWindow.OPTIONS_METRICS = { margin = MARGIN, padX = OPTIONS_PAD_X, labelWidth = OPTIONS_LABEL_WIDTH }
 local PLAN_ROW_HEIGHT = 30
-local TARGET_HEIGHT = 62          -- label and box, slider, end labels
-local SLIDER_TOP = 28
-local RECEIPT_PAD = 5             -- above the first and below the last line
-local RECEIPT_LINE = 14           -- a line of the receipt that does not wrap
-local RECEIPT_SPACING = 2
-local RECEIPT_GAP = 8             -- between the label, amount and note columns
-local RECEIPT_AMOUNT_WIDTH = 84   -- an amount to the copper ("888g 88s 88c")
-local RECEIPT_NOTE_MIN = 60
-local RECEIPT_INDENT = 10          -- a note on its own line under its label
-local SEARCH_HEIGHT = 26
-local SHOP_ROW_HEIGHT = 26
-local LIST_GAP = 4                -- between the header and the list
+local LEVEL_HEIGHT = 34           -- "Level to", the box, the low end, the slider, the high end
+local LEVEL_LABEL_GAP = 12        -- between "Level to" and the box (the box's art reaches left of it)
+local LEVEL_GAP = 8               -- between the box, the two ends and the slider
+-- What it costs: the title line, then the boxes on one row, then footnotes.
+local COST_ROW_TOP = 26           -- the boxes' top in the block, under the title line
+local COST_OPERATOR = 14          -- the room of a sign between two boxes
+local COST_GAP = 4                -- between a box and a sign
+local COST_WEIGHTS = { spend = 1.15, back = 0.95, net = 1.2 }   -- shares of the row
+local COST_PAD_X, COST_PAD_Y = 8, 6   -- inside a box
+local COST_LINE = 12              -- a caption, note or footnote line (body font)
+local COST_AMOUNT_LINE = 16       -- an amount in the strong font
+local COST_TOTAL_LINE = 20        -- an amount in the total font
+local COST_SPACING = 2            -- between the lines of a box, and between footnotes
+local COST_NOTE_GAP = 6           -- between a note's label and its amount on one line
+local COST_FOOT_TOP = 4           -- between the boxes and the first footnote
+local COST_BOTTOM = 4             -- under the block's last line
+-- The line before the list: a framed text (and a button), as tall as its text.
+local NEXT_TOP = 4                -- above the box, in the block
+local NEXT_BOTTOM = 2             -- under the box
+local NEXT_PAD_X, NEXT_PAD_Y = 8, 6   -- inside the box
+local NEXT_GAP = 8                -- between the text and the button
+local NEXT_LINE = 12              -- one line of the text
+local LIST_GAP = 4                -- between the header and the list's box
+local LIST_TITLE_HEIGHT = 22      -- the title over the list and its rule
+local LIST_TITLE_TOP = 4          -- the title's top in its block
+local LIST_TITLE_RULE = 2         -- the rule's height above the block's bottom
+local LIST_BOX_INSET = 4          -- the box reaches this far beyond the list on every side
+local LIST_TITLE_RULE_COLOR = { 0.36, 0.30, 0.18, 1 }
+local LIST_TITLE_RIGHT_COLOR = { 0.7, 0.7, 0.7 }
 -- LIST_RIGHT leaves room for the scroll bar; LIST_BOTTOM ends the list above
 -- the resize grip in the corner, which would otherwise sit on the bar's
 -- scroll-down button.
@@ -74,6 +113,7 @@ local LIST_LEFT, LIST_RIGHT, LIST_BOTTOM = 10, 30, 20
 
 local GOLD = { 1, 0.82, 0 }
 local WHITE = { 1, 1, 1 }
+local GREY = { 0.7, 0.7, 0.7 }
 
 -- Tabs in display order. key names the tab in saved data. (A tab saved by an
 -- older build as "guide" or "steps" is not in the list and opens the first.)
@@ -102,18 +142,27 @@ GuideWindow.profKey = nil
 GuideWindow.notice = nil      -- text shown instead of a path (no recipe data)
 GuideWindow.tab = "path"
 GuideWindow.target = nil      -- Views.Target of the view drawn last (the slider's model)
-GuideWindow.receiptLines = {} -- Views.Receipt of the view drawn last
-GuideWindow.receiptRows = {}  -- the receipt's font strings: [i] = { label, amount, note }
+GuideWindow.cost = { boxes = {}, operators = {}, footnotes = {} }   -- Views.CostBoxes of the view drawn last
+-- The cost block's frames, made as they are needed:
+--   costBoxes[i]      { frame, caption, amount, notes = { { label, amount } } }
+--                     (a note that is only a text uses its label; its amount is hidden)
+--   costOperators[i]  the sign after box i
+--   costFoot[i]       footnote i
+GuideWindow.costBoxes = {}
+GuideWindow.costOperators = {}
+GuideWindow.costFoot = {}
 -- What the player opened and typed, kept per profession for the session:
---   expanded     [Views.RowKey(stage)] = true (opened) | false (closed); absent:
---                closed
---   showAllAlts  [Views.RowKey(stage)] = true: every alternative of the run is listed
+--   expanded     [Views.RowKey(stage)] = place: the step shown open, by its
+--                place among the runs of its recipe (Views.RunPlaces; a rank
+--                step can split a recipe into two runs). One at a time:
+--                opening a step closes the one that was open. Absent: closed
 --   search       the recipe search text
-GuideWindow.states = {}       -- [profKey] = { expanded, showAllAlts, search }
-GuideWindow.state = { expanded = {}, showAllAlts = {}, search = "" }   -- the shown profession's
+GuideWindow.states = {}       -- [profKey] = { expanded, search }
+GuideWindow.state = { expanded = {}, search = "" }   -- the shown profession's
 GuideWindow.expanded = GuideWindow.state.expanded
-GuideWindow.showAllAlts = GuideWindow.state.showAllAlts
 GuideWindow.search = GuideWindow.state.search
+GuideWindow.nextStep = nil    -- Views.NextStep of the view drawn last
+GuideWindow.listTitleShown = false   -- the title over the list is shown
 
 function GuideWindow:Initialize()
     -- Frames are built the first time the window is shown.
@@ -121,18 +170,34 @@ end
 
 -- State ------------------------------------------------------------------------
 
+-- The Other recipes panel (Modules/UI/OtherRecipes.lua) shows a run of the
+-- window's plan: it closes when the window closes or takes a path of another
+-- profession. (Not from the frame's OnHide: combat hides the frame too, and
+-- the panel comes back with it.)
+local function CloseOtherRecipes()
+    if LazyProf.OtherRecipes then
+        LazyProf.OtherRecipes:Hide()
+    end
+end
+
+-- The start skill of the run the Other recipes panel shows (nil: closed).
+local function OtherRecipesFrom()
+    local other = LazyProf.OtherRecipes
+    return other and other:ShownFrom() or nil
+end
+
 -- Switch to a profession's opened rows and search (a path-less view gets
 -- empty ones that are not kept).
 local function UseState(self, profKey)
     local state = profKey and self.states[profKey]
     if not state then
-        state = { expanded = {}, showAllAlts = {}, search = "" }
+        state = { expanded = {}, search = "" }
         if profKey then
             self.states[profKey] = state
         end
     end
     self.state = state
-    self.expanded, self.showAllAlts, self.search = state.expanded, state.showAllAlts, state.search
+    self.expanded, self.search = state.expanded, state.search
     if self.frame then
         self.searchBox:SetText(self.search)
     end
@@ -151,6 +216,7 @@ function GuideWindow:SetPath(path)
     if key ~= self.profKey then
         self.profKey = key
         UseState(self, key)
+        CloseOtherRecipes()
     end
     self.path = path
     -- The merchant panel shops for the path shown last, but never for the
@@ -189,7 +255,6 @@ function GuideWindow:BuildView(path, mode, plain)
     local view = {
         path = path, marginPercent = MarginPercent(),
         expanded = plain and {} or self.expanded,
-        showAllAlts = plain and {} or self.showAllAlts,
     }
     if not path then return view end
 
@@ -228,7 +293,7 @@ function GuideWindow:BuildView(path, mode, plain)
 
     -- The account of the whole path: its shopping list from the stages'
     -- quantities (so the margin is in it), less what the crafts sell for,
-    -- and what the owned stock saves. The receipt and the Shopping tab are
+    -- and what the owned stock saves. The cost and the Shopping tab are
     -- both drawn from it. Sale values still waiting for item data are counted
     -- now, not when the path was built.
     local shoppingSteps = LazyProf.Stages.ShoppingSteps(stages)
@@ -317,13 +382,44 @@ local function Block(body, height)
     return block
 end
 
+local function SetColor(region, color)
+    region:SetTextColor(color[1], color[2], color[3])
+end
+
+-- A title line at the top of a block: the title in the title font at the
+-- left, a grey text at the right, a thin rule under them. textLeft /
+-- textRight and ruleLeft / ruleRight are insets from the block's sides.
+-- Sets block.title, block.right and block.rule. (The list's title and the
+-- cost's: the same kind of line.)
+local function TitleLine(block, textLeft, textRight, ruleLeft, ruleRight)
+    local Widgets = LazyProf.Widgets
+    block.right = block:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
+    block.right:SetPoint("TOPRIGHT", block, "TOPRIGHT", -textRight, -(LIST_TITLE_TOP + 2))
+    block.right:SetJustifyH("RIGHT")
+    block.right:SetWordWrap(false)
+    SetColor(block.right, LIST_TITLE_RIGHT_COLOR)
+    block.title = block:CreateFontString(nil, "OVERLAY", Widgets.Fonts.title)
+    block.title:SetPoint("TOPLEFT", block, "TOPLEFT", textLeft, -LIST_TITLE_TOP)
+    block.title:SetPoint("RIGHT", block.right, "LEFT", -8, 0)
+    block.title:SetJustifyH("LEFT")
+    block.title:SetWordWrap(false)
+    block.rule = block:CreateTexture(nil, "ARTWORK")
+    local rule = LIST_TITLE_RULE_COLOR
+    block.rule:SetColorTexture(rule[1], rule[2], rule[3], rule[4])
+    block.rule:SetHeight(1)
+    -- (The rule's bottom is LIST_TITLE_RULE above the line's.)
+    local ruleTop = -(LIST_TITLE_HEIGHT - LIST_TITLE_RULE - 1)
+    block.rule:SetPoint("TOPLEFT", block, "TOPLEFT", ruleLeft, ruleTop)
+    block.rule:SetPoint("TOPRIGHT", block, "TOPRIGHT", -ruleRight, ruleTop)
+end
+
 function GuideWindow:Build()
     if self.frame then return end
     local Widgets, PanelShell = LazyProf.Widgets, LazyProf.PanelShell
 
     local frame = CreateFrame("Frame", "LazyProfGuideWindow", UIParent, "BackdropTemplate")
     self.frame = frame
-    frame:SetSize(DEFAULT_WIDTH, FALLBACK_HEIGHT)
+    frame:SetSize(DEFAULT_WIDTH, MIN_HEIGHT)
     frame:SetPoint("CENTER")
     frame:SetFrameStrata("MEDIUM")
     frame:SetFrameLevel(10)
@@ -367,6 +463,7 @@ function GuideWindow:Build()
             self:ClosePlanning()
         else
             PanelShell:Close(frame)
+            CloseOtherRecipes()
         end
     end)
     frame:HookScript("OnHide", function(f)
@@ -397,43 +494,42 @@ function GuideWindow:Build()
         end
     end)
 
-    -- Status line: skill and cap on the left, the options switch on the right
-    self.moreBtn = CreateFrame("Button", nil, body, "UIPanelButtonTemplate")
-    self.moreBtn:SetSize(MORE_WIDTH, MORE_HEIGHT)
+    -- Status line: skill and cap on the left, the options switch (a stock
+    -- button as wide as its label) on the right
+    self.moreBtn = Widgets.CreateButton(body, "More options", function() self:OnMoreOptions() end)
     self.moreBtn:SetPoint("RIGHT", body, "TOPRIGHT", -MARGIN, -STATUS_CENTER)
-    self.moreBtn:SetNormalFontObject(_G.GameFontNormalSmall or "GameFontNormalSmall")
-    self.moreBtn:SetHighlightFontObject(_G.GameFontHighlightSmall or "GameFontHighlightSmall")
-    self.moreBtn:SetText("More options")
-    self.moreBtn:SetScript("OnClick", function() self:OnMoreOptions() end)
 
     -- (Bounded by the switch, so a long status is cut short, never drawn
     -- over it.)
-    self.status = body:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    self.status = body:CreateFontString(nil, "OVERLAY", Widgets.Fonts.strong)
     self.status:SetPoint("LEFT", body, "TOPLEFT", MARGIN, -STATUS_CENTER)
     self.status:SetPoint("RIGHT", self.moreBtn, "LEFT", -8, 0)
     self.status:SetJustifyH("LEFT")
     self.status:SetWordWrap(false)
 
-    -- More options: strategy and spare crafts, selling, where prices come from
-    local strip = Block(body, STRIP_HEIGHT)
-    self.strip = strip
-    self.strategyGroup = Widgets.CreateButtonGroup(strip, {
-        { text = "Cheapest", value = "cheapest", width = 72, tooltip = "The path that costs the least gold." },
-        { text = "Fastest", value = "fastest", width = 66,
-          tooltip = "The path with the fewest crafts. It can cost much more than Cheapest." },
-    }, function(value) self:OnStrategy(value) end)
-    self.strategyGroup:SetPoint("TOPLEFT", strip, "TOPLEFT", MARGIN, -1)
+    -- More options: one frame of labelled rows, the price line last
+    local optionsFrame = Widgets.CreateBox(body, "plain")
+    optionsFrame:SetHeight(1)
+    optionsFrame:Hide()
+    self.optionsFrame = optionsFrame
+    self.optionLabels = {}
+    local function RowLabel(key, text)
+        local label = optionsFrame:CreateFontString(nil, "OVERLAY", Widgets.Fonts.label)
+        label:SetJustifyH("LEFT")
+        label:SetText(text)
+        self.optionLabels[key] = label
+    end
+    RowLabel("margin", "Spare crafts")
+    RowLabel("selling", "Selling crafts to")
+    RowLabel("fromOne", "What if")
+    RowLabel("search", "Find a recipe")
+    RowLabel("hideOwned", "Shopping list")
 
-    self.marginBox = Widgets.CreateCheckbox(strip, "LazyProfGuideMargin", "Spare crafts", function(checked)
+    self.marginBox = Widgets.CreateCheckbox(optionsFrame, "LazyProfGuideMargin", "Spare crafts", function(checked)
         self:OnMargin(checked)
     end, "Plan extra crafts and reagents for bad luck with skill-ups. The percentage is set in the options.")
-    self.marginBox:SetPoint("LEFT", self.strategyGroup.frame, "RIGHT", 8, 0)
 
-    self.sellingLabel = strip:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    self.sellingLabel:SetPoint("TOPLEFT", MARGIN, -34)
-    self.sellingLabel:SetText("Selling")
-    self.sellingDropdown = Widgets.CreateDropdown(strip, "LazyProfGuideSelling", 110)
-    self.sellingDropdown:SetPoint("TOPLEFT", strip, "TOPLEFT", 40, -25)
+    self.sellingDropdown = Widgets.CreateDropdown(optionsFrame, "LazyProfGuideSelling", OPTIONS_DROPDOWN_WIDTH)
     self.sellingDropdown:SetOptions(function()
         local mode = LazyProf.db.profile.saleValueMode
         local options = {}
@@ -446,16 +542,25 @@ function GuideWindow:Build()
     end)
 
     -- Planning only: the "from skill 1" what-if
-    self.fromOneBox = Widgets.CreateCheckbox(strip, "LazyProfGuideFromOne", "Plan from skill 1", function(checked)
+    self.fromOneBox = Widgets.CreateCheckbox(optionsFrame, "LazyProfGuideFromOne", "Plan from skill 1", function(checked)
         self:OnPlanFromOne(checked)
     end, "Show the whole path from skill 1 as a what-if. The target still starts at your real skill.")
-    self.fromOneBox:SetPoint("LEFT", self.sellingDropdown.frame, "RIGHT", -8, 0)
 
-    self.pricesBtn = CreateFrame("Button", nil, strip)
-    self.pricesBtn:SetHeight(14)
-    self.pricesBtn:SetPoint("TOPLEFT", MARGIN, -58)
-    self.pricesBtn:SetPoint("TOPRIGHT", -MARGIN, -58)
-    self.prices = self.pricesBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    -- Crafts tab: the recipe search
+    self.searchBox = Widgets.CreateSearchBox(optionsFrame, "LazyProfGuideSearch", "Search recipes...", function(text)
+        self:OnSearch(text)
+    end)
+    self.searchBox:SetText(self.search)
+
+    -- Shopping tab: "Hide what I have"
+    self.hideOwnedBox = Widgets.CreateCheckbox(optionsFrame, "LazyProfGuideHideOwned", "Hide what I have", function(checked)
+        LazyProf.CharStore:Get().hideOwned = checked or nil
+        self:Render()
+    end, "Show only the reagents you still have to buy or craft.")
+
+    self.pricesBtn = CreateFrame("Button", nil, optionsFrame)
+    self.pricesBtn:SetHeight(OPTIONS_PRICE_LINE)
+    self.prices = self.pricesBtn:CreateFontString(nil, "OVERLAY", Widgets.Fonts.dim)
     self.prices:SetPoint("LEFT", 0, 0)
     self.prices:SetPoint("RIGHT", 0, 0)
     self.prices:SetJustifyH("LEFT")
@@ -485,12 +590,12 @@ function GuideWindow:Build()
         self:OpenPlanning(profKey)
     end)
 
-    -- The target: "Level to", a number box, and a slider from the real skill
-    -- to the last cap with its ends named underneath
-    local targetRow = Block(body, TARGET_HEIGHT)
+    -- The target on one row: "Level to", a number box, then the slider from
+    -- the real skill to the last cap with its two ends named beside it
+    local targetRow = Block(body, LEVEL_HEIGHT)
     self.targetRow = targetRow
-    self.targetLabel = targetRow:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    self.targetLabel:SetPoint("TOPLEFT", MARGIN, -8)
+    self.targetLabel = targetRow:CreateFontString(nil, "OVERLAY", Widgets.Fonts.title)
+    self.targetLabel:SetPoint("LEFT", targetRow, "LEFT", MARGIN, 0)
     self.targetLabel:SetText("Level to")
 
     self.targetInput = Widgets.CreateNumericInput(targetRow, "LazyProfGuideTarget", 40, 3, function(value)
@@ -503,7 +608,14 @@ function GuideWindow:Build()
         end
         return target
     end)
-    self.targetInput:SetPoint("LEFT", self.targetLabel, "RIGHT", 12, 0)
+    self.targetInput:SetPoint("LEFT", self.targetLabel, "RIGHT", LEVEL_LABEL_GAP, 0)
+
+    self.sliderMin = targetRow:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
+    self.sliderMin:SetPoint("LEFT", self.targetInput.frame, "RIGHT", LEVEL_GAP, 0)
+    SetColor(self.sliderMin, GREY)
+    self.sliderMax = targetRow:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
+    self.sliderMax:SetPoint("RIGHT", targetRow, "RIGHT", -MARGIN, 0)
+    SetColor(self.sliderMax, GREY)
 
     self.slider = Widgets.CreateSlider(targetRow, "LazyProfGuideSlider", {
         -- Moving the handle only rewrites the number in the box...
@@ -515,43 +627,45 @@ function GuideWindow:Build()
             self:OnSliderReleased(value)
         end,
     })
-    self.slider:SetPoint("TOPLEFT", targetRow, "TOPLEFT", MARGIN + 2, -SLIDER_TOP)
-    self.slider:SetPoint("TOPRIGHT", targetRow, "TOPRIGHT", -(MARGIN + 2), -SLIDER_TOP)
-    self.sliderMin = targetRow:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    self.sliderMin:SetPoint("TOPLEFT", self.slider.frame, "BOTTOMLEFT", 0, -1)
-    self.sliderMax = targetRow:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    self.sliderMax:SetPoint("TOPRIGHT", self.slider.frame, "BOTTOMRIGHT", 0, -1)
+    -- (The track takes what the label, the box and the two ends leave.)
+    self.slider:SetPoint("LEFT", self.sliderMin, "RIGHT", LEVEL_GAP, 0)
+    self.slider:SetPoint("RIGHT", self.sliderMax, "LEFT", -LEVEL_GAP, 0)
 
-    -- The receipt: its lines are made as they are needed
-    local receipt = Block(body, 2 * RECEIPT_PAD + RECEIPT_LINE)
-    self.receipt = receipt
-    self.receiptRows = {}
-    receipt.bg = receipt:CreateTexture(nil, "BACKGROUND")
-    receipt.bg:SetColorTexture(0, 0, 0, 0.25)
-    receipt.bg:SetPoint("TOPLEFT", MARGIN - 6, 0)
-    receipt.bg:SetPoint("BOTTOMRIGHT", -(MARGIN - 6), 0)
+    -- What it costs: a title line like the list's, then the boxes, their
+    -- signs and the footnotes, made as they are needed (FillCost)
+    local costBlock = Block(body, COST_ROW_TOP)
+    self.costBlock = costBlock
+    TitleLine(costBlock, MARGIN, MARGIN, MARGIN, MARGIN)
+    self.costBoxes, self.costOperators, self.costFoot = {}, {}, {}
 
-    -- Crafts tab, More options: recipe search above the list
-    local searchRow = Block(body, SEARCH_HEIGHT)
-    self.searchRow = searchRow
-    self.searchBox = Widgets.CreateSearchBox(searchRow, "LazyProfGuideSearch", "Search recipes...", function(text)
-        self:OnSearch(text)
+    -- Crafts tab: what to do before crafting, framed, under the cost
+    local nextBlock = Block(body, NEXT_TOP + NEXT_LINE + 2 * NEXT_PAD_Y + NEXT_BOTTOM)
+    self.nextBlock = nextBlock
+    nextBlock.box = Widgets.CreateBox(nextBlock, "learn")
+    nextBlock.text = nextBlock.box:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
+    nextBlock.text:SetJustifyH("LEFT")
+    nextBlock.text:SetJustifyV("TOP")
+    nextBlock.text:SetWordWrap(true)
+    nextBlock.button = Widgets.CreateButton(nextBlock.box, "Shopping list", function()
+        self:SelectTab("shopping", true)
     end)
-    self.searchBox.frame:SetPoint("TOPLEFT", 16, -4)
-    self.searchBox.frame:SetPoint("TOPRIGHT", -LIST_RIGHT, -4)
-    self.searchBox:SetText(self.search)
+    nextBlock.button:SetPoint("RIGHT", nextBlock.box, "RIGHT", -NEXT_PAD_X, 0)
+    nextBlock.button:Hide()
 
-    -- Shopping tab, More options: "Hide what I have" above the list
-    local shopRow = Block(body, SHOP_ROW_HEIGHT)
-    self.shopRow = shopRow
-    self.hideOwnedBox = Widgets.CreateCheckbox(shopRow, "LazyProfGuideHideOwned", "Hide what I have", function(checked)
-        LazyProf.CharStore:Get().hideOwned = checked or nil
-        self:Render()
-    end, "Show only the reagents you still have to buy or craft.")
-    self.hideOwnedBox:SetPoint("LEFT", shopRow, "LEFT", MARGIN - 4, 0)
+    -- The title over the list: "Your plan" and "2 recipes, 22 crafts" at the
+    -- right, a rule under them
+    -- (Its texts and rule line up with the list's box under it.)
+    local listTitle = Block(body, LIST_TITLE_HEIGHT)
+    self.listTitle = listTitle
+    TitleLine(listTitle, LIST_LEFT, LIST_RIGHT - LIST_BOX_INSET, LIST_LEFT - LIST_BOX_INSET, LIST_RIGHT - LIST_BOX_INSET)
 
-    -- The tab's list
+    -- The tab's list, in a dark box a little larger than it
+    self.listBox = Widgets.CreateBox(body, "well")
     self.list = Widgets.CreateRowList(body, "LazyProfGuideList")
+    self.list:SetTooltipAnchor(self.frame)
+    self.listBox:SetPoint("TOPLEFT", self.list.frame, "TOPLEFT", -LIST_BOX_INSET, LIST_BOX_INSET)
+    self.listBox:SetPoint("BOTTOMRIGHT", self.list.frame, "BOTTOMRIGHT", LIST_BOX_INSET, -LIST_BOX_INSET)
+    self.listBox:SetFrameLevel(math.max(0, (self.list.frame:GetFrameLevel() or 1) - 1))
 
     -- Sizing re-anchors the frame, so its spot is saved with its size; the
     -- header is laid out for the new width, so everything is drawn again.
@@ -604,7 +718,7 @@ function GuideWindow:ApplySize()
     if self.mode ~= "planning" then
         local anchor = LazyProf.Client:AnchorFrame()
         height = anchor and anchor.GetHeight and anchor:GetHeight() or 0
-        if not height or height <= 0 then height = FALLBACK_HEIGHT end
+        if not height or height <= 0 then height = MIN_HEIGHT end
         height = math.max(MIN_HEIGHT, math.min(700, height))
     end
     LazyProf.PanelShell:ApplySize(self.frame, DEFAULT_WIDTH, height, MIN_WIDTH, MIN_HEIGHT)
@@ -640,129 +754,340 @@ function GuideWindow:ProfessionOptions()
     return options
 end
 
--- One line of the receipt: its three font strings, made the first time a
--- receipt has that many lines.
-local function ReceiptRow(self, index)
-    local row = self.receiptRows[index]
-    if not row then
-        local receipt = self.receipt
-        row = {
-            label = receipt:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"),
-            amount = receipt:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"),
-            note = receipt:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"),
-        }
-        row.label:SetJustifyH("LEFT")
-        row.label:SetWordWrap(false)
-        row.amount:SetJustifyH("RIGHT")
-        row.amount:SetWordWrap(false)
-        row.note:SetJustifyH("LEFT")
-        row.note:SetJustifyV("TOP")
-        row.note:SetWordWrap(true)
-        self.receiptRows[index] = row
-    end
-    return row
+-- Box `index` of the cost block: its frame (a box of the widget kit), its
+-- caption and its amount, made the first time a cost has that many boxes.
+local function CostBox(self, index)
+    local box = self.costBoxes[index]
+    if box then return box end
+    local Widgets = LazyProf.Widgets
+    local frame = Widgets.CreateBox(self.costBlock, "plain")
+    box = { frame = frame, notes = {} }
+    box.caption = frame:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
+    box.caption:SetJustifyH("LEFT")
+    box.caption:SetJustifyV("TOP")
+    box.caption:SetWordWrap(true)
+    box.amount = frame:CreateFontString(nil, "OVERLAY", Widgets.Fonts.strong)
+    box.amount:SetJustifyH("LEFT")
+    box.amount:SetWordWrap(false)
+    self.costBoxes[index] = box
+    return box
 end
 
-local function SetColor(region, color)
-    region:SetTextColor(color[1], color[2], color[3])
+-- Note `index` of a box: a label and an amount (a note that is only a text
+-- uses the label).
+local function CostNote(box, index)
+    local note = box.notes[index]
+    if note then return note end
+    local Widgets = LazyProf.Widgets
+    note = {
+        label = box.frame:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body),
+        amount = box.frame:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body),
+    }
+    note.label:SetJustifyH("LEFT")
+    note.label:SetJustifyV("TOP")
+    note.amount:SetJustifyH("RIGHT")
+    note.amount:SetWordWrap(false)
+    box.notes[index] = note
+    return note
 end
 
--- Put a view's receipt (Views.Receipt) into the font strings. LayoutReceipt
--- places them.
-function GuideWindow:FillReceipt(lines)
-    self.receiptLines = lines
-    for i, line in ipairs(lines) do
-        local row = ReceiptRow(self, i)
-        if line.amount then
-            row.label:SetText(line.label or "")
-            SetColor(row.label, line.key == "net" and GOLD or WHITE)
-            row.amount:SetText(line.amount)
-            SetColor(row.amount, line.amountColor or WHITE)
-            row.label:Show()
-            row.amount:Show()
-        else
-            row.label:Hide()
-            row.amount:Hide()
-        end
-        row.note:SetText(line.note or "")
-        SetColor(row.note, line.color or WHITE)
-        row.note:SetShown(line.note ~= nil)
-    end
-    for i = #lines + 1, #self.receiptRows do
-        local row = self.receiptRows[i]
-        row.label:Hide()
-        row.amount:Hide()
-        row.note:Hide()
-    end
+-- A font string of the cost block (a sign between boxes, a footnote), from
+-- `list`, made the first time it is needed.
+local function CostText(self, list, index, font)
+    local text = list[index]
+    if text then return text end
+    text = self.costBlock:CreateFontString(nil, "OVERLAY", LazyProf.Widgets.Fonts[font])
+    text:SetJustifyH("LEFT")
+    text:SetJustifyV("TOP")
+    list[index] = text
+    return text
 end
 
--- The width a font string's text takes on one line, whatever width the
--- string was given (WoW Forever: GetUnboundedStringWidth,
--- SimpleFontStringAPIDocumentation.lua:398; a client without it gives
--- GetStringWidth).
-local function OneLineWidth(fontString)
-    if fontString.GetUnboundedStringWidth then
-        return fontString:GetUnboundedStringWidth() or 0
-    end
-    return fontString:GetStringWidth() or 0
-end
+-- Put a view's cost (Views.CostBoxes) into the cost block's frames; every
+-- text goes through the coin icons. LayoutCost places and sizes them.
+function GuideWindow:FillCost(cost)
+    local Coins = LazyProf.Widgets.Coins
+    self.cost = cost
+    local block = self.costBlock
+    block.title:SetText(Coins(cost.title or ""))
+    block.right:SetText(Coins(cost.right or ""))
 
--- Place the receipt's lines for a window `width` wide and return the height
--- they take. Three columns: the labels, as wide as the widest of them; the
--- amounts, right-aligned, wide enough for an amount to the copper; the notes
--- in what is left. A note longer than that room would break inside an
--- amount, so it goes whole on its own line under its label, a little in, and
--- wraps only if the window is too narrow even for that. A line that is only
--- a note spans the window and wraps. Nothing is cut.
--- (Text is measured with the font string's own GetStringWidth and, once a
--- width is set and wrapping is on, GetStringHeight: WoW Forever,
--- Blizzard_APIDocumentationGenerated/SimpleFontStringAPIDocumentation.lua:339,
--- 325, SetWordWrap :720. The row list measures its wrapped rows the same way.)
-function GuideWindow:LayoutReceipt(width)
-    local lines, receipt = self.receiptLines, self.receipt
-    local labelWidth, amountWidth = 0, RECEIPT_AMOUNT_WIDTH
-    for i, line in ipairs(lines) do
-        if line.amount then
-            local row = self.receiptRows[i]
-            labelWidth = math.max(labelWidth, row.label:GetStringWidth() or 0)
-            amountWidth = math.max(amountWidth, row.amount:GetStringWidth() or 0)
-        end
-    end
-    local amountRight = MARGIN + labelWidth + RECEIPT_GAP + amountWidth
-    local noteLeft = amountRight + RECEIPT_GAP
-    local noteWidth = math.max(RECEIPT_NOTE_MIN, width - MARGIN - noteLeft)
-    local fullWidth = math.max(RECEIPT_NOTE_MIN, width - 2 * MARGIN)
-
-    local y = RECEIPT_PAD
-    for i, line in ipairs(lines) do
-        local row = self.receiptRows[i]
-        local note = row.note
-        note:ClearAllPoints()
-        local noteTop = y
-        if line.amount then
-            row.label:ClearAllPoints()
-            row.label:SetPoint("TOPLEFT", receipt, "TOPLEFT", MARGIN, -y)
-            row.amount:ClearAllPoints()
-            row.amount:SetPoint("TOPRIGHT", receipt, "TOPLEFT", amountRight, -y)
-            if line.note and OneLineWidth(note) > noteWidth then
-                noteTop = y + RECEIPT_LINE + RECEIPT_SPACING
-                note:SetWidth(math.max(RECEIPT_NOTE_MIN, fullWidth - RECEIPT_INDENT))
-                note:SetPoint("TOPLEFT", receipt, "TOPLEFT", MARGIN + RECEIPT_INDENT, -noteTop)
+    for i, data in ipairs(cost.boxes) do
+        local box = CostBox(self, i)
+        box.frame:SetStyle(data.strong and "current" or "plain")
+        box.caption:SetText(Coins(data.caption or ""))
+        SetColor(box.caption, data.strong and GOLD or GREY)
+        box.amount:SetText(Coins(data.amount or ""))
+        for n, item in ipairs(data.notes) do
+            local note = CostNote(box, n)
+            if item.text then
+                note.label:SetText(Coins(item.text))
+                note.label:SetWordWrap(true)
+                note.amount:SetText("")
+                note.amount:Hide()
             else
-                note:SetWidth(noteWidth)
-                note:SetPoint("TOPLEFT", receipt, "TOPLEFT", noteLeft, -y)
+                note.label:SetText(Coins(item.label))
+                note.label:SetWordWrap(false)
+                note.amount:SetText(Coins(item.amount))
+                note.amount:Show()
             end
-        else
-            note:SetWidth(fullWidth)
-            note:SetPoint("TOPLEFT", receipt, "TOPLEFT", MARGIN, -y)
+            SetColor(note.label, GREY)
+            SetColor(note.amount, GREY)
+            note.label:Show()
         end
-        local height = RECEIPT_LINE
-        if line.note then
-            height = math.max(height, note:GetStringHeight() or 0)
+        for n = #data.notes + 1, #box.notes do
+            box.notes[n].label:Hide()
+            box.notes[n].amount:Hide()
         end
-        y = noteTop + height + RECEIPT_SPACING
+        box.frame:Show()
     end
-    return y - RECEIPT_SPACING + RECEIPT_PAD
+    for i = #cost.boxes + 1, #self.costBoxes do
+        self.costBoxes[i].frame:Hide()
+    end
+
+    for i, sign in ipairs(cost.operators) do
+        local op = CostText(self, self.costOperators, i, "strong")
+        op:SetText(Coins(sign))
+        SetColor(op, GREY)
+        op:Show()
+    end
+    for i = #cost.operators + 1, #self.costOperators do
+        self.costOperators[i]:Hide()
+    end
+
+    for i, foot in ipairs(cost.footnotes) do
+        local line = CostText(self, self.costFoot, i, "body")
+        line:SetWordWrap(true)
+        line:SetText(Coins(foot.text or ""))
+        SetColor(line, foot.color or GREY)
+        line:Show()
+    end
+    for i = #cost.footnotes + 1, #self.costFoot do
+        self.costFoot[i]:Hide()
+    end
+end
+
+-- Lay a box's content out top down for a box `width` wide and return the
+-- height it needs: the caption (wraps when it does not fit), the amount, the
+-- notes. The result's amount is in the total font when it fits the inside in
+-- it, else in the strong font. A note's label is at the left and its amount
+-- at the right; when both do not fit the inside, the amount goes on a line
+-- of its own, right-aligned. A note that is only a text wraps. Nothing is cut.
+-- (Measured with GetUnboundedStringWidth, and with GetStringHeight
+-- once a width is set and wrapping is on: WoW Forever,
+-- Blizzard_APIDocumentationGenerated/SimpleFontStringAPIDocumentation.lua:398,
+-- 325, SetWordWrap :720.)
+local function LayoutCostBox(box, data, width)
+    local Widgets = LazyProf.Widgets
+    local frame = box.frame
+    local inner = math.max(1, width - 2 * COST_PAD_X)
+    local y = COST_PAD_Y
+
+    box.caption:ClearAllPoints()
+    box.caption:SetWidth(inner)
+    box.caption:SetPoint("TOPLEFT", frame, "TOPLEFT", COST_PAD_X, -y)
+    y = y + math.max(COST_LINE, box.caption:GetStringHeight() or 0) + COST_SPACING
+
+    local amount, font, line = box.amount, "strong", COST_AMOUNT_LINE
+    if data.strong then
+        amount:SetFontObject(Widgets.Font("total"))
+        if Widgets.OneLineWidth(amount) <= inner then
+            font, line = "total", COST_TOTAL_LINE
+        end
+    end
+    amount:SetFontObject(Widgets.Font(font))
+    -- (After the font: a font object brings a colour of its own.)
+    SetColor(amount, data.amountColor or WHITE)
+    amount:ClearAllPoints()
+    amount:SetWidth(math.max(inner, math.ceil(Widgets.OneLineWidth(amount))))
+    amount:SetPoint("TOPLEFT", frame, "TOPLEFT", COST_PAD_X, -y)
+    y = y + line + COST_SPACING
+
+    for n, item in ipairs(data.notes) do
+        local note = box.notes[n]
+        note.label:ClearAllPoints()
+        note.amount:ClearAllPoints()
+        note.label:SetWidth(inner)
+        note.label:SetPoint("TOPLEFT", frame, "TOPLEFT", COST_PAD_X, -y)
+        if item.text then
+            y = y + math.max(COST_LINE, note.label:GetStringHeight() or 0) + COST_SPACING
+        else
+            local amountWidth = math.ceil(Widgets.OneLineWidth(note.amount))
+            note.amount:SetWidth(amountWidth)
+            if math.ceil(Widgets.OneLineWidth(note.label)) + COST_NOTE_GAP + amountWidth > inner then
+                y = y + COST_LINE + COST_SPACING
+            end
+            note.amount:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -COST_PAD_X, -y)
+            y = y + COST_LINE + COST_SPACING
+        end
+    end
+    return y - COST_SPACING + COST_PAD_Y
+end
+
+-- Place the cost for a window `width` wide and return the block's height.
+-- The boxes share one row from margin to margin, with a sign between two
+-- (COST_OPERATOR each) and COST_GAP between the parts; what is left goes to
+-- the boxes by COST_WEIGHTS (whole widths, the last box takes what rounding
+-- leaves). The boxes of the row are as tall as the tallest. The footnotes
+-- span the row under them and wrap.
+function GuideWindow:LayoutCost(width)
+    local cost, block = self.cost, self.costBlock
+    local boxes, signs = cost.boxes, #cost.operators
+    local rowWidth = width - 2 * MARGIN
+    local room = rowWidth - signs * COST_OPERATOR - (#boxes + signs - 1) * COST_GAP
+    local total = 0
+    for _, data in ipairs(boxes) do
+        total = total + (COST_WEIGHTS[data.key] or 1)
+    end
+    local widths, used = {}, 0
+    for i, data in ipairs(boxes) do
+        if i < #boxes then
+            widths[i] = math.floor(room * (COST_WEIGHTS[data.key] or 1) / total)
+            used = used + widths[i]
+        else
+            widths[i] = room - used
+        end
+    end
+
+    local rowHeight = 0
+    for i, data in ipairs(boxes) do
+        rowHeight = math.max(rowHeight, LayoutCostBox(self.costBoxes[i], data, widths[i]))
+    end
+    local x = MARGIN
+    for i = 1, #boxes do
+        local frame = self.costBoxes[i].frame
+        frame:ClearAllPoints()
+        frame:SetPoint("TOPLEFT", block, "TOPLEFT", x, -COST_ROW_TOP)
+        frame:SetSize(widths[i], rowHeight)
+        x = x + widths[i] + COST_GAP
+        if i <= signs then
+            local op = self.costOperators[i]
+            op:ClearAllPoints()
+            op:SetPoint("CENTER", block, "TOPLEFT", x + COST_OPERATOR / 2, -(COST_ROW_TOP + rowHeight / 2))
+            x = x + COST_OPERATOR + COST_GAP
+        end
+    end
+
+    local y = COST_ROW_TOP + rowHeight
+    if #cost.footnotes > 0 then
+        y = y + COST_FOOT_TOP
+        for i = 1, #cost.footnotes do
+            local line = self.costFoot[i]
+            line:ClearAllPoints()
+            line:SetWidth(rowWidth)
+            line:SetPoint("TOPLEFT", block, "TOPLEFT", MARGIN, -y)
+            y = y + math.max(COST_LINE, line:GetStringHeight() or 0) + COST_SPACING
+        end
+        y = y - COST_SPACING
+    end
+    return y + COST_BOTTOM
+end
+
+-- Whether the line before the list shows: the Crafts tab, with a line to say,
+-- and no search showing results in its place.
+function GuideWindow:NextShown()
+    if not (self.nextStep and self.tab == "path") then return false end
+    local view = self.view or {}
+    return not (view.advanced and self.search ~= "")
+end
+
+-- Put the line (Views.NextStep) into its block.
+function GuideWindow:FillNext(step)
+    self.nextStep = step
+    local block = self.nextBlock
+    if not step then
+        block.text:SetText("")
+        block.button:Hide()
+        return
+    end
+    block.box:SetStyle(step.kind == "ready" and "ready" or "learn")
+    block.text:SetText(LazyProf.Widgets.Coins(step.text))
+    block.text:SetTextColor(1, 1, 1)
+    block.button:SetShown(step.button and true or false)
+end
+
+-- Size the line for a window `width` wide and return the block's height: the
+-- text wraps before the button, the box is as tall as the text needs.
+function GuideWindow:LayoutNext(width)
+    local block = self.nextBlock
+    local boxWidth = width - 2 * MARGIN
+    local inner = boxWidth - 2 * NEXT_PAD_X
+    local hasButton = self.nextStep and self.nextStep.button
+    if hasButton then
+        inner = inner - (block.button:GetWidth() or 0) - NEXT_GAP
+    end
+    block.text:ClearAllPoints()
+    block.text:SetWidth(math.max(1, inner))
+    block.text:SetPoint("TOPLEFT", block.box, "TOPLEFT", NEXT_PAD_X, -NEXT_PAD_Y)
+    local content = math.max(NEXT_LINE, block.text:GetStringHeight() or 0)
+    if hasButton then
+        content = math.max(content, LazyProf.Widgets.BUTTON_HEIGHT)
+    end
+    local boxHeight = content + 2 * NEXT_PAD_Y
+    block.box:ClearAllPoints()
+    block.box:SetPoint("TOPLEFT", block, "TOPLEFT", MARGIN, -NEXT_TOP)
+    block.box:SetSize(boxWidth, boxHeight)
+    return NEXT_TOP + boxHeight + NEXT_BOTTOM
+end
+
+-- Fill the More options frame with the rows this window shows now and return
+-- its height. Each row: a label in a column, the control beside it.
+function GuideWindow:LayoutOptions()
+    local frame, path = self.optionsFrame, self.path
+    local controlX = OPTIONS_PAD_X + OPTIONS_LABEL_WIDTH
+    local rows = {
+        { key = "margin", control = self.marginBox },
+        { key = "selling", control = self.sellingDropdown },
+    }
+    if self.mode == "planning" and path and path.hasProfession ~= false then
+        rows[#rows + 1] = { key = "fromOne", control = self.fromOneBox }
+    end
+    if self.tab == "path" then
+        rows[#rows + 1] = { key = "search", control = self.searchBox }
+    elseif self.tab == "shopping" then
+        rows[#rows + 1] = { key = "hideOwned", control = self.hideOwnedBox }
+    end
+
+    local shownKey = {}
+    for i, row in ipairs(rows) do
+        shownKey[row.key] = true
+        local top = OPTIONS_PAD_Y + (i - 1) * OPTIONS_ROW
+        local label = self.optionLabels[row.key]
+        row.label = label
+        label:ClearAllPoints()
+        label:SetPoint("LEFT", frame, "TOPLEFT", OPTIONS_PAD_X, -(top + OPTIONS_ROW / 2))
+        label:SetWidth(OPTIONS_LABEL_WIDTH)
+        label:Show()
+        local control = row.control
+        if row.key == "selling" then
+            control:ClearAllPoints()
+            control:SetPoint("LEFT", frame, "TOPLEFT", controlX - OPTIONS_DROPDOWN_SHIFT, -(top + OPTIONS_ROW / 2))
+            control:Show()
+        elseif row.key == "search" then
+            control.frame:ClearAllPoints()
+            control.frame:SetPoint("LEFT", frame, "TOPLEFT", controlX + 4, -(top + OPTIONS_ROW / 2))
+            control.frame:SetPoint("RIGHT", frame, "TOPRIGHT", -OPTIONS_PAD_X, 0)
+            control.frame:Show()
+        else
+            control.frame:ClearAllPoints()
+            control.frame:SetPoint("LEFT", frame, "TOPLEFT", controlX, -(top + OPTIONS_ROW / 2))
+            control:SetShown(true)
+        end
+    end
+    -- What this window does not show is out of sight, so out of reach
+    for key, label in pairs(self.optionLabels) do
+        if not shownKey[key] then label:Hide() end
+    end
+    if not shownKey.fromOne then self.fromOneBox:SetShown(false) end
+    if not shownKey.search then self.searchBox.frame:Hide() end
+    if not shownKey.hideOwned then self.hideOwnedBox:SetShown(false) end
+    self.optionRows = rows
+
+    local priceTop = OPTIONS_PAD_Y + #rows * OPTIONS_ROW
+    self.pricesBtn:ClearAllPoints()
+    self.pricesBtn:SetPoint("TOPLEFT", frame, "TOPLEFT", OPTIONS_PAD_X, -priceTop)
+    self.pricesBtn:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -OPTIONS_PAD_X, -priceTop)
+    return priceTop + OPTIONS_PRICE_LINE + OPTIONS_PAD_Y
 end
 
 -- Stack the header's blocks from what is shown and give the list the rest.
@@ -773,30 +1098,33 @@ function GuideWindow:Layout()
     local advanced = path ~= nil and LazyProf.db.profile.showAdvanced and true or false
     local y = HEADER_TOP
 
-    local function place(block, shown, height)
+    local function place(block, shown, height, inset)
         if not shown then
             block:Hide()
             return
         end
+        inset = inset or 0
         block:ClearAllPoints()
-        block:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -y)
-        block:SetPoint("TOPRIGHT", body, "TOPRIGHT", 0, -y)
+        block:SetPoint("TOPLEFT", body, "TOPLEFT", inset, -y)
+        block:SetPoint("TOPRIGHT", body, "TOPRIGHT", -inset, -y)
         if height then block:SetHeight(height) end
         block:Show()
         y = y + block:GetHeight()
     end
 
     self.moreBtn:SetShown(path ~= nil)
-    place(self.strip, advanced)
+    place(self.optionsFrame, advanced, advanced and self:LayoutOptions() or nil, MARGIN)
     place(self.planRow, self.mode == "planning")
     place(self.targetRow, path ~= nil and self.target ~= nil)
-    local hasReceipt = path ~= nil and #self.receiptLines > 0
-    place(self.receipt, hasReceipt, hasReceipt and self:LayoutReceipt(width) or nil)
-    place(self.searchRow, advanced and self.tab == "path")
-    place(self.shopRow, advanced and self.tab == "shopping")
+    local hasCost = path ~= nil and #self.cost.boxes > 0
+    place(self.costBlock, hasCost, hasCost and self:LayoutCost(width) or nil)
+    local hasNext = path ~= nil and self:NextShown()
+    place(self.nextBlock, hasNext, hasNext and self:LayoutNext(width) or nil)
+    place(self.listTitle, self.listTitleShown)
 
+    -- (The list's box starts LIST_GAP under the header.)
     self.list.frame:ClearAllPoints()
-    self.list.frame:SetPoint("TOPLEFT", body, "TOPLEFT", LIST_LEFT, -(y + LIST_GAP))
+    self.list.frame:SetPoint("TOPLEFT", body, "TOPLEFT", LIST_LEFT, -(y + LIST_GAP + LIST_BOX_INSET))
     self.list.frame:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -LIST_RIGHT, LIST_BOTTOM)
     self.list:SetWidth(math.max(100, width - LIST_LEFT - LIST_RIGHT - 4))
 end
@@ -870,6 +1198,7 @@ function GuideWindow:Hide()
     self.hidingSelf = true
     LazyProf.PanelShell:Hide(self.frame)
     self.hidingSelf = nil
+    CloseOtherRecipes()
 end
 
 function GuideWindow:IsShown()
@@ -1011,8 +1340,12 @@ end
 -- (LazyProf:OnItemInfoReceived). The Shopping tab shows no runs, and the
 -- Crafts tab is drawn afresh when it is chosen. (While a recipe search hides
 -- the runs it still asks: clearing the search draws the tab from the view
--- in hand, which the redraw has brought up to date.)
+-- in hand, which the redraw has brought up to date.) The same goes for an
+-- other recipe the Other recipes panel shows, whichever tab is chosen: the
+-- redraw draws the panel too.
 function GuideWindow:WaitsForIcon(itemId)
+    local other = LazyProf.OtherRecipes
+    if self.frame and other and other:WaitsForIcon(itemId) then return true end
     local view = self.view
     if not (self.frame and view and view.path) or self.tab ~= "path" then return false end
     for _, stage in ipairs(view.stages or {}) do
@@ -1055,21 +1388,25 @@ function GuideWindow:Render()
     local view = self:ComputeView()
     self.view = view
     local path = view.path
+    -- The Other recipes panel follows the plan to the run it is about now,
+    -- or closes: before the rows are built, which draw that run's button
+    -- pressed.
+    if LazyProf.OtherRecipes then
+        LazyProf.OtherRecipes:Refresh()
+    end
 
     local header = Views.Header(view)
     self.frame.title:SetText(header.title)
     self.status:SetText(header.status)
-    self.moreBtn:SetText((path and view.advanced) and "Fewer options" or "More options")
+    LazyProf.Widgets.SetButton(self.moreBtn, (path and view.advanced) and "Fewer options" or "More options")
 
     if path then
-        self.strategyGroup:SetSelected(profile.strategy)
         self.marginBox:SetChecked(profile.useMargin)
-        self.marginBox:SetLabel(string.format("Spare crafts (%d%%)", profile.marginPercent or 15))
+        self.marginBox:SetLabel(string.format("Plan %d%% extra crafts for bad luck", profile.marginPercent or 15))
         self.sellingDropdown:SetText(SellingText(profile.saleValueMode))
         self.prices:SetText(header.priceText)
         self.prices:SetTextColor(header.priceColor[1], header.priceColor[2], header.priceColor[3])
-        -- The what-if only makes sense in planning, for a profession the character has
-        self.fromOneBox:SetShown(self.mode == "planning" and path.hasProfession ~= false)
+        -- (The what-if's row, planning only, is chosen by LayoutOptions.)
         self.fromOneBox:SetChecked(path.planFromOne)
         self.hideOwnedBox:SetChecked(view.hideOwned)
     end
@@ -1080,10 +1417,26 @@ function GuideWindow:Render()
 
     self.target = path and Views.Target(view) or nil
     self:ShowTarget()
-    self:FillReceipt(path and Views.Receipt(view) or {})
+    self:FillCost(Views.CostBoxes(view))
+    self:FillNext(path and Views.NextStep(view) or nil)
 
+    -- The list's title is known before the header is laid out: it takes room.
+    local rows, title = self:TabRows()
+    self:SetListTitle(title)
     self:Layout()
-    self:RenderTab()
+    self.list:Render(rows)
+end
+
+-- Put a list title (Views.ListTitle) over the list. Returns true when that
+-- shows or hides the title (the header is then laid out again).
+function GuideWindow:SetListTitle(title)
+    local block = self.listTitle
+    block.title:SetText(title.title or "")
+    block.right:SetText(title.right or "")
+    local shown = (title.title or "") ~= ""
+    local changed = shown ~= self.listTitleShown
+    self.listTitleShown = shown
+    return changed
 end
 
 -- Callbacks the rows use.
@@ -1092,10 +1445,19 @@ function GuideWindow:Context()
     local function rowKey(stage)
         return LazyProf.GuideViews.RowKey(stage)
     end
+    -- The run's place among the runs of its recipe in the list shown.
+    local function placeOf(stage)
+        local view = self.view
+        return LazyProf.GuideViews.RunPlaces(view and view.stages)[stage] or 1
+    end
     self.ctx = {
-        -- A click on a run: `open` is the state it asks for.
+        -- A click on a step: `open` is the state it asks for. One step is
+        -- open at a time: opening one closes the one that was open.
         onToggleExpand = function(stage, open)
-            self.expanded[rowKey(stage)] = open and true or false
+            for key in pairs(self.expanded) do self.expanded[key] = nil end
+            if open then
+                self.expanded[rowKey(stage)] = placeOf(stage)
+            end
             self:RenderTab()
         end,
         onShowRecipe = function(recipe, skill)
@@ -1103,23 +1465,32 @@ function GuideWindow:Context()
                 LazyProf.RecipeDetails:Show(recipe, skill)
             end
         end,
-        onShowAllAlts = function(stage, on)
-            self.showAllAlts[rowKey(stage)] = on and true or nil
-            self:RenderTab()
+        -- "Compare" and "Other recipes": the panel of the run's other
+        -- recipes beside the window (when it is there); asking for the run
+        -- it shows closes it. The tab is drawn again: the run's button is
+        -- pressed while the panel shows it.
+        onOtherRecipes = function(stage)
+            if LazyProf.OtherRecipes then
+                LazyProf.OtherRecipes:Toggle(stage)
+                self:RenderTab()
+            end
         end,
         -- "Use": pin the recipe over the run's range and plan again at once.
-        -- The run keeps the state the player gave it (opened or closed) under
-        -- its new recipe.
+        -- An open run stays open under its new recipe: the open state (its
+        -- place) moves to that recipe's key, so one step is still the only
+        -- one open. A closed run opens nothing.
         onUseAlternative = function(stage, alt)
-            local state = self.expanded[rowKey(stage)]
-            if state ~= nil then
-                self.expanded[rowKey({ kind = "craft", recipe = alt.recipe })] = state
+            local stored = self.expanded[rowKey(stage)]
+            local place = placeOf(stage)
+            if stored == place or (stored == true and place == 1) then
+                for key in pairs(self.expanded) do self.expanded[key] = nil end
+                self.expanded[rowKey({ kind = "craft", recipe = alt.recipe })] = place
             end
             LazyProf.Pathfinder:PinRange(self.path.professionKey, stage.from, stage.to, alt.recipe.id)
             self:Recalculate("recipe pinned")
         end,
         -- "I craft it" / "I buy it": a choice per character and item. It
-        -- changes the shopping list (and with it the receipt), never the path.
+        -- changes the shopping list (and with it the cost), never the path.
         onCraftChoice = function(row, choice)
             LazyProf.CharStore:Get().craftChoices[row.itemId] = choice
             self:Render()
@@ -1132,28 +1503,37 @@ function GuideWindow:Context()
     return self.ctx
 end
 
--- Rows of the selected tab.
+-- Rows of the selected tab, and the title over them (Views.ListTitle).
 function GuideWindow:TabRows()
     local Views = LazyProf.GuideViews
     local view = self.view or {}
     if not view.path then
-        return { { kind = "line", height = 26, text = self.notice or "", color = { 0.8, 0.8, 0.8 }, wrap = true } }
+        return { { kind = "line", height = 26, text = self.notice or "", color = { 0.8, 0.8, 0.8 }, wrap = true } },
+            Views.ListTitle(view, self.tab)
     end
+    view.otherRecipesFrom = OtherRecipesFrom()
     local ctx = self:Context()
     if self.tab == "shopping" then
-        return Views.Shopping(view, ctx)
+        return Views.Shopping(view, ctx), Views.ListTitle(view, "shopping")
     end
     -- The search acts only while its box is there (More options).
     if view.advanced and self.search ~= "" then
         local prof = LazyProf.Professions:Get(view.path.professionKey)
-        return Views.SearchResults(Views.SearchRecipes(prof and prof.recipes or {}, self.search), ctx)
+        local matches = Views.SearchRecipes(prof and prof.recipes or {}, self.search)
+        return Views.SearchResults(matches, ctx), Views.ListTitle(view, "path", #matches)
     end
-    return Views.Path(view, ctx)
+    return Views.Path(view, ctx), Views.ListTitle(view, "path")
 end
 
 function GuideWindow:RenderTab(toTop)
     if not self.frame then return end
-    self.list:Render(self:TabRows(), toTop)
+    local rows, title = self:TabRows()
+    -- A title (or the line before the list) that comes or goes moves the list.
+    local hadNext = self.nextBlock:IsShown()
+    if self:SetListTitle(title) or hadNext ~= (self:NextShown() and true or false) then
+        self:Layout()
+    end
+    self.list:Render(rows, toTop)
 end
 
 -- Select a tab. fromClick: the player chose it (remembered per character).
@@ -1230,12 +1610,6 @@ function GuideWindow:OnMoreOptions()
     local profile = LazyProf.db.profile
     profile.showAdvanced = not profile.showAdvanced
     self:Render()
-end
-
-function GuideWindow:OnStrategy(value)
-    if LazyProf.db.profile.strategy == value then return end
-    LazyProf.db.profile.strategy = value
-    PlanEverythingAgain(self, "strategy change")
 end
 
 -- What crafts are counted as selling for changes which recipes are cheapest.

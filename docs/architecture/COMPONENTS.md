@@ -45,9 +45,10 @@ LazyProf/
 │   │   ├── VendorMemory.lua   # Vendor prices seen at merchants
 │   │   └── PurchaseQueue.lua  # What to buy at a merchant, and buying it chunk by chunk
 │   └── UI/
-│       ├── Widgets/           # PanelShell, RowPool, RowList, Dropdown, Tabs, Controls, Slider
+│       ├── Widgets/           # PanelShell, RowPool, RowList, Dropdown, Tabs, Controls, Slider, Kit
 │       ├── Arrow/             # ArrowManager.lua, Strategies/ArrowTooltip.lua
-│       ├── GuideWindow.lua    # The LazyProf window: header (target, receipt, More options), Path / Shopping tabs, planning mode
+│       ├── GuideWindow.lua    # The LazyProf window: header (target, cost boxes, More options), Crafts / Shopping tabs, planning mode
+│       ├── OtherRecipes.lua   # Panel beside the window: the other recipes for a step, with Use
 │       ├── RecipeDetails.lua  # Recipe info panel (reagents, sources, difficulty bar)
 │       ├── MerchantPanel.lua  # Panel beside the merchant window
 │       ├── ProfessionBrowser.lua # Profession selection popup
@@ -107,9 +108,9 @@ Defines `STRATEGY`, `DISPLAY_MODE`, `PRICE_SOURCE`, `TSM_PRICE_SOURCE`, `MATERIA
 **Purpose**: Main path calculation orchestrator, the accounting of what a path costs, and pin management.
 
 **Responsibilities**:
-- Dispatch to selected strategy (Cheapest or Fastest)
+- Dispatch to the strategy (the window and the settings no longer offer a choice: the path is always the Cheapest one; a profile saved on Fastest uses Cheapest)
 - Plan from the character's real skill to the target skill set for the profession (the last cap by default)
-- Plan the candidate routes (`PlanRoutes`). Under Cheapest up to four: `market` (market prices, nothing owned, always), `sale` (ranked with sale values), `stock` (as `sale`, with the owned stock) and `previous` (the route kept last, carried on from the current skill). The one the player pays least for is kept; the plan in hand is kept over small differences and never above the market route. Fastest plans one route
+- Plan the candidate routes (`PlanRoutes`). Under Cheapest up to four: `market` (market prices, nothing owned, always), `sale` (ranked with sale values), `stock` (as `sale`, with the owned stock) and `previous` (the route kept last, carried on from the current skill). The one the player pays least for is kept; the plan in hand is kept over small differences and never above the market route. Fastest plans one route (it is not reachable from the window or the settings)
 - Remember the kept route per character and profession as recipe-per-skill-range (`RouteRanges`, `ExtendRanges`, `ForgetRoute`)
 - Define what the player pays, once (`Account`): the shopping list of a set of craft steps, less what the crafts sell for. Route comparisons and every total shown use it
 - Keep pinned recipes: a pin covers a skill range and is saved per character and profession (`PinRange`/`UnpinAt`/`ClearPins`); pinning or unpinning forgets the remembered route over that range
@@ -202,15 +203,14 @@ Each implements `IsAvailable()` and `GetPrice(itemId)`. TSM supports a configura
 
 A shared header answers how far and what it costs, and sits above the tabs. It is a stack of blocks, laid out top down from what is shown:
 - the status line ("Skill 117 / 150") with the "More options" / "Fewer options" switch
-- with More options: Cheapest / Fastest, "Spare crafts", the "Selling" dropdown and the price line (in planning, for a profession the character has, also "Plan from skill 1")
+- with More options, a framed block of labelled rows: "Spare crafts" (the checkbox reads "Plan 15% extra crafts for bad luck"), "Selling crafts to" (dropdown), the price line, "Find a recipe" and "Shopping list" ("Hide what I have"); in planning, for a profession the character has, also "What if" with "Plan from skill 1". There is no strategy choice
 - in planning: the profession dropdown
 - **the target**: "Level to", a number box and a slider from the real skill to the last cap. Moving the handle only rewrites the number; letting go (or Enter in the box) stores the target and plans again, once
-- **the receipt**: "You spend", "Back from selling", "Net cost" and its notes (`Views.Receipt`)
-- with More options: the recipe search (Crafts tab) or "Hide what I have" (Shopping tab)
+- **what it costs**: "You spend", "Back from selling" and "Net cost" as three boxes joined by - and =, with coin icons, their notes inside the boxes and the footnotes under them (`Views.CostBoxes`, built from `Views.Receipt`, which the arrow tooltip still uses)
 
 The tabs:
-- **Crafts** (internal key `path`) - a header "N recipes, M crafts", then one numbered row per recipe run ("7x <recipe>", skill range, cost; the crafted item's icon), with "Learn first", what the run uses (green: owned; "(buy N)", "(make N)", "(from 1)") and the closest alternative as sub-lines, thin rows for rank steps and gaps. Nothing is open by default; a click opens a run in place: reagent table, what a craft sells for, how to learn the recipe, the other recipes for the range with "Use". Numbers come from `Views.CraftIndex`
-- **Shopping** - "Collect first" (bank, mail, auctions, guild bank, alts), a Need / Have / Buy / Cost table (to buy first, then crafted, then owned) with "Reagents to buy", and "Recipes to learn". Under each reagent a note says what it is for, by the Crafts tab's numbers ("for 2. Blue Suede Shoes", "for crafts 1, 3 and 4", "to make Bolt of Linen Cloth"). With More options a craft-or-buy button per craftable reagent
+- **Crafts** (internal key `path`) - above the list, the "Before you craft" line (`Views.NextStep`: collect, buy, make, learn, or "Ready: craft ..."), with a "Shopping list" button when it points at the Shopping tab; then the list title ("Your plan", "N recipes, M crafts"). Each craft run is a framed step with a numbered rail: the current step has a gold frame, a filled badge and a "NOW" mark. A step has a header (icon, "7x <recipe>", skill range with its colour changes, what is still to buy), a "Learn first" strip when the recipe is to be learned, a row of reagent chips ("buy 14", "make 14", "from 1", a green tick for what is owned), the closest alternative with "Compare", and "Details". A click opens the step in place: reagent table, what a craft sells for, how to learn the recipe, and buttons "Recipe details" and "Other recipes (N)". A recipe that a rank step splits into two steps opens only the step clicked. Numbers come from `Views.CraftIndex`
+- **Shopping** - three framed groups ("Buy" and "Learn" carry their total in the head, "Collect first" has none): "Collect first" (bank, mail, auctions, guild bank, alts), "Buy" (a Need / Have / Buy / Cost table: to buy first, then crafted, then owned; its total is what the reagents cost) and "Learn" (the recipes to buy or learn, with the fee). Under each reagent a note says what it is for, by the Crafts tab's numbers ("for 2. Blue Suede Shoes", "for crafts 1, 3 and 4", "to make Bolt of Linen Cloth"). With More options a craft-or-buy button per craftable reagent
 
 The window has two modes: docked to the profession window (live), and undocked for any profession picked from the minimap button, the addon compartment or `/lp browse` (planning). The file only places widgets and passes clicks on; what the header and each tab show is built as plain data by `Modules/Guide/Views.lua` from the stages of `Modules/Guide/Stages.lua` and the path's account (`Pathfinder:Account`), and drawn by `Widgets/RowList.lua`.
 
@@ -218,19 +218,23 @@ The window has two modes: docked to the profession window (live), and undocked f
 
 **Purpose**: Everything the window says, as data, without a frame.
 
-`Stages.Build` folds the planner's steps into stages and costs each run against the stock left by the runs before it; it also projects every alternative over the whole run, craft by craft. `Views` turns a view (path, stages, account, window state) into the receipt's lines (`Receipt`), the slider's model (`Target`), the rows of each tab (`Path`, `Shopping`), the arrow tooltip (`ArrowTooltip`) and the merchant panel's rows (`Merchant`). `Text` holds the shared wording. Amounts that are added up are written to the copper, so what is shown adds up; new content is tested here, in `scripts/test_views.lua`.
+`Stages.Build` folds the planner's steps into stages and costs each run against the stock left by the runs before it; it also projects every alternative over the whole run, craft by craft. `Views` turns a view (path, stages, account, window state) into the receipt's lines (`Receipt`) and their boxes (`CostBoxes`), the "Before you craft" line (`NextStep`), the slider's model (`Target`), the rows of each tab (`Path`, `Shopping`), the Other recipes panel's rows (`OtherRecipes`), the arrow tooltip (`ArrowTooltip`) and the merchant panel's rows (`Merchant`). `Text` holds the shared wording. Amounts that are added up are written to the copper, so what is shown adds up; new content is tested here, in `scripts/test_views.lua`.
 
 ### Widgets (Modules/UI/Widgets)
 
 **Purpose**: The frame building blocks: the frame code that differs per client (the minimap button / addon compartment entry aside).
 
-`PanelShell` (saved position and size, closed state, combat hide and restore), `RowPool` and `RowList` (a scrolling list drawn from row descriptors with reused rows; its scroll bar shows only while something scrolls), `Dropdown` and `Tabs` (one implementation per client family), `Controls` (button group, number box, checkbox, search box, resize grip) and `Slider` (a whole-number slider that tells moving the handle from letting it go).
+`PanelShell` (saved position and size, closed state, combat hide and restore), `RowPool` and `RowList` (a scrolling list drawn from row descriptors with reused rows; rows that share a `card` are drawn in one frame, a rail with numbered badges runs beside the steps, and the row kinds are `line`, `cols`, `sep` and the framed `step`, `chips` (reagent chips that wrap as wholes), `actions`, `group` (a group head with its total) and `pick`; its scroll bar shows only while something scrolls), `Dropdown` and `Tabs` (one implementation per client family), `Controls` (button group, number box, checkbox, search box, resize grip), `Kit` (the window's font roles, coin amounts with icons, tinted boxes, round badges, full-size buttons and text buttons) and `Slider` (a whole-number slider that tells moving the handle from letting it go).
 
 ### MerchantPanel.lua
 
 **Purpose**: Beside the merchant window, lists the shopping-list reagents the merchant sells, with Buy per row and "Buy all".
 
 The list is the whole shopping list of the path the window showed last, worked out again from the current stock. The plan and the chunk-by-chunk buying are pure code in `Modules/Shopping/PurchaseQueue.lua`; the merchant is reached only through the client adapter.
+
+### OtherRecipes.lua
+
+**Purpose**: A panel beside the window with the other recipes for one step's skill range: each with what it would change in the cost and a "Use" button that puts it into the plan (and "Reset" for a step already chosen). It opens from a step's "Other recipes" or "Compare" button and follows the step it was opened for; the Recipe details panel moves aside while it is open and back when it closes.
 
 ### RecipeDetails.lua
 

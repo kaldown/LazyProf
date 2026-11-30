@@ -203,7 +203,7 @@ T.section("settings migration", function()
                     panelPositions = { milestone = { x = 1, y = 2 }, shoppingList = { x = 3, y = 4 }, recipeDetails = { x = 5, y = 6 } } },
         OnlyMilestoneOff = { showMilestonePanel = false },
         OnlyShoppingOff = { showMissingMaterials = false },
-        Untouched = { strategy = "fastest" },
+        Untouched = { strategy = "cheapest" },
         AlreadyNew = { showMilestonePanel = false, showMissingMaterials = false, openWithProfession = true },
     } }
     migrate(sv)
@@ -217,10 +217,18 @@ T.section("settings migration", function()
         and sv.profiles.OnlyShoppingOff.openWithProfession == nil)
     T.check("and its old toggle is removed", sv.profiles.OnlyMilestoneOff.showMilestonePanel == nil)
     T.check("an untouched profile is left alone", sv.profiles.Untouched.openWithProfession == nil
-        and sv.profiles.Untouched.strategy == "fastest")
+        and sv.profiles.Untouched.strategy == "cheapest")
     T.check("a value already set is not overwritten", sv.profiles.AlreadyNew.openWithProfession == true)
     migrate(sv)
     T.check("running it again changes nothing", d.openWithProfession == false)
+
+    local sv2 = { profiles = { A = { strategy = "fastest" }, B = { strategy = "cheapest" }, C = {} } }
+    migrate(sv2)
+    T.eq("migrate: a stored fastest goes back to cheapest", sv2.profiles.A.strategy, "cheapest")
+    T.eq("migrate: cheapest stays", sv2.profiles.B.strategy, "cheapest")
+    T.eq("migrate: a profile without one stays without", sv2.profiles.C.strategy, nil)
+    T.eq("settings: no strategy select", LazyProf.options.args.general.args.strategy, nil)
+    T.eq("settings: no strategy warning", LazyProf.options.args.general.args.strategyWarning, nil)
     T.check("no saved data: no error", pcall(migrate, nil) and pcall(migrate, {}))
 
     -- The bags and banks an unreleased build remembered itself are dropped,

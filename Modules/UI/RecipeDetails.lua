@@ -11,11 +11,19 @@ RecipeDetails.currentRecipe = nil
 RecipeDetails.showAllFactions = false
 
 local PANEL_WIDTH = 280
-local PANEL_HEIGHT = 410
+local PANEL_HEIGHT = 410   -- the first size, before the first layout
 local ROW_HEIGHT = 18
 local SECTION_SPACING = 12
 local THRESHOLD_ROW_HEIGHT = 13
 local ICON_SIZE = 16
+local BAR_HEIGHT = 8
+local BAR_TO_THRESHOLDS = 6   -- the first threshold line starts this far below the bar
+local TITLE_HEIGHT = 12       -- a part's title; its rows start this far below its top
+local URL_HEIGHT = 20
+local PART_GAP = 12           -- between two parts
+local CONTENT_TOP = 34        -- the content area's offset from the frame's top
+local FRAME_BOTTOM_PAD = 12
+local COPY_GAP = 4
 
 -- Helper: set up item tooltip and shift-click linking on a frame
 -- Frame must have .itemId set before tooltip/linking fires
@@ -127,11 +135,17 @@ function RecipeDetails:Initialize()
     self:CreateWowheadSection()
 
     -- The panel shell owns position, dragging and combat hide/restore.
-    -- Default spot: right of the LazyProf window when it is shown; otherwise
-    -- the panel stays where it was.
+    -- Default spot: right of the Other recipes panel while that is shown,
+    -- else right of the LazyProf window when it is shown; otherwise the panel
+    -- stays where it was. (Attached after the Other recipes panel, which it
+    -- may anchor to.)
     LazyProf.PanelShell:Attach(self.frame, "recipeDetails", {
         planning = true,   -- planning (the window undocked) shows it too
         anchor = function()
+            local other = LazyProf.OtherRecipes and LazyProf.OtherRecipes.frame
+            if other and other:IsShown() then
+                return other, "TOPLEFT", "TOPRIGHT", 6, 0
+            end
             local window = LazyProf.GuideWindow and LazyProf.GuideWindow.frame
             if window and window:IsShown() then
                 return window, "TOPLEFT", "TOPRIGHT", 10, 0
@@ -303,27 +317,35 @@ function RecipeDetails:CreateWowheadSection()
 
     -- URL editbox (for copying)
     content.urlBox = CreateFrame("EditBox", nil, content, "InputBoxTemplate")
-    content.urlBox:SetSize(PANEL_WIDTH - 80, 20)
+    content.urlBox:SetSize(PANEL_WIDTH - 24 - COPY_GAP - LazyProf.Widgets.BUTTON_MIN_WIDTH, URL_HEIGHT)
     content.urlBox:SetPoint("BOTTOMLEFT", 0, 12)
     content.urlBox:SetAutoFocus(false)
     content.urlBox:SetFontObject("GameFontHighlightSmall")
     content.urlBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     content.urlBox:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
 
-    -- Copy button
-    content.copyBtn = CreateFrame("Button", nil, content, "UIPanelButtonTemplate")
-    content.copyBtn:SetSize(50, 22)
-    content.copyBtn:SetPoint("LEFT", content.urlBox, "RIGHT", 4, 0)
-    content.copyBtn:SetText("Copy")
-    content.copyBtn:SetScript("OnClick", function()
+    -- Copy button (the stock size and fonts of the other buttons)
+    content.copyBtn = LazyProf.Widgets.CreateButton(content, "Copy", function()
         content.urlBox:SetFocus()
         content.urlBox:HighlightText()
     end)
+    content.copyBtn:SetPoint("LEFT", content.urlBox, "RIGHT", COPY_GAP, 0)
 end
 
--- Reposition all content elements based on actual name height (handles multi-line wrapping)
+-- Lines of a text (a "\n" starts another)
+local function LineCount(text)
+    local n = 1
+    for _ in tostring(text or ""):gmatch("\n") do n = n + 1 end
+    return n
+end
+
+-- Stack the parts by what they hold: every part's top is an explicit offset
+-- from the content's top, PART_GAP below the part above. Handles a name that
+-- wraps (extra height).
 function RecipeDetails:LayoutContent()
     local content = self.frame.content
+    local recipe = self.currentRecipe
+    local learned = recipe and recipe.learned and true or false
 
     -- Calculate extra height from name wrapping (0 for single line)
     local nameHeight = content.name:GetStringHeight() or 16
@@ -334,56 +356,69 @@ function RecipeDetails:LayoutContent()
     content.skill:SetPoint("TOPLEFT", 40, -(18 + extraHeight))
 
     -- Difficulty bar
+    local barTop = 40 + extraHeight
     content.diffBg:ClearAllPoints()
-    content.diffBg:SetPoint("TOPLEFT", 0, -(40 + extraHeight))
+    content.diffBg:SetPoint("TOPLEFT", 0, -barTop)
 
-    -- Threshold rows
+    -- Threshold rows start below the bar, not on it
+    local y = barTop + BAR_HEIGHT
+    local thresholdsTop = y + BAR_TO_THRESHOLDS
+    local filled = 0
     for i, row in ipairs(content.thresholdRows) do
         row:ClearAllPoints()
-        row:SetPoint("TOPLEFT", 4, -(50 + extraHeight) - (i - 1) * THRESHOLD_ROW_HEIGHT)
+        row:SetPoint("TOPLEFT", 4, -(thresholdsTop + (i - 1) * THRESHOLD_ROW_HEIGHT))
+        local text = row:GetText()
+        if text and text ~= "" then filled = i end
     end
+    if filled > 0 then y = thresholdsTop + filled * THRESHOLD_ROW_HEIGHT end
 
-    -- Reagents header
+    -- Reagents: as tall as the rows shown
+    local reagentsTop = y + PART_GAP
     content.reagentsHeader:ClearAllPoints()
-    content.reagentsHeader:SetPoint("TOPLEFT", 0, -(110 + extraHeight))
-
-    -- Reagent rows
+    content.reagentsHeader:SetPoint("TOPLEFT", 0, -reagentsTop)
+    local rowsTop = reagentsTop + TITLE_HEIGHT
+    local shown = 0
     for i, row in ipairs(content.reagentRows) do
         row:ClearAllPoints()
-        row:SetPoint("TOPLEFT", 8, -(110 + extraHeight) - SECTION_SPACING - (i - 1) * ROW_HEIGHT)
+        row:SetPoint("TOPLEFT", 8, -(rowsTop + (i - 1) * ROW_HEIGHT))
+        if row:IsShown() then shown = i end
     end
+    y = rowsTop + shown * ROW_HEIGHT
+    if shown == 0 then y = reagentsTop + TITLE_HEIGHT end
 
-    -- Source header
-    content.sourceHeader:ClearAllPoints()
-    content.sourceHeader:SetPoint("TOPLEFT", 0, -(232 + extraHeight))
+    -- Where to learn it: nothing for a recipe the player knows
+    content.sourceHeader:SetShown(not learned)
+    if not learned then
+        local sourceTop = y + PART_GAP
+        content.sourceHeader:ClearAllPoints()
+        content.sourceHeader:SetPoint("TOPLEFT", 0, -sourceTop)
+        content.factionToggle:ClearAllPoints()
+        content.factionToggle:SetPoint("TOPRIGHT", -4, -(sourceTop - 2))
 
-    -- Faction toggle
-    content.factionToggle:ClearAllPoints()
-    content.factionToggle:SetPoint("TOPRIGHT", -4, -(230 + extraHeight))
-
-    -- Recipe item row
-    content.recipeItemRow:ClearAllPoints()
-    content.recipeItemRow:SetPoint("TOPLEFT", 8, -(232 + extraHeight) - SECTION_SPACING)
-
-    -- Source rows
-    local hasRecipeItem = content.recipeItemRow:IsShown()
-    local rowOffset = hasRecipeItem and 1 or 0
-    for i, row in ipairs(content.sourceRows) do
-        row:ClearAllPoints()
-        row:SetPoint("TOPLEFT", 8, -(232 + extraHeight) - SECTION_SPACING - (i - 1 + rowOffset) * ROW_HEIGHT)
+        local at = sourceTop + TITLE_HEIGHT
+        content.recipeItemRow:ClearAllPoints()
+        content.recipeItemRow:SetPoint("TOPLEFT", 8, -at)
+        if content.recipeItemRow:IsShown() then at = at + ROW_HEIGHT end
+        for _, row in ipairs(content.sourceRows) do
+            row:ClearAllPoints()
+            row:SetPoint("TOPLEFT", 8, -at)
+            if row:IsShown() then at = at + ROW_HEIGHT * LineCount(row.text:GetText()) end
+        end
+        y = math.max(at, sourceTop + TITLE_HEIGHT + ROW_HEIGHT)
     end
 
     -- Wowhead section
-    local wowheadY = 232 + extraHeight + SECTION_SPACING + (rowOffset + math.max(1, #content.sourceRows)) * ROW_HEIGHT + SECTION_SPACING
+    local wowheadY = y + PART_GAP
     content.wowheadHeader:ClearAllPoints()
     content.wowheadHeader:SetPoint("TOPLEFT", 0, -wowheadY)
     content.urlBox:ClearAllPoints()
     content.urlBox:SetPoint("TOPLEFT", 0, -(wowheadY + 16))
     content.copyBtn:ClearAllPoints()
-    content.copyBtn:SetPoint("LEFT", content.urlBox, "RIGHT", 4, 0)
+    content.copyBtn:SetPoint("LEFT", content.urlBox, "RIGHT", COPY_GAP, 0)
 
     -- Resize panel to fit content
-    self.frame:SetHeight(PANEL_HEIGHT + extraHeight)
+    local bottom = wowheadY + 16 + math.max(URL_HEIGHT, LazyProf.Widgets.BUTTON_HEIGHT)
+    self.frame:SetHeight(CONTENT_TOP + bottom + FRAME_BOTTOM_PAD)
 end
 
 -- Show recipe details
@@ -564,12 +599,20 @@ end
 -- Update source section
 function RecipeDetails:UpdateSourceSection(recipe)
     local content = self.frame.content
+    local Coins = LazyProf.Widgets.Coins
 
     -- Hide all rows first
     for _, row in ipairs(content.sourceRows) do
         row:Hide()
     end
     content.recipeItemRow:Hide()
+
+    -- A recipe the player knows has nothing to learn
+    if recipe.learned then
+        content.factionToggle:Hide()
+        content.factionToggleLabel:Hide()
+        return
+    end
 
     -- Show recipe item row if source has an itemId (vendor/drop/quest/rep recipes)
     local hasRecipeItem = false
@@ -607,7 +650,7 @@ function RecipeDetails:UpdateSourceSection(recipe)
             if Utils.FormatCurrency(source.currency) then
                 noVendor = noVendor .. "\n" .. Utils.FormatCurrency(source.currency)
             end
-            content.sourceRows[1].text:SetText(noVendor)
+            content.sourceRows[1].text:SetText(Coins(noVendor))
             content.sourceRows[1]:Show()
         else
             for _, vendor in ipairs(vendors) do
@@ -625,7 +668,7 @@ function RecipeDetails:UpdateSourceSection(recipe)
 
                 row.text:SetText(string.format("%s%s|r (%s)", factionColor, vendor.npcName, vendor.location or "Unknown"))
                 if rowIndex == 1 and Utils.FormatCurrency(source.currency) then
-                    row.text:SetText(row.text:GetText() .. " - " .. Utils.FormatCurrency(source.currency))
+                    row.text:SetText(Coins(row.text:GetText() .. " - " .. Utils.FormatCurrency(source.currency)))
                 end
                 row:Show()
                 rowIndex = rowIndex + 1
@@ -643,7 +686,7 @@ function RecipeDetails:UpdateSourceSection(recipe)
         if source.note then
             text = text .. "\n|cFF888888" .. source.note .. "|r"
         end
-        content.sourceRows[1].text:SetText(text)
+        content.sourceRows[1].text:SetText(Coins(text))
         content.sourceRows[1]:Show()
 
     elseif source.type == "quest" then
@@ -663,7 +706,7 @@ function RecipeDetails:UpdateSourceSection(recipe)
     else
         content.factionToggle:Hide()
         content.factionToggleLabel:Hide()
-        content.sourceRows[1].text:SetText(Utils.GetSourceDescription(source))
+        content.sourceRows[1].text:SetText(Coins(Utils.GetSourceDescription(source)))
         content.sourceRows[1]:Show()
     end
 end

@@ -90,7 +90,7 @@ T.section("merging", function()
     T.eq("second stage starts where the first ends", stages[2].from, 30.25)
     T.eq("expected cost equals the path total", summary.cost, 5600)
     T.eq("crafts counted", summary.crafts, 45)
-    T.eq("range text", Text.StageRange(stages[2]), "30-40")
+    T.eq("the second stage's shown range", stages[2].fromDisplay .. "-" .. stages[2].toDisplay, "30-40")
     T.eq("stage title", Text.StageTitle(stages[2]), "11x B")
 end)
 

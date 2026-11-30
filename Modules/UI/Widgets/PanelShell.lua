@@ -1,15 +1,15 @@
 -- Modules/UI/Widgets/PanelShell.lua
--- One shell for LazyProf's panels (the LazyProf window, recipe details, the
--- merchant panel): where they sit, whether the user closed them, how they
--- stack above their anchor, and what combat does.
+-- One shell for LazyProf's panels (the LazyProf window, other recipes, recipe
+-- details, the merchant panel): where they sit, whether the user closed them,
+-- how they stack above their anchor, and what combat does.
 --
 -- Position: the default spot comes from the panel's anchor function. Once the
 --   user drags a panel, its top-left corner is saved in
 --   db.profile.panelPositions[key] (relative to UIParent's BOTTOMLEFT) and
 --   wins from then on, until "/lp resetpanels" or the options button.
 -- Owners: the profession window owns every panel; planning (the LazyProf
---   window undocked) also owns the panels attached with opts.planning (recipe
---   details).
+--   window undocked) also owns the panels attached with opts.planning (other
+--   recipes, recipe details).
 -- Closed: the close button sets frame.userClosed. Show does nothing while it
 --   is set. ResetClosed (the profession window opened again) clears it on
 --   every panel, ResetClosedForPlanning (the user opens planning or picks a
@@ -18,8 +18,8 @@
 --   taking that frame's strata when it is higher than the panel's own. It is
 --   never put below its own strata or level. Without an anchor frame it goes
 --   back to its own strata and level.
--- Own owner: a frame attached with opts.owner (the LazyProf window, the
---   merchant panel) says itself whether it should be showing: the function
+-- Own owner: a frame attached with opts.owner (the LazyProf window, other
+--   recipes, the merchant panel) says itself whether it should be showing: the function
 --   is asked when combat ends and replaces the profession-window / Planning
 --   rule below. Such a frame may also name its saved spot with a function
 --   (opts.key), so it can keep one spot docked and another undocked.
