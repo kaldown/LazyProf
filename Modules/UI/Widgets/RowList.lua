@@ -48,10 +48,11 @@
 --   neither is drawn on a wrap = true line), action ({ text, onClick }: a text
 --   button at the right end, row.action; the text ends before it).
 -- "step": icon (32), text (row.title, strong, `color`), tag (text in a gold
---   plate after the title, row.tag), sub (under the title, grey, may carry
---   colour codes; it wraps in the room left of the amount / caption column
---   and the row grows with it), amount (right-aligned on the title's line,
---   `amountColor`), caption (under the amount, dim). Height 44 at least.
+--   plate after the title, level with its last line, row.tag), sub (under
+--   the title, grey, may carry colour codes), amount (right-aligned on the
+--   title's first line, `amountColor`), caption (under the amount, dim). The
+--   title (less its tag) and the sub wrap in the room left of the amount /
+--   caption column and the row grows with them. Height 44 at least.
 -- "chips": chips = { { icon, text, color, tag, check, itemId }, ... } as
 --   buttons (row.chips[i]) laid out left to right, wrapping as wholes; a click
 --   on one is the row's onClick, itemId shows the item's tooltip. toggle =
@@ -60,9 +61,11 @@
 -- "actions": buttons = { { text, onClick, pressed, tooltip }, ... } full-size
 --   stock buttons from the left (row.buttons[i]), toggle as in "chips". Height 28.
 -- "group": icon, text (title font), right (strong), rightColor. Height 24.
--- "pick": icon (28), text (strong, `color`), sub (dim), right and right2
---   (right-aligned, rightColor / right2Color), button = { text, onClick,
---   tooltip } at the right (row.button). Height 40.
+-- "pick": icon (28), text (strong, `color`), sub (dim, under the text), right
+--   and right2 (right-aligned, rightColor / right2Color), button = { text,
+--   onClick, tooltip } at the right (row.button). The text and the sub wrap
+--   in the room left of the right texts and the button and the row grows
+--   with them. Height 40 at least.
 -- "sep": a thin line.
 --
 -- Cards and the rail (any kind): neighbouring rows with the same `card` value
@@ -109,8 +112,12 @@ local RAIL_COLOR = { 0.36, 0.30, 0.18, 1 }
 -- New row kinds (first guesses until a screenshot).
 local STEP_ICON = 32
 local STEP_TEXT_X = 40
-local STEP_SUB_TOP = 24        -- the skill line's top in a step row
+local STEP_TITLE_TOP = 6       -- the title's top in a step row
+local STEP_TITLE_LINE = 14     -- one line of the title (strong font)
+local STEP_LINE_GAP = 4        -- between the title's last line and the skill line
+local STEP_SUB_TOP = 24        -- the skill line's top under a one-line title
 local STEP_SUB_BOTTOM = 8      -- room under the skill line's last line
+local STEP_COLUMN_GAP = 12     -- between the texts and the amount / caption column
 local TAG_HEIGHT = 14
 local TAG_PAD = 10
 local TAG_GAP = 6
@@ -129,6 +136,10 @@ local ACTION_GAP = 6
 local GROUP_ICON = 16
 local PICK_ICON = 28
 local PICK_TEXT_X = 36
+local PICK_TEXT_TOP = 6        -- the name's top in a pick row
+local PICK_SUB_TOP = 23        -- the line under it, under a one-line name
+local PICK_LINE_GAP = 3        -- between the name's last line and the line under it
+local PICK_BOTTOM = 6          -- room under the last line
 local BADGE_SIZE = 14
 local BADGE_GAP = 2
 local TAG_GOLD = { 1, 0.82, 0 }
@@ -174,6 +185,17 @@ end
 
 local function Coins(text)
     return Widgets.Coins and Widgets.Coins(text) or text
+end
+
+-- The width a font string's text takes on one line, whatever width the
+-- string was given (WoW Forever: GetUnboundedStringWidth,
+-- SimpleFontStringAPIDocumentation.lua:398; a client without it gives
+-- GetStringWidth).
+local function OneLineWidth(fontString)
+    if fontString.GetUnboundedStringWidth then
+        return fontString:GetUnboundedStringWidth() or 0
+    end
+    return fontString:GetStringWidth() or 0
 end
 
 -- The frame tooltips go beside, when the list was given one (a row, or the
@@ -640,7 +662,8 @@ KINDS.step = {
         row.icon:SetPoint("LEFT", row, "LEFT", 2, 0)
         row.title = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.strong)
         row.title:SetJustifyH("LEFT")
-        row.title:SetWordWrap(false)
+        row.title:SetJustifyV("TOP")
+        row.title:SetWordWrap(true)
         row.tag = MakeTag(row, "plain")
         row.tag:SetBackdropColor(TAG_GOLD[1], TAG_GOLD[2], TAG_GOLD[3], 1)
         row.tag:SetBackdropBorderColor(TAG_GOLD[1], TAG_GOLD[2], TAG_GOLD[3], 1)
@@ -672,36 +695,42 @@ KINDS.step = {
         row.caption:SetText(Coins(desc.caption or ""))
         local captionW = math.ceil(row.caption:GetStringWidth())
         row.caption:SetWidth(math.max(1, captionW))
+        -- The title and the skill line share the room left of the amount /
+        -- caption column.
+        local columnW = math.max(amountW, captionW)
+        local room = math.max(20, width - STEP_TEXT_X - (columnW > 0 and columnW + STEP_COLUMN_GAP or 4))
 
+        -- The title wraps in that room, less the tag's; the tag follows the
+        -- title, level with its last line (so never over the amount).
         row.title:SetText(Coins(desc.text or ""))
         SetColor(row.title, desc.color, { 1, 1, 1 })
-        local room = width - STEP_TEXT_X - (amountW > 0 and amountW + 8 or 4)
         local tagW = 0
         if desc.tag then
             tagW = SetTag(row.tag, desc.tag, TAG_DARK) + TAG_GAP
-            room = room - tagW
         end
-        local titleW = math.min(math.ceil(row.title:GetStringWidth()), math.max(20, room))
+        local titleW = math.min(math.ceil(OneLineWidth(row.title)), math.max(20, room - tagW))
         row.title:ClearAllPoints()
-        row.title:SetPoint("TOPLEFT", row, "TOPLEFT", STEP_TEXT_X, -6)
-        row.title:SetWidth(titleW)
+        row.title:SetPoint("TOPLEFT", row, "TOPLEFT", STEP_TEXT_X, -STEP_TITLE_TOP)
+        row.title:SetWidth(math.max(1, titleW))
+        local titleH = row.title:GetStringHeight() or 0
         if desc.tag then
+            local lastLine = STEP_TITLE_TOP + math.max(STEP_TITLE_LINE, titleH) - STEP_TITLE_LINE / 2
             row.tag:ClearAllPoints()
-            row.tag:SetPoint("LEFT", row, "TOPLEFT", STEP_TEXT_X + titleW + TAG_GAP, -6 - TAG_HEIGHT / 2)
+            row.tag:SetPoint("LEFT", row, "TOPLEFT", STEP_TEXT_X + titleW + TAG_GAP, -lastLine)
             row.tag:Show()
         else
             row.tag:Hide()
         end
 
-        -- The skill line wraps left of the amount / caption column; the row
-        -- is as tall as it needs.
-        local columnW = math.max(amountW, captionW)
+        -- The skill line under the title's last line, wrapping in the same
+        -- room; the row is as tall as both need.
+        local subTop = math.max(STEP_SUB_TOP, STEP_TITLE_TOP + titleH + STEP_LINE_GAP)
         row.sub:ClearAllPoints()
-        row.sub:SetPoint("TOPLEFT", row, "TOPLEFT", STEP_TEXT_X, -STEP_SUB_TOP)
-        row.sub:SetWidth(math.max(20, width - STEP_TEXT_X - (columnW > 0 and columnW + 12 or 4)))
+        row.sub:SetPoint("TOPLEFT", row, "TOPLEFT", STEP_TEXT_X, -subTop)
+        row.sub:SetWidth(room)
         row.sub:SetText(Coins(desc.sub or ""))
         SetColor(row.sub, nil, SUB_COLOR)
-        local needed = STEP_SUB_TOP + (row.sub:GetStringHeight() or 0) + STEP_SUB_BOTTOM
+        local needed = subTop + (row.sub:GetStringHeight() or 0) + STEP_SUB_BOTTOM
         return math.max(height, needed)
     end,
 }
@@ -867,10 +896,12 @@ KINDS.pick = {
         row.icon:SetPoint("LEFT", row, "LEFT", 2, 0)
         row.text = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.strong)
         row.text:SetJustifyH("LEFT")
-        row.text:SetWordWrap(false)
+        row.text:SetJustifyV("TOP")
+        row.text:SetWordWrap(true)
         row.sub = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.dim)
         row.sub:SetJustifyH("LEFT")
-        row.sub:SetWordWrap(false)
+        row.sub:SetJustifyV("TOP")
+        row.sub:SetWordWrap(true)
         row.right = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
         row.right:SetJustifyH("RIGHT")
         row.right2 = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
@@ -905,17 +936,27 @@ KINDS.pick = {
             fs:SetWidth(math.max(1, w))
             rightW = math.max(rightW, w)
         end
+        -- The name and the line under it wrap left of the right texts and
+        -- the button; the row is as tall as they need.
         local room = math.max(20, width - PICK_TEXT_X - rightOffset - (rightW > 0 and rightW + 8 or 0))
         row.text:ClearAllPoints()
-        row.text:SetPoint("TOPLEFT", row, "TOPLEFT", PICK_TEXT_X, -6)
+        row.text:SetPoint("TOPLEFT", row, "TOPLEFT", PICK_TEXT_X, -PICK_TEXT_TOP)
         row.text:SetWidth(room)
         row.text:SetText(Coins(desc.text or ""))
         SetColor(row.text, desc.color, { 1, 1, 1 })
+        local textH = row.text:GetStringHeight() or 0
+        local subTop = math.max(PICK_SUB_TOP, PICK_TEXT_TOP + textH + PICK_LINE_GAP)
         row.sub:ClearAllPoints()
-        row.sub:SetPoint("TOPLEFT", row, "TOPLEFT", PICK_TEXT_X, -23)
+        row.sub:SetPoint("TOPLEFT", row, "TOPLEFT", PICK_TEXT_X, -subTop)
         row.sub:SetWidth(room)
         row.sub:SetText(Coins(desc.sub or ""))
-        return height
+        local needed
+        if desc.sub and desc.sub ~= "" then
+            needed = subTop + (row.sub:GetStringHeight() or 0) + PICK_BOTTOM
+        else
+            needed = PICK_TEXT_TOP + textH + PICK_BOTTOM
+        end
+        return math.max(height, needed)
     end,
 }
 

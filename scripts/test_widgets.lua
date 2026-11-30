@@ -666,6 +666,33 @@ list:Render({ { kind = "step", text = "12x Shoulders", amount = "27g", caption =
 T.eq("step: a one-line skill line keeps 44", list.rows[1].height, 44)
 row.sub.stringHeight = nil
 
+-- A step's title wraps in the same room (left of the amount / caption
+-- column) instead of being cut; its tag stays after it, level with its last
+-- line, never over the amount; the skill line moves down under a title on
+-- two lines and the row grows. A short title keeps its line and the row 44.
+local longTitle = { kind = "step", text = "15x Enchant Bracer - Greater Intellect", tag = "NOW",
+    amount = "1g 2s 3c", caption = "reagents to buy", sub = "Skill 1 to 2" }
+list:Render({ longTitle })
+row = list.rows[1]
+T.check("step: the title wraps", row.title.wordWrap == true)
+-- (room 300 - 40 - (90 + 12) = 158, the tag's plate 18 + 10 and 6 before it)
+T.eq("step: the title's room is left of the column, less the tag", row.title.width, 158 - 34)
+T.check("fixture: the title is longer than its room", row.title:GetUnboundedStringWidth() > row.title.width)
+T.eq("step: the tag after the title", row.tag.points[1][4], 40 + 124 + 6)
+T.check("step: the tag never over the amount", row.tag.points[1][4] + row.tag.width <= 300 - 4 - row.amount.width)
+T.eq("step: a title on one line keeps 44", row.height, 44)
+row.title.stringHeight = 28   -- two lines on screen
+list:Render({ longTitle })
+T.eq("step: the row grows with its title", list.rows[1].height, (6 + 28 + 4) + 0 + 8)
+T.eq("step: the skill line under the title's last line", list.rows[1].sub.points[1][5], -(6 + 28 + 4))
+T.eq("step: the tag level with the title's last line", list.rows[1].tag.points[1][5], -(6 + 28 - 7))
+row.title.stringHeight = nil
+list:Render({ { kind = "step", text = "7x Hat", tag = "NOW", amount = "27g", caption = "reagents to buy", sub = "Skill 1 to 2" } })
+row = list.rows[1]
+T.eq("step: a short title is as wide as its text", row.title.width, 36)
+T.eq("step: its tag right after it", row.tag.points[1][4], 40 + 36 + 6)
+T.eq("step: a short title keeps 44", row.height, 44)
+
 -- Review focus 2 and 4: wrapping as wholes, a chip without an icon
 list:SetWidth(340)
 list:Render({ { kind = "chips", onClick = function() clicked = clicked + 1 end,
@@ -709,6 +736,28 @@ T.eq("pick: a full-size button", row.button.height, 22)
 T.eq("pick: second right line", row.right2.text, "same crafts")
 ui.fire(row.button, "OnClick")
 T.eq("pick: Use calls back", used, 1)
+
+-- A pick row's name and its line under it wrap left of the right texts and
+-- the button instead of being cut; the row grows with them, 40 the least.
+local longPick = { kind = "pick", icon = "i", text = "Heavy Scorpid Leggings of the Long Name", sub = "to learn: 55s 90c",
+    right = "+3g 35s", right2 = "same crafts", button = { text = "Use" } }
+list:Render({ longPick })
+row = list.rows[1]
+-- (room 340 - 36 - (4 + 58 + 8) - (66 + 8) = 160: the button and the wider right text)
+T.check("pick: the name wraps", row.text.wordWrap == true)
+T.eq("pick: in the room left of the right texts and the button", row.text.width, 160)
+T.check("fixture: the name is longer than its room", row.text:GetUnboundedStringWidth() > row.text.width)
+T.check("pick: its line under it wraps too", row.sub.wordWrap == true and row.sub.width == 160)
+T.eq("pick: one line each keeps 40", row.height, 40)
+row.text.stringHeight = 28   -- two lines on screen
+list:Render({ longPick })
+T.eq("pick: the row grows with its name", list.rows[1].height, (6 + 28 + 3) + 0 + 6)
+T.eq("pick: the line under it moves down", list.rows[1].sub.points[1][5], -(6 + 28 + 3))
+row.text.stringHeight = nil
+row.sub.stringHeight = 24     -- the line under it on two lines
+list:Render({ longPick })
+T.eq("pick: the row grows with the line under the name", list.rows[1].height, 23 + 24 + 6)
+row.sub.stringHeight = nil
 
 -- A wrapped line with an action: its text ends before the action.
 list:SetWidth(300)

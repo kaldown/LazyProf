@@ -271,6 +271,36 @@ for _, family in ipairs({ "forever", "classic" }) do
         window:SelectTab("path")
     end)
 
+    -- A long recipe name with its fee line under it: neither is cut. Both
+    -- wrap in the room left of the difference and Use, and the row grows.
+    T.section(family .. ": long names", function()
+        local p = family .. ": long names: "
+        local env = load(family)
+        local other = env.addon.OtherRecipes
+        local LONG = W.recipe(6, "Heavy Scorpid Leggings of the Long Name", 100, 150, 160, 170,
+            { unlearned = true, sourceInfo = { type = "trainer", cost = 5590 } })
+        local long = path()
+        long.prices[106] = 100
+        long.steps[1].alternatives = { { recipe = LONG, score = 1, color = "orange", expectedSkillups = 1, craftCost = 100 } }
+        show(env, long)
+        press(env, "Other recipes (1)")
+        local row = altRows(other)[1]
+        T.eq(p .. "fixture: its fee line", row.desc.sub, "to learn: 55s 90c")
+        T.check(p .. "fixture: the name is longer than its room", row.text:GetUnboundedStringWidth() > row.text.width,
+            row.text:GetUnboundedStringWidth() .. " in " .. tostring(row.text.width))
+        T.check(p .. "the name wraps", row.text.wordWrap == true)
+        T.check(p .. "the fee line wraps", row.sub.wordWrap == true)
+        T.eq(p .. "one line each: the row's least height", row.height, 40)
+        row.text.stringHeight = 28   -- two lines on screen
+        other:Refresh()
+        row = altRows(other)[1]
+        T.check(p .. "a name on two lines: the row grows", row.height > 40, row.height)
+        T.check(p .. "and its fee line moves under it", -row.sub.points[1][5] >= 6 + 28, row.sub.points[1][5])
+        row.text.stringHeight = nil
+        -- The plan's own run on the panel wraps the same way.
+        T.check(p .. "the plan's run wraps too", other.list.rows[2].text.wordWrap == true)
+    end)
+
     -- Escape closes planning (CloseSpecialWindows hides the window's frame):
     -- the panel goes with it.
     T.section(family .. ": escape in planning", function()

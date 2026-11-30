@@ -12,11 +12,18 @@ function Text.GapText(gap)
         math.floor(gap.from), math.floor(gap.to))
 end
 
--- "<qty>x <recipe>", with a suffix when a green recipe bridges a gap. Works
--- for a path step and for a craft stage.
-function Text.StepRecipeText(step)
+-- "<qty>x <recipe>". Works for a path step and for a craft stage.
+function Text.RecipeCount(step)
     local name = step.recipe and step.recipe.name or "Unknown"
-    local text = string.format("%dx %s", step.quantity, name)
+    return string.format("%dx %s", step.quantity, name)
+end
+
+-- "<qty>x <recipe>", with a suffix when a green recipe bridges a gap (the
+-- arrow's tooltip, the Other recipes panel; a step on the Crafts tab says it
+-- at the end of its skill line instead). Works for a path step and for a
+-- craft stage.
+function Text.StepRecipeText(step)
+    local text = Text.RecipeCount(step)
     if step.bridge then
         text = text .. " (green: no better recipe)"
     end

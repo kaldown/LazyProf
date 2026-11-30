@@ -448,6 +448,9 @@ end
 -- Tooltips and wording of the path's rows ------------------------------------------
 
 local BRIDGE_TEXT = "No orange or yellow recipe is available here, so this green recipe keeps you leveling."
+-- The end of a bridge step's skill line on the Crafts tab (its title is the
+-- plain recipe; the skill line, which wraps, says why it is there).
+local BRIDGE_SUB = " (no better recipe)"
 
 -- Tooltip of a craft run. unpriced: a reagent the run still has to get has
 -- no price to buy it, so no cost is stated; made: every such reagent is made
@@ -1014,9 +1017,10 @@ local function AddRun(rows, stage, learn, isCurrent, number, place, index, craft
     rows[#rows + 1] = {
         kind = "step", card = card, cardStyle = style, badge = { text = tostring(number), style = style },
         stage = stage, open = open, icon = stage.icon,
-        text = Text.StepRecipeText(stage), color = Views.DifficultyColor(stage.color),
+        text = Text.RecipeCount(stage), color = Views.DifficultyColor(stage.color),
         tag = isCurrent and "NOW" or nil,
-        sub = string.format("Skill %d to %d - ", stage.fromDisplay, stage.toDisplay) .. ColorWords(Text.ColorChanges(stage)),
+        sub = string.format("Skill %d to %d - ", stage.fromDisplay, stage.toDisplay) .. ColorWords(Text.ColorChanges(stage))
+            .. (stage.bridge and BRIDGE_SUB or ""),
         amount = amount, amountColor = amountColor, caption = caption,
         alpha = alpha, cardAlpha = stage.done and 0.5 or nil, tooltip = tooltip, onClick = toggle,
     }

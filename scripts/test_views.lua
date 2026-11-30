@@ -1525,7 +1525,15 @@ T.section("crafts list", function()
     T.eq("title: from the craft index", Views.ListTitle(view, "path").right,
         string.format("%d recipes, %d crafts", index.recipes, view.summary.crafts))
     T.eq("craft index: three recipes, 69 crafts", index.recipes .. "," .. index.crafts, "3,69")
-    T.eq("a bridge run keeps its note", find(rows, "x Shirt").text, "20x Shirt (green: no better recipe)")
+    -- A bridge run: its title is the recipe as any step's is; why a green
+    -- recipe is there ends its skill line (which wraps), not its title.
+    local bridge = find(rows, "x Shirt")
+    T.eq("a bridge run: its title is the plain recipe", bridge.text, "20x Shirt")
+    T.check("a bridge run: its skill line ends saying why",
+        bridge.sub:sub(-#" (no better recipe)") == " (no better recipe)", bridge.sub)
+    T.check("a bridge run: the skill line still starts with the range", bridge.sub:find("^Skill 160 to 180 %- ") ~= nil, bridge.sub)
+    T.check("fixture: an ordinary run's skill line says nothing of it",
+        find(rows, "x Gloves").sub:find("no better recipe", 1, true) == nil)
 
     -- Spare crafts: the counts are the shown ones.
     view = lwView({ margin = 15 })
