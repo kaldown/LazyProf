@@ -184,6 +184,8 @@ for _, family in ipairs({ "forever", "classic" }) do
             T.eq(p .. "the line: the text ends before the button", block.text.width,
                 window.frame:GetWidth() - 24 - 16 - block.button:GetWidth() - 8)
             T.eq(p .. "the line: as tall as three lines of text need", h, 4 + 36 + 12 + 2)
+            window:FillNext(nil)
+            T.check(p .. "the line: no step clears the text and the button", block.text.text == "" and not block.button.shown)
             window:Render()
         end
         ui.fire(env.window.nextBlock.button, "OnClick")

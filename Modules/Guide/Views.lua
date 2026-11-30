@@ -1240,7 +1240,8 @@ function Views.NextStep(view)
         if row.crafted then
             made = made + 1
             madeRow = row
-        elseif (row.toBuy or 0) > 0 then
+        end
+        if (row.toBuy or 0) > 0 then
             reagents = reagents + 1
         end
     end

@@ -977,7 +977,11 @@ end
 function GuideWindow:FillNext(step)
     self.nextStep = step
     local block = self.nextBlock
-    if not step then return end
+    if not step then
+        block.text:SetText("")
+        block.button:Hide()
+        return
+    end
     block.box:SetStyle(step.kind == "ready" and "ready" or "learn")
     block.text:SetText(LazyProf.Widgets.Coins(step.text))
     block.text:SetTextColor(1, 1, 1)

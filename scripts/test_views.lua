@@ -2502,6 +2502,9 @@ do
     T.eq("next: reagents to make are not ready", Views.NextStep(nview({ missing = { recipeRows = {},
         rows = { { crafted = true, name = "Bolt of Linen Cloth", craftQuantity = 55, toBuy = 0 } } } })).text,
         "Before you craft: make 55 Bolt of Linen Cloth.")
+    T.eq("next: a made reagent that still needs buying", Views.NextStep(nview({ missing = { recipeRows = {},
+        rows = { { crafted = true, craftQuantity = 55, name = "Bolt of Linen Cloth", toBuy = 2 } } } })).text,
+        "Before you craft: buy 1 reagent, then make 55 Bolt of Linen Cloth.")
     T.eq("next: buy, then make", Views.NextStep(nview({ missing = { recipeRows = {}, rows = { { toBuy = 3 },
         { crafted = true, name = "A", craftQuantity = 1, toBuy = 0 }, { crafted = true, name = "B", craftQuantity = 1, toBuy = 0 } } } })).text,
         "Before you craft: buy 1 reagent, then make 2 reagents.")
