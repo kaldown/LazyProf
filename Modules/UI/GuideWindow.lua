@@ -1,7 +1,8 @@
 -- Modules/UI/GuideWindow.lua
 -- The LazyProf window: one framed window with two tabs, Crafts and Shopping,
 -- under a shared header that answers how far (the target: a number box and a
--- slider from the real skill to the last cap) and what it costs (the receipt).
+-- slider from the real skill to the last cap) and what it costs (three boxes
+-- that read as one sum: You spend - Back from selling = Net cost).
 -- Everything else in the header - spare crafts, what crafts are
 -- counted as selling for, where prices come from, the recipe search, "Hide
 -- what I have" - is behind the "More options" switch.
@@ -20,8 +21,10 @@
 -- shown, so the list starts under whatever is there:
 --   strip       More options: spare crafts, selling, the price line
 --   planRow     planning: the profession dropdown
---   targetRow   "Level to", the number box, the slider and its end labels
---   receipt     the receipt's lines (Views.Receipt)
+--   targetRow   "Level to", the number box, the low end, the slider and the
+--               high end, on one row
+--   costBlock   "What it costs" over the cost's boxes and their footnotes
+--               (Views.CostBoxes)
 --   searchRow   More options, Crafts tab: the recipe search
 --   shopRow     More options, Shopping tab: "Hide what I have"
 --   listTitle   the title over the list (Views.ListTitle) with a rule under
@@ -42,8 +45,10 @@ local SALE_MODE = LazyProf.Constants.SALE_MODE
 local GuideWindow = {}
 LazyProf.GuideWindow = GuideWindow
 
-local DEFAULT_WIDTH = 420
-local MIN_WIDTH, MAX_WIDTH = 380, 640
+-- (The minimum is the default: a size saved smaller by an older build is
+-- raised to it, and the layout has one narrowest case to hold.)
+local DEFAULT_WIDTH = 460
+local MIN_WIDTH, MAX_WIDTH = 460, 640
 -- (With every block of the header shown - More options in planning - the
 -- list still has room for a handful of rows at the minimum height.)
 local MIN_HEIGHT, MAX_HEIGHT = 440, 900
@@ -55,18 +60,24 @@ local PLANNING_HEIGHT = 540
 local MARGIN = 12
 local STATUS_CENTER = 38          -- the status line and the options switch share this centre line
 local HEADER_TOP = 52
-local MORE_WIDTH, MORE_HEIGHT = 104, 20
 local STRIP_HEIGHT = 76           -- strategy row, selling row, price line
 local PLAN_ROW_HEIGHT = 30
-local TARGET_HEIGHT = 62          -- label and box, slider, end labels
-local SLIDER_TOP = 28
-local RECEIPT_PAD = 5             -- above the first and below the last line
-local RECEIPT_LINE = 14           -- a line of the receipt that does not wrap
-local RECEIPT_SPACING = 2
-local RECEIPT_GAP = 8             -- between the label, amount and note columns
-local RECEIPT_AMOUNT_WIDTH = 84   -- an amount to the copper ("888g 88s 88c")
-local RECEIPT_NOTE_MIN = 60
-local RECEIPT_INDENT = 10          -- a note on its own line under its label
+local LEVEL_HEIGHT = 34           -- "Level to", the box, the low end, the slider, the high end
+local LEVEL_LABEL_GAP = 12        -- between "Level to" and the box (the box's art reaches left of it)
+local LEVEL_GAP = 8               -- between the box, the two ends and the slider
+-- What it costs: the title line, then the boxes on one row, then footnotes.
+local COST_ROW_TOP = 26           -- the boxes' top in the block, under the title line
+local COST_OPERATOR = 14          -- the room of a sign between two boxes
+local COST_GAP = 4                -- between a box and a sign
+local COST_WEIGHTS = { spend = 1.15, back = 0.95, net = 1.2 }   -- shares of the row
+local COST_PAD_X, COST_PAD_Y = 8, 6   -- inside a box
+local COST_LINE = 12              -- a caption, note or footnote line (body font)
+local COST_AMOUNT_LINE = 16       -- an amount in the strong font
+local COST_TOTAL_LINE = 20        -- an amount in the total font
+local COST_SPACING = 2            -- between the lines of a box, and between footnotes
+local COST_NOTE_GAP = 6           -- between a note's label and its amount on one line
+local COST_FOOT_TOP = 4           -- between the boxes and the first footnote
+local COST_BOTTOM = 4             -- under the block's last line
 local SEARCH_HEIGHT = 26
 local SHOP_ROW_HEIGHT = 26
 local LIST_GAP = 4                -- between the header and the list's box
@@ -83,6 +94,7 @@ local LIST_LEFT, LIST_RIGHT, LIST_BOTTOM = 10, 30, 20
 
 local GOLD = { 1, 0.82, 0 }
 local WHITE = { 1, 1, 1 }
+local GREY = { 0.7, 0.7, 0.7 }
 
 -- Tabs in display order. key names the tab in saved data. (A tab saved by an
 -- older build as "guide" or "steps" is not in the list and opens the first.)
@@ -111,8 +123,15 @@ GuideWindow.profKey = nil
 GuideWindow.notice = nil      -- text shown instead of a path (no recipe data)
 GuideWindow.tab = "path"
 GuideWindow.target = nil      -- Views.Target of the view drawn last (the slider's model)
-GuideWindow.receiptLines = {} -- Views.Receipt of the view drawn last
-GuideWindow.receiptRows = {}  -- the receipt's font strings: [i] = { label, amount, note }
+GuideWindow.cost = { boxes = {}, operators = {}, footnotes = {} }   -- Views.CostBoxes of the view drawn last
+-- The cost block's frames, made as they are needed:
+--   costBoxes[i]      { frame, caption, amount, notes = { { label, amount } } }
+--                     (a note that is only a text uses its label; its amount is hidden)
+--   costOperators[i]  the sign after box i
+--   costFoot[i]       footnote i
+GuideWindow.costBoxes = {}
+GuideWindow.costOperators = {}
+GuideWindow.costFoot = {}
 -- What the player opened and typed, kept per profession for the session:
 --   expanded     [Views.RowKey(stage)] = place: the step shown open, by its
 --                place among the runs of its recipe (Views.RunPlaces; a rank
@@ -237,7 +256,7 @@ function GuideWindow:BuildView(path, mode, plain)
 
     -- The account of the whole path: its shopping list from the stages'
     -- quantities (so the margin is in it), less what the crafts sell for,
-    -- and what the owned stock saves. The receipt and the Shopping tab are
+    -- and what the owned stock saves. The cost and the Shopping tab are
     -- both drawn from it. Sale values still waiting for item data are counted
     -- now, not when the path was built.
     local shoppingSteps = LazyProf.Stages.ShoppingSteps(stages)
@@ -326,6 +345,48 @@ local function Block(body, height)
     return block
 end
 
+local function SetColor(region, color)
+    region:SetTextColor(color[1], color[2], color[3])
+end
+
+-- The width a font string's text takes on one line, whatever width the
+-- string was given (WoW Forever: GetUnboundedStringWidth,
+-- SimpleFontStringAPIDocumentation.lua:398; a client without it gives
+-- GetStringWidth).
+local function OneLineWidth(fontString)
+    if fontString.GetUnboundedStringWidth then
+        return fontString:GetUnboundedStringWidth() or 0
+    end
+    return fontString:GetStringWidth() or 0
+end
+
+-- A title line at the top of a block: the title in the title font at the
+-- left, a grey text at the right, a thin rule under them. textLeft /
+-- textRight and ruleLeft / ruleRight are insets from the block's sides.
+-- Sets block.title, block.right and block.rule. (The list's title and the
+-- cost's: the same kind of line.)
+local function TitleLine(block, textLeft, textRight, ruleLeft, ruleRight)
+    local Widgets = LazyProf.Widgets
+    block.right = block:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
+    block.right:SetPoint("TOPRIGHT", block, "TOPRIGHT", -textRight, -(LIST_TITLE_TOP + 2))
+    block.right:SetJustifyH("RIGHT")
+    block.right:SetWordWrap(false)
+    SetColor(block.right, LIST_TITLE_RIGHT_COLOR)
+    block.title = block:CreateFontString(nil, "OVERLAY", Widgets.Fonts.title)
+    block.title:SetPoint("TOPLEFT", block, "TOPLEFT", textLeft, -LIST_TITLE_TOP)
+    block.title:SetPoint("RIGHT", block.right, "LEFT", -8, 0)
+    block.title:SetJustifyH("LEFT")
+    block.title:SetWordWrap(false)
+    block.rule = block:CreateTexture(nil, "ARTWORK")
+    local rule = LIST_TITLE_RULE_COLOR
+    block.rule:SetColorTexture(rule[1], rule[2], rule[3], rule[4])
+    block.rule:SetHeight(1)
+    -- (The rule's bottom is LIST_TITLE_RULE above the line's.)
+    local ruleTop = -(LIST_TITLE_HEIGHT - LIST_TITLE_RULE - 1)
+    block.rule:SetPoint("TOPLEFT", block, "TOPLEFT", ruleLeft, ruleTop)
+    block.rule:SetPoint("TOPRIGHT", block, "TOPRIGHT", -ruleRight, ruleTop)
+end
+
 function GuideWindow:Build()
     if self.frame then return end
     local Widgets, PanelShell = LazyProf.Widgets, LazyProf.PanelShell
@@ -406,18 +467,14 @@ function GuideWindow:Build()
         end
     end)
 
-    -- Status line: skill and cap on the left, the options switch on the right
-    self.moreBtn = CreateFrame("Button", nil, body, "UIPanelButtonTemplate")
-    self.moreBtn:SetSize(MORE_WIDTH, MORE_HEIGHT)
+    -- Status line: skill and cap on the left, the options switch (a stock
+    -- button as wide as its label) on the right
+    self.moreBtn = Widgets.CreateButton(body, "More options", function() self:OnMoreOptions() end)
     self.moreBtn:SetPoint("RIGHT", body, "TOPRIGHT", -MARGIN, -STATUS_CENTER)
-    self.moreBtn:SetNormalFontObject(_G.GameFontNormalSmall or "GameFontNormalSmall")
-    self.moreBtn:SetHighlightFontObject(_G.GameFontHighlightSmall or "GameFontHighlightSmall")
-    self.moreBtn:SetText("More options")
-    self.moreBtn:SetScript("OnClick", function() self:OnMoreOptions() end)
 
     -- (Bounded by the switch, so a long status is cut short, never drawn
     -- over it.)
-    self.status = body:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    self.status = body:CreateFontString(nil, "OVERLAY", Widgets.Fonts.strong)
     self.status:SetPoint("LEFT", body, "TOPLEFT", MARGIN, -STATUS_CENTER)
     self.status:SetPoint("RIGHT", self.moreBtn, "LEFT", -8, 0)
     self.status:SetJustifyH("LEFT")
@@ -487,12 +544,12 @@ function GuideWindow:Build()
         self:OpenPlanning(profKey)
     end)
 
-    -- The target: "Level to", a number box, and a slider from the real skill
-    -- to the last cap with its ends named underneath
-    local targetRow = Block(body, TARGET_HEIGHT)
+    -- The target on one row: "Level to", a number box, then the slider from
+    -- the real skill to the last cap with its two ends named beside it
+    local targetRow = Block(body, LEVEL_HEIGHT)
     self.targetRow = targetRow
-    self.targetLabel = targetRow:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    self.targetLabel:SetPoint("TOPLEFT", MARGIN, -8)
+    self.targetLabel = targetRow:CreateFontString(nil, "OVERLAY", Widgets.Fonts.title)
+    self.targetLabel:SetPoint("LEFT", targetRow, "LEFT", MARGIN, 0)
     self.targetLabel:SetText("Level to")
 
     self.targetInput = Widgets.CreateNumericInput(targetRow, "LazyProfGuideTarget", 40, 3, function(value)
@@ -505,7 +562,14 @@ function GuideWindow:Build()
         end
         return target
     end)
-    self.targetInput:SetPoint("LEFT", self.targetLabel, "RIGHT", 12, 0)
+    self.targetInput:SetPoint("LEFT", self.targetLabel, "RIGHT", LEVEL_LABEL_GAP, 0)
+
+    self.sliderMin = targetRow:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
+    self.sliderMin:SetPoint("LEFT", self.targetInput.frame, "RIGHT", LEVEL_GAP, 0)
+    SetColor(self.sliderMin, GREY)
+    self.sliderMax = targetRow:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
+    self.sliderMax:SetPoint("RIGHT", targetRow, "RIGHT", -MARGIN, 0)
+    SetColor(self.sliderMax, GREY)
 
     self.slider = Widgets.CreateSlider(targetRow, "LazyProfGuideSlider", {
         -- Moving the handle only rewrites the number in the box...
@@ -517,21 +581,16 @@ function GuideWindow:Build()
             self:OnSliderReleased(value)
         end,
     })
-    self.slider:SetPoint("TOPLEFT", targetRow, "TOPLEFT", MARGIN + 2, -SLIDER_TOP)
-    self.slider:SetPoint("TOPRIGHT", targetRow, "TOPRIGHT", -(MARGIN + 2), -SLIDER_TOP)
-    self.sliderMin = targetRow:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    self.sliderMin:SetPoint("TOPLEFT", self.slider.frame, "BOTTOMLEFT", 0, -1)
-    self.sliderMax = targetRow:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    self.sliderMax:SetPoint("TOPRIGHT", self.slider.frame, "BOTTOMRIGHT", 0, -1)
+    -- (The track takes what the label, the box and the two ends leave.)
+    self.slider:SetPoint("LEFT", self.sliderMin, "RIGHT", LEVEL_GAP, 0)
+    self.slider:SetPoint("RIGHT", self.sliderMax, "LEFT", -LEVEL_GAP, 0)
 
-    -- The receipt: its lines are made as they are needed
-    local receipt = Block(body, 2 * RECEIPT_PAD + RECEIPT_LINE)
-    self.receipt = receipt
-    self.receiptRows = {}
-    receipt.bg = receipt:CreateTexture(nil, "BACKGROUND")
-    receipt.bg:SetColorTexture(0, 0, 0, 0.25)
-    receipt.bg:SetPoint("TOPLEFT", MARGIN - 6, 0)
-    receipt.bg:SetPoint("BOTTOMRIGHT", -(MARGIN - 6), 0)
+    -- What it costs: a title line like the list's, then the boxes, their
+    -- signs and the footnotes, made as they are needed (FillCost)
+    local costBlock = Block(body, COST_ROW_TOP)
+    self.costBlock = costBlock
+    TitleLine(costBlock, MARGIN, MARGIN, MARGIN, MARGIN)
+    self.costBoxes, self.costOperators, self.costFoot = {}, {}, {}
 
     -- Crafts tab, More options: recipe search above the list
     local searchRow = Block(body, SEARCH_HEIGHT)
@@ -554,24 +613,10 @@ function GuideWindow:Build()
 
     -- The title over the list: "Your plan" and "2 recipes, 22 crafts" at the
     -- right, a rule under them
+    -- (Its texts and rule line up with the list's box under it.)
     local listTitle = Block(body, LIST_TITLE_HEIGHT)
     self.listTitle = listTitle
-    listTitle.right = listTitle:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
-    listTitle.right:SetPoint("TOPRIGHT", listTitle, "TOPRIGHT", -(LIST_RIGHT - LIST_BOX_INSET), -(LIST_TITLE_TOP + 2))
-    listTitle.right:SetJustifyH("RIGHT")
-    listTitle.right:SetWordWrap(false)
-    listTitle.right:SetTextColor(LIST_TITLE_RIGHT_COLOR[1], LIST_TITLE_RIGHT_COLOR[2], LIST_TITLE_RIGHT_COLOR[3])
-    listTitle.title = listTitle:CreateFontString(nil, "OVERLAY", Widgets.Fonts.title)
-    listTitle.title:SetPoint("TOPLEFT", listTitle, "TOPLEFT", LIST_LEFT, -LIST_TITLE_TOP)
-    listTitle.title:SetPoint("RIGHT", listTitle.right, "LEFT", -8, 0)
-    listTitle.title:SetJustifyH("LEFT")
-    listTitle.title:SetWordWrap(false)
-    listTitle.rule = listTitle:CreateTexture(nil, "ARTWORK")
-    local rule = LIST_TITLE_RULE_COLOR
-    listTitle.rule:SetColorTexture(rule[1], rule[2], rule[3], rule[4])
-    listTitle.rule:SetHeight(1)
-    listTitle.rule:SetPoint("BOTTOMLEFT", listTitle, "BOTTOMLEFT", LIST_LEFT - LIST_BOX_INSET, LIST_TITLE_RULE)
-    listTitle.rule:SetPoint("BOTTOMRIGHT", listTitle, "BOTTOMRIGHT", -(LIST_RIGHT - LIST_BOX_INSET), LIST_TITLE_RULE)
+    TitleLine(listTitle, LIST_LEFT, LIST_RIGHT - LIST_BOX_INSET, LIST_LEFT - LIST_BOX_INSET, LIST_RIGHT - LIST_BOX_INSET)
 
     -- The tab's list, in a dark box a little larger than it
     self.listBox = Widgets.CreateBox(body, "well")
@@ -667,129 +712,233 @@ function GuideWindow:ProfessionOptions()
     return options
 end
 
--- One line of the receipt: its three font strings, made the first time a
--- receipt has that many lines.
-local function ReceiptRow(self, index)
-    local row = self.receiptRows[index]
-    if not row then
-        local receipt = self.receipt
-        row = {
-            label = receipt:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"),
-            amount = receipt:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"),
-            note = receipt:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"),
-        }
-        row.label:SetJustifyH("LEFT")
-        row.label:SetWordWrap(false)
-        row.amount:SetJustifyH("RIGHT")
-        row.amount:SetWordWrap(false)
-        row.note:SetJustifyH("LEFT")
-        row.note:SetJustifyV("TOP")
-        row.note:SetWordWrap(true)
-        self.receiptRows[index] = row
-    end
-    return row
+-- Box `index` of the cost block: its frame (a box of the widget kit), its
+-- caption and its amount, made the first time a cost has that many boxes.
+local function CostBox(self, index)
+    local box = self.costBoxes[index]
+    if box then return box end
+    local Widgets = LazyProf.Widgets
+    local frame = Widgets.CreateBox(self.costBlock, "plain")
+    box = { frame = frame, notes = {} }
+    box.caption = frame:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
+    box.caption:SetJustifyH("LEFT")
+    box.caption:SetJustifyV("TOP")
+    box.caption:SetWordWrap(true)
+    box.amount = frame:CreateFontString(nil, "OVERLAY", Widgets.Fonts.strong)
+    box.amount:SetJustifyH("LEFT")
+    box.amount:SetWordWrap(false)
+    self.costBoxes[index] = box
+    return box
 end
 
-local function SetColor(region, color)
-    region:SetTextColor(color[1], color[2], color[3])
+-- Note `index` of a box: a label and an amount (a note that is only a text
+-- uses the label).
+local function CostNote(box, index)
+    local note = box.notes[index]
+    if note then return note end
+    local Widgets = LazyProf.Widgets
+    note = {
+        label = box.frame:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body),
+        amount = box.frame:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body),
+    }
+    note.label:SetJustifyH("LEFT")
+    note.label:SetJustifyV("TOP")
+    note.amount:SetJustifyH("RIGHT")
+    note.amount:SetWordWrap(false)
+    box.notes[index] = note
+    return note
 end
 
--- Put a view's receipt (Views.Receipt) into the font strings. LayoutReceipt
--- places them.
-function GuideWindow:FillReceipt(lines)
-    self.receiptLines = lines
-    for i, line in ipairs(lines) do
-        local row = ReceiptRow(self, i)
-        if line.amount then
-            row.label:SetText(line.label or "")
-            SetColor(row.label, line.key == "net" and GOLD or WHITE)
-            row.amount:SetText(line.amount)
-            SetColor(row.amount, line.amountColor or WHITE)
-            row.label:Show()
-            row.amount:Show()
-        else
-            row.label:Hide()
-            row.amount:Hide()
-        end
-        row.note:SetText(line.note or "")
-        SetColor(row.note, line.color or WHITE)
-        row.note:SetShown(line.note ~= nil)
-    end
-    for i = #lines + 1, #self.receiptRows do
-        local row = self.receiptRows[i]
-        row.label:Hide()
-        row.amount:Hide()
-        row.note:Hide()
-    end
+-- A font string of the cost block (a sign between boxes, a footnote), from
+-- `list`, made the first time it is needed.
+local function CostText(self, list, index, font)
+    local text = list[index]
+    if text then return text end
+    text = self.costBlock:CreateFontString(nil, "OVERLAY", LazyProf.Widgets.Fonts[font])
+    text:SetJustifyH("LEFT")
+    text:SetJustifyV("TOP")
+    list[index] = text
+    return text
 end
 
--- The width a font string's text takes on one line, whatever width the
--- string was given (WoW Forever: GetUnboundedStringWidth,
--- SimpleFontStringAPIDocumentation.lua:398; a client without it gives
--- GetStringWidth).
-local function OneLineWidth(fontString)
-    if fontString.GetUnboundedStringWidth then
-        return fontString:GetUnboundedStringWidth() or 0
-    end
-    return fontString:GetStringWidth() or 0
-end
+-- Put a view's cost (Views.CostBoxes) into the cost block's frames; every
+-- text goes through the coin icons. LayoutCost places and sizes them.
+function GuideWindow:FillCost(cost)
+    local Coins = LazyProf.Widgets.Coins
+    self.cost = cost
+    local block = self.costBlock
+    block.title:SetText(Coins(cost.title or ""))
+    block.right:SetText(Coins(cost.right or ""))
 
--- Place the receipt's lines for a window `width` wide and return the height
--- they take. Three columns: the labels, as wide as the widest of them; the
--- amounts, right-aligned, wide enough for an amount to the copper; the notes
--- in what is left. A note longer than that room would break inside an
--- amount, so it goes whole on its own line under its label, a little in, and
--- wraps only if the window is too narrow even for that. A line that is only
--- a note spans the window and wraps. Nothing is cut.
--- (Text is measured with the font string's own GetStringWidth and, once a
--- width is set and wrapping is on, GetStringHeight: WoW Forever,
--- Blizzard_APIDocumentationGenerated/SimpleFontStringAPIDocumentation.lua:339,
--- 325, SetWordWrap :720. The row list measures its wrapped rows the same way.)
-function GuideWindow:LayoutReceipt(width)
-    local lines, receipt = self.receiptLines, self.receipt
-    local labelWidth, amountWidth = 0, RECEIPT_AMOUNT_WIDTH
-    for i, line in ipairs(lines) do
-        if line.amount then
-            local row = self.receiptRows[i]
-            labelWidth = math.max(labelWidth, row.label:GetStringWidth() or 0)
-            amountWidth = math.max(amountWidth, row.amount:GetStringWidth() or 0)
-        end
-    end
-    local amountRight = MARGIN + labelWidth + RECEIPT_GAP + amountWidth
-    local noteLeft = amountRight + RECEIPT_GAP
-    local noteWidth = math.max(RECEIPT_NOTE_MIN, width - MARGIN - noteLeft)
-    local fullWidth = math.max(RECEIPT_NOTE_MIN, width - 2 * MARGIN)
-
-    local y = RECEIPT_PAD
-    for i, line in ipairs(lines) do
-        local row = self.receiptRows[i]
-        local note = row.note
-        note:ClearAllPoints()
-        local noteTop = y
-        if line.amount then
-            row.label:ClearAllPoints()
-            row.label:SetPoint("TOPLEFT", receipt, "TOPLEFT", MARGIN, -y)
-            row.amount:ClearAllPoints()
-            row.amount:SetPoint("TOPRIGHT", receipt, "TOPLEFT", amountRight, -y)
-            if line.note and OneLineWidth(note) > noteWidth then
-                noteTop = y + RECEIPT_LINE + RECEIPT_SPACING
-                note:SetWidth(math.max(RECEIPT_NOTE_MIN, fullWidth - RECEIPT_INDENT))
-                note:SetPoint("TOPLEFT", receipt, "TOPLEFT", MARGIN + RECEIPT_INDENT, -noteTop)
+    for i, data in ipairs(cost.boxes) do
+        local box = CostBox(self, i)
+        box.frame:SetStyle(data.strong and "current" or "plain")
+        box.caption:SetText(Coins(data.caption or ""))
+        SetColor(box.caption, data.strong and GOLD or GREY)
+        box.amount:SetText(Coins(data.amount or ""))
+        for n, item in ipairs(data.notes) do
+            local note = CostNote(box, n)
+            if item.text then
+                note.label:SetText(Coins(item.text))
+                note.label:SetWordWrap(true)
+                note.amount:SetText("")
+                note.amount:Hide()
             else
-                note:SetWidth(noteWidth)
-                note:SetPoint("TOPLEFT", receipt, "TOPLEFT", noteLeft, -y)
+                note.label:SetText(Coins(item.label))
+                note.label:SetWordWrap(false)
+                note.amount:SetText(Coins(item.amount))
+                note.amount:Show()
             end
-        else
-            note:SetWidth(fullWidth)
-            note:SetPoint("TOPLEFT", receipt, "TOPLEFT", MARGIN, -y)
+            SetColor(note.label, GREY)
+            SetColor(note.amount, GREY)
+            note.label:Show()
         end
-        local height = RECEIPT_LINE
-        if line.note then
-            height = math.max(height, note:GetStringHeight() or 0)
+        for n = #data.notes + 1, #box.notes do
+            box.notes[n].label:Hide()
+            box.notes[n].amount:Hide()
         end
-        y = noteTop + height + RECEIPT_SPACING
+        box.frame:Show()
     end
-    return y - RECEIPT_SPACING + RECEIPT_PAD
+    for i = #cost.boxes + 1, #self.costBoxes do
+        self.costBoxes[i].frame:Hide()
+    end
+
+    for i, sign in ipairs(cost.operators) do
+        local op = CostText(self, self.costOperators, i, "strong")
+        op:SetText(Coins(sign))
+        SetColor(op, GREY)
+        op:Show()
+    end
+    for i = #cost.operators + 1, #self.costOperators do
+        self.costOperators[i]:Hide()
+    end
+
+    for i, foot in ipairs(cost.footnotes) do
+        local line = CostText(self, self.costFoot, i, "body")
+        line:SetWordWrap(true)
+        line:SetText(Coins(foot.text or ""))
+        SetColor(line, foot.color or GREY)
+        line:Show()
+    end
+    for i = #cost.footnotes + 1, #self.costFoot do
+        self.costFoot[i]:Hide()
+    end
+end
+
+-- Lay a box's content out top down for a box `width` wide and return the
+-- height it needs: the caption (wraps when it does not fit), the amount, the
+-- notes. The result's amount is in the total font when it fits the inside in
+-- it, else in the strong font. A note's label is at the left and its amount
+-- at the right; when both do not fit the inside, the amount goes on a line
+-- of its own, right-aligned. A note that is only a text wraps. Nothing is cut.
+-- (Measured with GetUnboundedStringWidth, and with GetStringHeight
+-- once a width is set and wrapping is on: WoW Forever,
+-- Blizzard_APIDocumentationGenerated/SimpleFontStringAPIDocumentation.lua:398,
+-- 325, SetWordWrap :720.)
+local function LayoutCostBox(box, data, width)
+    local Widgets = LazyProf.Widgets
+    local frame = box.frame
+    local inner = math.max(1, width - 2 * COST_PAD_X)
+    local y = COST_PAD_Y
+
+    box.caption:ClearAllPoints()
+    box.caption:SetWidth(inner)
+    box.caption:SetPoint("TOPLEFT", frame, "TOPLEFT", COST_PAD_X, -y)
+    y = y + math.max(COST_LINE, box.caption:GetStringHeight() or 0) + COST_SPACING
+
+    local amount, font, line = box.amount, "strong", COST_AMOUNT_LINE
+    if data.strong then
+        amount:SetFontObject(Widgets.Font("total"))
+        if OneLineWidth(amount) <= inner then
+            font, line = "total", COST_TOTAL_LINE
+        end
+    end
+    amount:SetFontObject(Widgets.Font(font))
+    -- (After the font: a font object brings a colour of its own.)
+    SetColor(amount, data.amountColor or WHITE)
+    amount:ClearAllPoints()
+    amount:SetWidth(math.max(inner, math.ceil(OneLineWidth(amount))))
+    amount:SetPoint("TOPLEFT", frame, "TOPLEFT", COST_PAD_X, -y)
+    y = y + line + COST_SPACING
+
+    for n, item in ipairs(data.notes) do
+        local note = box.notes[n]
+        note.label:ClearAllPoints()
+        note.amount:ClearAllPoints()
+        note.label:SetWidth(inner)
+        note.label:SetPoint("TOPLEFT", frame, "TOPLEFT", COST_PAD_X, -y)
+        if item.text then
+            y = y + math.max(COST_LINE, note.label:GetStringHeight() or 0) + COST_SPACING
+        else
+            local amountWidth = math.ceil(OneLineWidth(note.amount))
+            note.amount:SetWidth(amountWidth)
+            if math.ceil(OneLineWidth(note.label)) + COST_NOTE_GAP + amountWidth > inner then
+                y = y + COST_LINE + COST_SPACING
+            end
+            note.amount:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -COST_PAD_X, -y)
+            y = y + COST_LINE + COST_SPACING
+        end
+    end
+    return y - COST_SPACING + COST_PAD_Y
+end
+
+-- Place the cost for a window `width` wide and return the block's height.
+-- The boxes share one row from margin to margin, with a sign between two
+-- (COST_OPERATOR each) and COST_GAP between the parts; what is left goes to
+-- the boxes by COST_WEIGHTS (whole widths, the last box takes what rounding
+-- leaves). The boxes of the row are as tall as the tallest. The footnotes
+-- span the row under them and wrap.
+function GuideWindow:LayoutCost(width)
+    local cost, block = self.cost, self.costBlock
+    local boxes, signs = cost.boxes, #cost.operators
+    local rowWidth = width - 2 * MARGIN
+    local room = rowWidth - signs * COST_OPERATOR - (#boxes + signs - 1) * COST_GAP
+    local total = 0
+    for _, data in ipairs(boxes) do
+        total = total + (COST_WEIGHTS[data.key] or 1)
+    end
+    local widths, used = {}, 0
+    for i, data in ipairs(boxes) do
+        if i < #boxes then
+            widths[i] = math.floor(room * (COST_WEIGHTS[data.key] or 1) / total)
+            used = used + widths[i]
+        else
+            widths[i] = room - used
+        end
+    end
+
+    local rowHeight = 0
+    for i, data in ipairs(boxes) do
+        rowHeight = math.max(rowHeight, LayoutCostBox(self.costBoxes[i], data, widths[i]))
+    end
+    local x = MARGIN
+    for i = 1, #boxes do
+        local frame = self.costBoxes[i].frame
+        frame:ClearAllPoints()
+        frame:SetPoint("TOPLEFT", block, "TOPLEFT", x, -COST_ROW_TOP)
+        frame:SetSize(widths[i], rowHeight)
+        x = x + widths[i] + COST_GAP
+        if i <= signs then
+            local op = self.costOperators[i]
+            op:ClearAllPoints()
+            op:SetPoint("CENTER", block, "TOPLEFT", x + COST_OPERATOR / 2, -(COST_ROW_TOP + rowHeight / 2))
+            x = x + COST_OPERATOR + COST_GAP
+        end
+    end
+
+    local y = COST_ROW_TOP + rowHeight
+    if #cost.footnotes > 0 then
+        y = y + COST_FOOT_TOP
+        for i = 1, #cost.footnotes do
+            local line = self.costFoot[i]
+            line:ClearAllPoints()
+            line:SetWidth(rowWidth)
+            line:SetPoint("TOPLEFT", block, "TOPLEFT", MARGIN, -y)
+            y = y + math.max(COST_LINE, line:GetStringHeight() or 0) + COST_SPACING
+        end
+        y = y - COST_SPACING
+    end
+    return y + COST_BOTTOM
 end
 
 -- Stack the header's blocks from what is shown and give the list the rest.
@@ -817,8 +966,8 @@ function GuideWindow:Layout()
     place(self.strip, advanced)
     place(self.planRow, self.mode == "planning")
     place(self.targetRow, path ~= nil and self.target ~= nil)
-    local hasReceipt = path ~= nil and #self.receiptLines > 0
-    place(self.receipt, hasReceipt, hasReceipt and self:LayoutReceipt(width) or nil)
+    local hasCost = path ~= nil and #self.cost.boxes > 0
+    place(self.costBlock, hasCost, hasCost and self:LayoutCost(width) or nil)
     place(self.searchRow, advanced and self.tab == "path")
     place(self.shopRow, advanced and self.tab == "shopping")
     place(self.listTitle, self.listTitleShown)
@@ -1088,7 +1237,7 @@ function GuideWindow:Render()
     local header = Views.Header(view)
     self.frame.title:SetText(header.title)
     self.status:SetText(header.status)
-    self.moreBtn:SetText((path and view.advanced) and "Fewer options" or "More options")
+    LazyProf.Widgets.SetButton(self.moreBtn, (path and view.advanced) and "Fewer options" or "More options")
 
     if path then
         self.marginBox:SetChecked(profile.useMargin)
@@ -1108,7 +1257,7 @@ function GuideWindow:Render()
 
     self.target = path and Views.Target(view) or nil
     self:ShowTarget()
-    self:FillReceipt(path and Views.Receipt(view) or {})
+    self:FillCost(Views.CostBoxes(view))
 
     -- The list's title is known before the header is laid out: it takes room.
     local rows, title = self:TabRows()
@@ -1177,7 +1326,7 @@ function GuideWindow:Context()
             self:Recalculate("recipe pinned")
         end,
         -- "I craft it" / "I buy it": a choice per character and item. It
-        -- changes the shopping list (and with it the receipt), never the path.
+        -- changes the shopping list (and with it the cost), never the path.
         onCraftChoice = function(row, choice)
             LazyProf.CharStore:Get().craftChoices[row.itemId] = choice
             self:Render()

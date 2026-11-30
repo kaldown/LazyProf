@@ -29,10 +29,13 @@ local function Addon()
     return _G.LazyProf
 end
 
--- Plain text: colour codes, textures and links stripped.
+-- Plain text: coin icons back to letters ("65g 49s 63c"), colour codes,
+-- other textures and links stripped.
+local COIN_LETTERS = { Gold = "g", Silver = "s", Copper = "c" }
 local function Plain(s)
     if s == nil then return "" end
     s = tostring(s)
+    s = s:gsub("|TInterface\\MoneyFrame\\UI%-(%a+)Icon[^|]*|t", function(kind) return COIN_LETTERS[kind] or "" end)
     s = s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("|A.-|a", "")
     s = s:gsub("|H.-|h(.-)|h", "%1"):gsub("|n", " / "):gsub("\r?\n", " / ")
     return s
@@ -320,16 +323,32 @@ local function Describe(self)
     Add(self, "title:", Plain(frame.title and frame.title:GetText()))
     Add(self, "status:", Plain(window.status and window.status:GetText()))
     Add(self, "tab:", tostring(window.tab), " more options:", tostring(self.addon.db.profile.showAdvanced and "on" or "off"))
-    for _, row in ipairs(window.receiptRows or {}) do
-        local parts = {}
-        for _, key in ipairs({ "label", "amount", "note" }) do
-            local region = row[key]
-            if region and region:IsShown() and Plain(region:GetText()) ~= "" then
-                parts[#parts + 1] = Plain(region:GetText()) ..
-                    ((region.IsTruncated and region:IsTruncated() == true) and " TRUNC" or "")
+    -- The cost: "cost: <caption> | <amount> | <note>; <note>" per box, then
+    -- "cost note: <text>" per footnote; a cut text marked TRUNC.
+    local function shown(region)
+        if not (region and region:IsShown()) then return nil end
+        local text = Plain(region:GetText())
+        if text == "" then return nil end
+        return text .. ((region.IsTruncated and region:IsTruncated() == true) and " TRUNC" or "")
+    end
+    if window.costBlock and window.costBlock:IsShown() then
+        for _, box in ipairs(window.costBoxes or {}) do
+            if box.frame:IsShown() then
+                local parts, notes = {}, {}
+                parts[#parts + 1] = shown(box.caption)
+                parts[#parts + 1] = shown(box.amount)
+                for _, note in ipairs(box.notes or {}) do
+                    local label, amount = shown(note.label), shown(note.amount)
+                    if label then notes[#notes + 1] = label .. (amount and (" " .. amount) or "") end
+                end
+                if #notes > 0 then parts[#parts + 1] = table.concat(notes, "; ") end
+                Add(self, "cost:", table.concat(parts, " | "))
             end
         end
-        if #parts > 0 then Add(self, "receipt:", table.concat(parts, " | ")) end
+        for _, foot in ipairs(window.costFoot or {}) do
+            local text = shown(foot)
+            if text then Add(self, "cost note:", text) end
+        end
     end
     local list = window.list and window.list.frame
     local rows = Rows(window)

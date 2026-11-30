@@ -9,7 +9,7 @@
 --   env.calls                          -- names of stubbed calls, in order
 --   W.recipe(...), W.step(...), W.path(extra)
 --   W.rowTexts(window), W.findRow(window, text), W.findButton(window, text) -> row, button
---   W.receiptTexts(window)
+--   W.costTexts(window), W.plain(text)
 
 local fakeui = require("scripts.lib.fakeui")
 
@@ -250,21 +250,40 @@ function M.rowTexts(window)
     return out
 end
 
--- The receipt's lines as shown, one per line: label, amount and note joined
--- with " | " (a line that is only a note is just the note).
-function M.receiptTexts(window)
+-- A text as the views wrote it: the coin icons the widget layer put in
+-- turned back into letters ("65g 49s 63c"), colour codes left out.
+local COIN_LETTERS = { Gold = "g", Silver = "s", Copper = "c" }
+function M.plain(text)
+    if type(text) ~= "string" then return text end
+    text = text:gsub("|TInterface\\MoneyFrame\\UI%-(%a+)Icon[^|]*|t", function(kind) return COIN_LETTERS[kind] or "" end)
+    return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+end
+
+-- What the cost block shows, one line per box: its caption, its amount and
+-- its notes (a note's label and amount joined with a space) joined with
+-- " | "; then one line per footnote. Nothing while the block is hidden.
+function M.costTexts(window)
     local out = {}
-    for _, row in ipairs(window.receiptRows or {}) do
-        local parts = {}
-        for _, key in ipairs({ "label", "amount", "note" }) do
-            local region = row[key]
-            if region.shown and region.text and region.text ~= "" then
-                parts[#parts + 1] = region.text
-            end
+    if not (window.costBlock and window.costBlock.shown) then return out end
+    local function text(region)
+        if region and region.shown ~= false and region.text and region.text ~= "" then
+            return M.plain(region.text)
         end
-        if #parts > 0 then
+    end
+    for _, box in ipairs(window.costBoxes or {}) do
+        if box.frame.shown then
+            local parts = {}
+            parts[#parts + 1] = text(box.caption)
+            parts[#parts + 1] = text(box.amount)
+            for _, note in ipairs(box.notes) do
+                local label, amount = text(note.label), text(note.amount)
+                if label then parts[#parts + 1] = label .. (amount and (" " .. amount) or "") end
+            end
             out[#out + 1] = table.concat(parts, " | ")
         end
+    end
+    for _, foot in ipairs(window.costFoot or {}) do
+        out[#out + 1] = text(foot)
     end
     return out
 end

@@ -53,14 +53,17 @@ function M.install(opts)
         function r:GetWidth() return self.width or 0 end
         function r:GetHeight() return self.height or 0 end
         -- Six pixels a character; a colour code and |r count for nothing, a
-        -- texture escape for two characters.
-        local function measure(text)
+        -- texture escape for two characters. In the large font (16 against
+        -- the 12 these six pixels stand for) nine: what is drawn in it is
+        -- money, whose digits and font-high coin icons run wide.
+        local LARGE_FONT, LARGE_WIDTH = "GameFontNormalLarge", 9
+        local function measure(text, font)
             if not text then return 0 end
             local s = tostring(text):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "XX")
-            return #s * 6
+            return #s * (font == LARGE_FONT and LARGE_WIDTH or 6)
         end
-        function r:GetStringWidth() return measure(self.text) end
-        function r:GetUnboundedStringWidth() return measure(self.text) end
+        function r:GetStringWidth() return measure(self.text, self.font) end
+        function r:GetUnboundedStringWidth() return measure(self.text, self.font) end
         function r:GetStringHeight() return self.stringHeight or 0 end
         function r:SetFontObject(f) self.font = f end
         function r:SetParent(p) self.parent = p end

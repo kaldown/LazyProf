@@ -1057,6 +1057,145 @@ T.section("crafts tab: framed steps", function()
     T.eq("list title: nothing left, shopping", title(Views.ListTitle(suedeView({ path = done }), "shopping")), " | ")
 end)
 
+-- What it costs, as three boxes that read as one sum: the receipt's lines
+-- reshaped, never an amount worked out a second way.
+T.section("cost boxes", function()
+    local function sold(mode)
+        return { mode = mode, values = {}, sources = {}, rank = {}, loading = 0, loadingItems = {} }
+    end
+    -- The screenshots' account (Leatherworking 282): spend 65g 49s 63c of
+    -- which recipes 4g 20s 15c, 32g 34s 26c back from a vendor, the stock
+    -- saves 1g 2s 16c. opts.account changes any of it.
+    local function costView(opts)
+        opts = opts or {}
+        local path = suedePath({ sale = sold(opts.mode or "vendor") })
+        if opts.gaps then
+            path.complete, path.gaps = false, { { from = 295, to = 300, reason = "no recipe" } }
+        end
+        local view = shopView(path, { inventory = SUEDE_STOCK, liveCap = 300, margin = opts.margin,
+            saleLoading = opts.saleLoading })
+        local a = view.account
+        a.spend, a.reagents, a.recipes, a.sale, a.stockSaves = 654963, 612948, 42015, 323426, 10216
+        for k, v in pairs(opts.account or {}) do a[k] = v end
+        view.priceLines = opts.priceLines
+        return view
+    end
+    local function amountLines(lines)
+        local out = {}
+        for _, line in ipairs(lines) do
+            if line.amount then out[#out + 1] = line end
+        end
+        return out
+    end
+    local function noteTexts(box)
+        local out = {}
+        for _, note in ipairs(box.notes) do
+            out[#out + 1] = note.text or (note.label .. " " .. note.amount)
+        end
+        return table.concat(out, ", ")
+    end
+
+    local view = costView()
+    local c = Views.CostBoxes(view)
+    T.eq("cost: three boxes", #c.boxes, 3)
+    T.eq("cost: the sum's signs", table.concat(c.operators, " "), "- =")
+    T.eq("cost: spend", c.boxes[1].caption .. " " .. c.boxes[1].amount, "You spend 65g 49s 63c")
+    T.eq("cost: its parts", c.boxes[1].notes[1].label .. " " .. c.boxes[1].notes[1].amount .. ", " ..
+        c.boxes[1].notes[2].label .. " " .. c.boxes[1].notes[2].amount, "reagents 61g 29s 48c, recipes 4g 20s 15c")
+    T.eq("cost: back, without a minus", c.boxes[2].amount, "32g 34s 26c")
+    T.eq("cost: the result", c.boxes[3].caption .. " " .. c.boxes[3].amount .. " " .. tostring(c.boxes[3].strong), "Net cost 33g 15s 37c true")
+    T.eq("cost: its note", c.boxes[3].notes[1].text, "your own stock saves 1g 2s 16c")
+    T.eq("cost: the title's right", c.right, "to reach 300")
+    -- the same amounts as the receipt, whatever the account
+    for i, line in ipairs(amountLines(Views.Receipt(view))) do
+        T.eq("cost: box " .. i .. " is the receipt's amount", c.boxes[i].amount, (line.amount:gsub("^%-", "")))
+    end
+    T.eq("cost: the title", c.title, "What it costs")
+    T.eq("cost: the boxes by key", c.boxes[1].key .. "," .. c.boxes[2].key .. "," .. c.boxes[3].key, "spend,back,net")
+    T.eq("cost: back's note says how the crafts were sold", noteTexts(c.boxes[2]), "crafts sold to a vendor")
+    T.eq("cost: money that comes back is green", table.concat(c.boxes[2].amountColor, ","), "0.4,1,0.4")
+    T.eq("cost: a net cost is gold", table.concat(c.boxes[3].amountColor, ","), "1,0.82,0")
+    T.check("cost: only the result is the strong box", not c.boxes[1].strong and not c.boxes[2].strong)
+    T.eq("cost: no footnotes here", #c.footnotes, 0)
+
+    -- The same amounts as the receipt for other accounts too.
+    local accounts = {
+        { account = { sale = 700000 } },                         -- a gain
+        { account = { recipes = 0, reagents = 654963 } },        -- no recipe to buy
+        { mode = "none" },                                       -- sale values not counted
+        { gaps = true },
+        { account = { sale = 0 }, saleLoading = 2 },             -- nothing known yet
+    }
+    for n, opts in ipairs(accounts) do
+        local v = costView(opts)
+        local boxes, lines = Views.CostBoxes(v).boxes, amountLines(Views.Receipt(v))
+        T.eq("account " .. n .. ": one box per amount", #boxes, #lines)
+        for i, line in ipairs(lines) do
+            T.eq("account " .. n .. ": box " .. i .. " is the receipt's amount", boxes[i].amount, (line.amount:gsub("^%-", "")))
+            T.eq("account " .. n .. ": box " .. i .. " is captioned with its label", boxes[i].caption, line.label)
+        end
+    end
+
+    -- Sale values not counted: the spend is the only box, and the result.
+    c = Views.CostBoxes(costView({ mode = "none" }))
+    T.eq("one box: the spend", #c.boxes .. " " .. c.boxes[1].caption, "1 You spend")
+    T.eq("one box: it is the result", c.boxes[1].strong, true)
+    T.eq("one box: gold, as a result", table.concat(c.boxes[1].amountColor, ","), "1,0.82,0")
+    T.eq("one box: no signs", #c.operators, 0)
+    T.eq("one box: what the stock saves is a footnote", c.footnotes[1] and c.footnotes[1].text, "Your own stock saves 1g 2s 16c")
+    T.eq("one box: in grey", c.footnotes[1] and c.footnotes[1].color[1], 0.7)
+
+    -- A gain.
+    c = Views.CostBoxes(costView({ account = { sale = 700000 } }))
+    T.eq("a gain: its caption", c.boxes[3].caption, "Net gain")
+    T.eq("a gain: what is left over", c.boxes[3].amount, "4g 50s 37c")
+    T.eq("a gain: green", table.concat(c.boxes[3].amountColor, ","), "0.4,1,0.4")
+
+    -- No recipe to buy: no parts under the spend; gaps: said under it.
+    c = Views.CostBoxes(costView({ account = { recipes = 0, reagents = 654963 } }))
+    T.eq("no recipe to buy: nothing under the spend", #c.boxes[1].notes, 0)
+    c = Views.CostBoxes(costView({ gaps = true }))
+    T.eq("gaps: under the spend, after its parts", noteTexts(c.boxes[1]),
+        "reagents 61g 29s 48c, recipes 4g 20s 15c, excluding gaps")
+    c = Views.CostBoxes(costView({ gaps = true, account = { recipes = 0, reagents = 654963 } }))
+    T.eq("gaps without recipes: only that", noteTexts(c.boxes[1]), "excluding gaps")
+
+    -- Still loading: said under what comes back.
+    c = Views.CostBoxes(costView({ saleLoading = 2 }))
+    T.eq("loading: said under what comes back", noteTexts(c.boxes[2]), "crafts sold to a vendor, still loading")
+
+    -- The receipt's lines without an amount are footnotes, in order: the
+    -- margin, the making line and a price problem (orange).
+    local priceLines = { { text = "Prices: TSM 2" },
+        { text = "1 reagent has no price at all - scan the auction house (needs TSM or Auctionator).", problem = true } }
+    view = costView({ margin = 15, priceLines = priceLines })
+    c = Views.CostBoxes(view)
+    local notes = {}
+    for _, line in ipairs(Views.Receipt(view)) do
+        if not line.amount then notes[#notes + 1] = line.note end
+    end
+    local feet = {}
+    for _, foot in ipairs(c.footnotes) do feet[#feet + 1] = foot.text end
+    T.eq("footnotes: the receipt's note lines, in order", table.concat(feet, " / "), table.concat(notes, " / "))
+    T.eq("footnotes: the margin and the problem", table.concat(feet, " / "),
+        "Includes 15% spare crafts / 1 reagent has no price at all - scan the auction house (needs TSM or Auctionator).")
+    T.eq("footnotes: the problem in orange", table.concat(c.footnotes[2].color, ","), "1,0.5,0")
+    -- (The making line: 10 Shirts made from Bolt the list makes of Cloth.)
+    local shirt = recipe(20, "Shirt", 100, 150, 160, 170, { reagents = { { itemId = BOLT, count = 2, name = "Bolt" } } })
+    local making = shopView(makePath({ complete = true, gaps = {}, currentSkill = 100, actualSkill = 100,
+        prices = { [BOLT] = 500, [CLOTH] = 100 }, steps = { step(shirt, 100, 110, 10, 0) } }))
+    c = Views.CostBoxes(making)
+    T.eq("footnotes: the making line", c.footnotes[1] and c.footnotes[1].text, "Making 20 Bolt yourself saves 40s")
+
+    -- Nothing to show: no boxes.
+    for name, v in pairs({ ["no path"] = {}, ["no account"] = { path = makePath() },
+            ["nothing left"] = shopView(makePath({ steps = {}, gaps = {}, totalCost = 0, nothingLeft = true,
+                actualSkill = 300, currentSkill = 300 })) }) do
+        c = Views.CostBoxes(v)
+        T.eq(name .. ": no boxes", #c.boxes .. " " .. #c.operators .. " " .. #c.footnotes, "0 0 0")
+    end
+end)
+
 T.section("crafts list", function()
     local toggled = {}
     local ctx = {

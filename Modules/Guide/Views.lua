@@ -285,6 +285,72 @@ function Views.Receipt(view)
     return lines
 end
 
+-- The receipt drawn as boxes that read as one sum: "You spend - Back from
+-- selling = Net cost". The receipt's lines reshaped, never an amount worked
+-- out a second way (the two parts under the spend are the account fields the
+-- receipt's own note is written from). Returns
+--   title, right   "What it costs", "to reach <target>"
+--   boxes          one per receipt line with an amount, in order:
+--                  { key, caption, amount, amountColor, strong, notes }
+--                  caption  the line's label; amount its amount (what comes
+--                           back without its minus: the sign between the boxes
+--                           says it is taken off)
+--                  strong   the result: the net, or the spend when it is the
+--                           only box
+--                  notes    { label, amount } (label left, amount right) or
+--                           { text } (wraps):
+--                           spend: "reagents" and "recipes" when a recipe
+--                                  costs something, then "excluding gaps"
+--                           back:  how the crafts were sold (", still loading")
+--                           net:   what the owned stock saves, when it does
+--   operators      the signs between the boxes: "-" and "=" for three, none for one
+--   footnotes      the receipt's lines without an amount, in order: { text, color }
+-- No path, no account, or nothing left: no boxes (and no title).
+function Views.CostBoxes(view)
+    local empty = { boxes = {}, operators = {}, footnotes = {} }
+    local lines = Views.Receipt(view)
+    if #lines == 0 then return empty end
+    local account = view.account
+    local cost = {
+        title = "What it costs", right = "to reach " .. tostring(view.path.targetSkill),
+        boxes = {}, operators = {}, footnotes = {},
+    }
+    for _, line in ipairs(lines) do
+        if line.amount then
+            local box = { key = line.key, caption = line.label, amount = line.amount,
+                          amountColor = line.amountColor or WHITE, notes = {} }
+            if line.key == "spend" then
+                if (account.recipes or 0) > 0 then
+                    box.notes[#box.notes + 1] = { label = "reagents", amount = Money(account.reagents) }
+                    box.notes[#box.notes + 1] = { label = "recipes", amount = Money(account.recipes) }
+                end
+                if line.gaps then
+                    box.notes[#box.notes + 1] = { text = GAPS_NOTE }
+                end
+            elseif line.key == "back" then
+                box.amount = (line.amount:gsub("^%-", ""))
+                box.amountColor = GREEN
+                box.notes[1] = { text = line.note }
+            elseif line.key == "net" then
+                box.strong = true
+                box.amountColor = line.label == "Net gain" and GREEN or GOLD
+                if line.note then box.notes[1] = { text = line.note } end
+            end
+            cost.boxes[#cost.boxes + 1] = box
+        else
+            cost.footnotes[#cost.footnotes + 1] = { text = line.note, color = line.color }
+        end
+    end
+    if #cost.boxes == 1 then
+        -- The spend alone is the result.
+        cost.boxes[1].strong = true
+        cost.boxes[1].amountColor = GOLD
+    elseif #cost.boxes == 3 then
+        cost.operators = { "-", "=" }
+    end
+    return cost
+end
+
 -- Target ------------------------------------------------------------------------
 
 -- The target slider's model, or nil without a path (or a cap):

@@ -3,7 +3,7 @@
 -- the amounts a player sees add up (and not only the numbers behind them).
 --   local Shown = require("scripts.lib.shown")
 --   Shown.copper(text)            "1g 2s 3c" -> 10203
---   Shown.amounts(Views, view)    the receipt, the Shopping tab and the Path tab of a view
+--   Shown.amounts(Views, view)    the cost boxes, the Shopping tab and the Path tab of a view
 local M = {}
 
 -- "1g 2s 3c", "45s" or "-5s 70c" as copper; nil when the text is not an
@@ -22,9 +22,9 @@ function M.copper(text)
 end
 
 -- The amounts a view shows, as copper:
---   spend, noteReagents, noteRecipes   "You spend" and the two parts of its note
---   back (negative), net (negative for a gain), stock
---   making            what the making line says is saved (negative: costs more); 0 without the line
+--   spend, noteReagents, noteRecipes   "You spend" and the two parts under it
+--   back (negative: the sign before its box takes it off), net (negative for a gain), stock
+--   making            what the making footnote says is saved (negative: costs more); 0 without it
 --   cells, reagentsTotal               the Shopping table's Cost cells added up, and "Reagents to buy"
 --   recipeRows, recipesTotal           the recipe rows added up, and "Recipes"
 --   column, fees      the Crafts tab's step costs added up ("nothing to buy" is none), and the fees of
@@ -33,24 +33,28 @@ end
 function M.amounts(Views, view)
     local copper = M.copper
     local out = { cells = 0, recipeRows = 0, column = 0, fees = 0, making = 0, unknown = 0 }
-    for _, line in ipairs(Views.Receipt(view)) do
-        if line.key == "spend" then
-            out.spend = copper(line.amount)
-            if line.note then
-                -- (A path with gaps says so at the end of the note.)
-                local note = line.note:gsub(" %(excluding gaps%)$", "")
-                local reagents, recipes = note:match("^reagents (.+) %+ recipes (.+)$")
-                out.noteReagents, out.noteRecipes = copper(reagents), copper(recipes)
+    local cost = Views.CostBoxes(view)
+    for _, box in ipairs(cost.boxes) do
+        if box.key == "spend" then
+            out.spend = copper(box.amount)
+            for _, note in ipairs(box.notes) do
+                if note.label == "reagents" then out.noteReagents = copper(note.amount) end
+                if note.label == "recipes" then out.noteRecipes = copper(note.amount) end
             end
-        elseif line.key == "back" then
-            out.back = copper(line.amount)
-        elseif line.key == "net" then
-            out.net = copper(line.amount) * (line.label == "Net gain" and -1 or 1)
-            out.stock = line.note and copper(line.note:match("saves (.+)$"))
-        elseif line.key == "stock" then
-            out.stock = copper(line.note:match("saves (.+)$"))
-        elseif line.key == "making" then
-            local saves, costs = line.note:match("saves (.+)$"), line.note:match("costs (.+) more than buying$")
+        elseif box.key == "back" then
+            out.back = -copper(box.amount)
+        elseif box.key == "net" then
+            out.net = copper(box.amount) * (box.caption == "Net gain" and -1 or 1)
+            local note = box.notes[1] and box.notes[1].text
+            out.stock = note and copper(note:match("saves (.+)$"))
+        end
+    end
+    for _, foot in ipairs(cost.footnotes) do
+        local text = foot.text
+        if text:find("^Your own stock saves ") then
+            out.stock = copper(text:match("saves (.+)$"))
+        elseif text:find("^Making ") then
+            local saves, costs = text:match("saves (.+)$"), text:match("costs (.+) more than buying$")
             out.making = saves and copper(saves) or -copper(costs)
         end
     end

@@ -282,6 +282,26 @@ T.section("rows are reported as drawn, with cut texts marked", function()
     T.check("colour codes are stripped", text:find("|c", 1, true) == nil)
 end)
 
+T.section("the cost is reported per box, in plain letters", function()
+    local env = setup()
+    env.account = { missing = { rows = {}, recipeRows = {}, buyTotal = 612948, recipeCosts = 42015 },
+        reagents = 612948, recipes = 42015, spend = 654963, sale = 323426, net = 331537 }
+    env.stockSaves = 10216
+    env.addon.db.profile.useMargin = true
+    env.window:Update(W.path({ sale = { mode = "vendor", values = {}, sources = {} } }))
+    env.window.list.frame.scrollRange = 0
+    env.walk:Start({})
+    drive(env)
+    local text = report(_G.LPShotsDB.run)
+    T.check("a box: caption, amount and its notes",
+        text:find("cost: You spend | 65g 49s 63c | reagents 61g 29s 48c; recipes 4g 20s 15c; excluding gaps", 1, true) ~= nil, text)
+    T.check("the box of what comes back", text:find("cost: Back from selling | 32g 34s 26c | crafts sold to a vendor", 1, true) ~= nil)
+    T.check("the result", text:find("cost: Net cost | 33g 15s 37c | your own stock saves 1g 2s 16c", 1, true) ~= nil)
+    T.check("a footnote", text:find("cost note: Includes 15% spare crafts", 1, true) ~= nil)
+    T.check("no coin icons in the report", text:find("|T", 1, true) == nil)
+    T.check("no receipt lines any more", text:find("receipt:", 1, true) == nil)
+end)
+
 T.section("callbacks: start, status and done", function()
     local env = setup()
     live(env)

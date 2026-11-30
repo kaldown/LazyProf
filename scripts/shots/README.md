@@ -9,7 +9,7 @@ Development helpers. Nothing here is part of the addon package (`.pkgmeta` leave
 |---|---|
 | `LPShots/` | A second, small addon for WoW Forever (interface 16001). It shows a panel with two numbered buttons and a line that says which one is next. **1** walks the LazyProf window - the Crafts and Shopping tabs, the first runs opened one at a time, a tooltip, recipe details, the end of a list that scrolls, both tabs with More options - and takes one screenshot per view with the game's own screenshot call. **2** reloads the interface, which is when the game writes the report to disk. |
 | `shots.sh` | `get`: copies the probe's report (`LPShots.lua`), LazyProf's saved file (`LazyProf.lua`) and the screenshots of the last hour into `exchange/inbox/get-<date>-<time>/`. `install` / `remove`: the link in the game's AddOns folder. `report`: the two scripts below on the newest copy. `file`: report, then move the folder to `exchange/ui/<date>-<topic>/`. |
-| `report.lua` | `LPShots.lua` to `report.txt` (title, status, receipt, every row as drawn, cut texts marked `TRUNC`, tooltip lines, frame rectangles in pixels) and `shots.tsv`. |
+| `report.lua` | `LPShots.lua` to `report.txt` (title, status, the cost box by box and its footnotes, every row as drawn, cut texts marked `TRUNC`, tooltip lines, frame rectangles in pixels) and `shots.tsv`. |
 | `crop.py` | Cuts each screenshot to the LazyProf frames (`cropped/NN-scene.png`). Needs Pillow. |
 
 ## Use
@@ -50,7 +50,7 @@ The walk is a list of scenes in `LPShots/Walk.lua` (`SCENES`). A scene has a `na
 that brings the window into the view and returns whether there is something to shoot, and
 optionally a `late` step that runs once the view has settled (used for scrolling to a list's end).
 Start a scene from `Base(self, tab, moreOptions)`, which closes what the scene before it opened.
-What a view is reported as is written by `Describe` (frames, title, status, receipt, rows,
+What a view is reported as is written by `Describe` (frames, title, status, cost, rows,
 tooltip) and `RowLine` (one row); add lines there when a report should say more. The panel's own
 texts and its switch are in `LPShots/Panel.lua`.
 
