@@ -229,7 +229,7 @@ for _, family in ipairs({ "forever", "classic" }) do
         T.check(p .. "no search box without More options", not window.searchBox.frame:IsVisible())
         ui.fire(window.tabs.buttons[2], "OnClick")
         T.eq(p .. "a tab click switches", window.tab, "shopping")
-        T.eq(p .. "shopping: the list", W.rowTexts(window)[1], "No reagents needed in this path.")
+        T.eq(p .. "shopping: the list", table.concat(W.rowTexts(window), " / "), "Buy | nothing to buy / No reagents needed in this path.")
         T.check(p .. "no hide-owned box without More options", not window.hideOwnedBox.frame:IsVisible())
         ui.fire(window.tabs.buttons[1], "OnClick")
         T.eq(p .. "and back", window.tab, "path")
@@ -903,7 +903,7 @@ T.section("more options", function()
     T.check("search: no box on the Shopping tab", not window.searchBox.frame:IsVisible())
     T.check("hide-owned box shown on the Shopping tab", window.hideOwnedBox.frame:IsVisible())
     T.eq("shopping: the header's blocks", stacked(window), "optionsFrame,targetRow,costBlock,listTitle")
-    T.eq("shopping: the search does not reach its list", W.rowTexts(window)[1], "No reagents needed in this path.")
+    T.eq("shopping: the search does not reach its list", W.rowTexts(window)[2], "No reagents needed in this path.")
     T.eq("shopping: its own title", window.listTitle.title.text .. " | " .. window.listTitle.right.text,
         "Your shopping list | nothing to buy")
     ui.fire(window.tabs.buttons[1], "OnClick")
@@ -1413,29 +1413,45 @@ T.section("shopping tab", function()
     T.check("the view's list is the account's", window.view.missing == missing)
 
     local rows = W.rowTexts(window)
-    T.eq("collect first block", rows[1], "Collect first")
+    T.eq("collect first frame", rows[1], "Collect first")
     T.eq("from bank, with its purpose", rows[2], "From bank | 40x Wool |cFF888888(for bolts)|r")
     T.eq("from alts, with the character", rows[3], "From alts | 20x Wool |cFF888888(Bankalt:20)|r")
+    T.eq("then the Buy frame, its total at its head", rows[4], "Buy | 2g 49s")
     T.eq("table header", rows[5], "Reagent | Need,Have,Buy,Cost")
     T.eq("to buy, the dearest first", rows[6], "Wool | 260,100,160,1g 60s")
-    T.eq("under it, what it is for", rows[7], "for 1. Gloves, to make Bolt")
+    T.eq("under it, the steps it is for", rows[7], "for step [1], to make Bolt")
     T.check("drawn as a low sub-line", window.list.rows[7].desc.note == true and window.list.rows[7].height == 14)
+    T.eq("its badge drawn after the text", window.list.rows[7].badges[1].text.text, "1")
     T.eq("a vendor reagent", rows[8], "Thread | 96,12,84,84s")
     T.eq("the cheapest of those to buy", rows[9], "Bar | 5,0,5,5s")
     T.eq("a reagent with no price is last of them", rows[10], "Dust | 4,0,4,?")
     T.eq("then a crafted reagent: nothing to buy", rows[11], "Bolt | 55,0,-,")
-    T.eq("the craft it is for", rows[12], "for 2. Shirt")
+    T.eq("the step it is for", rows[12], "for step [2]")
     T.eq("its sub-reagent indented beneath", rows[13], "Wool | 165,,,")
-    T.eq("then an owned reagent", rows[14], "Dye | 12,12,-,-")
-    T.eq("the reagents total in the list", rows[15], "Reagents to buy | ,,,2g 49s")
-    T.eq("the recipes to learn", rows[17], "Recipes to learn")
-    T.eq("a recipe with where it comes from and its price", rows[18], "Cape - vendor | ,,,3s 50c")
-    T.eq("the recipes total", rows[19], "Recipes | ,,,3s 50c")
+    T.eq("then the owned reagents under their title", rows[14], "You already have")
+    T.eq("an owned reagent: a tick for its Buy", rows[15], "Dye | 12,12," .. addon.GuideViews.TICK .. ",-")
+    T.eq("then the Learn frame, its total at its head", rows[16], "Learn | 3s 50c")
+    T.eq("a recipe with its price", rows[17], "Cape | ,,,3s 50c")
+    T.eq("under it, where it comes from (no step of the path uses it)", rows[18], "vendor")
+    T.eq("nothing else", #rows, 18)
     T.eq("vendor mark", W.findRow(window, "Thread").mark.text, "vendor")
+    -- Three frames, each its own card.
+    local cards = {}
+    for _, card in ipairs(window.list.cards) do cards[#cards + 1] = card.key .. ":" .. (card.last - card.first + 1) end
+    T.eq("three frames, every row of a group in its own", table.concat(cards, ","), "collect:3,buy:12,learn:3")
+    T.eq("the frames' heads", W.findGroup(window, "Collect first").desc.icon .. " " .. W.findGroup(window, "Buy").desc.icon
+        .. " " .. W.findGroup(window, "Learn").desc.icon, addon.GuideViews.ICON_COLLECT .. " " .. addon.GuideViews.ICON_BUY
+        .. " " .. addon.GuideViews.ICON_LEARN)
+    T.check("no sum rows", W.findRow(window, "Reagents to buy") == nil and W.findRow(window, "Recipes") == nil)
 
-    -- The cost above it is the list added up.
+    -- The cost above it is the list added up: its two parts are the two
+    -- frames' totals.
     local cost = W.costTexts(window)
     T.eq("cost: the two totals of the list", cost[1], "You spend | 2g 52s 50c | reagents 2g 49s | recipes 3s 50c | excluding gaps")
+    T.eq("cost: reagents is Buy's total", "reagents " .. W.plain(W.findGroup(window, "Buy").right.text),
+        (cost[1]:match("| (reagents [^|]-) |")))
+    T.eq("cost: recipes is Learn's total", "recipes " .. W.plain(W.findGroup(window, "Learn").right.text),
+        (cost[1]:match("| (recipes [^|]-) |")))
     T.eq("cost: a reagent without a price is said", cost[2], "1 reagent on the list has no price - the amounts leave it out.")
 
     -- The craft / buy buttons and the hide-owned filter are advanced controls:
@@ -1475,6 +1491,7 @@ T.section("shopping tab", function()
     window.hideOwnedBox.frame.checked = true
     ui.fire(window.hideOwnedBox.frame, "OnClick")
     T.check("hide what I have: owned rows go", W.findRow(window, "Dye") == nil)
+    T.check("hide what I have: and their title", W.findRow(window, "You already have") == nil)
     T.check("hide what I have: crafted rows stay", W.findRow(window, "Bolt") ~= nil)
     T.check("hide what I have: remembered for the character", addon.CharStore:Get().hideOwned == true)
     ui.fire(window.moreBtn, "OnClick")
@@ -1483,7 +1500,7 @@ T.section("shopping tab", function()
     T.check("More options on: the saved choice is back", W.findRow(window, "Dye") == nil and window.hideOwnedBox:GetChecked())
     window.hideOwnedBox.frame.checked = false
     ui.fire(window.hideOwnedBox.frame, "OnClick")
-    T.check("hide what I have: off again", W.findRow(window, "Dye") ~= nil)
+    T.check("hide what I have: off again", W.findRow(window, "Dye") ~= nil and W.findRow(window, "You already have") ~= nil)
     T.check("hide what I have: unticked is stored as no choice", addon.CharStore:Get().hideOwned == nil)
 
     -- Spare crafts reach the list.
@@ -1497,11 +1514,14 @@ T.section("shopping tab", function()
         recipeCosts = 0, recipeRows = {}, rows = { row(104, "Dye", 12, 12, 0) }, buyTotal = 0 }
     account()
     window:Render()
-    T.eq("no reagent left to buy says so", W.rowTexts(window)[1], "No reagents left to buy.")
+    T.eq("nothing to buy: said at the Buy frame's head", W.rowTexts(window)[1], "Buy | nothing to buy")
+    T.eq("in green", table.concat(W.findGroup(window, "Buy").right.color, ",", 1, 3), "0.4,1,0.4")
+    T.eq("no reagent left to buy says so", W.rowTexts(window)[2], "No reagents left to buy.")
     T.eq("and the cost is at nothing", W.costTexts(window)[1], "You spend | 0c | excluding gaps")
+    T.eq("no recipe to learn: no Learn frame", W.findGroup(window, "Learn"), nil)
     missing.rows = {}
     window:Render()
-    T.eq("no reagents at all", W.rowTexts(window)[1], "No reagents needed in this path.")
+    T.eq("no reagents at all", W.rowTexts(window)[2], "No reagents needed in this path.")
 
     -- A stock change redraws the list.
     fresh()

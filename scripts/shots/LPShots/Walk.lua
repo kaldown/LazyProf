@@ -100,9 +100,12 @@ end
 
 -- A row as text. A step is "step <number> | <title> | <tag> | <sub-line> |
 -- <amount>", a chips row "chips | <text> [<tag, or ok>] ; ...", an actions row
--- "actions | [<button>] ...", from their descriptors; any other row its texts
--- as drawn, left to right (its descriptor's when the client gives no
--- regions). Cut texts of the row are marked whatever its kind.
+-- "actions | [<button>] ...", a frame's head "group | <title> | <total>", a
+-- line with badges (a Shopping note) "line | <text> [1][2]<text after them>",
+-- from their descriptors (a badge is a frame of its own, not a text of the
+-- row); any other row its texts as drawn, left to right (its descriptor's
+-- when the client gives no regions). Cut texts of the row are marked
+-- whatever its kind.
 local function RowLine(index, row)
     local desc = row.desc or {}
     local kind = tostring(desc.kind or "line")
@@ -125,6 +128,18 @@ local function RowLine(index, row)
         local buttons = {}
         for _, spec in ipairs(desc.buttons or {}) do buttons[#buttons + 1] = "[" .. Plain(spec.text) .. "]" end
         parts = { table.concat(buttons, " ") }
+    elseif kind == "group" then
+        parts = { Plain(desc.text) }
+        if desc.right and desc.right ~= "" then parts[2] = Plain(desc.right) end
+    elseif kind == "line" and type(desc.badges) == "table" and #desc.badges > 0 and not desc.wrap then
+        local badges = {}
+        for _, badge in ipairs(desc.badges) do
+            badges[#badges + 1] = "[" .. Plain(type(badge) == "table" and badge.text or badge) .. "]"
+        end
+        parts = {}
+        if desc.lead then parts[#parts + 1] = Plain(desc.lead) end
+        parts[#parts + 1] = Plain(desc.text) .. " " .. table.concat(badges) .. Plain(desc.after)
+        if desc.right and desc.right ~= "" then parts[#parts + 1] = Plain(desc.right) end
     elseif #parts == 0 then
         if desc.lead then parts[#parts + 1] = Plain(desc.lead) end
         if desc.text and desc.text ~= "" then parts[#parts + 1] = Plain(desc.text) end

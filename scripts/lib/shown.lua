@@ -25,8 +25,10 @@ end
 --   spend, noteReagents, noteRecipes   "You spend" and the two parts under it
 --   back (negative: the sign before its box takes it off), net (negative for a gain), stock
 --   making            what the making footnote says is saved (negative: costs more); 0 without it
---   cells, reagentsTotal               the Shopping table's Cost cells added up, and "Reagents to buy"
---   recipeRows, recipesTotal           the recipe rows added up, and "Recipes"
+--   cells, reagentsTotal               the Shopping table's Cost cells added up, and the total at the
+--                                      head of its "Buy" frame ("nothing to buy" is none)
+--   recipeRows, recipesTotal           the recipe rows added up, and the total at the head of the
+--                                      "Learn" frame (nil without that frame)
 --   column, fees      the Crafts tab's step costs added up ("nothing to buy" is none), and the fees of
 --                     its "Learn first" strips
 --   unknown           how many step costs of the Crafts tab are not amounts ("?")
@@ -63,10 +65,10 @@ function M.amounts(Views, view)
             out.cells = out.cells + (copper(row.cols[4]) or 0)
         elseif row.recipe then
             out.recipeRows = out.recipeRows + (copper(row.cols[4]) or 0)
-        elseif row.total and row.text == "Reagents to buy" then
-            out.reagentsTotal = copper(row.cols[4])
-        elseif row.total and row.text == "Recipes" then
-            out.recipesTotal = copper(row.cols[4])
+        elseif row.kind == "group" and row.text == "Buy" then
+            out.reagentsTotal = row.right == "nothing to buy" and 0 or copper(row.right)
+        elseif row.kind == "group" and row.text == "Learn" then
+            out.recipesTotal = copper(row.right)
         end
     end
     for _, row in ipairs(Views.Path(view, {})) do

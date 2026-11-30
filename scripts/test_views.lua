@@ -485,9 +485,10 @@ T.section("amounts add up as shown", function()
         T.eq(label .. ": You spend is what is spent", s.spend, account.spend)
         T.eq(label .. ": its note adds up to it", s.noteReagents + s.noteRecipes, s.spend)
         T.eq(label .. ": net is spend less back", s.net, s.spend + s.back)
-        T.eq(label .. ": Reagents to buy is the Cost cells added up", s.reagentsTotal, s.cells)
+        T.eq(label .. ": the Buy frame's total is the Cost cells added up", s.reagentsTotal, s.cells)
+        T.eq(label .. ": and the account's reagents amount", s.reagentsTotal, account.reagents)
         T.eq(label .. ": and the receipt's reagents part", s.reagentsTotal, s.noteReagents)
-        T.eq(label .. ": Recipes is the recipe rows added up", s.recipesTotal, s.recipeRows)
+        T.eq(label .. ": the Learn frame's total is the recipe rows added up", s.recipesTotal, s.recipeRows)
         T.eq(label .. ": and the receipt's recipes part", s.recipesTotal, s.noteRecipes)
         T.eq(label .. ": cost column + learn fees - what making saves = You spend", s.column + s.fees - s.making, s.spend)
         return s
@@ -510,9 +511,15 @@ T.section("amounts add up as shown", function()
     T.eq("to the copper: a run's cost", rows[1].amount, "37g 3s 50c")
     T.eq("to the copper: the fee of a learn strip", rows[4].text .. ", " .. rows[4].right, "Learn first: auction house, 67s 89c")
     rows = Views.Shopping(view, {})
-    T.eq("to the copper: a Cost cell", rows[2].text .. " " .. rows[2].cols[4], "Pearl 1070g 10s 30c")
-    T.eq("to the copper: Reagents to buy", rows[#rows - 4].cols[4], "1107g 93s 60c")
-    T.eq("to the copper: a recipe row", rows[#rows - 1].cols[4], "67s 89c")
+    local function rowNamed(text)
+        for _, r in ipairs(rows) do
+            if r.text == text then return r end
+        end
+    end
+    T.eq("to the copper: a Cost cell", rows[3].text .. " " .. rows[3].cols[4], "Pearl 1070g 10s 30c")
+    T.eq("to the copper: Buy's total", rowNamed("Buy").right, "1107g 93s 60c")
+    T.eq("to the copper: a recipe row", rowNamed("Huge").cols[4], "67s 89c")
+    T.eq("to the copper: Learn's total", rowNamed("Learn").right, "67s 89c")
 
     -- With stock, spare crafts and both.
     view = shopView(pricey(), { inventory = { [GEM] = 7, [CLOTH] = 11 } })
@@ -599,6 +606,8 @@ T.section("no pipe inside a colour code", function()
             texts[#texts + 1] = row.right
             -- (A Shopping note is a sub-line: `sub = true` there.)
             if type(row.sub) == "string" then texts[#texts + 1] = row.sub end
+            texts[#texts + 1] = row.after
+            for _, badge in ipairs(row.badges or {}) do texts[#texts + 1] = badge end
             texts[#texts + 1] = row.amount
             for _, col in ipairs(row.cols or {}) do texts[#texts + 1] = col end
             for _, chip in ipairs(row.chips or {}) do
@@ -2136,11 +2145,12 @@ T.section("shopping list", function()
         onCraftChoice = function(row, choice) chosen[#chosen + 1] = { row.itemId, choice == nil and "auto" or choice } end,
         onShowRecipe = function(r) shown[#shown + 1] = r.name end,
     }
+    -- A frame's head as "== <title> | <total>".
     local function texts(rows)
         local out = {}
         for _, r in ipairs(rows) do
-            if r.kind == "sep" then
-                out[#out + 1] = "---"
+            if r.kind == "group" then
+                out[#out + 1] = "== " .. r.text .. ((r.right and r.right ~= "") and (" | " .. r.right) or "")
             else
                 out[#out + 1] = (r.text or "") .. (r.cols and (" | " .. table.concat(r.cols, ",")) or "")
                     .. (r.button and (" [" .. r.button.text .. "]") or "")
@@ -2148,6 +2158,17 @@ T.section("shopping list", function()
         end
         return out
     end
+    local function group(rows, title)
+        for _, r in ipairs(rows) do
+            if r.kind == "group" and r.text == title then return r end
+        end
+    end
+    local function named(rows, name)
+        for i, r in ipairs(rows) do
+            if (r.item or r.recipe) and r.text == name then return r, rows[i + 1] end
+        end
+    end
+    local TICK = Views.TICK
     -- (The note under each reagent - what it is for - has its own section,
     -- "shopping notes"; the rows here are read without it.)
     local function withoutNotes(rows)
@@ -2166,63 +2187,74 @@ T.section("shopping list", function()
 
     local rows, view = shopping()
     local t = texts(rows)
-    T.eq("table header", t[1], "Reagent | Need,Have,Buy,Cost")
-    T.check("the shopping table keeps its mark column", rows[1].layout == nil)
-    T.eq("to buy, dearest first (same cost: by name)", t[2], "Cloth | 60,0,60,60s")
-    T.eq("second", t[3], "Leather | 20,0,20,60s")
-    T.eq("third, partly owned", t[4], "Silk | 30,12,18,36s")
-    T.eq("the cheapest priced one", t[5], "Thread | 10,0,10,1s")
-    T.eq("a reagent without a price is last of those to buy", t[6], "Dust | 10,0,10,?")
-    T.eq("then what the character makes", t[7], "Bolt | 20,0,-,")
-    T.eq("with what it is made from beneath", t[8], "Cloth | 60,,,")
-    T.eq("then what is already owned", t[9], "Dye | 10,25,-,-")
-    T.eq("the reagents total under the table", t[10], "Reagents to buy | ,,,1g 57s")
-    T.eq("a rule, then the recipes", t[11] .. " " .. t[12], "--- Recipes to learn")
-    T.eq("a recipe to learn: where from and its price", t[13], "Belt - trainer | ,,,4s")
-    T.eq("by name", t[14], "Hat - auction house | ,,,85s")
-    T.eq("the recipes total", t[15], "Recipes | ,,,89s")
-    T.eq("nothing else", #t, 15)
+    T.eq("the Buy frame first, its total at its head", t[1], "== Buy | 1g 57s")
+    T.eq("table header", t[2], "Reagent | Need,Have,Buy,Cost")
+    T.check("the shopping table keeps its mark column", rows[2].layout == nil)
+    T.eq("to buy, dearest first (same cost: by name)", t[3], "Cloth | 60,0,60,60s")
+    T.eq("second", t[4], "Leather | 20,0,20,60s")
+    T.eq("third, partly owned", t[5], "Silk | 30,12,18,36s")
+    T.eq("the cheapest priced one", t[6], "Thread | 10,0,10,1s")
+    T.eq("a reagent without a price is last of those to buy", t[7], "Dust | 10,0,10,?")
+    T.eq("then what the character makes", t[8], "Bolt | 20,0,-,")
+    T.eq("with what it is made from beneath", t[9], "Cloth | 60,,,")
+    T.eq("then what is already owned, under its title", t[10] .. " / " .. t[11], "You already have / Dye | 10,25," .. TICK .. ",-")
+    T.eq("then the Learn frame, its total at its head", t[12], "== Learn | 89s")
+    T.eq("a recipe to learn: its name and price", t[13], "Belt | ,,,4s")
+    T.eq("by name", t[14], "Hat | ,,,85s")
+    T.eq("nothing else", #t, 14)
+    -- Where a recipe comes from and the step it is for, under it.
+    local _, note = named(Views.Shopping(view, ctx), "Belt")
+    T.eq("a recipe's note: where from, and its step", note.text .. " " .. table.concat(note.badges, ","), "trainer, for step 3")
+    _, note = named(Views.Shopping(view, ctx), "Hat")
+    T.eq("the other recipe's", note.text .. " " .. table.concat(note.badges, ","), "auction house, for step 2")
 
     -- The two totals are the receipt's two parts.
-    T.eq("reagents total is the account's reagents", rows[10].cols[4], LazyProf.Utils.FormatMoneyShort(view.account.reagents))
-    T.eq("recipes total is the account's recipes", rows[15].cols[4], LazyProf.Utils.FormatMoneyShort(view.account.recipes))
+    T.eq("Buy's total is the account's reagents", copper(group(rows, "Buy").right), view.account.reagents)
+    T.eq("Learn's total is the account's recipes", copper(group(rows, "Learn").right), view.account.recipes)
     T.eq("and the receipt says the same", Views.Receipt(view)[1].note, "reagents 1g 57s + recipes 89s")
-    local costs = 0
+    local costs, fees = 0, 0
     for _, r in ipairs(rows) do
         if r.item then costs = costs + (r.item.cost or 0) end
+        if r.recipe then fees = fees + (copper(r.cols[4]) or 0) end
     end
     T.eq("the Cost column adds up to the reagents total", costs, view.account.reagents)
+    T.eq("the recipe rows add up to the recipes total", fees, copper(group(rows, "Learn").right))
 
     -- Colours: nothing red; Have is green when it covers Need; owned rows dimmed.
-    local silk, dye, dust, bolt = rows[4], rows[9], rows[6], rows[7]
+    local silk, dye, dust, bolt = rows[5], rows[11], rows[7], rows[8]
     T.check("the Buy number is white", silk.colColors[3][1] == 1 and silk.colColors[3][2] == 1 and silk.colColors[3][3] == 1)
     T.check("Have is white while it does not cover Need", silk.colColors[2][1] == 1)
     T.check("Have is green when it does", dye.colColors[2][1] < 1 and dye.colColors[2][2] == 1)
     T.eq("a fully owned row is dimmed", dye.alpha, 0.55)
     T.check("rows to buy are not", silk.alpha == nil or silk.alpha == 1)
     T.check("a missing price is orange", dust.colColors[4][1] == 1 and dust.colColors[4][2] == 0.5)
-    T.eq("the child row is indented", rows[8].indent, 14)
+    T.eq("the child row is indented", rows[9].indent, 14)
 
     -- The craft / buy button and "Hide what I have" belong to More options.
     T.check("more options off: no craft / buy button", bolt.button == nil)
     rows = shopping({ hideOwned = true })
-    T.check("more options off: hide-owned does not act (its checkbox is hidden)", texts(rows)[9] == "Dye | 10,25,-,-")
+    T.check("more options off: hide-owned does not act (its checkbox is hidden)",
+        texts(rows)[10] == "You already have" and texts(rows)[11] == "Dye | 10,25," .. TICK .. ",-")
     rows = shopping({ advanced = true })
     t = texts(rows)
-    T.eq("more options on: the button, on a reagent the character can make", t[7], "Bolt | 20,0,-, [I craft it]")
-    T.check("and on no other row", rows[2].button == nil and rows[9].button == nil)
-    rows[7].button.onClick("LeftButton")
+    T.eq("more options on: the button, on a reagent the character can make", t[8], "Bolt | 20,0,-, [I craft it]")
+    T.check("and on no other row", rows[3].button == nil and rows[11].button == nil)
+    rows[8].button.onClick("LeftButton")
     T.check("its click switches the choice", chosen[#chosen][1] == BOLT and chosen[#chosen][2] == "buy")
     rows = shopping({ advanced = true, hideOwned = true })
     t = texts(rows)
-    T.eq("more options on, hide-owned: owned rows go", t[9], "Reagents to buy | ,,,1g 57s")
-    T.eq("crafted rows stay", t[7], "Bolt | 20,0,-, [I craft it]")
+    T.eq("more options on, hide-owned: owned rows and their title go", t[10], "== Learn | 89s")
+    T.eq("crafted rows stay", t[8], "Bolt | 20,0,-, [I craft it]")
+    T.eq("the total stays", t[1], "== Buy | 1g 57s")
 
     -- A recipe row opens the recipe; its tooltip says how to learn it.
     rows = shopping()
     rows[14].onClick()
     T.eq("a click on a recipe row opens the recipe", shown[#shown], "Hat")
     T.eq("recipe row tooltip", rows[14].tooltip[2].text, "Listed on the auction house.")
+    _, note = named(Views.Shopping(view, ctx), "Hat")
+    note.onClick()
+    T.eq("so does a click on its note", shown[#shown], "Hat")
 
     -- VANILLA: the recipe data's sources are not trusted, so none is named;
     -- the amounts stay, because the receipt has to add up from these rows.
@@ -2230,9 +2262,11 @@ T.section("shopping list", function()
     t = texts(rows)
     T.eq("VANILLA: recipe and price only", t[13], "Belt | ,,,4s")
     T.eq("VANILLA: second", t[14], "Hat | ,,,85s")
-    T.eq("VANILLA: the total is unchanged", t[15], "Recipes | ,,,89s")
+    T.eq("VANILLA: the total is unchanged", t[12], "== Learn | 89s")
     T.eq("VANILLA: the tooltip names no source", rows[14].tooltip[2].text,
         "Learn the recipe. The recipe details show what is known about it.")
+    _, note = named(Views.Shopping(shopView(shopPath(), { inventory = stock, profile = "VANILLA" }), ctx), "Hat")
+    T.eq("VANILLA: the note names only the step", note.text .. " " .. table.concat(note.badges, ","), "for step 2")
 
     -- A recipe paid for with a currency costs something too: it has a row.
     -- The currency is named with where the recipe comes from, never in the
@@ -2249,44 +2283,49 @@ T.section("shopping list", function()
     favor.steps[#favor.steps + 1] = step(gown, 140, 150, 10, 0)
     local favorView = shopView(favor, { inventory = stock })
     rows = Views.Shopping(favorView, ctx)
-    t = texts(rows)
-    T.eq("currency recipe: a row, the currency with the source, no cost", t[#t - 3], "Cape - vendor, 5 Merchant's Favor | ,,,")
-    T.eq("gold and currency: the gold in the price's place, the currency with the source",
-        t[#t - 2], "Gown - vendor, 2 Merchant's Favor | ,,,12s")
-    for _, row in ipairs(rows) do
-        if row.recipe then
-            T.check("no currency in the cost column: " .. row.text, row.cols[4] == "" or copper(row.cols[4]) ~= nil, row.cols[4])
+    local row
+    row, note = named(rows, "Cape")
+    T.eq("currency recipe: a row, no cost", texts({ row })[1], "Cape | ,,,")
+    T.eq("currency recipe: the currency with the source", note.text .. " " .. table.concat(note.badges, ","),
+        "vendor, 5 Merchant's Favor, for step 4")
+    row, note = named(rows, "Gown")
+    T.eq("gold and currency: the gold in the price's place", texts({ row })[1], "Gown | ,,,12s")
+    T.eq("gold and currency: the currency with the source", note.text, "vendor, 2 Merchant's Favor, for step")
+    for _, r in ipairs(rows) do
+        if r.recipe then
+            T.check("no currency in the cost column: " .. r.text, r.cols[4] == "" or copper(r.cols[4]) ~= nil, r.cols[4])
         end
     end
-    T.eq("the gold total counts gold only", t[#t], "Recipes | ,,,1g 1s")
+    T.eq("the gold total counts gold only", group(rows, "Learn").right, "1g 1s")
     T.eq("which is still the account's recipes amount", favorView.account.recipes, 8500 + 400 + 1200)
     rows = Views.Shopping(shopView(favor, { inventory = stock, profile = "VANILLA" }), ctx)
-    t = texts(rows)
-    T.eq("VANILLA: the currency row names no source, only what it costs", t[#t - 3], "Cape - 5 Merchant's Favor | ,,,")
+    _, note = named(rows, "Cape")
+    T.eq("VANILLA: the currency note names no source, only what it costs", note.text, "5 Merchant's Favor, for step")
 
-    -- No recipe costs anything: no recipe section.
+    -- No recipe costs anything: no Learn frame.
     local known = shopPath()
     known.steps = { step(shirt, 100, 110, 10, 0) }
     rows = Views.Shopping(shopView(known), ctx)
-    t = texts(rows)
-    T.eq("no recipes to learn: the list ends with the reagents total", t[#t], "Reagents to buy | ,,,61s")
+    T.eq("no recipes to learn: no Learn frame", group(rows, "Learn"), nil)
+    T.eq("no recipes to learn: the Buy frame's total", group(rows, "Buy").right, "61s")
 
     -- Everything owned.
     rows = shopping({ inventory = { [BOLT] = 20, [THREAD] = 10, [LEATHER] = 20, [DUST] = 10, [DYE] = 10, [SILK] = 30 } })
     t = texts(rows)
-    T.eq("no reagent left to buy says so - of reagents only, a recipe still costs", t[1], "No reagents left to buy.")
-    T.eq("the owned rows follow, by name", t[3] .. " / " .. t[4], "Bolt | 20,20,-,- / Dust | 10,10,-,-")
-    T.eq("a zero total", t[9], "Reagents to buy | ,,,0c")
-    T.eq("the recipes still cost", t[#t], "Recipes | ,,,89s")
+    T.eq("nothing to buy: said at the head", t[1], "== Buy | nothing to buy")
+    T.eq("no reagent left to buy says so - of reagents only, a recipe still costs", t[2], "No reagents left to buy.")
+    T.eq("the owned rows follow, by name", t[4] .. " / " .. t[5] .. " / " .. t[6],
+        "You already have / Bolt | 20,20," .. TICK .. ",- / Dust | 10,10," .. TICK .. ",-")
+    T.eq("the recipes still cost", group(rows, "Learn").right, "89s")
 
     -- Owned stock that is not in the bags: collect it first, as before.
     local view2 = shopView(shopPath())
     view2.account = Pathfinder:Account(Stages.ShoppingSteps(view2.stages), { [SILK] = 30 }, { [SILK] = { bank = 30 } }, prices)
     view2.missing = view2.account.missing
     t = texts(Views.Shopping(view2, ctx))
-    T.eq("collect first block", t[1], "Collect first")
+    T.eq("collect first frame", t[1], "== Collect first")
     T.eq("from the bank", t[2], "30x Silk")
-    T.eq("a rule before the table", t[3] .. " " .. t[4], "--- Reagent | Need,Have,Buy,Cost")
+    T.eq("then the Buy frame", t[3] .. " / " .. t[4], "== Buy | 1g 26s / Reagent | Need,Have,Buy,Cost")
 
     -- Without callbacks the list is still drawn; its rows just do nothing.
     local bare = Views.Shopping(shopView(shopPath(), { inventory = stock, advanced = true }), nil)
@@ -2298,8 +2337,8 @@ T.section("shopping list", function()
     T.eq("no callbacks: nothing to click", clickable, 0)
 
     -- No reagents at all, nothing left.
-    T.eq("no reagents needed", texts(Views.Shopping({ path = makePath(), missing = { rows = {} } }, ctx))[1],
-        "No reagents needed in this path.")
+    T.eq("no reagents needed", table.concat(texts(Views.Shopping({ path = makePath(), missing = { rows = {} } }, ctx)), " / "),
+        "== Buy | nothing to buy / No reagents needed in this path.")
     local done = makePath({ steps = {}, gaps = {}, totalCost = 0, nothingLeft = true, actualSkill = 300, currentSkill = 300 })
     T.eq("nothing left: the notice", Views.Shopping(shopView(done), ctx)[1].text, "Nothing left: Tailoring is at its cap of 300.")
 end)
@@ -2317,16 +2356,23 @@ T.section("shopping notes", function()
         end
     end
 
+    -- A note as "<text> [<badges>]<after>".
+    local function said(note)
+        if not note then return nil end
+        return note.text .. (note.badges and (" [" .. table.concat(note.badges, ",") .. "]") or "") .. (note.after or "")
+    end
+
     local view = shopView(leatherPath(), { inventory = LW_STOCK, liveCap = 300 })
     local rows = Views.Shopping(view, {})
     local note, row = noteAfter(rows, "Rune Thread")
-    T.eq("one craft: its number and recipe", note and note.text, "for 2. Blue Suede Shoes")
+    T.eq("one craft: its number", said(note), "for step [2]")
     T.check("a sub-line under the row", note ~= nil and note.kind == "line" and note.sub == true
         and note.indent == 16 and note.height == 14 and note.item == nil)
     T.check("same background as its row", note ~= nil and note.bg == row.bg)
-    T.eq("the other craft", (noteAfter(rows, "Wildvine")).text, "for 1. Wild Leather Leggings")
+    T.check("in its row's frame", note ~= nil and note.card == row.card and row.card == "buy")
+    T.eq("the other craft", said((noteAfter(rows, "Wildvine"))), "for step [1]")
     note, row = noteAfter(rows, "Thick Leather")
-    T.eq("an owned reagent too", note and note.text, "for 1. Wild Leather Leggings")
+    T.eq("an owned reagent too", said(note), "for step [1]")
     T.check("dimmed with its row", note ~= nil and note.alpha == 0.55 and row.alpha == 0.55)
     local tip = {}
     for _, line in ipairs((noteAfter(rows, "Rune Thread")).tooltip) do tip[#tip + 1] = line.text end
@@ -2336,7 +2382,7 @@ T.section("shopping notes", function()
 
     -- One recipe in two runs (a rank step between them).
     rows = Views.Shopping(shopView(makePath(), { liveCap = 150 }), {})
-    T.eq("one recipe, two runs", (noteAfter(rows, "MatGloves")).text, "for 1 and 2. Gloves")
+    T.eq("one recipe, two runs", said((noteAfter(rows, "MatGloves"))), "for steps [1,2]")
 
     -- Two recipes share a reagent.
     local X = recipe(80, "Xa", 100, 120, 130, 140, { reagents = { { itemId = 301, count = 1, name = "Shared" } } })
@@ -2345,27 +2391,30 @@ T.section("shopping notes", function()
     local shared = makePath({ currentSkill = 100, actualSkill = 100, targetSkill = 130, prices = { [301] = 10, [302] = 10 },
         steps = { step(X, 100, 110, 5, 0), step(Y, 110, 120, 5, 0), step(Z, 120, 130, 5, 0) }, gaps = {} })
     rows = Views.Shopping(shopView(shared, {}), {})
-    T.eq("several recipes", (noteAfter(rows, "Shared")).text, "for crafts 1 and 3")
+    T.eq("several recipes", said((noteAfter(rows, "Shared"))), "for steps [1,3]")
 
     -- A reagent only needed to make another one, then also used directly.
-    local P = recipe(90, "Pa", 100, 120, 130, 140, { reagents = { { itemId = BOLT, count = 1, name = "Bolt of Cloth" } } })
+    local P = recipe(90, "Pa", 100, 120, 130, 140, { reagents = { { itemId = BOLT, count = 1, name = "Bolt of Linen Cloth" } } })
     local Q = recipe(91, "Qb", 100, 130, 140, 150, { reagents = { { itemId = 401, count = 1, name = "Other" } } })
-    local R = recipe(92, "Rc", 100, 140, 150, 160, { reagents = { { itemId = BOLT, count = 1, name = "Bolt of Cloth" } } })
+    local R = recipe(92, "Rc", 100, 140, 150, 160, { reagents = { { itemId = BOLT, count = 1, name = "Bolt of Linen Cloth" } } })
     local boltPath = makePath({ currentSkill = 100, actualSkill = 100, targetSkill = 130, prices = { [BOLT] = 500, [401] = 10 },
         steps = { step(P, 100, 110, 5, 0), step(Q, 110, 120, 5, 0), step(R, 120, 130, 5, 0) }, gaps = {} })
     local stages = Stages.Build(boltPath, {})
     local missing = { rows = {
-        { itemId = BOLT, name = "Bolt of Cloth", need = 10, have = 0, toBuy = 0, cost = 0, sources = {}, crafted = true,
-          craftQuantity = 10, craftRecipeName = "Bolt of Cloth", children = { { itemId = CLOTH, name = "Cloth", need = 30 } } },
-        { itemId = CLOTH, name = "Cloth", need = 30, have = 0, toBuy = 30, cost = 300, unitPrice = 10, sources = {} },
+        { itemId = BOLT, name = "Bolt of Linen Cloth", need = 10, have = 0, toBuy = 0, cost = 0, sources = {}, crafted = true,
+          craftQuantity = 10, craftRecipeName = "Bolt of Linen Cloth", children = { { itemId = CLOTH, name = "Linen Cloth", need = 30 } } },
+        { itemId = CLOTH, name = "Linen Cloth", need = 30, have = 0, toBuy = 30, cost = 300, unitPrice = 10, sources = {} },
     } }
     rows = Views.Shopping({ path = boltPath, stages = stages, missing = missing }, {})
-    T.eq("a crafted reagent: the crafts it is for", (noteAfter(rows, "Bolt of Cloth")).text, "for crafts 1 and 3")
-    T.eq("only to make another reagent", (noteAfter(rows, "Cloth")).text, "to make Bolt of Cloth")
-    P.reagents[2] = { itemId = CLOTH, count = 1, name = "Cloth" }
-    R.reagents[2] = { itemId = CLOTH, count = 1, name = "Cloth" }
+    T.eq("a crafted reagent: the steps it is for", said((noteAfter(rows, "Bolt of Linen Cloth"))), "for steps [1,3]")
+    T.eq("only to make another reagent: no badges", said((noteAfter(rows, "Linen Cloth"))), "to make Bolt of Linen Cloth")
+    T.eq("the made reagent's own reagent is in the frame too", rows[#rows].text .. " | " .. rows[#rows].mark .. " | "
+        .. rows[#rows].card, "Linen Cloth | in list | buy")
+    P.reagents[2] = { itemId = CLOTH, count = 1, name = "Linen Cloth" }
+    R.reagents[2] = { itemId = CLOTH, count = 1, name = "Linen Cloth" }
     rows = Views.Shopping({ path = boltPath, stages = Stages.Build(boltPath, {}), missing = missing }, {})
-    T.eq("both", (noteAfter(rows, "Cloth")).text, "for crafts 1 and 3, to make Bolt of Cloth")
+    T.eq("both: the steps, then what it is made into", said((noteAfter(rows, "Linen Cloth"))),
+        "for steps [1,3], to make Bolt of Linen Cloth")
 
     -- Hide what I have hides the notes of the rows it hides.
     view = shopView(leatherPath(), { inventory = LW_STOCK, liveCap = 300, advanced = true, hideOwned = true })
@@ -2423,6 +2472,177 @@ T.section("shopping: only the bags count says so", function()
         if row.text == LINE then count = count + 1 end
     end
     T.eq("said once", count, 1)
+end)
+
+-- The Shopping tab in up to three frames, in the order the player acts:
+-- "Collect first", "Buy" and "Learn", each under a head row with its total;
+-- a reagent's note names the Crafts tab's steps as small badges.
+T.section("shopping: three frames", function()
+    local function groupTexts(rows)
+        local out = {}
+        for _, r in ipairs(rows) do
+            if r.kind == "group" then
+                out[#out + 1] = r.text .. " |" .. ((r.right and r.right ~= "") and (" " .. r.right) or "")
+            end
+        end
+        return table.concat(out, " ; ")
+    end
+    local function groupOf(rows, title)
+        for _, r in ipairs(rows) do
+            if r.kind == "group" and r.text == title then return r end
+        end
+    end
+    -- The reagent (or recipe) row of that name, and the note right under it.
+    local function rowOf(rows, name)
+        for i, r in ipairs(rows) do
+            if (r.item or r.recipe) and r.text == name then return r, i end
+        end
+    end
+    local function noteOf(rows, name)
+        local _, i = rowOf(rows, name)
+        local nxt = i and rows[i + 1]
+        return (nxt and nxt.note) and nxt or nil
+    end
+    local function textBefore(rows, name)
+        local _, i = rowOf(rows, name)
+        return i and rows[i - 1] and rows[i - 1].text
+    end
+    local function stepNumber(pathRows, name)
+        for _, r in ipairs(pathRows) do
+            if r.kind == "step" and r.text:find(name, 1, true) then return r.badge.text end
+        end
+    end
+    local function count(rows, pred)
+        local n = 0
+        for _, r in ipairs(rows) do
+            if pred(r) then n = n + 1 end
+        end
+        return n
+    end
+    local function Money(copper) return LazyProf.Utils.FormatMoney(copper) end
+    local ctx = { onToggleExpand = function() end, onShowRecipe = function() end, onOtherRecipes = function() end,
+        onResetPin = function() end }
+
+    -- The screenshots' list (Leatherworking 282): Rugged Leather at the
+    -- auction price of that day (52g 38s 48c for 276), 4 of it in the bags,
+    -- 64 Blue Dye in the bank, the hat's pattern on the auction house.
+    local function screenshotView(opts)
+        opts = opts or {}
+        local path = suedePath()
+        path.prices[RUGGED] = 1898
+        opts.inventory = opts.inventory or { [RUGGED] = 4, [DYE] = 64 }
+        opts.breakdown = opts.breakdown or { [RUGGED] = { bags = 4 }, [DYE] = { bank = 64 } }
+        opts.liveCap = 300
+        return shopView(path, opts)
+    end
+    local view = screenshotView()
+    local rows = Views.Shopping(view, ctx)
+    T.eq("shopping: the groups", groupTexts(rows), "Collect first | ; Buy | 61g 29s 48c ; Learn | 4g 20s 15c")
+    T.eq("shopping: Buy's total is the list's", groupOf(rows, "Buy").right, Money(view.missing.buyTotal))
+    T.eq("shopping: Learn's total is the list's", groupOf(rows, "Learn").right, Money(view.missing.recipeCosts))
+    T.eq("shopping: a note names its steps by number", noteOf(rows, "Rugged Leather").text .. " " ..
+        table.concat(noteOf(rows, "Rugged Leather").badges, ","), "for steps 1,2")
+    T.eq("shopping: the numbers are the Crafts tab's", noteOf(rows, "Rune Thread").badges[2],
+        stepNumber(Views.Path(view, ctx), "Blue Suede Hat"))
+    T.eq("shopping: owned under its own title", textBefore(rows, "Blue Dye"), "You already have")
+    T.eq("shopping: a tick, not a count", rowOf(rows, "Blue Dye").cols[3], Views.TICK)
+    T.eq("shopping: where a recipe comes from", noteOf(rows, "Blue Suede Hat").text .. " " ..
+        noteOf(rows, "Blue Suede Hat").badges[1], "auction house, for step 2")
+    T.eq("shopping: no sum rows", count(rows, function(r) return r.total end), 0)
+    T.eq("shopping: every row of a group is in its frame", count(rows, function(r) return r.item and r.card ~= "buy" end), 0)
+
+    -- The frames, row by row.
+    T.eq("the shared names", Views.ICON_COLLECT .. " " .. Views.ICON_BUY .. " " .. Views.TICK,
+        "Interface\\Icons\\INV_Misc_Bag_08 Interface\\Icons\\INV_Misc_Coin_01 |TInterface\\RaidFrame\\ReadyCheck-Ready:12|t")
+    local collect, buy, learn = groupOf(rows, "Collect first"), groupOf(rows, "Buy"), groupOf(rows, "Learn")
+    T.eq("collect: its head", collect.card .. " " .. collect.icon .. " " .. tostring(collect.right),
+        "collect " .. Views.ICON_COLLECT .. " nil")
+    T.eq("buy: its head", buy.card .. " " .. buy.icon, "buy " .. Views.ICON_BUY)
+    T.check("buy: its total in the strong white", buy.rightColor == nil)
+    T.eq("learn: its head", learn.card .. " " .. learn.icon, "learn " .. Views.ICON_LEARN)
+    T.eq("collect first comes first", rows[1], collect)
+    T.eq("the collect row in its frame", rows[2].lead .. " | " .. rows[2].text .. " | " .. rows[2].card,
+        "From bank | 64x Blue Dye | collect")
+    T.eq("then Buy", rows[3], buy)
+    local kindsOf = {}
+    for _, r in ipairs(rows) do
+        kindsOf[#kindsOf + 1] = (r.card or "-") .. ":" .. r.kind .. (r.note and "(note)" or "")
+    end
+    T.eq("every row in its frame, in order", table.concat(kindsOf, ","),
+        "collect:group,collect:line,buy:group,buy:cols,buy:cols,buy:line(note),buy:cols,buy:line(note),"
+        .. "buy:line,buy:cols,buy:line(note),learn:group,learn:cols,learn:line(note)")
+    T.eq("buy: the table header first", rows[4].header and rows[4].text, "Reagent")
+    T.eq("buy: the dearest first", rows[5].text .. " " .. rows[5].cols[4], "Rugged Leather 52g 38s 48c")
+    T.eq("buy: no rule, no separator", count(rows, function(r) return r.kind == "sep" end), 0)
+    local title = rows[9]
+    T.eq("owned: the dim title", title.text .. " " .. table.concat(title.color, ","), "You already have 0.5,0.5,0.5")
+    T.eq("owned: dimmed", rowOf(rows, "Blue Dye").alpha, 0.55)
+    T.eq("owned: no cost", rowOf(rows, "Blue Dye").cols[4], "-")
+    T.eq("owned: its note dimmed with it", noteOf(rows, "Blue Dye").alpha, 0.55)
+    T.eq("a note: a low sub-line", noteOf(rows, "Rune Thread").kind .. " " .. tostring(noteOf(rows, "Rune Thread").sub)
+        .. " " .. noteOf(rows, "Rune Thread").indent .. " " .. noteOf(rows, "Rune Thread").height, "line true 16 14")
+    T.eq("a note: nothing after the badges when nothing is made of it", noteOf(rows, "Rune Thread").after, nil)
+    T.eq("a note: the badges are strings", type(noteOf(rows, "Rune Thread").badges[1]), "string")
+    T.eq("learn: the recipe's name alone", rowOf(rows, "Blue Suede Hat").cols[4], "4g 20s 15c")
+    T.eq("learn: its note is a note", noteOf(rows, "Blue Suede Hat").card .. " " .. tostring(noteOf(rows, "Blue Suede Hat").note)
+        .. " " .. tostring(noteOf(rows, "Blue Suede Hat").sub), "learn true true")
+    T.check("learn: no reagent rows in it", count(rows, function(r) return r.recipe and r.card ~= "learn" end) == 0)
+
+    -- One run: "for step" and one badge.
+    local one = suedePath({ steps = { step(SUEDE_SHOULDERS, 282, 290.5, 12, 0) } })
+    rows = Views.Shopping(shopView(one, { liveCap = 300 }), ctx)
+    T.eq("one run: for step", noteOf(rows, "Rune Thread").text .. " " .. table.concat(noteOf(rows, "Rune Thread").badges, ","),
+        "for step 1")
+    T.eq("no recipe to buy: no Learn frame", groupOf(rows, "Learn"), nil)
+    T.eq("nothing to collect: no Collect frame", groupOf(rows, "Collect first"), nil)
+    T.eq("nothing to collect: Buy is the first row", rows[1].text, "Buy")
+
+    -- A recipe nothing in the path makes uses: no "for step"; with no source
+    -- that may be named, only "for step"; neither: no note.
+    local missing = { rows = {}, buyTotal = 0, recipeCosts = 300, recipeRows = {
+        { recipe = { id = 900 }, name = "Unused", cost = 300, sourceInfo = { type = "ah" } } } }
+    rows = Views.Shopping({ path = suedePath(), stages = view.stages, missing = missing, profile = "FOREVER" }, ctx)
+    T.eq("a recipe no run uses: where only", noteOf(rows, "Unused").text, "auction house")
+    T.eq("and no badge", noteOf(rows, "Unused").badges, nil)
+    rows = Views.Shopping({ path = suedePath(), stages = view.stages, missing = missing, profile = "VANILLA" }, ctx)
+    T.eq("no source to name, no run: no note", noteOf(rows, "Unused"), nil)
+    rows = Views.Shopping(screenshotView({ profile = "VANILLA" }), ctx)
+    T.eq("no source to name: for step alone", noteOf(rows, "Blue Suede Hat").text .. " " .. noteOf(rows, "Blue Suede Hat").badges[1],
+        "for step 2")
+
+    -- Nothing left to buy: the head says so in green, and a green line.
+    rows = Views.Shopping(screenshotView({ inventory = { [RUGGED] = 280, [RUNE] = 22, [DYE] = 64 },
+        breakdown = { [RUGGED] = { bags = 280 }, [RUNE] = { bags = 22 }, [DYE] = { bags = 64 } } }), ctx)
+    buy = groupOf(rows, "Buy")
+    T.eq("nothing to buy: said at the head", buy.right, "nothing to buy")
+    T.eq("in green", table.concat(buy.rightColor, ","), "0.4,1,0.4")
+    T.eq("nothing to buy: the green line in the frame", rows[2].text .. " " .. table.concat(rows[2].color, ",") .. " " .. rows[2].card,
+        "No reagents left to buy. 0.4,1,0.4 buy")
+    T.eq("then the table and what is owned", rows[3].text .. " / " .. rows[4].text, "Reagent / You already have")
+    T.eq("every reagent owned", rowOf(rows, "Rune Thread").cols[3], Views.TICK)
+
+    -- No reagents at all.
+    rows = Views.Shopping({ path = makePath(), missing = { rows = {}, buyTotal = 0, recipeCosts = 0, recipeRows = {} } }, ctx)
+    T.eq("no reagents: the Buy frame says so", groupTexts(rows), "Buy | nothing to buy")
+    T.eq("no reagents: the dim line in it", rows[2].text .. " " .. rows[2].color[1] .. " " .. rows[2].card,
+        "No reagents needed in this path. 0.5 buy")
+    T.eq("no reagents: nothing else", #rows, 2)
+
+    -- Hide what I have (with More options): the owned title and rows go.
+    rows = Views.Shopping(screenshotView({ advanced = true, hideOwned = true }), ctx)
+    T.eq("hidden: no owned title", count(rows, function(r) return r.text == "You already have" end), 0)
+    T.eq("hidden: no owned row", rowOf(rows, "Blue Dye"), nil)
+    T.eq("hidden: the total stays", groupOf(rows, "Buy").right, "61g 29s 48c")
+    rows = Views.Shopping(screenshotView({ hideOwned = true }), ctx)
+    T.check("without More options the filter does not act", rowOf(rows, "Blue Dye") ~= nil)
+
+    -- The bags-only line comes first, in no frame.
+    local bagsOnly = screenshotView()
+    bagsOnly.stockMeta = { bagsOnly = true }
+    rows = Views.Shopping(bagsOnly, ctx)
+    T.eq("bags only: first", rows[1].text, Views.BAGS_ONLY_LINE)
+    T.eq("bags only: in no frame", rows[1].card, nil)
+    T.eq("bags only: the frames after it", rows[2].text, "Collect first")
 end)
 
 -- The target slider's model: from the real skill to the last cap.

@@ -220,10 +220,26 @@ function M.load(family, extraFiles)
     return env
 end
 
+-- A line's text with its badges, "[1][2]", and the text after them:
+-- "for steps [1][2], to make Bolt".
+local function LineText(d)
+    local text = d.text or ""
+    if d.badges and #d.badges > 0 then
+        local badges = {}
+        for _, badge in ipairs(d.badges) do
+            badges[#badges + 1] = "[" .. tostring(type(badge) == "table" and badge.text or badge) .. "]"
+        end
+        text = text .. " " .. table.concat(badges)
+    end
+    return text .. (d.after or "")
+end
+
 -- Texts of the list's rows, one per line: a step as "<number> | <title> |
 -- <amount>"; a chips row as its chips, "<text> [<tag, or ok>]" joined with
 -- " / "; an actions row as its buttons, "[<text>]"; any other row as its lead,
--- text, columns and right text joined with " | ".
+-- text (a line's badges and the text after them included, LineText),
+-- columns and right text joined with " | " (a frame's head: "<title> |
+-- <total>").
 function M.rowTexts(window)
     local out = {}
     for _, row in ipairs(window.list.rows) do
@@ -241,7 +257,7 @@ function M.rowTexts(window)
             parts[1] = table.concat(buttons, " ")
         else
             if d.lead then parts[#parts + 1] = d.lead end
-            parts[#parts + 1] = d.text or ""
+            parts[#parts + 1] = LineText(d)
             if d.cols then parts[#parts + 1] = table.concat(d.cols, ",") end
             if d.right and d.right ~= "" then parts[#parts + 1] = d.right end
         end
@@ -310,14 +326,24 @@ function M.findButton(window, text)
 end
 
 -- The row whose descriptor text contains `needle` (plain text).
--- (A Shopping note - "for 2. Shirt, to make Bolt" - is about the row above
--- it and is never the row looked for.)
+-- (A Shopping note - "for steps 1 2, to make Bolt" - is about the row above
+-- it, and a frame's head - "Buy" - is about the rows under it: neither is
+-- ever the row looked for.)
 function M.findRow(window, needle)
     for _, row in ipairs(window.list.rows) do
         local d = row.desc
-        if not d.note and ((d.text and d.text:find(needle, 1, true)) or (d.lead and d.lead:find(needle, 1, true))) then
+        if not d.note and d.kind ~= "group"
+            and ((d.text and d.text:find(needle, 1, true)) or (d.lead and d.lead:find(needle, 1, true))) then
             return row
         end
+    end
+end
+
+-- The head row of the frame with this title ("Collect first", "Buy",
+-- "Learn" on the Shopping tab), or nil.
+function M.findGroup(window, title)
+    for _, row in ipairs(window.list.rows) do
+        if row.desc.kind == "group" and row.desc.text == title then return row end
     end
 end
 

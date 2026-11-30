@@ -1436,42 +1436,29 @@ local function ChoiceButton(row, ctx)
     }
 end
 
--- What a reagent of the shopping list is for, by the Crafts tab's numbers:
--- "for 2. Blue Suede Shoes" (one recipe; "for 1 and 4. <recipe>" when it has
--- two runs), "for crafts 1, 3 and 4" (several recipes), "to make Bolt of
--- Linen Cloth" (needed only to make a reagent the list crafts), or both
--- joined. nil when nothing uses it. `index` is Views.CraftIndex of the
--- stages, `parents` { [itemId] = { name, ... } } the crafted rows each item
--- is made into.
+-- What a reagent of the shopping list is for, by the Crafts tab's numbers
+-- (drawn as small badges after the text): { text = "for steps", badges =
+-- { "1", "3" } } ("for step" for one), with after = ", to make Bolt of Linen
+-- Cloth" when it is also made into a reagent the list crafts; { text = "to
+-- make Bolt of Linen Cloth" } when it is needed only for that. nil when
+-- nothing uses it. `index` is Views.CraftIndex of the stages, `parents`
+-- { [itemId] = { name, ... } } the crafted rows each item is made into.
 local function ShoppingNote(itemId, index, parents)
-    local parts = {}
-    local uses = index.usedBy[itemId]
-    if uses and #uses > 0 then
-        local numbers, seenNumber, recipes, distinct, name = {}, {}, {}, 0, nil
-        for _, use in ipairs(uses) do
-            if not seenNumber[use.number] then
-                seenNumber[use.number] = true
-                numbers[#numbers + 1] = tostring(use.number)
-            end
-            local recipe = use.stage.recipe
-            if not recipes[recipe.id] then
-                recipes[recipe.id] = true
-                distinct = distinct + 1
-                name = name or recipe.name
-            end
-        end
-        if distinct == 1 then
-            parts[#parts + 1] = "for " .. Views.JoinAnd(numbers) .. ". " .. tostring(name or "Unknown")
-        else
-            parts[#parts + 1] = "for crafts " .. Views.JoinAnd(numbers)
+    local numbers, seen = {}, {}
+    for _, use in ipairs(index.usedBy[itemId] or {}) do
+        if not seen[use.number] then
+            seen[use.number] = true
+            numbers[#numbers + 1] = tostring(use.number)
         end
     end
     local makes = parents[itemId]
-    if makes and #makes > 0 then
-        parts[#parts + 1] = "to make " .. Views.JoinAnd(makes)
+    local made = (makes and #makes > 0) and ("to make " .. Views.JoinAnd(makes)) or nil
+    if #numbers > 0 then
+        return { text = #numbers == 1 and "for step" or "for steps", badges = numbers, after = made and (", " .. made) or nil }
+    elseif made then
+        return { text = made }
     end
-    if #parts == 0 then return nil end
-    return table.concat(parts, ", ")
+    return nil
 end
 
 -- `uses` (optional): the craft runs that use the item (CraftIndex.usedBy).
@@ -1522,11 +1509,12 @@ local function ByName(a, b)
     return (a.itemId or 0) < (b.itemId or 0)
 end
 
--- A line of the shopping table that sums a column: the label, and the amount
--- under the Cost column.
-local function TotalRow(label, copper)
-    return { kind = "cols", total = true, text = label, color = GOLD, cols = { "", "", "", Money(copper or 0) } }
-end
+-- The heads of the Shopping tab's frames (the Learn frame has the scroll of
+-- the Crafts tab's "Learn first" strip, Views.ICON_LEARN), and the Buy cell
+-- of a reagent already owned: a tick, drawn by the client from a texture.
+Views.ICON_COLLECT = "Interface\\Icons\\INV_Misc_Bag_08"
+Views.ICON_BUY = "Interface\\Icons\\INV_Misc_Coin_01"
+Views.TICK = "|TInterface\\RaidFrame\\ReadyCheck-Ready:12|t"
 
 -- Said on top of the Shopping tab when only the carried bags could count
 -- although bank or alt stock was asked for: the stock scan's
@@ -1535,29 +1523,40 @@ end
 Views.BAGS_ONLY_LINE = "Only the bags of this character are counted. Install Syndicator to count your bank and alts too."
 
 -- The shopping list. view.missing is the shopping list of the whole path
--- (the account's, Pathfinder:CalculateMissingMaterials of every run). In order:
+-- (the account's, Pathfinder:CalculateMissingMaterials of every run). In
+-- order:
 --   a grey line when only the bags count though bank or alt stock was asked
---     for (Views.BAGS_ONLY_LINE above)
---   "Collect first": owned stock that is not in the bags
---   the table (need / have / buy / cost, a "vendor" mark): reagents with
---     something left to buy, the dearest first and those without a price
---     last; then the reagents the character makes, each with what it is made
---     from beneath it; then the reagents already owned, dimmed, by name.
---     Under each reagent a grey note says what it is for (ShoppingNote: the
---     Crafts tab's numbers of the runs that use it, from view.stages; or
---     the crafted reagent it is made into); `note = true` on that row
---   "Reagents to buy": the sum of the Cost column (missing.buyTotal)
---   "Recipes to learn": a row per recipe that costs something, with where it
---     comes from (never on the VANILLA profile) and its price in gold, and
---     the sum of the gold; a currency price is named beside the source and
---     the cost cell of a recipe paid for with a currency alone is empty
--- The two sums are the two parts of the receipt's "You spend".
+--     for (Views.BAGS_ONLY_LINE above), in no frame
+-- then up to three frames (rows sharing a `card`), in the order the player
+-- acts, each under a "group" head row:
+--   "Collect first" (card "collect", no total), when there is anything to
+--     fetch: owned stock that is not in the bags, one row per item and place
+--   "Buy" (card "buy"), always: its total is missing.buyTotal, the sum of
+--     the Cost column, or "nothing to buy" in green when no row has anything
+--     left to buy. In it: "No reagents needed in this path." when the path
+--     needs none; else "No reagents left to buy." (green) when nothing is
+--     left to buy, then the table (need / have / buy / cost, a "vendor"
+--     mark): reagents with something left to buy, the dearest first and
+--     those without a price last; then the reagents the character makes,
+--     each with what it is made from beneath it; then, under the dim title
+--     "You already have", the reagents already owned, dimmed, by name, their
+--     Buy cell a tick (Views.TICK). Under each reagent a grey note says what
+--     it is for (ShoppingNote: "for steps" and the Crafts tab's numbers of
+--     the runs that use it, from view.stages, as badges; or the crafted
+--     reagent it is made into)
+--   "Learn" (card "learn"), when a recipe costs something: its total is
+--     missing.recipeCosts (gold only). A row per recipe with its price in
+--     gold (empty for a currency alone), and under it a note: where it comes
+--     from (Text.LearnShort, never on the VANILLA profile; else the
+--     currency) and "for step" with the number of the recipe's first run
+-- The two totals are the two parts of the receipt's "You spend".
 -- With More options (view.advanced) a reagent the character can make has its
--- craft / buy button, and view.hideOwned hides the owned rows; without it
--- the filter does not act, because the checkbox that would undo it is
--- hidden, and only a reagent with a choice the player made keeps its button.
+-- craft / buy button, and view.hideOwned hides the owned rows and their
+-- title; without it the filter does not act, because the checkbox that
+-- would undo it is hidden, and only a reagent with a choice the player made
+-- keeps its button.
 -- Row fields beyond the list widget's: `item` (the shopping row), `recipe`
--- (on recipe rows), `total = true` (on the two sum rows).
+-- (on recipe rows), `note = true` (on every note line).
 -- ctx (optional; without it the rows have nothing to click):
 -- onCraftChoice(row, "craft" | "buy" | nil), onShowRecipe(recipe).
 function Views.Shopping(view, ctx)
@@ -1568,6 +1567,10 @@ function Views.Shopping(view, ctx)
     end
     local missing = view.missing or {}
     local rows = {}
+    local function add(row, card)
+        row.card = card
+        rows[#rows + 1] = row
+    end
 
     if view.stockMeta and view.stockMeta.bagsOnly then
         rows[#rows + 1] = { kind = "line", wrap = true, color = GREY, text = Views.BAGS_ONLY_LINE }
@@ -1580,19 +1583,29 @@ function Views.Shopping(view, ctx)
         end
     end
     if #collect > 0 then
-        rows[#rows + 1] = { kind = "line", font = "GameFontNormalSmall", color = GOLD, text = "Collect first" }
-        for _, row in ipairs(collect) do rows[#rows + 1] = row end
-        rows[#rows + 1] = { kind = "sep" }
+        add({ kind = "group", icon = Views.ICON_COLLECT, text = "Collect first" }, "collect")
+        for _, row in ipairs(collect) do add(row, "collect") end
     end
 
+    local index = Views.CraftIndex(view.stages)
     local items = missing.rows or {}
+    local toBuyRows = 0
+    for _, row in ipairs(items) do
+        if row.toBuy > 0 then toBuyRows = toBuyRows + 1 end
+    end
+    local head = { kind = "group", icon = Views.ICON_BUY, text = "Buy" }
+    if toBuyRows > 0 then
+        head.right = Money(missing.buyTotal)
+    else
+        head.right, head.rightColor = "nothing to buy", GREEN
+    end
+    add(head, "buy")
+
     if #items == 0 then
-        rows[#rows + 1] = { kind = "line", height = 26, color = DIM, text = "No reagents needed in this path." }
+        add({ kind = "line", height = 26, color = DIM, text = "No reagents needed in this path." }, "buy")
     else
         local toBuy, crafted, owned = {}, {}, {}
-        local toBuyRows = 0
         for _, row in ipairs(items) do
-            if row.toBuy > 0 then toBuyRows = toBuyRows + 1 end
             if row.crafted then
                 crafted[#crafted + 1] = row
             elseif row.toBuy > 0 then
@@ -1608,8 +1621,7 @@ function Views.Shopping(view, ctx)
             owned = {}
         end
 
-        -- What each reagent is for (ShoppingNote).
-        local index = Views.CraftIndex(view.stages)
+        -- What each reagent is made into (ShoppingNote).
         local parents = {}
         for _, row in ipairs(items) do
             for _, child in ipairs(row.crafted and row.children or {}) do
@@ -1623,7 +1635,8 @@ function Views.Shopping(view, ctx)
         end
 
         local table_ = {}
-        local function addItem(row, alpha)
+        local function addItem(row, isOwned)
+            local alpha = isOwned and 0.55 or nil
             local buy = row.toBuy > 0 and tostring(row.toBuy) or "-"
             local cost
             if row.toBuy <= 0 then
@@ -1633,6 +1646,7 @@ function Views.Shopping(view, ctx)
             else
                 cost = Money(row.cost)
             end
+            if isOwned then buy = Views.TICK end
             local desc = {
                 kind = "cols", item = row, icon = row.icon, text = row.name,
                 cols = { tostring(row.need), tostring(row.have), buy, cost },
@@ -1654,7 +1668,8 @@ function Views.Shopping(view, ctx)
             local note = ShoppingNote(row.itemId, index, parents)
             if note then
                 table_[#table_ + 1] = {
-                    kind = "line", sub = true, note = true, indent = 16, height = 14, text = note,
+                    kind = "line", sub = true, note = true, indent = 16, height = 14,
+                    text = note.text, badges = note.badges, after = note.after,
                     bg = BG_SUB, hoverBg = BG_ROW_HOVER, alpha = alpha,
                     itemId = row.itemId, link = row.link, tooltip = desc.tooltip,
                 }
@@ -1671,27 +1686,36 @@ function Views.Shopping(view, ctx)
         end
         for _, row in ipairs(toBuy) do addItem(row) end
         for _, row in ipairs(crafted) do addItem(row) end
-        for _, row in ipairs(owned) do addItem(row, 0.55) end
+        if #owned > 0 then
+            table_[#table_ + 1] = { kind = "line", color = DIM, text = "You already have" }
+            for _, row in ipairs(owned) do addItem(row, true) end
+        end
 
         if toBuyRows == 0 then
             -- (Of reagents: a recipe may still have to be bought.)
-            rows[#rows + 1] = { kind = "line", color = GREEN, text = "No reagents left to buy." }
+            add({ kind = "line", color = GREEN, text = "No reagents left to buy." }, "buy")
         end
         if #table_ > 0 then
-            rows[#rows + 1] = Views.ReagentHeader()
-            for _, desc in ipairs(table_) do rows[#rows + 1] = desc end
-            rows[#rows + 1] = TotalRow("Reagents to buy", missing.buyTotal)
+            add(Views.ReagentHeader(), "buy")
+            for _, desc in ipairs(table_) do add(desc, "buy") end
         end
     end
 
     local recipeRows = missing.recipeRows or {}
     if #recipeRows > 0 then
-        rows[#rows + 1] = { kind = "sep" }
-        rows[#rows + 1] = { kind = "line", font = "GameFontNormalSmall", color = GOLD, text = "Recipes to learn" }
+        add({ kind = "group", icon = Views.ICON_LEARN, text = "Learn", right = Money(missing.recipeCosts) }, "learn")
+        -- The step a recipe is for: the first run of it in the list.
+        local firstRun = {}
+        for _, stage in ipairs(view.stages or {}) do
+            local id = stage.kind == "craft" and stage.recipe and stage.recipe.id
+            if id ~= nil and firstRun[id] == nil then
+                firstRun[id] = index.numberOf[stage]
+            end
+        end
         for _, entry in ipairs(recipeRows) do
             local learn = { recipe = entry.recipe, sourceInfo = entry.sourceInfo }
             -- The cost column is gold only: a currency amount does not fit
-            -- there and is no part of the total under it. It is named with
+            -- there and is no part of the total above it. It is named with
             -- where the recipe comes from ("vendor, 12 Merchant's Favor"),
             -- or alone where the source may not be named.
             local price = (entry.cost or 0) > 0 and Money(entry.cost) or ""
@@ -1700,14 +1724,25 @@ function Views.Shopping(view, ctx)
             for _, line in ipairs(Text.LearnLines(learn, view.profile, path and path.profession)) do
                 tooltip[#tooltip + 1] = { text = line.text, r = 0.7, g = 0.7, b = 0.7 }
             end
-            rows[#rows + 1] = {
-                kind = "cols", recipe = entry.recipe, text = tostring(entry.name) .. (where and (" - " .. where) or ""),
+            local onClick = ctx.onShowRecipe and function() ctx.onShowRecipe(entry.recipe) end or nil
+            add({
+                kind = "cols", recipe = entry.recipe, text = tostring(entry.name),
                 cols = { "", "", "", price },
-                bg = BG_SUB, hoverBg = BG_ROW_HOVER, tooltip = tooltip,
-                onClick = ctx.onShowRecipe and function() ctx.onShowRecipe(entry.recipe) end or nil,
-            }
+                bg = BG_SUB, hoverBg = BG_ROW_HOVER, tooltip = tooltip, onClick = onClick,
+            }, "learn")
+            local number = entry.recipe and firstRun[entry.recipe.id]
+            local text, badges = where, nil
+            if number then
+                text = where and (where .. ", for step") or "for step"
+                badges = { tostring(number) }
+            end
+            if text then
+                add({
+                    kind = "line", sub = true, note = true, indent = 16, height = 14, text = text, badges = badges,
+                    bg = BG_SUB, hoverBg = BG_ROW_HOVER, tooltip = tooltip, onClick = onClick,
+                }, "learn")
+            end
         end
-        rows[#rows + 1] = TotalRow("Recipes", missing.recipeCosts)
     end
     return rows
 end

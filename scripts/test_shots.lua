@@ -315,6 +315,43 @@ T.section("the line before the list is reported in plain letters", function()
     T.check("on the Shopping view there is none", select(2, text:gsub("next: ", "")) < select(2, text:gsub("tab: ", "")))
 end)
 
+T.section("the Shopping tab is reported frame by frame, notes with their badges", function()
+    local env = setup()
+    local function row(itemId, name, need, have, toBuy, extra)
+        local r = { itemId = itemId, name = name, icon = "icon", need = need, have = have, inBags = have, sources = {},
+            toBuy = toBuy, unitPrice = 100, cost = toBuy * 100, craftable = false, crafted = false }
+        for k, v in pairs(extra or {}) do r[k] = v end
+        return r
+    end
+    local missing = {
+        fromBank = { { itemId = 101, name = "Wool", icon = "icon", have = 40, missing = 40 } },
+        fromMail = {}, fromAuctions = {}, fromGuildBank = {}, fromAlts = {}, toCraft = {}, fromAH = {},
+        recipeCosts = 350, recipeRows = { { recipe = W.CAPE, name = "Cape", cost = 350, sourceInfo = { type = "vendor", cost = 350 } } },
+        rows = {
+            row(101, "Wool", 260, 100, 160),
+            row(102, "Bolt", 55, 0, 0, { craftable = true, crafted = true, craftRecipeName = "Bolt of Wool", craftQuantity = 55,
+                children = { { itemId = 101, name = "Wool", need = 165 } } }),
+            row(104, "Dye", 12, 12, 0),
+        },
+        buyTotal = 16000,
+    }
+    env.account = { missing = missing, reagents = 16000, recipes = 350, spend = 16350, sale = 0, net = 16350 }
+    live(env)
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local run = _G.LPShotsDB.run
+    local text = report(run)
+    T.check("a frame's head: its title and its total", text:find("group h=24 | Buy | 1g 60s\n", 1, true) ~= nil, text)
+    T.check("a frame's head without a total", text:find("group h=24 | Collect first\n", 1, true) ~= nil)
+    T.check("the Learn frame's head", text:find("group h=24 | Learn | 3s 50c\n", 1, true) ~= nil)
+    T.check("a note: its text, its badges and what follows them",
+        text:find("line h=14 | for step [1], to make Bolt\n", 1, true) ~= nil)
+    T.check("a note with only a badge", text:find("line h=14 | for step [2]\n", 1, true) ~= nil)
+    T.check("the owned reagents' title", text:find("line h=20 | You already have\n", 1, true) ~= nil)
+    T.check("no sum rows any more", text:find("Reagents to buy", 1, true) == nil and text:find("Recipes to learn", 1, true) == nil)
+    T.check("the Shopping tab's hover is still shot", names(run):find("shopping-hover", 1, true) ~= nil, names(run))
+end)
+
 T.section("callbacks: start, status and done", function()
     local env = setup()
     live(env)

@@ -291,8 +291,9 @@ T.section("receipt invariants on the snapshot fixtures", function()
                 T.eq(label .. "shown: the note's parts add up to You spend",
                     (shown.noteReagents or shown.spend) + (shown.noteRecipes or 0), shown.spend)
                 T.eq(label .. "shown: net is spend less back", shown.net, shown.spend + shown.back)
-                T.eq(label .. "shown: Reagents to buy is the Cost cells added up", shown.reagentsTotal, shown.cells)
-                T.eq(label .. "shown: Recipes is the recipe rows added up", shown.recipesTotal or 0, shown.recipeRows)
+                T.eq(label .. "shown: the Buy frame's total is the Cost cells added up", shown.reagentsTotal, shown.cells)
+                T.eq(label .. "shown: and the reagents amount", shown.reagentsTotal, account.reagents)
+                T.eq(label .. "shown: the Learn frame's total is the recipe rows added up", shown.recipesTotal or 0, shown.recipeRows)
                 T.eq(label .. "shown: the learn sub-lines' fees are the recipes amount", shown.fees, account.recipes)
                 T.eq(label .. "shown: cost column + learn fees - what making saves = You spend",
                     shown.column + shown.fees - shown.making, shown.spend)
