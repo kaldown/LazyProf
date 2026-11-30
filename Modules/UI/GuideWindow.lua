@@ -41,6 +41,9 @@
 -- built as plain data by Modules/Guide/Views.lua from the stages of the path
 -- (Modules/Guide/Stages.lua) and drawn by Widgets/RowList.lua. Position,
 -- closed state and combat hide/restore belong to Widgets/PanelShell.lua.
+-- The Other recipes panel beside the window (Modules/UI/OtherRecipes.lua)
+-- is told of every view drawn (it follows its run, or closes) and closes
+-- when the window closes or takes another profession's path.
 local ADDON_NAME, LazyProf = ...
 local Utils = LazyProf.Utils
 local SALE_MODE = LazyProf.Constants.SALE_MODE
@@ -166,6 +169,22 @@ end
 
 -- State ------------------------------------------------------------------------
 
+-- The Other recipes panel (Modules/UI/OtherRecipes.lua) shows a run of the
+-- window's plan: it closes when the window closes or takes a path of another
+-- profession. (Not from the frame's OnHide: combat hides the frame too, and
+-- the panel comes back with it.)
+local function CloseOtherRecipes()
+    if LazyProf.OtherRecipes then
+        LazyProf.OtherRecipes:Hide()
+    end
+end
+
+-- The start skill of the run the Other recipes panel shows (nil: closed).
+local function OtherRecipesFrom()
+    local other = LazyProf.OtherRecipes
+    return other and other:ShownFrom() or nil
+end
+
 -- Switch to a profession's opened rows and search (a path-less view gets
 -- empty ones that are not kept).
 local function UseState(self, profKey)
@@ -196,6 +215,7 @@ function GuideWindow:SetPath(path)
     if key ~= self.profKey then
         self.profKey = key
         UseState(self, key)
+        CloseOtherRecipes()
     end
     self.path = path
     -- The merchant panel shops for the path shown last, but never for the
@@ -453,6 +473,7 @@ function GuideWindow:Build()
             self:ClosePlanning()
         else
             PanelShell:Close(frame)
+            CloseOtherRecipes()
         end
     end)
     frame:HookScript("OnHide", function(f)
@@ -1186,6 +1207,7 @@ function GuideWindow:Hide()
     self.hidingSelf = true
     LazyProf.PanelShell:Hide(self.frame)
     self.hidingSelf = nil
+    CloseOtherRecipes()
 end
 
 function GuideWindow:IsShown()
@@ -1327,8 +1349,12 @@ end
 -- (LazyProf:OnItemInfoReceived). The Shopping tab shows no runs, and the
 -- Crafts tab is drawn afresh when it is chosen. (While a recipe search hides
 -- the runs it still asks: clearing the search draws the tab from the view
--- in hand, which the redraw has brought up to date.)
+-- in hand, which the redraw has brought up to date.) The same goes for an
+-- other recipe the Other recipes panel shows, whichever tab is chosen: the
+-- redraw draws the panel too.
 function GuideWindow:WaitsForIcon(itemId)
+    local other = LazyProf.OtherRecipes
+    if self.frame and other and other:WaitsForIcon(itemId) then return true end
     local view = self.view
     if not (self.frame and view and view.path) or self.tab ~= "path" then return false end
     for _, stage in ipairs(view.stages or {}) do
@@ -1371,6 +1397,12 @@ function GuideWindow:Render()
     local view = self:ComputeView()
     self.view = view
     local path = view.path
+    -- The Other recipes panel follows the plan to the run it is about now,
+    -- or closes: before the rows are built, which draw that run's button
+    -- pressed.
+    if LazyProf.OtherRecipes then
+        LazyProf.OtherRecipes:Refresh()
+    end
 
     local header = Views.Header(view)
     self.frame.title:SetText(header.title)
@@ -1443,10 +1475,13 @@ function GuideWindow:Context()
             end
         end,
         -- "Compare" and "Other recipes": the panel of the run's other
-        -- recipes beside the window (when it is there).
+        -- recipes beside the window (when it is there); asking for the run
+        -- it shows closes it. The tab is drawn again: the run's button is
+        -- pressed while the panel shows it.
         onOtherRecipes = function(stage)
             if LazyProf.OtherRecipes then
                 LazyProf.OtherRecipes:Toggle(stage)
+                self:RenderTab()
             end
         end,
         -- "Use": pin the recipe over the run's range and plan again at once.
@@ -1485,6 +1520,7 @@ function GuideWindow:TabRows()
         return { { kind = "line", height = 26, text = self.notice or "", color = { 0.8, 0.8, 0.8 }, wrap = true } },
             Views.ListTitle(view, self.tab)
     end
+    view.otherRecipesFrom = OtherRecipesFrom()
     local ctx = self:Context()
     if self.tab == "shopping" then
         return Views.Shopping(view, ctx), Views.ListTitle(view, "shopping")

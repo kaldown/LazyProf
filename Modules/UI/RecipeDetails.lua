@@ -127,11 +127,17 @@ function RecipeDetails:Initialize()
     self:CreateWowheadSection()
 
     -- The panel shell owns position, dragging and combat hide/restore.
-    -- Default spot: right of the LazyProf window when it is shown; otherwise
-    -- the panel stays where it was.
+    -- Default spot: right of the Other recipes panel while that is shown,
+    -- else right of the LazyProf window when it is shown; otherwise the panel
+    -- stays where it was. (Attached after the Other recipes panel, which it
+    -- may anchor to.)
     LazyProf.PanelShell:Attach(self.frame, "recipeDetails", {
         planning = true,   -- planning (the window undocked) shows it too
         anchor = function()
+            local other = LazyProf.OtherRecipes and LazyProf.OtherRecipes.frame
+            if other and other:IsShown() then
+                return other, "TOPLEFT", "TOPRIGHT", 6, 0
+            end
             local window = LazyProf.GuideWindow and LazyProf.GuideWindow.frame
             if window and window:IsShown() then
                 return window, "TOPLEFT", "TOPRIGHT", 10, 0

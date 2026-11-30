@@ -828,19 +828,23 @@ local function UnpricedAllMade(stage, crafted)
     return any
 end
 
--- "+14s", a green "-40s", or `same` when there is no difference.
-local function CostDifference(copper, same)
+-- An alternative's cost against the run's, for the player: "+3g 35s" in
+-- white, a green "-40s", a grey "same cost". Returns the text and its colour.
+local function CostDifference(copper)
     local amount = Round(math.abs(copper))
-    if amount == 0 then return same end
-    if copper < 0 then return Green("-" .. Short(amount)) end
-    return "+" .. Short(amount)
+    if amount == 0 then return "same cost", GREY end
+    if copper < 0 then return "-" .. Short(amount), GREEN end
+    return "+" .. Short(amount), WHITE
 end
 
--- "+4 crafts", a green "-1 craft", or a grey "same crafts".
+-- An alternative's crafts against the run's: a green "3 crafts fewer" or
+-- "1 craft fewer", a white "4 crafts more" or "1 craft more", a grey "same
+-- crafts". Returns the text and its colour.
 local function CraftsDifference(n)
-    if n == 0 then return Grey("same crafts") end
-    local text = string.format("%+d %s", n, math.abs(n) == 1 and "craft" or "crafts")
-    return n < 0 and Green(text) or text
+    if n == 0 then return "same crafts", GREY end
+    local count = math.abs(n)
+    local text = string.format("%d %s %s", count, count == 1 and "craft" or "crafts", n < 0 and "fewer" or "more")
+    return text, n < 0 and GREEN or WHITE
 end
 
 -- An alternative's name. One whose recipe is still to learn says so, with the
@@ -1048,10 +1052,13 @@ local function AddRun(rows, stage, learn, isCurrent, number, place, index, craft
     end
     local alt = CloseAlternative(stage)
     if alt then
+        -- (Inside the grey line only a saving has a colour of its own.)
+        local difference, differenceColor = CostDifference(alt.costDelta)
+        if differenceColor == GREEN then difference = Green(difference) end
         -- (It wraps rather than cut the difference at its end.)
         rows[#rows + 1] = {
             kind = "line", card = card, stage = stage, alt = alt, color = GREY, wrap = true,
-            text = "Close alternative: " .. AlternativeName(alt, view.profile) .. ", " .. CostDifference(alt.costDelta, "same cost"),
+            text = "Close alternative: " .. AlternativeName(alt, view.profile) .. ", " .. difference,
             tooltip = AlternativeTooltip(alt, stage, view.profile),
             action = { text = "Compare", onClick = function() ctx.onOtherRecipes(stage) end },
         }
@@ -1175,6 +1182,82 @@ function Views.ListTitle(view, tab, found)
             index.crafts, index.crafts == 1 and "craft" or "crafts")
     end
     return { title = "Your plan", right = right }
+end
+
+-- Other recipes panel ------------------------------------------------------------
+
+-- Whether an alternative's recipe is known, and what learning it costs: "you
+-- know it", "to learn: 55s 90c" when a fee is known, else "to learn" (no fee
+-- on the VANILLA profile: AlternativeName's rule).
+local function LearnNote(alt, profile)
+    if alt.recipe.learned then return "you know it" end
+    if alt.fee > 0 and profile ~= "VANILLA" then
+        return "to learn: " .. Money(alt.fee)
+    end
+    return "to learn"
+end
+
+-- The rows of the Other recipes panel beside the window: what else could
+-- cover the craft run `stage` of `view`, against what the plan does there.
+--   a section title, "Step 1" with "skill 282 to 290" at the right
+--   the plan's own run in a gold frame (card "plan"): its icon, "12x Blue
+--     Suede Shoulders" in its colour, "In your plan" ("Your choice" and Reset
+--     on a pinned run) and its cost as its step shows it
+--   the column titles, "Recipe" and "Cost against the plan"
+--   one row per alternative, every one of them in the stage's order (usable,
+--     covering the run and cheapest first): the crafted item's icon
+--     (Stages.RunIcon, `iconMissing` while it is the question mark), the name
+--     in its difficulty colour, whether it is known or to learn, and at the
+--     right what it changes for the player - the cost over the run over the
+--     crafts (CostDifference, CraftsDifference), or how far it gets when it
+--     cannot cover the run, or "no price"; half strength when it cannot be
+--     obtained; a click shows its recipe details, Use puts it into the plan
+--   a last line saying what Use does
+-- Rows carry `stage`, and `alt` on an alternative's row.
+-- ctx: onShowRecipe(recipe, skill), onUseAlternative(stage, alt), onResetPin(stage).
+function Views.OtherRecipes(view, stage, ctx)
+    local number = Views.CraftIndex(view.stages).numberOf[stage]
+    local range = string.format("%d to %d", stage.fromDisplay, stage.toDisplay)
+    local rows = {
+        { kind = "group", stage = stage, text = "Step " .. tostring(number or ""), right = "skill " .. range, rightColor = GREY },
+    }
+    local amount, amountColor = StepAmount(stage, UnpricedToBuy(stage))
+    rows[#rows + 1] = {
+        kind = "pick", card = "plan", cardStyle = "current", stage = stage, icon = stage.icon,
+        text = Text.StepRecipeText(stage), color = Views.DifficultyColor(stage.color),
+        sub = stage.pinned and "Your choice" or "In your plan",
+        right = amount, rightColor = amountColor,
+        button = stage.pinned and {
+            text = "Reset", onClick = function() ctx.onResetPin(stage) end,
+            tooltip = { { text = "Let the planner choose again", r = 1, g = 1, b = 1 } },
+        } or nil,
+    }
+    rows[#rows + 1] = { kind = "line", font = "GameFontNormalSmall", color = GOLD, text = "Recipe",
+                        right = "Cost against the plan", rightColor = GOLD }
+    for _, alt in ipairs(stage.alternatives or {}) do
+        local icon, iconMissing = LazyProf.Stages.RunIcon(alt.recipe)
+        local row = {
+            kind = "pick", stage = stage, alt = alt, icon = icon, iconMissing = iconMissing,
+            text = alt.recipe.name or "Unknown", color = Views.DifficultyColor(alt.color),
+            sub = LearnNote(alt, view.profile),
+            alpha = alt.unavailable and 0.5 or nil,
+            tooltip = AlternativeTooltip(alt, stage, view.profile),
+            onClick = function() ctx.onShowRecipe(alt.recipe, stage.fromDisplay) end,
+            button = { text = "Use", tooltip = UseTooltip(alt), onClick = function() ctx.onUseAlternative(stage, alt) end },
+        }
+        if alt.covers == false then
+            row.right, row.rightColor = ReachText(stage, alt), GREY
+        elseif alt.priced then
+            row.right, row.rightColor = CostDifference(alt.costDelta)
+            row.right2, row.right2Color = CraftsDifference(alt.craftsDelta)
+        else
+            row.right, row.rightColor = "no price", GREY
+        end
+        rows[#rows + 1] = row
+    end
+    rows[#rows + 1] = { kind = "line", wrap = true, color = GREY,
+                        text = "Use puts the recipe into the plan for skill " .. range .. " and plans again." }
+    return rows
 end
 
 -- Shopping tab -------------------------------------------------------------------

@@ -1179,7 +1179,11 @@ T.section("path tab", function()
     local before = #env.recalcs
     ui.fire(inline.action, "OnClick")
     T.eq("Compare without the Other recipes panel: nothing happens", #env.recalcs, before)
-    addon.OtherRecipes = { Toggle = function(_, stage) env.otherFor = stage end }
+    addon.OtherRecipes = {
+        Toggle = function(_, stage) env.otherFor = stage end,
+        ShownFrom = function() return nil end, Refresh = function() end, Hide = function() end,
+        WaitsForIcon = function() return false end,
+    }
     ui.fire(inline.action, "OnClick")
     T.eq("Compare opens the Other recipes panel on that step", env.otherFor and env.otherFor.recipe, W.SHIRT)
     T.check("nothing in the list offers Use", W.findButton(window, "Use") == nil)

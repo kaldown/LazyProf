@@ -52,6 +52,11 @@ function LazyProf:OnEnable()
     if self.GuideWindow then
         self.GuideWindow:Initialize()
     end
+    -- (Before recipe details, which may anchor to it: the panel shell places
+    -- panels in the order they are attached.)
+    if self.OtherRecipes then
+        self.OtherRecipes:Initialize()
+    end
     if self.RecipeDetails then
         self.RecipeDetails:Initialize()
     end

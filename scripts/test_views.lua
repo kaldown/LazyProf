@@ -1057,6 +1057,185 @@ T.section("crafts tab: framed steps", function()
     T.eq("list title: nothing left, shopping", title(Views.ListTitle(suedeView({ path = done }), "shopping")), " | ")
 end)
 
+-- The Other recipes panel beside the window (spec 5.6): every other recipe
+-- that could cover one step, each against the plan, with a full-size Use.
+T.section("other recipes panel", function()
+    local calls = {}
+    local ctx = {
+        onShowRecipe = function(r, skill) calls[#calls + 1] = "recipe:" .. r.name .. ":" .. tostring(skill) end,
+        onUseAlternative = function(stage, alt) calls[#calls + 1] = "use:" .. alt.recipe.name .. ":" .. stage.from .. "-" .. stage.to end,
+        onResetPin = function(stage) calls[#calls + 1] = "reset:" .. Views.RowKey(stage) end,
+    }
+    local count = countRows
+    local function pick(rows, name)
+        for _, r in ipairs(rows) do
+            if r.kind == "pick" and r.text == name then return r end
+        end
+    end
+    -- The screenshots' three, for the shoulders' 282-290: the leggings'
+    -- pattern is on the auction house (55s 90c) and they take as many crafts;
+    -- the crown is orange all the way (9 crafts) and cheaper; the headband
+    -- turns grey sooner (16 crafts).
+    local LEGGINGS = recipe(72, "Heavy Scorpid Leggings", 265, 280, 292, 305,
+        { unlearned = true, sourceInfo = { type = "ah", price = 5590, source = "TSM" } })
+    local CROWN = recipe(73, "Tooled Leather Crown", 270, 300, 310, 320)
+    local HEADBAND = recipe(74, "Runic Leather Headband", 265, 275, 288, 300)
+    LEGGINGS.itemId, CROWN.itemId, HEADBAND.itemId = 270072, 270073, 270074
+    local function alt(r, score) return { recipe = r, score = score, color = "orange", expectedSkillups = 1 } end
+    local function otherPath(alts, extra)
+        local path = suedePath(extra)
+        path.steps[1].alternatives = alts or { alt(LEGGINGS, 1), alt(CROWN, 2), alt(HEADBAND, 3) }
+        -- 12 leggings: 29g 87s 76c of reagents and 55s 90c for the pattern,
+        -- 3g 35s 10c more than the shoulders' 27g 8s 56c to buy; 9 crowns
+        -- 18g; 16 headbands 28g 80s.
+        path.prices[172], path.prices[173], path.prices[174] = 24898, 20000, 18000
+        return path
+    end
+    local function otherView(opts)
+        opts = opts or {}
+        opts.inventory = opts.inventory or SUEDE_STOCK
+        opts.liveCap = opts.liveCap or 300
+        return shopView(opts.path or otherPath(), opts)
+    end
+    local function craftStage(view, name)
+        for _, s in ipairs(view.stages) do
+            if s.kind == "craft" and s.recipe.name == name then return s end
+        end
+    end
+
+    local view = otherView()
+    local stage = view.stages[1]
+    local rows = Views.OtherRecipes(view, stage, ctx)
+    T.eq("other: the step it is about", rows[1].text .. " | " .. rows[1].right, "Step 1 | skill 282 to 290")
+    T.eq("other: a section title", rows[1].kind, "group")
+    T.eq("other: its skill range in grey", table.concat(rows[1].rightColor, ","), "0.7,0.7,0.7")
+    T.eq("other: the plan's own recipe first", rows[2].sub .. " | " .. rows[2].text, "In your plan | 12x Blue Suede Shoulders")
+    T.eq("other: in a gold frame", rows[2].kind .. " / " .. rows[2].card .. " / " .. rows[2].cardStyle, "pick / plan / current")
+    T.eq("other: in its colour", rows[2].color, Views.DIFFICULTY_COLOR.yellow)
+    T.eq("other: with the run's icon", rows[2].icon, stage.icon)
+    T.eq("other: the run's cost as its step shows it", rows[2].right, "27g 8s 56c")
+    T.check("other: no Reset while the planner chose it", rows[2].button == nil)
+    T.eq("other: the column titles", rows[3].kind .. " | " .. rows[3].text .. " | " .. rows[3].right, "line | Recipe | Cost against the plan")
+    T.eq("other: the column titles in gold, small", rows[3].font .. " " .. rows[3].color[2] .. " " .. rows[3].rightColor[2],
+        "GameFontNormalSmall 0.82 0.82")
+    T.eq("other: every alternative has a row", count(rows, function(r) return r.alt ~= nil end), #stage.alternatives)
+    T.eq("fixture: three of them", #stage.alternatives, 3)
+    local inOrder = true
+    for i, a in ipairs(stage.alternatives) do
+        if rows[3 + i].alt ~= a then inOrder = false end
+    end
+    T.check("other: in the stage's order, cheapest first", inOrder)
+    T.eq("other: to learn", pick(rows, "Heavy Scorpid Leggings").sub, "to learn: 55s 90c")
+    T.eq("other: against the plan", pick(rows, "Heavy Scorpid Leggings").right .. " / " .. pick(rows, "Heavy Scorpid Leggings").right2, "+3g 35s / same crafts")
+    T.eq("other: dearer in white, the same crafts in grey", table.concat(pick(rows, "Heavy Scorpid Leggings").rightColor, ",")
+        .. " / " .. table.concat(pick(rows, "Heavy Scorpid Leggings").right2Color, ","), "1,1,1 / 0.7,0.7,0.7")
+    T.eq("other: fewer crafts", pick(rows, "Tooled Leather Crown").right2, "3 crafts fewer")
+    T.eq("other: cheaper, in green", pick(rows, "Tooled Leather Crown").right .. " " .. table.concat(pick(rows, "Tooled Leather Crown").rightColor, ","),
+        "-9g 8s 0.4,1,0.4")
+    T.eq("other: fewer crafts in green", table.concat(pick(rows, "Tooled Leather Crown").right2Color, ","), "0.4,1,0.4")
+    T.eq("other: more crafts, in white", pick(rows, "Runic Leather Headband").right2 .. " "
+        .. table.concat(pick(rows, "Runic Leather Headband").right2Color, ","), "4 crafts more 1,1,1")
+    T.eq("other: a recipe the character knows", pick(rows, "Tooled Leather Crown").sub, "you know it")
+    T.eq("other: the name in its difficulty colour", pick(rows, "Heavy Scorpid Leggings").color, Views.DIFFICULTY_COLOR.orange)
+    T.eq("other: the crafted item's icon, a question mark without its data", pick(rows, "Tooled Leather Crown").icon,
+        "Interface\\Icons\\INV_Misc_QuestionMark")
+    T.check("other: at full strength", pick(rows, "Tooled Leather Crown").alpha == nil)
+    T.eq("other: a full-size Use", pick(rows, "Tooled Leather Crown").button.text, "Use")
+    T.check("other: Use at its full size (no width of its own)", pick(rows, "Tooled Leather Crown").button.width == nil)
+    T.eq("other: Use's tooltip", pick(rows, "Tooled Leather Crown").button.tooltip[1].text, "Use this recipe instead")
+    T.eq("other: the row's tooltip names the recipe", pick(rows, "Heavy Scorpid Leggings").tooltip[1].text, "Heavy Scorpid Leggings")
+    T.check("other: and how much it costs over the run", (function()
+        for _, line in ipairs(pick(rows, "Heavy Scorpid Leggings").tooltip) do
+            if line.text == "About 12 crafts for this run: 30g 43s 66c" then return true end
+        end
+        return false
+    end)())
+    pick(rows, "Heavy Scorpid Leggings").onClick("LeftButton")
+    T.eq("other: a click on a row shows its recipe at the step's start", calls[#calls], "recipe:Heavy Scorpid Leggings:282")
+    pick(rows, "Tooled Leather Crown").button.onClick()
+    T.eq("other: Use puts it over the run", calls[#calls], "use:Tooled Leather Crown:282-290.5")
+    T.eq("other: the last line", rows[#rows].text, "Use puts the recipe into the plan for skill 282 to 290 and plans again.")
+    T.eq("other: the last line wraps, in grey", tostring(rows[#rows].wrap) .. " " .. rows[#rows].color[1], "true 0.7")
+    T.eq("other: nothing else", #rows, 3 + 3 + 1)
+
+    -- A pinned run: the player chose it, and can give it back.
+    local pins = {}
+    LazyProf.Pins.Add(pins, 282, 290.5, 70)
+    rows = Views.OtherRecipes(otherView({ pins = pins }), otherView({ pins = pins }).stages[1], ctx)
+    local plan = rows[2]
+    T.eq("pinned: your choice", plan.sub .. " | " .. plan.text, "Your choice | 12x Blue Suede Shoulders")
+    T.eq("pinned: with Reset", plan.button and plan.button.text, "Reset")
+    plan.button.onClick()
+    T.eq("pinned: Reset asks to unpin the run", calls[#calls], "reset:craft:70")
+
+    -- The second step: its own number and range.
+    view = otherView({ path = otherPath(nil, { steps = { step(SUEDE_SHOULDERS, 282, 290.5, 12, 0),
+        step(SUEDE_HAT, 290.5, 300, 10, 0, { alternatives = { alt(CROWN, 1) } }) } }) })
+    rows = Views.OtherRecipes(view, craftStage(view, "Blue Suede Hat"), ctx)
+    T.eq("the second step: its number and range", rows[1].text .. " | " .. rows[1].right, "Step 2 | skill 290 to 300")
+    T.eq("the second step: the last line", rows[#rows].text, "Use puts the recipe into the plan for skill 290 to 300 and plans again.")
+
+    -- What an alternative can be: one that cannot cover the run says how far
+    -- it gets and nothing more; one without a price says so; one that cannot
+    -- be obtained is at half strength; one to learn without a known fee is
+    -- "to learn".
+    local BOOTS = recipe(75, "Wild Leather Boots", 260, 275, 282, 288)            -- grey at 288
+    local BELT = recipe(76, "Grey Belt", 250, 265, 272, 280)                      -- grey before 282
+    local ODD = recipe(77, "Odd Gloves", 270, 300, 310, 320, { reagents = { { itemId = 999, count = 1, name = "Odd Dust" } } })
+    local LOST = recipe(78, "Lost Hat", 270, 300, 310, 320)
+    LOST._isUnavailable = true
+    local DROP = recipe(79, "Dropped Cloak", 270, 300, 310, 320, { unlearned = true, sourceInfo = { type = "drop" } })
+    view = otherView({ path = otherPath({ alt(BOOTS, 1), alt(BELT, 2), alt(ODD, 3), alt(LOST, 4), alt(DROP, 5) }) })
+    rows = Views.OtherRecipes(view, view.stages[1], ctx)
+    T.eq("every one of them has a row", count(rows, function(r) return r.alt ~= nil end), 5)
+    local boots = pick(rows, "Wild Leather Boots")
+    T.eq("cannot cover: how far it gets", boots.right, "only up to 288")
+    T.eq("cannot cover: in grey", table.concat(boots.rightColor, ","), "0.7,0.7,0.7")
+    T.check("cannot cover: no second line", boots.right2 == nil)
+    T.eq("cannot cover at all", pick(rows, "Grey Belt").right, "no skill-ups here")
+    T.check("cannot cover at all: no second line", pick(rows, "Grey Belt").right2 == nil)
+    local odd = pick(rows, "Odd Gloves")
+    T.eq("unpriced: no price", odd.right .. " " .. table.concat(odd.rightColor, ","), "no price 0.7,0.7,0.7")
+    T.check("unpriced: no second line", odd.right2 == nil)
+    T.eq("unavailable: half strength", pick(rows, "Lost Hat").alpha, 0.5)
+    T.eq("unavailable: still a Use", pick(rows, "Lost Hat").button.text, "Use")
+    T.eq("unavailable: Use says to get it yourself", pick(rows, "Lost Hat").button.tooltip[3].text, "You will need to obtain this recipe yourself.")
+    T.eq("to learn, no fee known", pick(rows, "Dropped Cloak").sub, "to learn")
+    -- On the VANILLA profile the recipe data's fees are not trusted.
+    view = otherView({ profile = "VANILLA" })
+    T.eq("VANILLA: to learn, without the fee", pick(Views.OtherRecipes(view, view.stages[1], ctx), "Heavy Scorpid Leggings").sub, "to learn")
+
+    -- The differences, word by word (on a run built by hand).
+    local function handRun(alts)
+        local s = { kind = "craft", recipe = SUEDE_SHOULDERS, from = 282, to = 290.5, fromDisplay = 282, toDisplay = 290,
+            quantity = 12, color = "yellow", outOfPocketCost = 100, materials = {}, alternatives = alts }
+        return { stages = { s }, profile = "FOREVER" }, s
+    end
+    local function priced(name, costDelta, craftsDelta)
+        return { recipe = recipe(80, name, 270, 300, 310, 320), color = "orange", expectedSkillups = 1, fee = 0,
+            priced = true, covers = true, costDelta = costDelta, craftsDelta = craftsDelta,
+            projectedCrafts = 12 + craftsDelta, projectedCost = 100 + costDelta, projectedSale = 0 }
+    end
+    local hv, hs = handRun({ priced("Same", 0, 1), priced("Cheaper", -4000, -1), priced("Round", 0.4, 0) })
+    rows = Views.OtherRecipes(hv, hs, ctx)
+    T.eq("the same cost, in grey", pick(rows, "Same").right .. " " .. table.concat(pick(rows, "Same").rightColor, ","), "same cost 0.7,0.7,0.7")
+    T.eq("one craft more", pick(rows, "Same").right2, "1 craft more")
+    T.eq("one craft fewer", pick(rows, "Cheaper").right2, "1 craft fewer")
+    T.eq("cheaper by 40s", pick(rows, "Cheaper").right, "-40s")
+    T.eq("less than half a copper is the same cost", pick(rows, "Round").right, "same cost")
+    hs.outOfPocketCost = 0
+    plan = Views.OtherRecipes(hv, hs, ctx)[2]
+    T.eq("the plan's run needs nothing bought: said as its step says it, in green",
+        plan.right .. " " .. table.concat(plan.rightColor, ","), "nothing to buy 0.4,1,0.4")
+
+    for _, r in ipairs(Views.OtherRecipes(otherView(), otherView().stages[1], ctx)) do
+        for _, text in ipairs({ r.text or "", r.right or "", r.right2 or "", r.sub or "", r.button and r.button.text or "" }) do
+            if text:find("[\128-\255]") then T.check("other recipes text is plain ASCII", false, text) end
+            if text:find("|", 1, true) then T.check("other recipes text: no colour codes, colours are fields", false, text) end
+        end
+    end
+end)
+
 -- What it costs, as three boxes that read as one sum: the receipt's lines
 -- reshaped, never an amount worked out a second way.
 T.section("cost boxes", function()
