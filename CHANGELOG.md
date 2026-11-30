@@ -4,6 +4,8 @@ All notable changes to LazyProf will be documented in this file.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-11-30
+
 The window is easier to read: every craft is a framed step, the cost is three boxes, and the other recipes open in a panel of their own.
 
 ### Changed
