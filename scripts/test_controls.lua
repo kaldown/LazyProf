@@ -649,40 +649,27 @@ T.section("column layouts", function()
     T.eq("reagents: the mark", row.mark.text, "vendor")
     T.eq("reagents: the mark starts inside its column", -row.mark.points[1][4], 52)
 
-    -- A number (lead) before the icon and the name; the columns as the
-    -- layout has them.
+    -- An icon and a coloured name, the columns as the layout has them, a
+    -- column in its own colour; a row without an icon has its name at the
+    -- left.
     local clicked
     list:Render({
         { kind = "cols", layout = "nomark", header = true, text = "Reagent", cols = { "Need", "Have", "Buy", "Cost" } },
-        { kind = "cols", layout = "nomark", lead = "1", icon = "icon", text = "7x Gloves", color = { 1, 0.5, 0.25 },
+        { kind = "cols", layout = "nomark", icon = "icon", text = "7x Gloves", color = { 1, 0.5, 0.25 },
           cols = { "7", "0", "7", "108g 63s 28c" }, colColors = { [4] = { 0.4, 1, 0.4 } }, onClick = function() clicked = true end },
-        { kind = "cols", layout = "nomark", lead = "2", text = "1x Enchant Bracer", cols = { "1", "0", "1", "1s" } },
+        { kind = "cols", layout = "nomark", text = "1x Enchant Bracer", cols = { "1", "0", "1", "1s" } },
     })
     local header, run, noIcon = list.rows[1], list.rows[2], list.rows[3]
-    T.eq("number: name", run.text.text, "7x Gloves")
-    T.eq("number: name colour", run.text.color[2], 0.5)
-    T.eq("number: column colour", run.cols[4].color[1], 0.4)
-    T.eq("number: no mark", run.mark.text, "")
-    T.eq("number: the number", run.lead.text, "1")
-    T.check("number: the number is shown, in gold", run.lead.shown ~= false and run.lead.color[2] == 0.82)
-    T.eq("number: the number at the left", run.lead.points[1][4], 4)
-    T.eq("number: the number's column", run.lead.width, 18)
-    -- The icon starts where the number's column ends; the name keeps the
-    -- gap a reagent row has after its icon (4).
-    T.eq("number: the icon where the number's column ends", run.icon.points[1][4], 22)
-    T.eq("number: the name after the icon", run.text.points[1][4], 40)
-    T.check("number: a row without an icon has none", noIcon.icon.shown == false)
-    T.eq("number: its name lines up with the others", noIcon.text.points[1][4], 40)
-    T.check("number: none on a row without one", header.lead.shown == false)
+    T.eq("row: name", run.text.text, "7x Gloves")
+    T.eq("row: name colour", run.text.color[2], 0.5)
+    T.eq("row: column colour", run.cols[4].color[1], 0.4)
+    T.eq("row: no mark", run.mark.text, "")
+    T.eq("row: the icon at the edge", run.icon.points[1][4], 2)
+    T.eq("row: the name after the icon", run.text.points[1][4], 20)
+    T.check("row: a row without an icon has none", noIcon.icon.shown == false)
+    T.eq("row: without an icon its name at the left", noIcon.text.points[1][4], 4)
     ui.fire(run, "OnClick", "LeftButton")
-    T.check("number: a row is clickable", clicked == true)
-
-    -- A row drawn with a number, then without: the number goes and the
-    -- name moves back.
-    list:Render({ { kind = "cols", icon = "icon", text = "Wool Cloth", cols = { "1", "2", "3", "4c" } } })
-    T.check("no number: the reused row hides it", list.rows[1].lead.shown == false)
-    T.eq("no number: icon back at the edge", list.rows[1].icon.points[1][4], 2)
-    T.eq("no number: name after the icon", list.rows[1].text.points[1][4], 20)
+    T.check("row: a row is clickable", clicked == true)
 
     -- A reagent table without the mark column (inside an opened run).
     list:Render({
@@ -716,10 +703,6 @@ T.section("column layouts", function()
         local out = {}
         local nameLeft = r.text.points[1][4]
         out[#out + 1] = { "name", nameLeft, rowWidth - nameEnd(r) }
-        if r.lead.shown ~= false and r.lead.text ~= "" then
-            local left = r.lead.points[1][4]
-            out[#out + 1] = { "number", left, left + r.lead.width }
-        end
         if r.icon.shown ~= false then
             local left = r.icon.points[1][4]
             out[#out + 1] = { "icon", left, left + r.icon.width }

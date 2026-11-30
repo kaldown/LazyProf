@@ -790,6 +790,11 @@ section("stock", function()
     check(p .. "colour-blind: the call says so -> true", Client:ColorblindMode() == true and cvarAsked == "colorblindMode")
     _G.C_CVar = { GetCVarBool = function() return false end }
     check(p .. "colour-blind: the call says no -> false", Client:ColorblindMode() == false)
+    -- (Documented as a boolean that may be nil: CVarDocumentation.lua.)
+    _G.C_CVar = { GetCVarBool = function() return nil end }
+    check(p .. "colour-blind: nil -> false", Client:ColorblindMode() == false)
+    _G.C_CVar = { GetCVarBool = function() return 1 end }
+    check(p .. "colour-blind: any true value -> true", Client:ColorblindMode() == true)
     _G.C_CVar = nil
 
     -- The clock ----------------------------------------------------------------

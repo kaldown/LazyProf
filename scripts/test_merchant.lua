@@ -122,7 +122,9 @@ T.section("panel", function()
     T.eq("second row", rows[2], "Dye | 12   42s [Buy]")
     T.eq("a limited-stock reagent is listed with the reason, without a button", rows[3], "Salt | limited stock")
     T.eq("nothing else (the merchant does not sell wool)", #rows, 3)
-    T.eq("Buy all carries the total", panel.buyAllBtn.text, "Buy all - 87s")
+    T.eq("Buy all carries the total", W.plain(panel.buyAllBtn.text), "Buy all - 87s")
+    T.check("Buy all: its total in coin icons, as the rows' are", panel.buyAllBtn.text:find("UI-SilverIcon", 1, true) ~= nil,
+        panel.buyAllBtn.text)
     T.check("Buy all enabled", panel.buyAllBtn.enabled)
 
     -- The panel is as tall as its rows need, so nothing scrolls and the

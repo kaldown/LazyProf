@@ -129,6 +129,14 @@ for _, family in ipairs({ "forever", "classic" }) do
         T.eq(p .. "its rows: the plan's run", other.list.rows[2].desc.text, "19x Gloves")
         T.eq(p .. "its rows: both other recipes", #altRows(other), 2)
         T.eq(p .. "its rows: each with a full-size Use", altRows(other)[1].button.height, 22)
+        -- The column title "Cost against the plan" stands over the
+        -- difference column, not over the Use buttons: its right edge is the
+        -- right edge of an alternative's difference.
+        local titleRow = other.list.rows[3]
+        T.eq(p .. "fixture: the column titles", titleRow.desc.right, "Cost against the plan")
+        T.eq(p .. "the column title ends where the differences end", titleRow.right.points[1][4],
+            altRows(other)[1].right.points[1][4])
+        T.check(p .. "both left of the Use buttons", -titleRow.right.points[1][4] >= altRows(other)[1].button.width)
 
         -- A click on an alternative shows its recipe details.
         env.ui.fire(altRows(other)[1], "OnClick", "LeftButton")

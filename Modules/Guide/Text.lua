@@ -31,14 +31,6 @@ function Text.StepRecipeText(step)
 end
 Text.StageTitle = Text.StepRecipeText
 
--- "143-165" for a craft or gap stage, "150" for a learn or rank step.
-function Text.StageRange(stage)
-    if stage.kind == "learn" or stage.kind == "rank" then
-        return tostring(stage.at)
-    end
-    return string.format("%d-%d", stage.fromDisplay, stage.toDisplay)
-end
-
 -- Where a craft stage changes colour: "orange until 150, yellow until 162,
 -- then green", or "orange all the way".
 function Text.ColorChanges(stage)
@@ -135,26 +127,11 @@ function Text.LearnShort(stage, profile)
     return nil
 end
 
--- A recipe still to learn in a few words: "Learn first: trainer, 4s" - where
--- it comes from and the fee (to the copper: it is part of what is spent) when
--- it is known. (The Crafts tab shows the two apart: Text.LearnWhere.) Where
--- nothing may be said about the source (the VANILLA profile, or a source kind
--- there are no words for) it says only to learn it, without a fee.
-function Text.LearnFirst(stage, profile)
-    local short = Text.LearnShort(stage, profile)
-    if not short then
-        return "Learn the recipe first"
-    end
-    local text = "Learn first: " .. short
-    if (stage.fee or 0) > 0 then
-        text = text .. ", " .. Text.Money(stage.fee)
-    end
-    return text
-end
-
 -- The "Learn first" strip of a step on the Crafts tab: where the recipe comes
--- from, without the fee (the strip shows that at its right). Where nothing may
--- be said about the source it says only to learn it.
+-- from, without the fee (the strip shows that at its right, to the copper, and
+-- only where the source may be named). Where nothing may be said about the
+-- source (the VANILLA profile, or a source kind there are no words for) it
+-- says only to learn it.
 function Text.LearnWhere(stage, profile)
     local short = Text.LearnShort(stage, profile)
     if not short then

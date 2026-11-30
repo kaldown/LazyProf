@@ -47,8 +47,9 @@ function M.amounts(Views, view)
             out.back = -copper(box.amount)
         elseif box.key == "net" then
             out.net = copper(box.amount) * (box.caption == "Net gain" and -1 or 1)
-            local note = box.notes[1] and box.notes[1].text
-            out.stock = note and copper(note:match("saves (.+)$"))
+            -- (What the stock saves: a label and its amount.)
+            local note = box.notes[1]
+            out.stock = note and note.amount and copper(note.amount)
         end
     end
     for _, foot in ipairs(cost.footnotes) do

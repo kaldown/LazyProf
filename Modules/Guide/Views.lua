@@ -116,8 +116,9 @@ function Views.Header(view)
         end
         header.status = status
     end
-    -- The strategy buttons sit under More options: a path that is not the
-    -- cheapest says so here.
+    -- The window has no control for the strategy (the settings put a stored
+    -- Fastest back to Cheapest when they load); a path planned with Fastest
+    -- all the same says so here.
     if view.strategy == "fastest" then
         header.status = header.status .. " - fastest path"
     end
@@ -163,6 +164,7 @@ local function SoldAs(view, mode)
 end
 
 local GAPS_NOTE = "excluding gaps"
+local STOCK_SAVES = "your own stock saves"
 
 -- What the path costs, as the lines of a receipt. Built from the account of
 -- the whole path (view.account: the shopping list of the stages' quantities,
@@ -229,7 +231,7 @@ function Views.Receipt(view)
               amountColor = GREEN, note = Text.SoldNote(SoldAs(view, mode)) .. (loading and ", still loading" or "") })
         local net = spent - back
         add({ key = "net", label = net < 0 and "Net gain" or "Net cost", amount = Money(math.abs(net)),
-              amountColor = net < 0 and GREEN or WHITE, note = saved and ("your own stock saves " .. saved) or nil })
+              amountColor = net < 0 and GREEN or WHITE, note = saved and (STOCK_SAVES .. " " .. saved) or nil })
     elseif saved then
         add({ key = "stock", note = "Your own stock saves " .. saved })
     end
@@ -303,6 +305,7 @@ end
 --                                  costs something, then "excluding gaps"
 --                           back:  how the crafts were sold (", still loading")
 --                           net:   what the owned stock saves, when it does
+--                                  ("your own stock saves" and the amount)
 --   operators      the signs between the boxes: "-" and "=" for three, none for one
 --   footnotes      the receipt's lines without an amount, in order: { text, color }
 -- No path, no account, or nothing left: no boxes (and no title).
@@ -334,7 +337,11 @@ function Views.CostBoxes(view)
             elseif line.key == "net" then
                 box.strong = true
                 box.amountColor = line.label == "Net gain" and GREEN or GOLD
-                if line.note then box.notes[1] = { text = line.note } end
+                -- (The receipt's note, label and amount apart: the amount
+                -- moves whole to a line of its own when the box is narrow.)
+                if line.note then
+                    box.notes[1] = { label = STOCK_SAVES, amount = Money(Round(account.stockSaves)) }
+                end
             end
             cost.boxes[#cost.boxes + 1] = box
         else
@@ -917,7 +924,8 @@ local function AddOpenedRun(rows, stage, learn, view, ctx, card, toggle)
     if stage.pinned then
         add({
             kind = "line", text = "Your choice", color = { 0.4, 0.7, 1 },
-            button = { text = "Reset", width = 54, onClick = function() ctx.onResetPin(stage) end,
+            -- (Full size, as the same action in the Other recipes panel.)
+            button = { text = "Reset", full = true, onClick = function() ctx.onResetPin(stage) end,
                 tooltip = { { text = "Let the planner choose again", r = 1, g = 1, b = 1 } } },
         })
     end
@@ -1030,7 +1038,8 @@ local function AddRun(rows, stage, learn, isCurrent, number, place, index, craft
         for _, line in ipairs(Text.LearnLines(learn, view.profile, view.path.profession)) do
             learnTip[#learnTip + 1] = { text = line.text, r = 0.7, g = 0.7, b = 0.7 }
         end
-        -- The fee only where the source may be named (Text.LearnFirst's rule).
+        -- The fee only where the source may be named (Text.LearnShort says
+        -- nothing where it may not: the VANILLA profile).
         local fee = (Text.LearnShort(learn, view.profile) and (learn.fee or 0) > 0) and Money(learn.fee) or nil
         rows[#rows + 1] = {
             kind = "line", card = card, box = "learn", icon = Views.ICON_LEARN, stage = learn,
@@ -1236,8 +1245,12 @@ function Views.OtherRecipes(view, stage, ctx)
             tooltip = { { text = "Let the planner choose again", r = 1, g = 1, b = 1 } },
         } or nil,
     }
+    -- (The cost's title stands over the differences, not over the Use
+    -- buttons: it keeps the room the pick rows keep for theirs.)
+    local metrics = LazyProf.Widgets and LazyProf.Widgets.RowListMetrics
     rows[#rows + 1] = { kind = "line", font = "GameFontNormalSmall", color = GOLD, text = "Recipe",
-                        right = "Cost against the plan", rightColor = GOLD }
+                        right = "Cost against the plan", rightColor = GOLD,
+                        rightInset = metrics and metrics.PICK_BUTTON_ROOM }
     for _, alt in ipairs(stage.alternatives or {}) do
         local icon, iconMissing = LazyProf.Stages.RunIcon(alt.recipe)
         local row = {

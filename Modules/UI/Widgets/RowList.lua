@@ -10,7 +10,8 @@
 --   list.rows                   the rows of the last render, in order (row.desc is its descriptor)
 --
 -- Descriptor fields shared by the row kinds:
---   kind      "line" | "cols" | "sep"
+--   kind      "line" | "cols" | "step" | "chips" | "actions" | "group" |
+--             "pick" | "sep" (none or another: "line")
 --   height    row height (default per kind)
 --   indent    pixels from the left
 --   bg        { r, g, b, a } background; hoverBg while the mouse is over it
@@ -21,20 +22,24 @@
 --   tooltip   { { text, r, g, b }, ... } lines (added under the item when both)
 --   button    { text, width, onClick, tooltip = lines, enabled, rightClick }
 --             (onClick gets the mouse button; right-clicks reach it only with
---             rightClick = true)
+--             rightClick = true): a small button (small font, `width`, 20
+--             high at most) on "line" and "cols" rows
 --
 -- "line": lead (text in a fixed column of leadWidth, default 62), text, color
 --   { r, g, b }, font (font object name), right (right-aligned text),
 --   rightColor, wrap (true: the text wraps and the row grows with it),
 --   button2 (a second button, left of the first). sub = true makes it a
 --   sub-line of the row above: lower (16), indented (18) and grey, each
---   unless the descriptor says otherwise.
+--   unless the descriptor says otherwise. A button (or button2) with full =
+--   true is the kit's full-size stock button instead (22 high, the normal
+--   fonts, as wide as its label needs; `width` is not used) and the row is
+--   at least 26 high. rightInset: pixels kept free at the row's right end,
+--   before the action, the buttons and the right text (e.g.
+--   RowListMetrics.PICK_BUTTON_ROOM, so a right text stands over a pick
+--   row's right texts).
 -- "cols": text, color, cols = { ... } strings for the right-aligned columns,
---   colColors = { [i] = { r, g, b } }, header = true for the column titles.
---   lead (a short text, e.g. a number) in a column of leadWidth (default 18)
---   at the left, leadColor (default gold); the icon comes after it, and the
---   text starts at the same place with or without an icon, so rows with a
---   lead line up.
+--   colColors = { [i] = { r, g, b } }, header = true for the column titles;
+--   the icon at the left, the text after it.
 --   layout picks the columns:
 --     nil        need / have / buy / cost, then a mark column: mark (short
 --                text, e.g. "vendor") or a button in its place
@@ -140,12 +145,19 @@ local PICK_TEXT_TOP = 6        -- the name's top in a pick row
 local PICK_SUB_TOP = 23        -- the line under it, under a one-line name
 local PICK_LINE_GAP = 3        -- between the name's last line and the line under it
 local PICK_BOTTOM = 6          -- room under the last line
+local PICK_BUTTON_GAP = 8      -- between a pick row's button and its right texts
+local LINE_FULL_HEIGHT = 26    -- a line with a full-size button is at least this high
 local BADGE_SIZE = 14
 local BADGE_GAP = 2
 local TAG_GOLD = { 1, 0.82, 0 }
 local TAG_DARK = { 0.10, 0.08, 0.03 }
 local TAG_GREY = { 0.7, 0.7, 0.7 }
-Widgets.RowListMetrics = { CARD_GAP = CARD_GAP, CARD_PAD_X = CARD_PAD_X, CARD_PAD_Y = CARD_PAD_Y, RAIL_WIDTH = RAIL_WIDTH }
+Widgets.RowListMetrics = { CARD_GAP = CARD_GAP, CARD_PAD_X = CARD_PAD_X, CARD_PAD_Y = CARD_PAD_Y, RAIL_WIDTH = RAIL_WIDTH,
+    -- The room a pick row keeps at its right for a button of the least width
+    -- and the gap after it (a line's rightInset puts its right text over the
+    -- pick rows' right texts). From the kit's button size: nil while the kit
+    -- is not loaded (in game it loads first; a pick row needs its buttons).
+    PICK_BUTTON_ROOM = Widgets.BUTTON_MIN_WIDTH and (Widgets.BUTTON_MIN_WIDTH + PICK_BUTTON_GAP) }
 
 -- Column geometry of a "cols" row: the widths of its right-aligned columns,
 -- left to right, and what is kept free right of the last one (the mark
@@ -262,6 +274,12 @@ local function ClearRowScripts(row)
             button:SetScript("OnEnter", nil)
             button:Hide()
         end
+        -- (A line keeps a small and a full-size button per key.)
+        for _, kept in pairs(row.buttonKinds and row.buttonKinds[key] or {}) do
+            kept:SetScript("OnClick", nil)
+            kept:SetScript("OnEnter", nil)
+            kept:Hide()
+        end
     end
     -- What the new kinds and the line extras carry.
     for _, key in ipairs({ "chips", "buttons" }) do
@@ -285,33 +303,53 @@ local function ClearRowScripts(row)
     row.desc = nil
 end
 
--- A small stock button on a row, made the first time a row needs one.
-local function RowButton(row, key)
-    local button = row[key]
+-- A stock button on a row, made the first time a row needs one: a small one
+-- (the small fonts), or with `full` the kit's full-size one. A row keeps one
+-- of each kind per key; row[key] is the one in use, the other is hidden.
+local function RowButton(row, key, full)
+    row.buttonKinds = row.buttonKinds or {}
+    local kinds = row.buttonKinds[key] or {}
+    row.buttonKinds[key] = kinds
+    local kind = full and "full" or "small"
+    local button = kinds[kind]
     if not button then
-        button = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-        button:SetNormalFontObject(Font("GameFontNormalSmall"))
-        button:SetHighlightFontObject(Font("GameFontHighlightSmall"))
-        button:SetDisabledFontObject(Font("GameFontDisableSmall"))
+        if full then
+            button = Widgets.CreateButton(row, "", nil)
+        else
+            button = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+            button:SetNormalFontObject(Font("GameFontNormalSmall"))
+            button:SetHighlightFontObject(Font("GameFontHighlightSmall"))
+            button:SetDisabledFontObject(Font("GameFontDisableSmall"))
+        end
         button:SetScript("OnLeave", function() GameTooltip:Hide() end)
-        row[key] = button
+        kinds[kind] = button
     end
+    local other = kinds[full and "small" or "full"]
+    if other then other:Hide() end
+    row[key] = button
     return button
 end
 
 -- Show a descriptor's button on a row, right-aligned at `rightOffset` from the
--- row's right edge. Returns the width it takes (0 when there is none).
+-- row's right edge: small (`width`, at most 20 high), or full size (spec.full).
+-- Returns the width it takes (0 when there is none).
 local function ApplyButton(row, key, spec, rightOffset, height)
     if not spec then
         if row[key] then row[key]:Hide() end
         return 0
     end
-    local button = RowButton(row, key)
-    local width = spec.width or 60
-    button:SetSize(width, math.min(20, height))
+    local button = RowButton(row, key, spec.full)
+    local width
+    if spec.full then
+        Widgets.SetButton(button, Coins(spec.text or ""), false)
+        width = button:GetWidth()
+    else
+        width = spec.width or 60
+        button:SetSize(width, math.min(20, height))
+        button:SetText(spec.text)
+    end
     button:ClearAllPoints()
     button:SetPoint("RIGHT", row, "RIGHT", -rightOffset, 0)
-    button:SetText(spec.text)
     button:SetEnabled(spec.enabled ~= false)
     -- The stock template takes left clicks only.
     if spec.rightClick then
@@ -443,6 +481,9 @@ KINDS.line = {
             row.box:ClearAllPoints()
             row.box:SetAllPoints(row)
             row.box:SetFrameLevel(row.rowList.levels.box)
+            -- (A child of the list's content, not of the row: it takes the
+            -- row's alpha itself, on every render.)
+            row.box:SetAlpha(desc.alpha or 1)
             row.box:Show()
         elseif row.box then
             row.box:Hide()
@@ -467,7 +508,11 @@ KINDS.line = {
             row.lead:Hide()
         end
 
-        local rightOffset = 4
+        -- A full-size button needs a taller row.
+        if (desc.button and desc.button.full) or (desc.button2 and desc.button2.full) then
+            height = math.max(height, LINE_FULL_HEIGHT)
+        end
+        local rightOffset = 4 + (desc.rightInset or 0)
         rightOffset = rightOffset + ApplyAction(row, desc.action, rightOffset)
         rightOffset = rightOffset + ApplyButton(row, "button", desc.button, rightOffset, height)
         rightOffset = rightOffset + ApplyButton(row, "button2", desc.button2, rightOffset, height)
@@ -553,8 +598,7 @@ KINDS.cols = {
         row.bg:SetAllPoints()
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.icon:SetSize(14, 14)
-        row.lead = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        row.lead:SetJustifyH("LEFT")
+        row.icon:SetPoint("LEFT", row, "LEFT", 2, 0)
         row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         row.text:SetJustifyH("LEFT")
         row.text:SetWordWrap(false)
@@ -571,36 +615,15 @@ KINDS.cols = {
         return row
     end,
     apply = function(row, desc, width, height)
-        -- Lead, icon and text, from the left. (Placed per render: a pooled
-        -- row serves rows with and without a lead.)
+        -- Icon and text, from the left: the icon at the row's edge (2, as on
+        -- "line" rows), the text after it.
         local x = 4
-        if desc.lead then
-            local leadWidth = desc.leadWidth or 18
-            row.lead:ClearAllPoints()
-            row.lead:SetPoint("LEFT", row, "LEFT", x, 0)
-            row.lead:SetWidth(leadWidth)
-            row.lead:SetText(Coins(desc.lead))
-            SetColor(row.lead, desc.leadColor, { 1, 0.82, 0 })
-            row.lead:Show()
-            x = x + leadWidth
-        else
-            row.lead:SetText("")
-            row.lead:Hide()
-        end
-        -- The icon starts where the number's column ends; without a number,
-        -- at the row's edge (2, as on "line" rows).
-        local iconAt = desc.lead and x or (x - 2)
-        row.icon:ClearAllPoints()
-        row.icon:SetPoint("LEFT", row, "LEFT", iconAt, 0)
         if desc.icon then
             row.icon:SetTexture(desc.icon)
             row.icon:Show()
-            x = iconAt + 18
+            x = 20
         else
             row.icon:Hide()
-            -- (A row with a lead keeps the icon's room: its name lines up
-            -- with the names of the rows that have one.)
-            if desc.lead then x = iconAt + 18 end
         end
         local header = desc.header
         local layout = LAYOUTS[desc.layout] or DEFAULT_LAYOUT
@@ -921,7 +944,7 @@ KINDS.pick = {
             SetFullButton(button, desc.button)
             button:ClearAllPoints()
             button:SetPoint("RIGHT", row, "RIGHT", -rightOffset, 0)
-            rightOffset = rightOffset + button:GetWidth() + 8
+            rightOffset = rightOffset + button:GetWidth() + PICK_BUTTON_GAP
         elseif row.button then
             row.button:Hide()
         end

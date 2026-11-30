@@ -552,6 +552,11 @@ section("stock", function()
     check(p .. "colour-blind: the call says so -> true", Client:ColorblindMode() == true and cvarAsked == "colorblindMode")
     _G.GetCVarBool = function() return false end
     check(p .. "colour-blind: the call says no -> false", Client:ColorblindMode() == false)
+    -- The 2010-era client answers 1 or nil.
+    _G.GetCVarBool = function() return 1 end
+    check(p .. "colour-blind: an older client's 1 -> true", Client:ColorblindMode() == true)
+    _G.GetCVarBool = function() return nil end
+    check(p .. "colour-blind: nil -> false", Client:ColorblindMode() == false)
     _G.GetCVarBool = nil
 
     _G.GetServerTime = function() return 1763900000 end

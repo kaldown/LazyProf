@@ -63,8 +63,11 @@ local COIN_ICONS = {
 -- "120 Rugged Leather" are not. Colour codes are set aside during the search
 -- (their digits never convert, a token right after one does). Anything that is
 -- not a string is returned as it is; in colour-blind mode the letters stay.
+-- A text with no digit right before g, s or c holds no money and comes back
+-- at once, the client not asked (every text a row sets passes through here).
 function Widgets.Coins(text)
     if type(text) ~= "string" then return text end
+    if not text:find("%d[gsc]") then return text end
     local client = LazyProf.Client
     if client and client.ColorblindMode and client:ColorblindMode() then return text end
     local codes = {}

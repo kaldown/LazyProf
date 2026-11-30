@@ -27,6 +27,9 @@ local LazyProf = harness.loadLazyProf({
     "Modules/Guide/Text.lua",
     "Modules/Guide/Stages.lua",
     "Modules/Guide/Views.lua",
+    -- (Definitions only, no frames: a view reads the row list's metrics.)
+    "Modules/UI/Widgets/Kit.lua",
+    "Modules/UI/Widgets/RowList.lua",
 })
 local Stages, Views = LazyProf.Stages, LazyProf.GuideViews
 local Pathfinder = LazyProf.Pathfinder
@@ -699,30 +702,26 @@ T.section("learn and rank text", function()
     T.eq("short: currency vendor", Text.LearnShort(learn({ type = "vendor", currency = { name = "Favor", amount = 3 } }), "FOREVER"), "vendor, 3 Favor")
     T.eq("short: none", Text.LearnShort(learn(nil), "FOREVER"), "not currently obtainable")
 
-    -- The sub-line under a recipe still to learn: where it comes from and
-    -- the fee, in a few words.
-    local function first(info, fee, profile)
+    -- The words of a step's "Learn first" strip: where the recipe comes from
+    -- (the fee is the strip's own right text, checked with the Crafts tab).
+    local function where(info, profile)
         local stage = learn(info)
-        stage.fee = fee or 0
-        return Text.LearnFirst(stage, profile or "FOREVER")
+        stage.fee = (info and (info.cost or info.price)) or 0
+        return Text.LearnWhere(stage, profile or "FOREVER")
     end
-    T.eq("learn first: trainer with its fee", first({ type = "trainer", cost = 400 }, 400), "Learn first: trainer, 4s")
-    T.eq("learn first: trainer, fee unknown", first({ type = "trainer" }), "Learn first: trainer")
-    T.eq("learn first: vendor", first({ type = "vendor", cost = 2000 }, 2000), "Learn first: vendor, 20s")
-    T.eq("learn first: vendor, no price known", first({ type = "vendor" }), "Learn first: vendor")
-    T.eq("learn first: currency vendor", first({ type = "vendor", currency = { name = "Favor", amount = 3 } }),
+    T.eq("learn where: trainer", where({ type = "trainer", cost = 400 }), "Learn first: trainer")
+    T.eq("learn where: vendor", where({ type = "vendor", cost = 2000 }), "Learn first: vendor")
+    T.eq("learn where: currency vendor", where({ type = "vendor", currency = { name = "Favor", amount = 3 } }),
         "Learn first: vendor, 3 Favor")
-    T.eq("learn first: auction house with its price", first({ type = "ah", price = 4000 }, 4000), "Learn first: auction house, 40s")
-    T.eq("learn first: in the bags", first({ type = "inventory", location = { type = "bags" } }), "Learn first: in your bags")
-    T.eq("learn first: no source", first(nil), "Learn first: not currently obtainable")
-    T.eq("learn first: VANILLA names no source and no fee", first({ type = "trainer", cost = 400 }, 400, "VANILLA"),
-        "Learn the recipe first")
-    T.eq("learn first: a source kind it has no words for", first({ type = "quest" }, 0), "Learn the recipe first")
+    T.eq("learn where: auction house", where({ type = "ah", price = 4000 }), "Learn first: auction house")
+    T.eq("learn where: in the bags", where({ type = "inventory", location = { type = "bags" } }), "Learn first: in your bags")
+    T.eq("learn where: no source", where(nil), "Learn first: not currently obtainable")
+    T.eq("learn where: VANILLA names no source", where({ type = "trainer", cost = 400 }, "VANILLA"), "Learn the recipe first")
+    T.eq("learn where: a source kind it has no words for", where({ type = "quest" }), "Learn the recipe first")
 
     -- What one craft sells for, by where the value comes from.
     T.eq("sells for: vendor", Text.SellsFor(4500, "vendor"), "Sells for 45s each (vendor)")
     T.eq("sells for: auction, to the copper", Text.SellsFor(12345, "auction"), "Sells for 1g 23s 45c each (auction, after the 5% cut)")
-    T.eq("learn first: the fee to the copper", first({ type = "ah", price = 10203 }, 10203), "Learn first: auction house, 1g 2s 3c")
     T.eq("sells for: source unknown", Text.SellsFor(45, nil), "Sells for 45c each")
     T.eq("sold note: vendor", Text.SoldNote("vendor"), "crafts sold to a vendor")
     T.eq("sold note: auction", Text.SoldNote("auction"), "crafts sold at auction, after the 5% cut")
@@ -735,7 +734,6 @@ T.section("learn and rank text", function()
         "Skill cap 225: train the next rank at a Tailoring trainer before you reach 225.")
     T.eq("rank: a profession not learned yet", Text.RankLine({ kind = "rank", cap = 75 }, 75, "Tailoring", false),
         "Skill cap 75: train the next rank at a Tailoring trainer before you reach 75.")
-    T.eq("rank: range text", Text.StageRange(rank), "150")
 end)
 
 -- The in-game case of 2026-11-26 (WoW Forever, Leatherworking 250, "Level
@@ -1127,6 +1125,9 @@ T.section("other recipes panel", function()
     T.eq("other: the column titles", rows[3].kind .. " | " .. rows[3].text .. " | " .. rows[3].right, "line | Recipe | Cost against the plan")
     T.eq("other: the column titles in gold, small", rows[3].font .. " " .. rows[3].color[2] .. " " .. rows[3].rightColor[2],
         "GameFontNormalSmall 0.82 0.82")
+    local buttonRoom = LazyProf.Widgets.RowListMetrics.PICK_BUTTON_ROOM
+    T.check("other: the cost's title keeps the room of the Use buttons free",
+        buttonRoom ~= nil and rows[3].rightInset == buttonRoom, tostring(rows[3].rightInset) .. " / " .. tostring(buttonRoom))
     T.eq("other: every alternative has a row", count(rows, function(r) return r.alt ~= nil end), #stage.alternatives)
     T.eq("fixture: three of them", #stage.alternatives, 3)
     local inOrder = true
@@ -1292,7 +1293,11 @@ T.section("cost boxes", function()
         c.boxes[1].notes[2].label .. " " .. c.boxes[1].notes[2].amount, "reagents 61g 29s 48c, recipes 4g 20s 15c")
     T.eq("cost: back, without a minus", c.boxes[2].amount, "32g 34s 26c")
     T.eq("cost: the result", c.boxes[3].caption .. " " .. c.boxes[3].amount .. " " .. tostring(c.boxes[3].strong), "Net cost 33g 15s 37c true")
-    T.eq("cost: its note", c.boxes[3].notes[1].text, "your own stock saves 1g 2s 16c")
+    -- (A label and an amount: in a narrow box the amount moves whole to a
+    -- line of its own instead of wrapping inside it.)
+    T.eq("cost: its note, the amount apart", tostring(c.boxes[3].notes[1].label) .. " | " .. tostring(c.boxes[3].notes[1].amount),
+        "your own stock saves | 1g 2s 16c")
+    T.check("cost: not a text that wraps", c.boxes[3].notes[1].text == nil)
     T.eq("cost: the title's right", c.right, "to reach 300")
     -- the same amounts as the receipt, whatever the account
     for i, line in ipairs(amountLines(Views.Receipt(view))) do
@@ -1954,6 +1959,8 @@ T.section("path list", function()
     rows = list(nil, { expanded = closed({ [SHOULDERS_KEY] = true }), pins = pins })
     t = rowLines(rows)
     T.eq("pinned: your choice, with Reset", t[5], "  Your choice [Reset]")
+    T.check("pinned: Reset at the full size, as wide as its label needs",
+        rows[5].button.full == true and rows[5].button.width == nil)
     rows[5].button.onClick()
     T.eq("Reset asks to unpin the run", calls[#calls], "reset:" .. SHOULDERS_KEY)
 

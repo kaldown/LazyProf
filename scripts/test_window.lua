@@ -452,7 +452,9 @@ T.section("cost block", function()
     T.check("amounts carry coin icons", boxes[1].amount.text:find("UI-GoldIcon", 1, true) ~= nil
         and boxes[2].amount.text:find("UI-SilverIcon", 1, true) ~= nil)
     T.check("so do the notes", boxes[1].notes[1].amount.text:find("UI-GoldIcon", 1, true) ~= nil
-        and boxes[3].notes[1].label.text:find("UI-GoldIcon", 1, true) ~= nil)
+        and boxes[3].notes[1].amount.text:find("UI-GoldIcon", 1, true) ~= nil)
+    T.check("what the stock saves: an amount of its own, kept whole", boxes[3].notes[1].amount.shown ~= false
+        and boxes[3].notes[1].amount.wordWrap == false and W.plain(boxes[3].notes[1].label.text) == "your own stock saves")
     T.eq("the title over them", window.costBlock.title.text, "What it costs")
     T.eq("in the title font", window.costBlock.title.font, "GameFontNormal")
 
@@ -502,21 +504,28 @@ T.section("cost block", function()
     T.check("a note that fits: one line", top(note.amount) == top(note.label))
     T.eq("its amount at the right", note.amount.points[1][1] .. " " .. note.amount.points[1][4], "TOPRIGHT -8")
 
+    -- What the stock saves does not fit beside its label in the net box: its
+    -- amount takes a line of its own, whole. That makes the net box the
+    -- tallest (74: the spend box with its two notes is 70).
+    T.check("what the stock saves: its amount on a line of its own", noteAmountBelowLabel(boxes[3].notes[1]))
+    T.eq("fixture: the net box sets the row", boxes[1].frame.height, 74)
+
     -- A caption or a note that wraps makes its box taller, and the row, the
     -- block and the list's top with it.
     local height, listTop = window.costBlock.height, top(window.list.frame)
     boxes[1].caption.stringHeight = 26
     window:Layout()
-    T.eq("a caption on two lines: the block grows", window.costBlock.height, height + 14)
-    T.eq("the list starts lower", top(window.list.frame), listTop + 14)
+    -- (14 more for the caption makes the spend box 84, 10 taller than the row was.)
+    T.eq("a caption on two lines: the block grows", window.costBlock.height, height + 10)
+    T.eq("the list starts lower", top(window.list.frame), listTop + 10)
     T.check("the other boxes as tall as it", boxes[2].frame.height == boxes[1].frame.height
         and boxes[3].frame.height == boxes[1].frame.height)
     boxes[1].caption.stringHeight = nil
-    -- (The back box has one note, the spend's two set the row: 28 more for
-    -- its note makes the back box 14 taller than the row was.)
+    -- (The back box has one note: 28 more for it makes the back box 84, 10
+    -- taller than the row was.)
     boxes[2].notes[1].label.stringHeight = 40
     window:Layout()
-    T.eq("a note on three lines: the block grows by what its box outgrows the row", window.costBlock.height, height + 14)
+    T.eq("a note on three lines: the block grows by what its box outgrows the row", window.costBlock.height, height + 10)
     T.check("the row follows that box", boxes[1].frame.height == boxes[2].frame.height)
     boxes[2].notes[1].label.stringHeight = nil
     window:Layout()
@@ -1283,6 +1292,8 @@ T.section("path tab", function()
     T.eq("use: still open", openSteps(env), "1")
     local resetRow = W.findRow(window, "Your choice")
     T.check("use: the pinned run offers Reset", resetRow ~= nil and resetRow.button.text == "Reset")
+    T.check("use: its Reset at the full size, as the panel's", resetRow.button.height == 22 and resetRow.height >= 26
+        and resetRow.button.normalFont == "GameFontNormal", resetRow.button.height .. " on " .. resetRow.height)
     T.check("use: the planner's own choice is now one of its other recipes", W.findButton(window, "Other recipes (1)") ~= nil
         and altOf(stageOf("19x Cape"), W.GLOVES) ~= nil)
 

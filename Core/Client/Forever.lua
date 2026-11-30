@@ -693,10 +693,12 @@ end
 -- Whether the game's colour-blind mode is on (C_CVar.GetCVarBool, as
 -- Blizzard's own UI asks for its flags; the "colorblindMode" name is read with
 -- GetCVar in Blizzard_WowTokenUI.lua:340). False where the call is missing.
--- Asked at every call.
+-- Asked at every call. The call answers a boolean that may be nil
+-- (Blizzard_APIDocumentationGenerated/CVarDocumentation.lua, GetCVarBool);
+-- any true value counts.
 function Client:ColorblindMode()
     if not (C_CVar and C_CVar.GetCVarBool) then return false end
-    return C_CVar.GetCVarBool("colorblindMode") == true
+    return C_CVar.GetCVarBool("colorblindMode") and true or false
 end
 
 -- The left text of each line of an item's tooltip, in order (empty lines

@@ -481,6 +481,15 @@ section("kit", function()
     T.eq("coins: not a string", W.Coins(nil), nil)
     addon.Client = { ColorblindMode = function() return true end }
     T.eq("coins: letters stay in colour-blind mode", W.Coins("5g 2s"), "5g 2s")
+    -- Every text a row sets goes through here: one without money (no digit
+    -- right before g, s or c) comes back at once, the client not asked.
+    local asked = 0
+    addon.Client = { ColorblindMode = function() asked = asked + 1; return false end }
+    T.eq("coins: a text without money comes back as it is", W.Coins("12x Blue Suede Shoulders (buy 116)"),
+        "12x Blue Suede Shoulders (buy 116)")
+    T.eq("coins: and the client is not asked", asked, 0)
+    T.eq("coins: a text with money still converts", W.Coins("5g 2s"), "5" .. G .. " 2" .. S)
+    T.eq("coins: then the client is asked once", asked, 1)
     addon.Client = nil
 
     T.eq("fonts: a role", W.Font("title"), "GameFontNormal")
@@ -598,6 +607,21 @@ section("rowlist cards", function()
         list.cards[1].frame.level .. " / " .. strip.box.level)
     T.check("levels: the box under its row", strip.box.level < strip.level, strip.box.level .. " / " .. strip.level)
     T.check("levels: the rail's badge above the rows", list.cards[1].badge.level > list.rows[1].level)
+    -- The box is a child of the list's content, not of its row: it takes the
+    -- row's alpha itself (a finished step's "Learn first" strip is dimmed
+    -- with the step), and full strength again on a row without one.
+    list:Render({
+        { kind = "line", text = "step", card = "s", cardAlpha = 0.5, alpha = 0.5 },
+        { kind = "line", text = "Learn first: trainer", card = "s", box = "learn", alpha = 0.5 },
+    })
+    strip = list.rows[2]
+    T.eq("box: dimmed with its row", strip.box.alpha, 0.5)
+    list:Render({
+        { kind = "line", text = "step", card = "s" },
+        { kind = "line", text = "Learn first: trainer", card = "s", box = "learn" },
+    })
+    T.check("fixture: the same box", list.rows[2].box == strip.box)
+    T.eq("box: full strength on a row without an alpha", list.rows[2].box.alpha, 1)
 
     local desc = { kind = "line", text = "Sells for 1g each", right = "5s", tooltip = { { text = "Cost 2c" } } }
     list:Render({ desc })
@@ -787,6 +811,43 @@ ui.fire(list.rows[1].action, "OnClick")
 T.eq("line: and the action still fires", compared, 2)
 list:Render({ { kind = "line", text = "plain" } })
 T.eq("line: a reused row drops its box", list.rows[1].box.shown, false)
+
+-- A line's button with full = true is the kit's full-size stock button (22
+-- high, the normal font, as wide as its label needs) on a row of 26 at
+-- least; without it, the small button as before (the same row serves both).
+local resets = 0
+list:Render({ { kind = "line", text = "Your choice", button = { text = "Reset", full = true, onClick = function() resets = resets + 1 end } } })
+row = list.rows[1]
+local fullButton = row.button
+T.eq("line: a full button is 22 high", fullButton.height, 22)
+T.eq("line: in the normal font", fullButton.normalFont, "GameFontNormal")
+T.eq("line: as wide as its label needs (the least width)", fullButton.width, 58)
+T.eq("line: the row is 26 at least", row.height, 26)
+T.check("line: right-aligned at the row's edge", fullButton.points[1][1] == "RIGHT" and fullButton.points[1][4] == -4)
+ui.fire(fullButton, "OnClick", "LeftButton")
+T.eq("line: the full button calls back", resets, 1)
+list:Render({ { kind = "line", text = "Bolt", button = { text = "Use", width = 40 } } })
+row = list.rows[1]
+T.check("line: the same row gets its small button back", row.button ~= fullButton and row.button.height == 20
+    and row.button.width == 40 and row.button.shown)
+T.eq("line: the full one hidden", fullButton.shown, false)
+T.eq("line: and the row 20 again", row.height, 20)
+list:Render({ { kind = "line", text = "Your choice", button = { text = "Reset", full = true } } })
+T.check("line: and the full one again after it", list.rows[1].button == fullButton and fullButton.shown == true)
+list:Render({ { kind = "line", text = "plain" } })
+T.check("line: a reused row hides a full button", fullButton.shown == false)
+
+-- rightInset keeps that many pixels free at a line's right end, before its
+-- right text (the panel's column title over a pick row's difference column).
+list:Render({ { kind = "line", text = "Recipe", right = "Cost against the plan", rightInset = 66 } })
+T.eq("line: rightInset keeps its room free", list.rows[1].right.points[1][4], -(4 + 66))
+list:Render({ { kind = "line", text = "Recipe", right = "Cost" } })
+T.eq("line: none without it", list.rows[1].right.points[1][4], -4)
+T.eq("metrics: the room a pick row keeps for its button", W.RowListMetrics.PICK_BUTTON_ROOM,
+    W.BUTTON_MIN_WIDTH + 8)
+list:Render({ { kind = "pick", text = "Hat", right = "+1s", button = { text = "Use" } } })
+T.eq("pick: its right texts end that room before the row's edge", list.rows[1].right.points[1][4],
+    -(4 + W.RowListMetrics.PICK_BUTTON_ROOM))
 
     -- a pooled row carries nothing over to the next kind it serves
     list:Render({ { kind = "chips", chips = { { text = "a", check = true } }, toggle = { text = "T" } } })
