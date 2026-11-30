@@ -43,6 +43,26 @@
 --   (the last two have neither mark nor button).
 --   The text ends where the first column that has something in it begins, so
 --   a row that only fills its last column has the room of the empty ones.
+--   More on "line" rows: box (a Widgets.BOX_STYLES name: a tinted, bordered
+--   strip behind the row, row.box), badges ({ "1", "2" }: small round badges
+--   after the text, then `after`, more text in the row's font and colour;
+--   neither is drawn on a wrap = true line), action ({ text, onClick }: a text
+--   button at the right end, row.action; the text ends before it).
+-- "step": icon (32), text (row.title, strong, `color`), tag (text in a gold
+--   plate after the title, row.tag), sub (under the title, grey, may carry
+--   colour codes), amount (right-aligned on the title's line, `amountColor`),
+--   caption (under the amount, dim). Height 44.
+-- "chips": chips = { { icon, text, color, tag, check, itemId }, ... } as
+--   buttons (row.chips[i]) laid out left to right, wrapping as wholes; a click
+--   on one is the row's onClick, itemId shows the item's tooltip. toggle =
+--   { text, up, onClick }: a text button with an arrow at the bottom right
+--   (row.toggle). The row is as tall as its lines.
+-- "actions": buttons = { { text, onClick, pressed, tooltip }, ... } full-size
+--   stock buttons from the left (row.buttons[i]), toggle as in "chips". Height 28.
+-- "group": icon, text (title font), right (strong), rightColor. Height 24.
+-- "pick": icon (28), text (strong, `color`), sub (dim), right and right2
+--   (right-aligned, rightColor / right2Color), button = { text, onClick,
+--   tooltip } at the right (row.button). Height 40.
 -- "sep": a thin line.
 --
 -- Cards and the rail (any kind): neighbouring rows with the same `card` value
@@ -189,7 +209,7 @@ end
 -- Hover, click and tooltip of a row (every interactive kind).
 local function SetRowScripts(row, desc)
     row:SetScript("OnClick", function(_, mouseButton)
-        if type(desc.link) == "string" and IsShiftKeyDown() then
+        if desc.link and IsShiftKeyDown() then
             HandleModifiedItemClick(desc.link)
             return
         end
@@ -226,7 +246,7 @@ local function ClearRowScripts(row)
             button:Hide()
         end
     end
-    for _, key in ipairs({ "toggle", "link" }) do
+    for _, key in ipairs({ "toggle", "action" }) do
         local button = row[key]
         if button then
             button:SetScript("OnClick", nil)
@@ -321,16 +341,16 @@ local function ApplyToggle(row, spec, anchor)
     return button:GetWidth()
 end
 
--- The link at the right end of a line; returns the room it takes.
-local function ApplyLink(row, spec, rightOffset)
-    local button = row.link
+-- The action (a text button) at the right end of a line; returns the room it takes.
+local function ApplyAction(row, spec, rightOffset)
+    local button = row.action
     if type(spec) ~= "table" then
         if button then button:Hide() end
         return 0
     end
     if not button then
         button = Widgets.CreateTextButton(row)
-        row.link = button
+        row.action = button
     end
     button:Set(Coins(spec.text or ""), nil)
     button:ClearAllPoints()
@@ -422,7 +442,7 @@ KINDS.line = {
         end
 
         local rightOffset = 4
-        rightOffset = rightOffset + ApplyLink(row, desc.link, rightOffset)
+        rightOffset = rightOffset + ApplyAction(row, desc.action, rightOffset)
         rightOffset = rightOffset + ApplyButton(row, "button", desc.button, rightOffset, height)
         rightOffset = rightOffset + ApplyButton(row, "button2", desc.button2, rightOffset, height)
 

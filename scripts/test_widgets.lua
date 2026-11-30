@@ -673,14 +673,22 @@ T.eq("pick: Use calls back", used, 1)
 
 local compared = 0
 list:Render({ { kind = "line", box = "learn", text = "for steps", badges = { "1", "2" }, after = ", to make Bolt",
-    link = { text = "Compare", onClick = function() compared = compared + 1 end } } })
+    action = { text = "Compare", onClick = function() compared = compared + 1 end } } })
 row = list.rows[1]
 T.eq("line: a box of that style", row.box.style, "learn")
 T.eq("line: two badges", row.badges[2].text.text, "2")
 T.eq("line: badges are 14", row.badges[1].width, 14)
 T.eq("line: the text after them", row.after.text, ", to make Bolt")
-ui.fire(row.link, "OnClick")
-T.eq("line: the link calls back", compared, 1)
+ui.fire(row.action, "OnClick")
+T.eq("line: the action calls back", compared, 1)
+list:Render({ { kind = "line", text = "item", link = "|Hitem:8170|h[Rugged Leather]|h",
+    action = { text = "Compare", onClick = function() compared = compared + 1 end } } })
+ui.shift = true
+ui.fire(list.rows[1], "OnClick", "LeftButton")
+ui.shift = false
+T.eq("line: shift-click still links the item", ui.linked, "|Hitem:8170|h[Rugged Leather]|h")
+ui.fire(list.rows[1].action, "OnClick")
+T.eq("line: and the action still fires", compared, 2)
 list:Render({ { kind = "line", text = "plain" } })
 T.eq("line: a reused row drops its box", list.rows[1].box.shown, false)
 
@@ -692,11 +700,11 @@ T.eq("line: a reused row drops its box", list.rows[1].box.shown, false)
     list:Render({ { kind = "actions", buttons = { { text = "A" } } } })
     list:Render({ { kind = "actions", buttons = {} } })
     T.eq("actions: a reused row hides the old button", list.rows[1].buttons[1].shown, false)
-    list:Render({ { kind = "line", text = "x", badges = { "1" }, after = "y", link = { text = "L" } } })
+    list:Render({ { kind = "line", text = "x", badges = { "1" }, after = "y", action = { text = "L" } } })
     list:Render({ { kind = "line", text = "x" } })
     T.eq("line: badges gone", list.rows[1].badges[1].shown, false)
     T.eq("line: after gone", list.rows[1].after.shown, false)
-    T.eq("line: link gone", list.rows[1].link.shown, false)
+    T.eq("line: action gone", list.rows[1].action.shown, false)
 end)
 
 print(string.format("\n%d/%d checks passed", total - failures, total))
