@@ -20,7 +20,6 @@ local function setup(opts)
     local env = W.load("forever")
     local ui = env.ui
     _G.LazyProf = env.addon
-    _G.LPShotsDB = nil
     env.shots = 0          -- Screenshot() calls
     env.pending = false    -- a screenshot was asked for and not answered yet
     _G.Screenshot = function()
@@ -33,6 +32,18 @@ local function setup(opts)
     _G.time = function() return 1764526500 end
     _G.ReloadUI = function() env.reloaded = true end
     function ui.tooltip:IsShown() return self.shown == true end
+    _G.SOUNDKIT.READY_CHECK = 8960
+    _G.UIErrorsFrame = { AddMessage = function(_, text) env.screenMessage = text end }
+    _G.DEFAULT_CHAT_FRAME = { AddMessage = function(_, text) env.chatMessage = text end }
+    _G.hooksecurefunc = function(t, name, fn)
+        local original = t[name]
+        t[name] = function(...)
+            local results = { original(...) }
+            fn(...)
+            return unpack(results)
+        end
+    end
+    _G.LPShotsDB = opts.saved
     env.ns = {}
     assert(loadfile(PROBE .. "Walk.lua"))("LPShots", env.ns)
     if opts.panel then
@@ -281,20 +292,93 @@ T.section("callbacks: start, status and done", function()
     T.check("onDone has the count", tostring(seen.done):find("9 screenshots", 1, true) ~= nil, seen.done)
 end)
 
-T.section("the panel: two numbered buttons", function()
-    local env = setup({ panel = true })
+-- The panel -----------------------------------------------------------------------
+
+-- A window environment with the panel loaded and logged in. `on`: the
+-- config switch and LazyProf's debug mode are on (the panel may show).
+local function withPanel(on, saved)
+    local env = setup({ panel = true, saved = saved })
+    if on then
+        _G.LPShotsDB = _G.LPShotsDB or {}
+        _G.LPShotsDB.panel = true
+        env.addon.db.profile.debug = true
+    end
+    env.ui.event("PLAYER_LOGIN")
+    return env, env.ns.Panel
+end
+
+T.section("the panel shows only with the switch, debug mode and an open profession", function()
+    local env, panel = withPanel(false)
+    T.check("hidden at login", not panel.frame:IsShown())
     live(env)
-    local panel = env.ns.Panel
-    T.check("the panel exists", panel and panel.frame ~= nil)
+    T.check("hidden with a profession open: the switch is off", not panel.frame:IsShown())
+
+    local option = env.addon.options.args.debug.args.lpshotsPanel
+    T.check("the switch is in LazyProf's debug options", type(option) == "table" and option.type == "toggle")
+    T.eq("the switch is hidden while debug mode is off", option.hidden(), true)
+    T.eq("the switch starts off", option.get(), false)
+    option.set(nil, true)
+    T.eq("the switch is kept in the probe's own saved table", _G.LPShotsDB.panel, true)
+    T.check("still hidden: debug mode is off", not panel.frame:IsShown())
+
+    env.addon.options.args.debug.args.debugMode.set(nil, true)
+    T.eq("the switch shows with debug mode on", option.hidden(), false)
+    T.check("shown: switch on, debug on, profession open", panel.frame:IsShown())
+
+    env.window:OnProfessionClosed()
+    T.check("hidden when the LazyProf window closes", not panel.frame:IsShown())
+    live(env)
+    T.check("shown again with the next profession window", panel.frame:IsShown())
+
+    env.addon.options.args.debug.args.debugMode.set(nil, false)
+    T.check("hidden when debug mode is turned off", not panel.frame:IsShown())
+    env.addon.options.args.debug.args.debugMode.set(nil, true)
+    option.set(nil, false)
+    T.check("hidden when the switch is turned off", not panel.frame:IsShown())
+end)
+
+T.section("the panel does not show over planning", function()
+    local env, panel = withPanel(true)
+    env.playerSkill = 143
+    env.open = false
+    env.window:OpenPlanning("tailoring")
+    T.check("the planning view is shown", env.window.frame:IsShown() and env.window.mode == "planning")
+    T.check("the panel is not", not panel.frame:IsShown())
+end)
+
+T.section("the panel: two numbered buttons, and it says which one is next", function()
+    local env, panel = withPanel(true)
+    live(env)
+    T.check("the panel is shown", panel.frame:IsShown())
     T.check("button 1 is numbered", tostring(panel.walkButton:GetText()):find("^1 ") ~= nil, panel.walkButton:GetText())
     T.check("button 2 is numbered", tostring(panel.reloadButton:GetText()):find("^2 ") ~= nil)
+    T.check("it starts at step 1", tostring(panel.step:GetText()):find("Step 1 of 2: press 1", 1, true) ~= nil, panel.step:GetText())
+    T.check("button 1 is the marked one", panel.next == panel.walkButton)
     env.ui.fire(panel.walkButton, "OnClick", "LeftButton")
     T.check("button 1 starts the walk", env.walk.running)
     T.check("the panel hides while walking", not panel.frame:IsShown())
+    T.eq("no sound yet", #env.ui.sounds, 0)
     drive(env)
     T.check("the panel is back", panel.frame:IsShown())
-    T.check("the status says what to do next", tostring(panel.status:GetText()):find("press 2", 1, true) ~= nil,
+    T.check("it says step 2", tostring(panel.step:GetText()):find("Step 2 of 2: press 2 now", 1, true) ~= nil, panel.step:GetText())
+    T.check("button 2 is the marked one", panel.next == panel.reloadButton)
+    T.check("the mark is shown", panel.mark:IsShown())
+    T.check("the status has the count", tostring(panel.status:GetText()):find("9 screenshots", 1, true) ~= nil,
         panel.status:GetText())
+    T.eq("a sound says it is done", env.ui.sounds[#env.ui.sounds], 8960)
+    T.check("so does a line on the screen", tostring(env.screenMessage):find("press 2", 1, true) ~= nil, env.screenMessage)
+    T.check("the report waits to be fetched", _G.LPShotsDB.awaitingGet == true)
+    -- The panel in its "done" state is photographed too, a moment later.
+    env.ui.runTimers()
+    local run = _G.LPShotsDB.run
+    T.eq("a last screenshot of the panel", run.shots[#run.shots].name, "probe-panel")
+    T.eq("ten screenshots asked for", env.shots, 10)
+    env.ui.event("SCREENSHOT_SUCCEEDED")
+    T.eq("it is answered like the others", run.shots[#run.shots].result, "ok")
+    -- Closing the profession before pressing 2: the step is still there after.
+    env.window:OnProfessionClosed()
+    live(env)
+    T.check("step 2 is kept across a closed window", tostring(panel.step:GetText()):find("Step 2 of 2", 1, true) ~= nil)
     env.ui.fire(panel.reloadButton, "OnClick", "LeftButton")
     T.check("button 2 reloads", env.reloaded)
     env.ui.combat = true
@@ -303,6 +387,42 @@ T.section("the panel: two numbered buttons", function()
     env.ui.combat = false
     env.ui.event("PLAYER_REGEN_ENABLED")
     T.check("the panel is back after combat", panel.frame:IsShown())
+end)
+
+T.section("after the reload: a line says to fetch the files", function()
+    local env, panel = withPanel(true, { schema = 1, awaitingGet = true, run = { lines = {}, shots = {} } })
+    env.ui.runTimers()
+    T.check("the screen says the report is saved", tostring(env.screenMessage):find("make get", 1, true) ~= nil, env.screenMessage)
+    T.check("so does the chat", tostring(env.chatMessage):find("make get", 1, true) ~= nil, env.chatMessage)
+    T.eq("it says so once", _G.LPShotsDB.awaitingGet, nil)
+    T.eq("the switch survives the reload", _G.LPShotsDB.panel, true)
+    T.check("the panel stays hidden without a profession window", not panel.frame:IsShown())
+    live(env)
+    T.check("and starts at step 1 with the next one", tostring(panel.step:GetText()):find("Step 1 of 2", 1, true) ~= nil)
+end)
+
+T.section("the panel after a walk that was stopped: press 1 again", function()
+    local env, panel = withPanel(true)
+    live(env)
+    env.ui.fire(panel.walkButton, "OnClick", "LeftButton")
+    env.ui.runTimers()
+    env.ui.combat = true
+    env.ui.event("PLAYER_REGEN_DISABLED")
+    env.ui.combat = false
+    env.ui.event("PLAYER_REGEN_ENABLED")
+    T.check("the panel is back", panel.frame:IsShown())
+    T.check("it says the walk stopped", tostring(panel.step:GetText()):find("Stopped", 1, true) ~= nil, panel.step:GetText())
+    T.check("button 1 is the marked one", panel.next == panel.walkButton)
+    T.check("nothing waits to be fetched", not _G.LPShotsDB.awaitingGet)
+end)
+
+T.section("a start that is refused says why", function()
+    local env, panel = withPanel(true)
+    live(env)
+    env.ui.combat = true    -- (no combat event: only the walk's own check)
+    env.ui.fire(panel.walkButton, "OnClick", "LeftButton")
+    T.check("the status says why", tostring(panel.status:GetText()):find("combat", 1, true) ~= nil, panel.status:GetText())
+    T.check("still at step 1", panel.next == panel.walkButton)
 end)
 
 T.finish()

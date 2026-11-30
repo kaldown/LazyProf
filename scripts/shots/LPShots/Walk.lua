@@ -288,6 +288,10 @@ local function Describe(self)
         y2 = math.max(y2 or (y + h), y + h)
     end
     rect("LazyProfGuideWindow", window.frame)
+    -- The tabs hang under the window's bottom edge.
+    for i, button in ipairs(window.tabs and window.tabs.buttons or {}) do
+        rect("tab" .. i, button)
+    end
     for _, name in ipairs(FRAMES) do rect(name, _G[name]) end
 
     local frame = window.frame
@@ -374,7 +378,7 @@ end
 local function Finish(self, why)
     if not self.running then return end
     self.running = false
-    self.waiting = nil
+    self.waiting, self.shot = nil, nil
     local ok, err = pcall(Restore, self)
     if not ok then Add(self, "restore failed:", tostring(err)) end
     if why then Add(self, "stopped: " .. why) end
@@ -387,9 +391,13 @@ local function Finish(self, why)
     _G.LPShotsDB = _G.LPShotsDB or {}
     _G.LPShotsDB.schema = 1
     _G.LPShotsDB.run = self.run
+    -- A walk that ran to its end is worth fetching: said once after the reload.
+    _G.LPShotsDB.awaitingGet = (not why and taken > 0) or nil
     local summary = string.format("%d screenshots%s. Now press 2 to save the report.", taken,
         (bad > 0 and (", " .. bad .. " failed") or "") .. (why and (" (stopped: " .. why .. ")") or ""))
-    if self.opts.onDone then self.opts.onDone(summary) end
+    if self.opts.onDone then
+        self.opts.onDone(summary, { shots = taken, failed = bad, stopped = why })
+    end
 end
 
 local Next
@@ -478,7 +486,37 @@ Next = function(self)
     end
 end
 
--- Start a walk. opts.onStart(), opts.onStatus(text), opts.onDone(summary).
+-- One more screenshot after a walk has ended, added to its run: `frame` is
+-- what it is cut to (the probe's own panel, to see how it looks).
+function Walk:Snap(name, frame)
+    if self.running or self.waiting or not self.run then return false end
+    local index = #self.run.shots + 1
+    Add(self, "")
+    Add(self, string.format("== %02d %s ==", index, name))
+    local x, y, w, h = PixelRect(frame)
+    local screenW, screenH = ScreenSize()
+    if x then Add(self, string.format("frame: %s px=%d,%d,%d,%d", name, x, y, w, h)) end
+    for _, t in ipairs(Texts(frame)) do
+        Add(self, "  text: " .. t.text .. (t.truncated and " TRUNC" or ""))
+    end
+    local shot = {
+        index = index, name = name, result = "pending",
+        crop = x and table.concat({ x, y, w, h }, " ") or "",
+        screen = screenW .. " " .. screenH,
+    }
+    self.run.shots[index] = shot
+    self.shot = shot
+    local token = {}
+    self.waiting = token
+    Screenshot()
+    C_Timer.After(TIMEOUT, function()
+        if self.waiting == token then ShotAnswered(self, "no answer") end
+    end)
+    return true
+end
+
+-- Start a walk. opts.onStart(), opts.onStatus(text), opts.onDone(summary,
+-- info): info = { shots, failed, stopped (why, or nil) }.
 -- Returns true, or false and why not.
 function Walk:Start(opts)
     if self.running then return false, "A walk is under way." end
@@ -491,6 +529,7 @@ function Walk:Start(opts)
     self.addon, self.window = addon, window
     self.at = 0
     self.hovered, self.detailsOpened, self.openedPlanning = nil, false, false
+    self.waiting, self.shot = nil, nil
     self.run = { lines = {}, shots = {} }
 
     local version, build, _, toc = "?", "?", nil, "?"
@@ -540,9 +579,8 @@ events:RegisterEvent("SCREENSHOT_SUCCEEDED")
 events:RegisterEvent("SCREENSHOT_FAILED")
 events:RegisterEvent("PLAYER_REGEN_DISABLED")
 events:SetScript("OnEvent", function(_, event)
-    if not Walk.running then return end
     if event == "PLAYER_REGEN_DISABLED" then
-        Finish(Walk, "combat")
+        if Walk.running then Finish(Walk, "combat") end
     elseif Walk.waiting then
         ShotAnswered(Walk, event == "SCREENSHOT_SUCCEEDED" and "ok" or "failed")
     end
