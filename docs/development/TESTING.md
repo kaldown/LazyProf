@@ -54,6 +54,15 @@ Path and stage snapshots are rewritten with `UPDATE_SNAPSHOTS=1 lua5.1 scripts/t
 
 New content of the window is tested as data in `test_views.lua`, not through frames.
 
+## Screenshots of the Window
+
+`make shots-install` links a small probe addon (`scripts/shots/LPShots`, WoW Forever only, not part
+of the package) into the game. Its panel has two numbered buttons: 1 walks the LazyProf window and
+takes a screenshot of each view, 2 reloads so the game writes its text report. `make get` then
+copies the report, LazyProf's saved file and the screenshots of the last hour into
+`exchange/inbox/` (not tracked), and `make shots-report` turns them into `report.txt` and cropped
+images. Details: `scripts/shots/README.md`.
+
 ## In-Game Testing
 
 ### Basic Verification
