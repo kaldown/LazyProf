@@ -169,7 +169,11 @@ for _, family in ipairs({ "forever", "classic" }) do
         T.check(p .. "More options opens the strip", window.strip.shown and window.moreBtn.text == "Fewer options")
         local selling = family == "forever" and window.sellingDropdown.button.overrideText or window.sellingDropdown.frame.ddText
         T.eq(p .. "selling shows the setting", selling, "Vendor")
-        T.eq(p .. "strategy shown selected", window.strategyGroup:GetSelected(), "cheapest")
+        T.eq(p .. "no strategy group", env.window.strategyGroup, nil)
+        T.eq(p .. "no Cheapest / Fastest button", ui.count(function(f)
+            return f.text == "Fastest" or f.text == "Cheapest" end), 0)
+        T.eq(p .. "settings: no strategy select", env.addon.options and env.addon.options.args.general.args.strategy, nil)
+        T.eq(p .. "settings: no strategy warning", env.addon.options and env.addon.options.args.general.args.strategyWarning, nil)
         ui.fire(window.moreBtn, "OnClick")
         T.check(p .. "and closes it again", not window.strip.shown)
 
@@ -582,8 +586,8 @@ T.section("more options", function()
 
     -- Off by default: only how far, what it costs and the list.
     T.check("off by default", profile.showAdvanced == false and not window.strip.shown)
-    T.check("off: no strategy buttons, spare crafts, selling or price line on screen",
-        not window.strategyGroup.frame:IsVisible() and not window.marginBox.frame:IsVisible()
+    T.check("off: no spare crafts, selling or price line on screen",
+        not window.marginBox.frame:IsVisible()
         and not window.sellingDropdown.frame:IsVisible() and not window.pricesBtn:IsVisible())
     T.check("off: no search box", not window.searchBox.frame:IsVisible())
     T.check("off: the view says so", window.view.advanced == false)
@@ -595,7 +599,7 @@ T.section("more options", function()
     T.check("on: the view says so", window.view.advanced == true)
     T.eq("on: the header's blocks", stacked(window), "strip,targetRow,receipt,searchRow")
     T.check("on: everything in the strip is on screen",
-        window.strategyGroup.frame:IsVisible() and window.marginBox.frame:IsVisible()
+        window.marginBox.frame:IsVisible()
         and window.sellingDropdown.frame:IsVisible() and window.pricesBtn:IsVisible())
     ui.fire(window.list.rows[2], "OnClick", "LeftButton")
     T.eq("on: an opened run gets its advanced line", W.rowTexts(window)[4], "orange until 150, then yellow; 1s per craft")
@@ -616,14 +620,7 @@ T.section("more options", function()
     env.priceSummary, env.priceLines = nil, nil
     window:Update(W.path())
 
-    -- Strategy
-    T.eq("strategy shown selected", window.strategyGroup:GetSelected(), "cheapest")
-    local before = #env.recalcs
-    ui.fire(window.strategyGroup.buttons.fastest, "OnClick")
-    T.eq("strategy: the setting changes", profile.strategy, "fastest")
-    T.eq("strategy: a new path is asked for", env.recalcs[#env.recalcs], "strategy change")
-    T.eq("strategy: once", #env.recalcs, before + 1)
-
+    local before
     -- Spare crafts
     T.eq("spare crafts: the label carries the percentage", window.marginBox.label.text, "Spare crafts (15%)")
     T.check("spare crafts: unticked", window.marginBox:GetChecked() == false)
@@ -722,7 +719,7 @@ T.section("more options: what shows where, and what is ticked", function()
 
     -- Docked: no "Plan from skill 1", which is a what-if of planning.
     window:Update(W.path())
-    T.check("docked, More options on: the strip is there", window.strip.shown and window.strategyGroup.frame:IsVisible())
+    T.check("docked, More options on: the strip is there", window.strip.shown and window.marginBox.frame:IsVisible())
     T.check("docked: no \"Plan from skill 1\"", not window.fromOneBox.frame:IsVisible())
 
     -- A profession without recipe data: its notice, and nothing of the
@@ -769,20 +766,16 @@ T.section("more options: what shows where, and what is ticked", function()
     window:Update(W.path())             -- the open profession's path: kept, planning stays
     window:OpenPlanning("alchemy")
     local recalcs, plans = #env.recalcs, #env.planCalls
-    ui.fire(window.strategyGroup.buttons.fastest, "OnClick")
-    T.eq("strategy in planning, a profession window open: the open profession is planned again", #env.recalcs, recalcs + 1)
-    T.eq("with the reason", env.recalcs[#env.recalcs], "strategy change")
     fakeui.openMenu(window.sellingDropdown.button).radios[3].setSelected()
-    T.eq("selling in planning, a profession window open: the same", #env.recalcs, recalcs + 2)
+    T.eq("selling in planning, a profession window open: the open profession is planned again", #env.recalcs, recalcs + 1)
     T.eq("with its reason", env.recalcs[#env.recalcs], "sale value change")
     T.eq("planning itself is left to that recalculation", #env.planCalls, plans)
     -- No profession window: only planning is planned again.
     env.open = false
     recalcs, plans = #env.recalcs, #env.planCalls
-    ui.fire(window.strategyGroup.buttons.cheapest, "OnClick")
     fakeui.openMenu(window.sellingDropdown.button).radios[1].setSelected()
     T.eq("no profession window: the live planner is not asked", #env.recalcs, recalcs)
-    T.eq("no profession window: planning is planned again, once each", #env.planCalls, plans + 2)
+    T.eq("no profession window: planning is planned again", #env.planCalls, plans + 1)
 end)
 
 -- The window is laid out again when it is shown: what was measured while it
@@ -1510,10 +1503,8 @@ T.section("planning mode", function()
     T.eq("slider: dragging plans nothing", #env.planCalls, plans + 1)
     ui.fire(window.slider.frame, "OnMouseUp", "LeftButton")
     T.eq("slider: letting go plans planning again", #env.planCalls, plans + 2)
-    ui.fire(window.strategyGroup.buttons.fastest, "OnClick")
-    T.eq("strategy: planning is planned again", #env.planCalls, plans + 3)
     fakeui.openMenu(window.sellingDropdown.button).radios[3].setSelected()
-    T.eq("selling: planning is planned again", #env.planCalls, plans + 4)
+    T.eq("selling: planning is planned again", #env.planCalls, plans + 3)
     T.eq("none of them asked the live planner", #env.recalcs, recalcs)
     ui.fire(window.moreBtn, "OnClick")
 

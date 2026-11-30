@@ -2,7 +2,7 @@
 -- The LazyProf window: one framed window with two tabs, Crafts and Shopping,
 -- under a shared header that answers how far (the target: a number box and a
 -- slider from the real skill to the last cap) and what it costs (the receipt).
--- Everything else in the header - strategy, spare crafts, what crafts are
+-- Everything else in the header - spare crafts, what crafts are
 -- counted as selling for, where prices come from, the recipe search, "Hide
 -- what I have" - is behind the "More options" switch.
 --
@@ -18,7 +18,7 @@
 --
 -- The header is a stack of blocks, placed top down by Layout() from what is
 -- shown, so the list starts under whatever is there:
---   strip       More options: strategy, spare crafts, selling, the price line
+--   strip       More options: spare crafts, selling, the price line
 --   planRow     planning: the profession dropdown
 --   targetRow   "Level to", the number box, the slider and its end labels
 --   receipt     the receipt's lines (Views.Receipt)
@@ -414,20 +414,13 @@ function GuideWindow:Build()
     self.status:SetJustifyH("LEFT")
     self.status:SetWordWrap(false)
 
-    -- More options: strategy and spare crafts, selling, where prices come from
+    -- More options: spare crafts, selling, where prices come from
     local strip = Block(body, STRIP_HEIGHT)
     self.strip = strip
-    self.strategyGroup = Widgets.CreateButtonGroup(strip, {
-        { text = "Cheapest", value = "cheapest", width = 72, tooltip = "The path that costs the least gold." },
-        { text = "Fastest", value = "fastest", width = 66,
-          tooltip = "The path with the fewest crafts. It can cost much more than Cheapest." },
-    }, function(value) self:OnStrategy(value) end)
-    self.strategyGroup:SetPoint("TOPLEFT", strip, "TOPLEFT", MARGIN, -1)
-
     self.marginBox = Widgets.CreateCheckbox(strip, "LazyProfGuideMargin", "Spare crafts", function(checked)
         self:OnMargin(checked)
     end, "Plan extra crafts and reagents for bad luck with skill-ups. The percentage is set in the options.")
-    self.marginBox:SetPoint("LEFT", self.strategyGroup.frame, "RIGHT", 8, 0)
+    self.marginBox:SetPoint("TOPLEFT", strip, "TOPLEFT", MARGIN, -1)
 
     self.sellingLabel = strip:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     self.sellingLabel:SetPoint("TOPLEFT", MARGIN, -34)
@@ -1062,7 +1055,6 @@ function GuideWindow:Render()
     self.moreBtn:SetText((path and view.advanced) and "Fewer options" or "More options")
 
     if path then
-        self.strategyGroup:SetSelected(profile.strategy)
         self.marginBox:SetChecked(profile.useMargin)
         self.marginBox:SetLabel(string.format("Spare crafts (%d%%)", profile.marginPercent or 15))
         self.sellingDropdown:SetText(SellingText(profile.saleValueMode))
@@ -1230,12 +1222,6 @@ function GuideWindow:OnMoreOptions()
     local profile = LazyProf.db.profile
     profile.showAdvanced = not profile.showAdvanced
     self:Render()
-end
-
-function GuideWindow:OnStrategy(value)
-    if LazyProf.db.profile.strategy == value then return end
-    LazyProf.db.profile.strategy = value
-    PlanEverythingAgain(self, "strategy change")
 end
 
 -- What crafts are counted as selling for changes which recipes are cheapest.

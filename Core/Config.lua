@@ -117,27 +117,6 @@ LazyProf.options = {
                     type = "header",
                     order = 1,
                 },
-                strategy = {
-                    name = "Strategy",
-                    desc = "Algorithm for calculating optimal path",
-                    type = "select",
-                    order = 2,
-                    values = {
-                        [Constants.STRATEGY.CHEAPEST] = "Cheapest (minimize gold)",
-                        [Constants.STRATEGY.FASTEST] = "Fastest (minimize crafts)",
-                    },
-                    get = function() return LazyProf.db.profile.strategy end,
-                    set = function(_, v)
-                        LazyProf.db.profile.strategy = v
-                        LazyProf:Recalculate("setting changed")
-                    end,
-                },
-                strategyWarning = {
-                    name = "|cFFFF6666Warning:|r Fastest strategy prioritizes fewer crafts over cost. This can be significantly more expensive than Cheapest.",
-                    type = "description",
-                    order = 3,
-                    hidden = function() return LazyProf.db.profile.strategy ~= Constants.STRATEGY.FASTEST end,
-                },
                 materialResolution = {
                     name = "Material Resolution",
                     desc = "How to handle craftable intermediate materials (e.g., smelt ore into bars)",
@@ -641,6 +620,9 @@ function LazyProf.MigrateSettings(sv)
             if profile.showMilestonePanel == false and profile.showMissingMaterials == false
                     and profile.openWithProfession == nil then
                 profile.openWithProfession = false
+            end
+            if profile.strategy ~= nil and profile.strategy ~= Constants.STRATEGY.CHEAPEST then
+                profile.strategy = Constants.STRATEGY.CHEAPEST
             end
             profile.showMilestonePanel = nil
             profile.showMissingMaterials = nil
