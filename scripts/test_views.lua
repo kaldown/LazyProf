@@ -1062,7 +1062,7 @@ T.section("crafts tab: framed steps", function()
     T.eq("unpriced: a question mark", s.amount, "?")
     T.check("unpriced: in orange", s.amountColor ~= nil and s.amountColor[1] == 1 and s.amountColor[2] == 0.5)
     T.eq("unpriced: the caption stays", s.caption, "reagents to buy")
-    T.eq("unpriced: its chip says so", chipTexts(rows, "step:1"),
+    T.eq("unpriced: its chip says to get it yourself", chipTexts(rows, "step:1"),
         "120 Rugged Leather [buy 116] / 12 Rune Thread [get 12] / 24 Blue Dye [ok]")
     T.check("unpriced: the chip is orange", inCard(rows, "step:1", "chips").chips[2].color[2] == 0.5)
 
@@ -1540,7 +1540,7 @@ T.section("crafts list", function()
             end
         end
     end
-    T.check("no price: said, in orange", dust ~= nil and dust.tag == "get 60" and dust.color[2] == 0.5)
+    T.check("no auction price: the chip says to get it yourself, in orange", dust ~= nil and dust.tag == "get 60" and dust.color[2] == 0.5)
 
     -- Numbers count craft runs only: a rank step between two runs of one
     -- recipe makes them two numbered crafts; rank and gap rows have none.
@@ -2773,8 +2773,10 @@ T.section("arrow tooltip", function()
     T.eq("the rest is on the Crafts tab", t[7], "... and 2 more steps (see the Crafts tab)")
     T.eq("what is spent, flagged when the path has gaps", t[9], "You spend (excluding gaps): | 59s")
     T.eq("labels keep their colon and space for the two-column line", Views.ArrowTooltip(view)[9].text, "You spend (excluding gaps): ")
-    T.eq("price lines last", t[11], "Prices: TSM 2")
-    T.eq("no more lines than that: nothing sells, so no other amount", #t, 11)
+    -- (Mystery's Odd Dust has no price: the total says what it leaves out.)
+    T.eq("what the total leaves out, under it", t[10], "Not counted: 60 Odd Dust (no auction price)")
+    T.eq("price lines last", t[12], "Prices: TSM 2")
+    T.eq("no more lines than that: nothing sells, so no other amount", #t, 12)
 
     -- What the crafts sell for: the receipt's three lines.
     view = shopView(makePath({ complete = true, sale = sold("vendor", { [1] = 30 }) }))
@@ -2782,7 +2784,8 @@ T.section("arrow tooltip", function()
     T.eq("sale value: spend", t[9], "You spend: | 59s")
     T.eq("sale value: back", t[10], "Back from selling: | -5s 70c")
     T.eq("sale value: net", t[11], "Net cost: | 53s 30c")
-    T.eq("sale value: nothing after the net", #t, 11)
+    T.eq("sale value: then what the total leaves out", t[12], "Not counted: 60 Odd Dust (no auction price)")
+    T.eq("sale value: nothing after that", #t, 12)
     local all = Views.ArrowTooltip(view)
     T.check("money that comes back is green", all[10].rr < 1 and all[10].rg == 1)
     T.check("what is spent is not", all[9].rr == 1 and all[9].rg == 1 and all[9].rb == 1)
@@ -2798,7 +2801,8 @@ T.section("arrow tooltip", function()
     T.eq("stock: what is spent", t[9], "You spend: | 40s")
     -- With no net line to say it on, the receipt's stock line follows.
     T.eq("stock: what it saves, under the amount", t[10], "Your own stock saves 19s")
-    T.eq("stock: nothing after it", #t, 10)
+    T.eq("stock: then what the total leaves out", t[11], "Not counted: 60 Odd Dust (no auction price)")
+    T.eq("stock: nothing after it", #t, 11)
 
     -- Spare crafts: the amount covers them, and says so.
     view = shopView(makePath({ complete = true }), { margin = 15 })
@@ -3188,6 +3192,31 @@ T.section("not counted", function()
     end
     T.check("step: tooltip says the cost leaves it out",
         table.concat(tip, "|"):find("A reagent has no auction price - get it yourself. The cost leaves it out.", 1, true) ~= nil)
+
+    -- The list's title counts what the Buy frame buys.
+    T.eq("list title: the bass is not to buy", Views.ListTitle(view, "shopping").right, "1 reagent to buy")
+    local onlyOwn = shopView(bassPath({ [2692] = 33 }))
+    onlyOwn.missing.rows = { { itemId = 13756, name = "Raw Summer Bass", toBuy = 20, need = 20, have = 0, unpriced = true } }
+    T.eq("list title: nothing to buy when all is to get yourself", Views.ListTitle(onlyOwn, "shopping").right, "nothing to buy")
+    -- With nothing in the Buy frame's table, the Get yourself frame has the
+    -- column header.
+    local ownRows, headerIn = Views.Shopping(onlyOwn, {}), nil
+    for _, r in ipairs(ownRows) do
+        if r.text == "Reagent" and r.cols then headerIn = r.card end
+    end
+    T.eq("get yourself alone: the column header is in its frame", headerIn, "getself")
+    local bothHeaders = 0
+    for _, r in ipairs(rows) do
+        if r.text == "Reagent" and r.cols then bothHeaders = bothHeaders + 1 end
+    end
+    T.eq("with a Buy table: one header, in Buy", bothHeaders, 1)
+
+    -- The arrow tooltip says what its total leaves out.
+    local arrowHas = false
+    for _, l in ipairs(Views.ArrowTooltip(view)) do
+        if l.text == "Not counted: 20 Raw Summer Bass (no auction price)" then arrowHas = true end
+    end
+    T.check("arrow tooltip: the not counted line", arrowHas)
 
     -- Before you craft.
     T.eq("next step", Views.NextStep(view).text, "Before you craft: buy 1 reagent, then get 20 Raw Summer Bass yourself.")

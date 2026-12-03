@@ -206,6 +206,22 @@ local function GetsItself(row)
     return (row.toBuy or 0) > 0 and row.unpriced and not row.crafted and true or false
 end
 
+-- A shopping row with something to buy at a price: the Buy frame's rows (one
+-- the player gets himself is not among them).
+local function ToBuy(row)
+    return (row.toBuy or 0) > 0 and not GetsItself(row)
+end
+
+-- How many reagents there are to buy: the rule the Buy frame, the list's
+-- title and "Before you craft" share.
+local function CountToBuy(rows)
+    local n = 0
+    for _, row in ipairs(rows or {}) do
+        if ToBuy(row) then n = n + 1 end
+    end
+    return n
+end
+
 -- "Not counted: 20 Raw Summer Bass (no auction price)": the rows the player
 -- gets himself, in the list's order (Text.ItemList's rule beyond two). Nil
 -- without such a row.
@@ -1243,10 +1259,7 @@ function Views.ListTitle(view, tab, found)
     end
     if tab == "shopping" then
         local missing = view.missing or {}
-        local reagents = 0
-        for _, row in ipairs(missing.rows or {}) do
-            if (row.toBuy or 0) > 0 then reagents = reagents + 1 end
-        end
+        local reagents = CountToBuy(missing.rows)
         local recipes = #(missing.recipeRows or {})
         local parts = {}
         if reagents > 0 then
@@ -1453,7 +1466,8 @@ function Views.NextStep(view)
         parts[#parts + 1] = string.format("collect %d items", fetched)
     end
 
-    local reagents, made, madeRow, own, ownRow = 0, 0, nil, 0, nil
+    local reagents = CountToBuy(missing.rows)
+    local made, madeRow, own, ownRow = 0, nil, 0, nil
     for _, row in ipairs(missing.rows or {}) do
         if row.crafted then
             made = made + 1
@@ -1462,8 +1476,6 @@ function Views.NextStep(view)
         if GetsItself(row) then
             own = own + 1
             ownRow = row
-        elseif (row.toBuy or 0) > 0 then
-            reagents = reagents + 1
         end
     end
     local recipes = #(missing.recipeRows or {})
@@ -1699,7 +1711,8 @@ end
 --   "Get yourself (no auction price)" (card "getself", no total), when a
 --     reagent left to buy has no auction price and the list does not make it
 --     (a recipe chosen with Use): those rows, by name, out of "Buy" and its
---     count, their Cost cell empty, each with its note
+--     count, their Cost cell empty, each with its note; the column titles
+--     head them when the Buy frame drew no table
 --   "Learn" (card "learn"), when a recipe costs something: its total is
 --     missing.recipeCosts (gold only). A row per recipe with its price in
 --     gold (empty for a currency alone), and under it a note: where it comes
@@ -1745,10 +1758,7 @@ function Views.Shopping(view, ctx)
 
     local index = Views.CraftIndex(view.stages)
     local items = missing.rows or {}
-    local toBuyRows = 0
-    for _, row in ipairs(items) do
-        if row.toBuy > 0 and not GetsItself(row) then toBuyRows = toBuyRows + 1 end
-    end
+    local toBuyRows = CountToBuy(items)
     local head = { kind = "group", icon = Views.ICON_BUY, text = "Buy", rightInset = TotalInset() }
     if toBuyRows > 0 then
         head.right = Money(missing.buyTotal)
@@ -1766,7 +1776,7 @@ function Views.Shopping(view, ctx)
                 crafted[#crafted + 1] = row
             elseif GetsItself(row) then
                 own[#own + 1] = row
-            elseif row.toBuy > 0 then
+            elseif ToBuy(row) then
                 toBuy[#toBuy + 1] = row
             else
                 owned[#owned + 1] = row
@@ -1866,6 +1876,8 @@ function Views.Shopping(view, ctx)
         -- himself, and no total counts it.
         if #own > 0 then
             add({ kind = "group", icon = Views.ICON_BUY, text = "Get yourself (no auction price)" }, "getself")
+            -- (The columns' titles, when the Buy frame drew no table.)
+            if #table_ == 0 then add(Views.ReagentHeader(), "getself") end
             local ownRows = {}
             for _, row in ipairs(own) do addItem(row, false, ownRows) end
             for _, desc in ipairs(ownRows) do add(desc, "getself") end
@@ -2001,7 +2013,8 @@ function Views.ArrowTooltip(view)
     local blank = false
     for _, line in ipairs(Views.Receipt(view)) do
         local amounts = (line.key == "spend" or line.key == "back" or line.key == "net")
-        if amounts or line.key == "stock" or line.key == "making" or line.key == "margin" then
+        if amounts or line.key == "stock" or line.key == "making" or line.key == "margin"
+                or line.key == "notcounted" then
             if not blank then
                 add(" ")
                 blank = true
@@ -2011,6 +2024,10 @@ function Views.ArrowTooltip(view)
                 -- (No notes here, so the label says that gaps are left out.)
                 local label = line.label .. (line.gaps and (" (" .. GAPS_NOTE .. ")") or "")
                 addDouble(label .. ": ", line.amount, 1, 1, 1, c[1], c[2], c[3])
+            elseif line.key == "notcounted" then
+                -- (What the total leaves out: never a total without it.)
+                local c = line.color or ORANGE
+                add(line.note, c[1], c[2], c[3], true)
             else
                 add(line.note, 0.7, 0.7, 0.7)
             end
