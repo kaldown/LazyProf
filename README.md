@@ -54,7 +54,7 @@ For non-vendor items, market sources are checked in order:
 1. **TSM** - Configurable pricing (Recent, MinBuyout, Market, or Regional)
 2. **Auctionator** - Auctionator scan prices
 
-An Auctionator price from a scan you made this session (since login or /reload) is used before TSM, because it is newer than the TSM data loaded at login. A reagent no source can price is estimated from its vendor sell value.
+An Auctionator price from a scan you made this session (since login or /reload) is used before TSM, because it is newer than the TSM data loaded at login. A reagent no source can price has no price: LazyProf will not choose a recipe on a guess, and says which reagent needs an auction house scan.
 
 **What crafts sell for** - Sold to a vendor, a crafted item counts at the vendor's price the game reports for it. Sold at auction, it counts at its TSM or Auctionator price after the 5% cut, never less than the vendor's price. One item per craft is assumed.
 
@@ -105,7 +105,7 @@ Access via `/lp` or the Interface Options panel:
 
 Without Syndicator the three stock options are greyed out and only the bags of the character you play are counted; with bank or alts switched on, the Shopping tab says so in its first line.
 
-A character in Self-Found mode cannot be sent anything: no stock of your other characters or of the guild bank is counted for it. A character the game itself marks Self-Found is treated the same for stock, also with the setting off.
+LazyProf needs Auctionator or TSM, and does not plan for Self-Found characters.
 
 The target skill, the recipes you chose, the route you follow, craft-or-buy choices and the last tab you used are remembered per character.
 

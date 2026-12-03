@@ -4,6 +4,25 @@ All notable changes to LazyProf will be documented in this file.
 
 ## [Unreleased]
 
+LazyProf no longer guesses prices. A reagent without a real price is never counted as cheap, and the window says what to do about it.
+
+### Changed
+
+- LazyProf needs TSM or Auctionator for prices. Without one the window says so; with one that has no prices yet, it says to scan the auction house.
+- A stretch of skill where no recipe has a price for all its reagents is shown as a gap that names the reagents without an auction price. Its "Other recipes" button lists recipes to choose with "Use".
+- A recipe you choose whose reagent has no auction price is marked "get it yourself". The Shopping tab lists such reagents in a group of their own, they are left out of "Buy" and "Buy all", and the cost boxes and the arrow tooltip say what is not counted ("Not counted: 20 Raw Summer Bass (no auction price)").
+- A reagent a vendor sells uses the price seen at a merchant first, then the merchant prices TSM and Auctionator recorded, then the built-in list.
+- A recipe you can only get from the auction house counts only with an Auctionator price seen in the last three days, or a TSM price.
+- Routes are compared by how much of the skill range they cover first, then by cost.
+- Recipes that are equally good are always chosen in the same order, so the plan no longer swaps between them when other recipes change.
+- `/lp diag prices` shows whether planning is on, the uncovered stretches, auction prices that are above the vendor price, and the recipes bought at the auction house with the age of their price.
+- On WoW Forever, 49 vendor reagents have known prices before you visit any merchant.
+
+### Removed
+
+- The estimate from the vendor sell value, and its setting "Estimate from vendor sell value when no AH price". The 1-copper placeholder price is gone too.
+- Self-Found mode and its setting. LazyProf plans with auction house prices, so it does not plan for Self-Found characters.
+
 ## [0.13.1] - 2026-12-01
 
 Small corrections to the new window after the first look at it in game.

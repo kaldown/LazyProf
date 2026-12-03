@@ -67,7 +67,7 @@ A change in the bags does not plan the route again: the stock is rescanned into 
 | `Professions/` | CraftLib integration, learned recipe tracking |
 | `Modules/Inventory/` | Multi-source inventory scanning (bags/bank/mail/AH/guild/alts) |
 | `Modules/Pricing/` | Price provider abstraction with fallback chain; what crafted items sell for |
-| `Modules/Recipes/` | Recipe availability checking, Self-Found mode |
+| `Modules/Recipes/` | Recipe availability checking |
 | `Modules/Pathfinder/` | Path calculation strategies, candidate routes, the accounting of what a path costs, material resolution, pin management |
 | `Modules/Guide/` | Stages, the receipt and tab contents as data, remembered trainers |
 | `Modules/Shopping/` | Remembered vendor prices, merchant purchase queue |

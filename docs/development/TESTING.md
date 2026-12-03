@@ -10,7 +10,7 @@ The pure logic (path, candidate routes, sale value, stages, shopping rows, purch
 bash scripts/run_tests.sh
 ```
 
-The script runs every `scripts/test_*.lua` with `lua5.1`, then parse-checks every Lua file under `Core`, `Modules` and `Professions` with `luac5.1`. It must end with `OK: 39 suites passed, ...` before every commit; the same command runs on every push. A single suite runs from the repo root, for example `lua5.1 scripts/test_views.lua`.
+The script runs every `scripts/test_*.lua` with `lua5.1`, then parse-checks every Lua file under `Core`, `Modules` and `Professions` with `luac5.1`. It must end with `OK: 38 suites passed, ...` before every commit; the same command runs on every push. A single suite runs from the repo root, for example `lua5.1 scripts/test_views.lua`.
 
 | Suite | What it covers |
 |-------|----------------|
@@ -25,13 +25,12 @@ The script runs every `scripts/test_*.lua` with `lua5.1`, then parse-checks ever
 | `test_target.lua` | The target skill, where a path starts, and the settings migration (also the saved bag and bank memory of an unreleased build dropped) |
 | `test_shopping.lua` | The shopping list as one row per item, where owned stock is collected, the craft-or-buy choice |
 | `test_sources.lua` | Currency-only and unknown-source recipes |
-| `test_selffound.lua` | Self-Found mode: what is obtainable without the auction house |
 | `test_prices.lua` | Where each reagent price comes from, the path's price summary, `/lp diag prices` |
 | `test_vendor.lua` | Remembered vendor prices and the order of the vendor price sources |
 | `test_purchase.lua` | What to buy at a merchant and buying it chunk by chunk |
 | `test_merchant.lua` | The merchant panel and `/lp diag merchant` |
 | `test_trainers.lua` | Remembered trainers and fees |
-| `test_scanner.lua` | Which owned stock counts: the bags through the client adapter, Syndicator's bank, mail, auctions, alts and guild bank as each setting says, the bags only without it (and the scan saying so), Self-Found by the setting or by the game's own flag, the frame cache, the stock options, the wiring in `Core/Init.lua` (bag updates, the refresh, the reset) and `/lp diag stock`, with the block of characters Syndicator knows read defensively |
+| `test_scanner.lua` | Which owned stock counts: the bags through the client adapter, Syndicator's bank, mail, auctions, alts and guild bank as each setting says, the bags only without it (and the scan saying so), the frame cache, the stock options, the wiring in `Core/Init.lua` (bag updates, the refresh, the reset) and `/lp diag stock`, with the block of characters Syndicator knows read defensively |
 | `test_views.lua` | What the window shows, as data: header, cost boxes, target model, Crafts list (numbers, uses lines), Shopping list (with the craft notes and its first line when only the bags are counted), recipe search, arrow tooltip |
 | `test_otherrecipes.lua` | The Other recipes panel: opened from a step, following the plan when it is planned again, closing with the window, back after combat, on both client families |
 | `test_recipedetails.lua` | The Recipe details panel's layout: threshold lines under the difficulty bar, spacing, no source for a known recipe, money as coins |
@@ -123,8 +122,8 @@ After making changes, run `/reload` and verify:
 
 **Standalone (no pricing addons):**
 - Disable both TSM and Auctionator
-- Vendor-sold reagents LazyProf knows (seen at a merchant, or on the built-in vendor list) keep their vendor price; everything else is estimated from its vendor sell value
-- The price line (More options) counts those as "estimate"; its tooltip and the arrow tooltip say the cost uses the vendor sell value
+- Vendor-sold reagents LazyProf knows (seen at a merchant, or on the built-in vendor list) keep their vendor price; everything else has no price
+- The window says LazyProf needs Auctionator or TSM for prices, and no path is planned
 
 ### Testing Inventory Integration
 
@@ -234,7 +233,7 @@ Key files:
 
 **Path shows 0 cost**
 - Everything the path needs is already owned (the cost boxes say what your stock saves), or
-- No price is known and "Estimate from vendor sell value when no AH price" is off: cost cells show "?" and the cost boxes say how many reagents have no price. With the option on (the default), missing auction prices are estimated, not 0
+- A chosen recipe has a reagent with no auction price: it is marked "get it yourself", and the cost boxes say "Not counted: ..."
 
 **UI not appearing**
 - Check for Lua errors in BugSack
@@ -244,7 +243,7 @@ See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for the diagnostic commands (`/lp d
 
 ## Test Checklist for PRs
 
-- [ ] `bash scripts/run_tests.sh` ends with `OK: 39 suites passed`
+- [ ] `bash scripts/run_tests.sh` ends with `OK: 38 suites passed`
 - [ ] Opens without errors on each supported profession
 - [ ] Path and Shopping tabs display correctly
 - [ ] The cost boxes add up to the Shopping tab

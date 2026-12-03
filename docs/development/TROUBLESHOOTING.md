@@ -138,7 +138,7 @@ in range that are not vendor items; it does not plan for a Self-Found character.
 
 | Line | Meaning |
 |------|---------|
-| `diag prices: tsm=.. auctionator=.. auctionatorAge=.. vendor=.. order=.. tsmSource=.. staleAfterDays=N` | Which price sources are installed, the market source order, the TSM value LazyProf asks for, and after how many days an Auctionator price counts as stale. `auctionatorAge=false` means Auctionator cannot tell the age of its prices (then no Auctionator price older than today counts for a recipe). |
+| `diag prices: tsm=.. auctionator=.. auctionatorAge=.. vendor=.. order=.. tsmSource=.. staleAfterDays=N` | Which price sources are installed, the market source order, the TSM value LazyProf asks for, and after how many days an Auctionator price counts as stale. `auctionatorAge=false` means Auctionator cannot tell the age of its prices (then no Auctionator price counts for a recipe at all, only TSM's). |
 | `note: ...` | TSM does not tell other addons when its data was synced: check the TSM desktop app for its last sync. |
 | `requirement: tsm=.. auctionator=.. planning=on` / `planning=off (<reason>)` | Whether the planner may plan. `selfFound` = the game marks the character Self-Found; `noAddon` = neither TSM nor Auctionator is installed; `noData` = an auction addon is there but has no price for any reagent in range that is not a vendor item (visit the auction house and scan it). Printed before `path: no path yet`. |
 | `summary: reagents=N tsm=.. auctionator=.. vendor=.. noPrice=.. stale=.. oldestAuctionatorDays=..` | How the path's reagents were priced, as the last calculation used them. `noPrice` = no vendor and no auction price, so a scan is needed (or get the reagent yourself); `stale` = Auctionator prices `staleAfterDays` or more days old. |
@@ -506,7 +506,8 @@ A window that was last on the Guide or Steps tab opens on Path.
 Every amount that is part of a sum is written to the copper, so that what the window shows
 adds up: the cost boxes, the cost of each step, "Learn first" fees, the recipe rows and
 the totals, and the merchant panel. "You spend" equals the total in the head of the
-"Buy" group plus the total in the head of the "Learn" group on the Shopping tab, and the merchant panel's rows add up to "Buy all". The cost columns and
+"Buy" group plus the total in the head of the "Learn" group on the Shopping tab, and the
+merchant panel's rows add up to "Buy all". The cost columns and
 the merchant panel's rows used to show only the two largest units, and then they did not.
 Only comparisons stay short: the difference shown for an alternative ("+14s") and the cost
 per craft in an opened row (More options).
@@ -521,7 +522,8 @@ Syndicator addon. "Include bank items" and "Include alt characters" are on by de
 of the character you play count, and the Shopping tab says so in its first line ("Only the
 bags of this character are counted. Install Syndicator to count your bank and alts too.").
 "Include guild bank" is off by default. LazyProf does not plan for a character the game
-marks Self-Found. Stock that is counted but not in your bags is listed under "Collect first" on the Shopping tab. `/lp diag stock` shows where the
+marks Self-Found. Stock that is counted but not in your bags is listed under "Collect first"
+on the Shopping tab. `/lp diag stock` shows where the
 stock is counted from and what Syndicator knows of each character.
 
 ### Nothing Left / Target Reached
