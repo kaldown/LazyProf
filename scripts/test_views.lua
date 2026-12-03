@@ -1260,6 +1260,14 @@ T.section("other recipes panel", function()
     T.eq("one craft fewer", pick(rows, "Cheaper").right2, "1 craft fewer")
     T.eq("cheaper by 40s", pick(rows, "Cheaper").right, "-40s")
     T.eq("less than half a copper is the same cost", pick(rows, "Round").right, "same cost")
+    -- The run's own cost leaves out a reagent without a price to buy it (one
+    -- the shopping list makes, or one to get yourself): a cost difference
+    -- against it would compare unlike amounts, so only the crafts are said.
+    hs.materials = { { itemId = 9001, name = "Bolt", need = 12, missing = 12, price = nil } }
+    rows = Views.OtherRecipes(hv, hs, ctx)
+    T.eq("run cost not known: no cost difference, the crafts only", pick(rows, "Cheaper").right, "1 craft fewer")
+    T.check("run cost not known: nothing on the second line", pick(rows, "Cheaper").right2 == nil)
+    hs.materials = {}
     hs.outOfPocketCost = 0
     plan = Views.OtherRecipes(hv, hs, ctx)[2]
     T.eq("the plan's run needs nothing bought: said as its step says it, in green",

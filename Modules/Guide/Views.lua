@@ -1342,7 +1342,8 @@ end
 --     (Stages.RunIcon, `iconMissing` while it is the question mark), the name
 --     in its difficulty colour, whether it is known or to learn, and at the
 --     right what it changes for the player - the cost over the run over the
---     crafts (CostDifference, CraftsDifference), or how far it gets when it
+--     crafts (CostDifference, CraftsDifference; the crafts only when the
+--     run's own cost leaves out a reagent without a price), or how far it gets when it
 --     cannot cover the run; one without a price says under its name which
 --     reagents have none ("no auction price for ..."); half strength when it cannot be
 --     obtained; a click shows its recipe details, Use puts it into the plan
@@ -1358,7 +1359,8 @@ function Views.OtherRecipes(view, stage, ctx)
     local rows = {
         { kind = "group", stage = stage, text = "Step " .. tostring(number or ""), right = "skill " .. range, rightColor = GREY },
     }
-    local amount, amountColor = StepAmount(stage, UnpricedToBuy(stage))
+    local runUnpriced = UnpricedToBuy(stage)
+    local amount, amountColor = StepAmount(stage, runUnpriced)
     rows[#rows + 1] = {
         kind = "pick", card = "plan", cardStyle = "current", stage = stage, icon = stage.icon,
         text = Text.StepRecipeText(stage), color = Views.DifficultyColor(stage.color),
@@ -1388,6 +1390,11 @@ function Views.OtherRecipes(view, stage, ctx)
         }
         if alt.covers == false then
             row.right, row.rightColor = ReachText(stage, alt), GREY
+        elseif alt.priced and runUnpriced then
+            -- The run's own cost leaves out a reagent without a price to buy
+            -- it: a cost difference against it would compare unlike
+            -- amounts (as CloseAlternative), so only the crafts are said.
+            row.right, row.rightColor = CraftsDifference(alt.craftsDelta)
         elseif alt.priced then
             row.right, row.rightColor = CostDifference(alt.costDelta)
             row.right2, row.right2Color = CraftsDifference(alt.craftsDelta)
