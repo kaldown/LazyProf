@@ -407,15 +407,23 @@ function LazyProf:Recalculate(reason)
         self.ArrowManager:InvalidateCache()
     end
 
-    local path = self.Pathfinder:Calculate(reason)
+    local path, noticeKey = self.Pathfinder:Calculate(reason)
     if path then
         self:UpdateDisplay()
     else
-        -- No matching profession data - drop the previous profession's path
-        -- (so nothing redraws it later) and hide panels
+        -- No path (no profession data, or a requirement is missing) - drop
+        -- the previous profession's path (so nothing redraws it later), hide
+        -- panels, then say why
         self.Pathfinder.currentPath = nil
         self:HideDisplay()
-        self:ShowNoDataNotice()
+        local text = noticeKey and self.GuideText and self.GuideText.RequirementNotice(noticeKey)
+        if text then
+            if self.GuideWindow and self.Client:IsOpen() then
+                self.GuideWindow:ShowRequirementNotice(text)
+            end
+        else
+            self:ShowNoDataNotice()
+        end
     end
 
     -- A planning view calculates its own path: plan it again too

@@ -196,7 +196,6 @@ local function Alternatives(stage, inventoryBefore, prices, stagePay, saleValues
                 saleEach = saleEach,
                 covers = true,
                 unavailable = alt.recipe._isUnavailable and true or false,
-                reason = alt.recipe._unavailableReason,
             }
             local crafts, reached = CraftsOver(alt.recipe, stage.from, stage.to, racialBonus)
             if crafts then

@@ -19,7 +19,6 @@ local LAZYPROF_FILES = {
     "Core/Client/Classic.lua",
     "Core/Config.lua",
     "Modules/Recipes/Availability.lua",
-    "Modules/Recipes/SelfFound.lua",
     "Modules/Pathfinder/Pins.lua",
     "Modules/Pathfinder/StrategyCore.lua",
     "Modules/Pathfinder/Strategies/Cheapest.lua",
@@ -85,9 +84,7 @@ for _, case in ipairs(CASES) do
         assert(strategy, "missing strategy " .. strategyName)
 
         LazyProf.RecipeAvailability:BeginRecalc()
-        LazyProf.SelfFound:BeginRecalc({})
         local steps, meta = strategy:Calculate(case.from, case.to, LazyProf.Utils.DeepCopy(recipes), {}, prices, 0, {})
-        LazyProf.SelfFound:EndRecalc()
         LazyProf.RecipeAvailability:EndRecalc()
 
         if case.forever then

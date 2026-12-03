@@ -19,7 +19,6 @@ local STRATEGY_FILES = {
     "Core/Config.lua",
     "Core/CharStore.lua",
     "Modules/Recipes/Availability.lua",
-    "Modules/Recipes/SelfFound.lua",
     "Modules/Pathfinder/Pins.lua",
     "Modules/Pathfinder/StrategyCore.lua",
     "Modules/Pathfinder/Strategies/Cheapest.lua",
@@ -53,9 +52,7 @@ local function run(LazyProf, strategyName, from, to, recipes, inventory, prices,
     local strategy = LazyProf.PathfinderStrategies[strategyName]
     LazyProf.db.profile.strategy = strategyName
     LazyProf.RecipeAvailability:BeginRecalc()
-    LazyProf.SelfFound:BeginRecalc({})
     local steps, meta = strategy:Calculate(from, to, recipes, inventory or {}, prices, 0, {}, ctx)
-    LazyProf.SelfFound:EndRecalc()
     LazyProf.RecipeAvailability:EndRecalc()
     return steps, meta
 end
@@ -532,14 +529,12 @@ local function plan(LazyProf, strategyName, from, to, recipes, prices, sale, inv
                     racialBonus)
     LazyProf.db.profile.strategy = strategyName
     LazyProf.RecipeAvailability:BeginRecalc()
-    LazyProf.SelfFound:BeginRecalc({})
     local steps, meta, route = LazyProf.Pathfinder:PlanRoutes({
         strategy = strategy or LazyProf.PathfinderStrategies[strategyName], strategyName = strategyName,
         startSkill = from, targetSkill = to, recipes = recipes, prices = prices, racialBonus = racialBonus or 0,
         pins = pins or {},
         inventory = inventory or {}, sourceBreakdown = breakdown or {}, sale = sale, previous = previous,
     })
-    LazyProf.SelfFound:EndRecalc()
     LazyProf.RecipeAvailability:EndRecalc()
     return steps, meta, route
 end
@@ -1082,9 +1077,7 @@ T.section("the planner always finishes", function()
         end
         LazyProf.db.profile.strategy = "cheapest"
         LazyProf.RecipeAvailability:BeginRecalc()
-        LazyProf.SelfFound:BeginRecalc({})
         local ok, result, meta = pcall(cheapest.Calculate, cheapest, from, to, recipes, inventory or {}, prices, 0, pins or {}, ctx)
-        LazyProf.SelfFound:EndRecalc()
         LazyProf.RecipeAvailability:EndRecalc()
         cheapest.CalculateTotalCostAndSkillups = original
         return ok, result, meta
@@ -1582,6 +1575,123 @@ T.section("the whole calculation", function()
     T.eq("with the learned recipe", onlyRecipe(path.steps), 1)
     T.check("and nothing counted as sold", next(path.sale.values) == nil)
     LazyProf.db.profile.saleValueMode = "vendor"
+end)
+
+-- What the planner needs before it plans anything: a character that is not
+-- Self-Found, an auction addon, and auction data for the reagents that are
+-- not vendor items.
+T.section("requirement", function()
+    local LazyProf = loadRoutes()
+    local PF = LazyProf.Pathfinder
+    local milestones = { 75, 150, 225, 300 }
+    local THREAD = 20
+    local sources = {}
+    LazyProf.PriceManager.PeekPriceInfo = function(_, id)
+        local source = sources[id] or "none"
+        return { price = source ~= "none" and 100 or nil, source = source }
+    end
+    LazyProf.PriceManager.GetPrices = function(_, ids)
+        local prices = {}
+        for _, id in ipairs(ids) do
+            if sources[id] and sources[id] ~= "none" then prices[id] = 1000 end
+        end
+        return prices
+    end
+    local tsm = { IsAvailable = function() return true end }
+    local auctionator = { IsAvailable = function() return false end }
+    LazyProf.PriceProviders = { tsm = tsm, auctionator = auctionator }
+    local selfFound = false
+    LazyProf.Client.IsSelfFoundCharacter = function()
+        if selfFound == "fail" then error("flag unreadable") end
+        return selfFound
+    end
+    local function recipes()
+        local list = example()
+        list[1].reagents[#list[1].reagents + 1] = { itemId = THREAD, count = 1, name = "Thread" }
+        -- Grey before 100: its reagent is out of range and counts for nothing.
+        list[#list + 1] = recipe(3, "Old Boots", { itemId = 503, orange = 50, yellow = 60, green = 70, gray = 80,
+            reagents = { { itemId = 99, count = 1, name = "Old Hide" } } })
+        return list
+    end
+    local function build(from)
+        return PF:BuildPath({
+            profKey = "leatherworking", profData = { name = "Leatherworking", milestones = milestones },
+            recipes = recipes(), startSkill = from or 100, actualSkill = from or 100, hasProfession = true,
+        })
+    end
+    PF:SetTargetSkill("leatherworking", 120, 100, milestones)
+
+    -- Self-Found comes first, whatever else is missing.
+    selfFound = true
+    tsm.IsAvailable = function() return false end
+    T.eq("game Self-Found: no plan", PF:Requirement(recipes(), 100, 120, 0), "selfFound")
+    local path, key = build()
+    T.check("game Self-Found: BuildPath returns no path but the key", path == nil and key == "selfFound", tostring(key))
+    T.eq("and the planner remembers why", PF.lastNotice, "selfFound")
+
+    -- No auction addon.
+    selfFound = false
+    T.eq("no auction addon", PF:Requirement(recipes(), 100, 120, 0), "noAddon")
+    selfFound = "fail"
+    T.eq("a Self-Found flag that cannot be read counts as not Self-Found", PF:Requirement(recipes(), 100, 120, 0), "noAddon")
+    selfFound = false
+    auctionator.IsAvailable = function() return true end
+    T.check("Auctionator alone is enough", PF:Requirement(recipes(), 100, 120, 0) ~= "noAddon")
+    auctionator.IsAvailable = function() return false end
+    tsm.IsAvailable = function() return true end
+
+    -- An addon, but no auction price for any reagent that is not a vendor item.
+    sources = { [THREAD] = "Vendor" }
+    T.eq("addon, no auction data", PF:Requirement(recipes(), 100, 120, 0), "noData")
+    path, key = build()
+    T.check("addon, no auction data: no path, the key", path == nil and key == "noData", tostring(key))
+
+    -- One reagent with a TSM price among unpriced ones is enough.
+    sources = { [THREAD] = "none", [LEATHER] = "TSM" }
+    T.eq("one TSM-priced reagent: plan", PF:Requirement(recipes(), 100, 120, 0), nil)
+    sources = { [LEATHER] = "Auctionator" }
+    T.eq("one Auctionator-priced reagent: plan", PF:Requirement(recipes(), 100, 120, 0), nil)
+    -- Only out-of-range reagents priced: still no data.
+    sources = { [99] = "TSM" }
+    T.eq("a priced reagent of a recipe grey before the start does not count", PF:Requirement(recipes(), 100, 120, 0), "noData")
+    T.eq("unless the racial bonus keeps that recipe in range", PF:Requirement(recipes(), 100, 120, 25), nil)
+end)
+
+T.section("requirement: all vendor reagents plan", function()
+    local LazyProf = loadRoutes()
+    local PF = LazyProf.Pathfinder
+    local milestones = { 75, 150, 225, 300 }
+    LazyProf.PriceManager.PeekPriceInfo = function() return { price = 1000, source = "Vendor" } end
+    LazyProf.PriceManager.GetPrices = function(_, ids)
+        local prices = {}
+        for _, id in ipairs(ids) do prices[id] = 1000 end
+        return prices
+    end
+    LazyProf.Client.IsSelfFoundCharacter = function() return false end
+    T.eq("every reagent from a vendor: nothing missing", PF:Requirement(example(), 100, 120, 0), nil)
+    PF:SetTargetSkill("leatherworking", 120, 100, milestones)
+    local path, key = PF:BuildPath({
+        profKey = "leatherworking", profData = { name = "Leatherworking", milestones = milestones },
+        recipes = example(), startSkill = 100, actualSkill = 100, hasProfession = true,
+    })
+    T.check("a path with steps", path ~= nil and #path.steps > 0 and key == nil, tostring(key))
+    T.eq("and no notice remembered", PF.lastNotice, nil)
+end)
+
+T.section("requirement: nothing left is not a missing-data case", function()
+    local LazyProf = loadRoutes()
+    local PF = LazyProf.Pathfinder
+    local milestones = { 75, 150, 225, 300 }
+    LazyProf.PriceManager.PeekPriceInfo = function() return { source = "none" } end
+    LazyProf.PriceManager.GetPrices = function() return {} end
+    LazyProf.Client.IsSelfFoundCharacter = function() return false end
+    T.eq("start at the target: no notice", PF:Requirement(example(), 120, 120, 0), nil)
+    PF:SetTargetSkill("leatherworking", 120, 100, milestones)
+    local path = PF:BuildPath({
+        profKey = "leatherworking", profData = { name = "Leatherworking", milestones = milestones },
+        recipes = example(), startSkill = 120, actualSkill = 120, hasProfession = true,
+    })
+    T.check("nothing left", path ~= nil and path.nothingLeft == true)
 end)
 
 -- Property: on real recipe data the kept route never costs the player more than

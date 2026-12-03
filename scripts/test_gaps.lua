@@ -19,7 +19,6 @@ local FILES = {
     "Core/CharStore.lua",
     "Modules/Pricing/SaleValue.lua",
     "Modules/Recipes/Availability.lua",
-    "Modules/Recipes/SelfFound.lua",
     "Modules/Pathfinder/Pins.lua",
     "Modules/Pathfinder/StrategyCore.lua",
     "Modules/Pathfinder/Strategies/Cheapest.lua",
@@ -69,10 +68,8 @@ local STRATEGIES = { "cheapest", "fastest" }
 local function run(strategyName, from, to, recipes, opts)
     opts = opts or {}
     LazyProf.RecipeAvailability:BeginRecalc()
-    LazyProf.SelfFound:BeginRecalc({})
     local steps, meta = LazyProf.PathfinderStrategies[strategyName]:Calculate(
         from, to, Utils.DeepCopy(recipes), opts.inventory or {}, opts.prices or PRICES, 0, opts.pins or {}, opts.ctx)
-    LazyProf.SelfFound:EndRecalc()
     LazyProf.RecipeAvailability:EndRecalc()
     return steps, meta
 end
@@ -281,7 +278,8 @@ section("pathfinder", function()
         end,
     }
     LazyProf.db.char.learnedRecipes = { testprof = { [1] = true, [2] = true } }
-    LazyProf.PriceManager = { GetPrices = function() return PRICES end, cache = {} }
+    LazyProf.PriceManager = { GetPrices = function() return PRICES end, cache = {},
+        PeekPriceInfo = function() return { price = 100, source = "TSM" } end }
     LazyProf.Inventory.ScanBags = function() return {} end
     LazyProf.db.profile.strategy = "cheapest"
     LazyProf.Client.PlayerSkill = function() return 0 end   -- not learned: planned from 1

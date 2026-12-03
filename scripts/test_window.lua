@@ -2439,4 +2439,37 @@ T.section("icons waiting for item data", function()
     end
 end)
 
+-- A missing requirement (no auction addon, no data, Self-Found): the window
+-- says what to do, and the merchant panel has nothing to shop for.
+T.section("requirement: planning shows the notice and drops the merchant path", function()
+    local env = W.load("forever")
+    local window = env.window
+    local NO_ADDON = "LazyProf needs Auctionator or TSM for prices. Install one, visit the auction house and scan it, then reopen the profession."
+    window.mode = "live"
+    window:SetPath(W.path())
+    window.mode = nil
+    T.check("fixture: a live path to shop for", window:MerchantRows() ~= nil)
+    env.planPath = function() return nil, "noAddon" end
+    window:OpenPlanning("cooking")
+    T.eq("planning: the no-addon notice", W.rowTexts(window)[1], NO_ADDON)
+    T.check("planning: the merchant path is dropped", window:MerchantRows() == nil)
+    -- Without a key the old "no recipe data" notice stays.
+    env.planPath = function() return nil end
+    window:OpenPlanning("cooking")
+    T.eq("planning without a key: no recipe data", W.rowTexts(window)[1], "No recipe data for Cooking yet.")
+end)
+
+T.section("requirement: the live notice drops the merchant path", function()
+    local env = W.load("forever")
+    local window = env.window
+    local SELF_FOUND = "LazyProf plans with auction house prices, so it does not plan for Self-Found characters."
+    env.open = true
+    window:OnProfessionOpened()
+    window:Update(W.path())
+    T.check("fixture: a live path to shop for", window:MerchantRows() ~= nil)
+    window:ShowRequirementNotice(SELF_FOUND)
+    T.eq("live: the notice is shown", W.rowTexts(window)[1], SELF_FOUND)
+    T.check("live: the merchant path is dropped", window:MerchantRows() == nil)
+end)
+
 T.finish()

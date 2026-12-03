@@ -74,8 +74,6 @@ LazyProf.defaults = {
         priceCache = {},
         -- Cached learned recipes per profession (for planning mode)
         learnedRecipes = {},
-        -- Self-found mode: only suggest recipes obtainable without AH/trade (per character)
-        selfFoundMode = false,
     },
 }
 
@@ -83,7 +81,7 @@ LazyProf.defaults = {
 -- /lp reset, LazyProf:ResetSettings in Core/Init.lua): what went with the
 -- settings.
 LazyProf.RESET_MESSAGE = "Settings reset to defaults. Also cleared: the vendor prices and trainers LazyProf has seen; "
-    .. "every character's targets, chosen recipes, remembered routes, craft-or-buy choices and Self-Found mode; "
+    .. "every character's targets, chosen recipes, remembered routes, and craft-or-buy choices; "
     .. "window positions; the known recipes (read again when you open each profession)."
 
 -- The stock options say "Requires: Syndicator" and are greyed out while it
@@ -227,29 +225,6 @@ LazyProf.options = {
                         LazyProf:UpdateDisplay()
                     end,
                 },
-                selfFoundMode = {
-                    name = "Self-Found mode",
-                    desc = "When enabled, the path only suggests recipes you can complete " ..
-                           "without the Auction House or trading with other players.\n\n" ..
-                           "A recipe is excluded if any reagent can only be obtained from the " ..
-                           "AH or another player - for example an Alchemy elixir when you are " ..
-                           "not an Alchemist. Allowed: items you own, vendor-sold reagents, " ..
-                           "gathered materials, and anything you can craft with a profession " ..
-                           "you have.\n\n" ..
-                           "Such a character cannot be sent anything: stock of your other " ..
-                           "characters and of the guild bank is not counted for it. A " ..
-                           "character the game itself marks Self-Found is treated this way " ..
-                           "for stock even with this setting off.\n\n" ..
-                           "This setting is per character.",
-                    type = "toggle",
-                    order = 6,
-                    width = "full",
-                    get = function() return LazyProf.db.char.selfFoundMode end,
-                    set = function(_, v)
-                        LazyProf.db.char.selfFoundMode = v
-                        LazyProf:Recalculate("setting changed")
-                    end,
-                },
             },
         },
         display = {
@@ -352,8 +327,6 @@ LazyProf.options = {
                                "Their bags, banks, mail and AH listings are read from the " ..
                                "Syndicator addon, as it last saw them.\n\n" ..
                                SyndicatorNote() ..
-                               "A character in Self-Found mode cannot be sent anything, so no " ..
-                               "alt stock is counted for it.\n\n" ..
                                "Example: Your alt has 200 Silk Cloth. The shopping list " ..
                                "will show 200 fewer Silk Cloth to buy from the AH.\n\n" ..
                                "Note: You'll need to transfer materials to your crafter " ..
@@ -377,8 +350,6 @@ LazyProf.options = {
                            "Requires: Syndicator addon installed.\n\n" ..
                            "Guild bank data is cached from your last visit. Only " ..
                            "tabs you have permission to view are included.\n\n" ..
-                           "A character in Self-Found mode cannot be handed anything, " ..
-                           "so the guild bank is not counted for it.\n\n" ..
                            "Example: Your guild bank has 50 Thorium Bars. The " ..
                            "shopping list shows 50 fewer to buy from the AH.\n\n" ..
                            "Note: This is a shared resource - other guild members " ..
@@ -561,8 +532,8 @@ LazyProf.options = {
                     name = "Reset All Settings",
                     desc = "Reset all settings to defaults. This also clears the vendor " ..
                            "prices and trainers LazyProf has seen, every character's " ..
-                           "targets, chosen recipes, remembered routes, craft-or-buy choices " ..
-                           "and Self-Found mode, window positions and the known recipes " ..
+                           "targets, chosen recipes, remembered routes and craft-or-buy " ..
+                           "choices, window positions and the known recipes " ..
                            "(read again when you open each profession).\n\n" ..
                            "Same as /lp reset",
                     type = "execute",
@@ -570,8 +541,8 @@ LazyProf.options = {
                     confirm = true,
                     confirmText = "Reset all settings to their defaults? This also clears the vendor " ..
                                   "prices and trainers LazyProf has seen, every character's " ..
-                                  "targets, chosen recipes, remembered routes, craft-or-buy choices " ..
-                                  "and Self-Found mode, window positions and the known recipes " ..
+                                  "targets, chosen recipes, remembered routes and craft-or-buy " ..
+                                  "choices, window positions and the known recipes " ..
                                   "(read again when you open each profession).",
                     func = function()
                         LazyProf:ResetSettings()
@@ -599,6 +570,15 @@ function LazyProf.MigrateSettings(sv)
     if type(sv) ~= "table" then return end
     if type(sv.global) == "table" then
         sv.global.stock = nil
+    end
+    -- The Self-Found mode setting is gone: LazyProf does not plan for
+    -- Self-Found characters at all.
+    if type(sv.char) == "table" then
+        for _, char in pairs(sv.char) do
+            if type(char) == "table" then
+                char.selfFoundMode = nil
+            end
+        end
     end
     if type(sv.profiles) ~= "table" then return end
     for _, profile in pairs(sv.profiles) do

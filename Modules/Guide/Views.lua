@@ -585,7 +585,7 @@ local function AlternativeTooltip(alt, stage, profile)
             lines[#lines + 1] = { text = "Not currently obtainable", r = 1, g = 0.3, b = 0.3 }
         end
     end
-    -- An explicit block reason (Self-Found, ...) also applies to learned recipes.
+    -- An explicit block reason also applies to learned recipes.
     if alt.reason then
         lines[#lines + 1] = { text = alt.reason, r = 1, g = 0.3, b = 0.3 }
     end

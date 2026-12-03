@@ -46,13 +46,12 @@ LazyProf.PathfinderStrategies.cheapest = {
                         -- Needs a specialization the character does not know
                         -- (or one the data cannot name): left out entirely, so
                         -- it is never an alternative, a pin or a remembered
-                        -- route's pick, and no pattern in the bags or Self-Found
-                        -- rule can bring it back (P121).
+                        -- route's pick, and no pattern in the bags can
+                        -- bring it back (P121).
                     elseif recipe.learned then
                         -- Already learned - always available
                         recipe._isUnavailable = nil
                         recipe._sourceInfo = nil
-                        LazyProf.SelfFound:MarkRecipe(recipe)
                         table.insert(candidates, recipe)
                     else
                         -- Unlearned: check availability if setting enabled
@@ -70,7 +69,6 @@ LazyProf.PathfinderStrategies.cheapest = {
                             recipe._sourceInfo = nil
                             recipe._isUnavailable = true
                         end
-                        LazyProf.SelfFound:MarkRecipe(recipe)
                         table.insert(candidates, recipe)
                     end
                 end

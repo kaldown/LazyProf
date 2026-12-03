@@ -13,7 +13,6 @@ local FILES = {
     "Core/Client/Classic.lua",
     "Core/Config.lua",
     "Modules/Recipes/Availability.lua",
-    "Modules/Recipes/SelfFound.lua",
     "Modules/Pathfinder/Pins.lua",
     "Modules/Pathfinder/StrategyCore.lua",
     "Modules/Pathfinder/Strategies/Cheapest.lua",
@@ -90,31 +89,6 @@ section("availability: unknown", function()
     check("unknown learned: available", ok3 == true)
 end)
 
-section("self-found does not free currency recipes", function()
-    local r = recipe(4, { type = "vendor", currency = CUR })
-    LazyProf.db.profile.includeCurrencyRecipes = false
-    local ok = LazyProf.SelfFound:IsRecipeObtainableUncached(r)
-    check("self-found currency option off: not obtainable", ok == false)
-    LazyProf.db.profile.includeCurrencyRecipes = true
-    local ok2, _, info = LazyProf.SelfFound:IsRecipeObtainableUncached(r)
-    check("self-found currency option on: obtainable, currency carried",
-        ok2 == true and info and info.currency == CUR and (info.cost or 0) == 0)
-    LazyProf.db.profile.includeCurrencyRecipes = false
-end)
-
-section("self-found unknown source", function()
-    local r = recipe(6, { type = "unknown", itemId = 902 })
-    LazyProf.Inventory = { ScanAll = function() return {}, {} end }
-    local ok = LazyProf.SelfFound:IsRecipeObtainableUncached(r)
-    check("self-found unknown not in bags: not obtainable", ok == false)
-    LazyProf.Inventory = { ScanAll = function() return { [902] = 1 }, { [902] = { bags = 1 } } end }
-    local ok2 = LazyProf.SelfFound:IsRecipeObtainableUncached(r)
-    check("self-found unknown in bags: obtainable", ok2 == true)
-    LazyProf.Inventory = { ScanAll = function() return {}, {} end }
-    local ok3 = LazyProf.SelfFound:IsRecipeObtainableUncached(recipe(6, { type = "unknown", itemId = 902 }, true))
-    check("self-found unknown learned: obtainable", ok3 == true)
-end)
-
 section("strategy run", function()
     local PRICES = { [101] = 100, [105] = 100 }
     local learned = recipe(5, { type = "trainer" }, true)
@@ -126,10 +100,10 @@ section("strategy run", function()
         for _, opt in ipairs({ false, true }) do
             LazyProf.db.profile.includeCurrencyRecipes = opt
             LazyProf.db.profile.suggestUnlearnedRecipes = true
-            Avail:BeginRecalc(); LazyProf.SelfFound:BeginRecalc({})
+            Avail:BeginRecalc()
             local steps = LazyProf.PathfinderStrategies[name]:Calculate(
                 1, 40, Utils.DeepCopy({ learned, cur }), {}, PRICES, 0, {})
-            LazyProf.SelfFound:EndRecalc(); Avail:EndRecalc()
+            Avail:EndRecalc()
             local used, info = false, nil
             for _, s in ipairs(steps) do
                 if s.recipe.id == 1 then used = true; info = s.recipe._sourceInfo end

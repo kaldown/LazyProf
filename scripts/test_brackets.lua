@@ -17,7 +17,6 @@ local FILES = {
     "Core/CharStore.lua",
     "Modules/Pricing/SaleValue.lua",
     "Modules/Recipes/Availability.lua",
-    "Modules/Recipes/SelfFound.lua",
     "Modules/Pathfinder/Pins.lua",
     "Modules/Pathfinder/StrategyCore.lua",
     "Modules/Pathfinder/Strategies/Cheapest.lua",
@@ -89,7 +88,8 @@ do
         return { name = "Test", milestones = { 75, 150, 225, 300 }, recipes = { rec(1, 1, 100, 200, 300) } }
     end }
     LazyProf.db.char.learnedRecipes = { testprof = { [1] = true } }
-    LazyProf.PriceManager = { GetPrices = function() return { [101] = 100 } end, cache = {} }
+    LazyProf.PriceManager = { GetPrices = function() return { [101] = 100 } end, cache = {},
+        PeekPriceInfo = function() return { price = 100, source = "TSM" } end }
     LazyProf.Inventory.ScanBags = function() return {} end
     LazyProf.db.profile.strategy = "cheapest"
     -- A learned profession is planned from the real skill; "plan from 1"

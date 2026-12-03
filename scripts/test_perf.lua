@@ -75,12 +75,12 @@ addon.Utils = {
 
 assert(loadfile("Core/Init.lua"))("LazyProf", addon)
 assert(loadfile("Modules/Recipes/Availability.lua"))("LazyProf", addon)
-assert(loadfile("Modules/Recipes/SelfFound.lua"))("LazyProf", addon)
 assert(loadfile("Modules/Pathfinder/Pins.lua"))("LazyProf", addon)
 assert(loadfile("Modules/Pathfinder/StrategyCore.lua"))("LazyProf", addon)
 assert(loadfile("Modules/Pathfinder/Strategies/Cheapest.lua"))("LazyProf", addon)
 local LP = _G.LazyProf
 assert(LP == addon, "Init.lua did not expose the shared addon table as _G.LazyProf")
+local realRecalculate = LP.Recalculate   -- sections below replace it with counters
 
 -- ---------------------------------------------------------------------------
 -- Harness
@@ -579,6 +579,48 @@ section("K", function()
     _G.Syndicator = nil
     Inventory:InvalidateCache()
     LP.Client, LP.db, LP.Debug = savedClient, savedDb, savedDebug
+end)
+
+-- ===========================================================================
+-- R: a calculation refused for a missing requirement shows its notice, not
+-- the "no recipe data" one, and drops the path shown before
+-- ===========================================================================
+section("R", function()
+    assert(loadfile("Modules/Guide/Text.lua"))("LazyProf", LP)
+    local savedPF, savedClient, savedWindow, savedArrow = LP.Pathfinder, LP.Client, LP.GuideWindow, LP.ArrowManager
+    local savedInventory, savedNoData = LP.Inventory, LP.ShowNoDataNotice
+    local shown, noData, hidden = {}, 0, 0
+    LP.Inventory = nil
+    LP.ArrowManager = nil
+    LP.Pathfinder = {
+        currentPath = { steps = {} },
+        Calculate = function() return nil, "selfFound" end,
+    }
+    LP.Client = { IsOpen = function() return true end, GetLine = function() return "cooking", 100 end }
+    LP.GuideWindow = {
+        ShowRequirementNotice = function(_, text) shown[#shown + 1] = text end,
+        HideLive = function() hidden = hidden + 1 end,
+        RefreshPlanning = function() end,
+    }
+    LP.ShowNoDataNotice = function() noData = noData + 1 end
+    LP.Recalculate = realRecalculate
+    LP:Recalculate("test")
+    check("R the Self-Found notice is passed on", shown[1] == "LazyProf plans with auction house prices, so it does not plan for Self-Found characters.",
+        shown[1])
+    check("R the old path is dropped", LP.Pathfinder.currentPath == nil)
+    check("R the live view was hidden first", hidden == 1, hidden)
+    check("R no 'no recipe data' notice", noData == 0, noData)
+    -- No notice key: the old behaviour.
+    LP.Pathfinder.Calculate = function() return nil end
+    LP:Recalculate("test")
+    check("R no key: the 'no recipe data' notice", noData == 1 and #shown == 1, noData)
+    -- Profession window closed: no notice.
+    LP.Pathfinder.Calculate = function() return nil, "noAddon" end
+    LP.Client.IsOpen = function() return false end
+    LP:Recalculate("test")
+    check("R window closed: nothing shown", #shown == 1, #shown)
+    LP.Pathfinder, LP.Client, LP.GuideWindow, LP.ArrowManager = savedPF, savedClient, savedWindow, savedArrow
+    LP.Inventory, LP.ShowNoDataNotice = savedInventory, savedNoData
 end)
 
 print(string.format("\n%d/%d checks passed", total - failures, total))

@@ -6,6 +6,17 @@ local ADDON_NAME, LazyProf = ...
 local Text = {}
 LazyProf.GuideText = Text
 
+-- What the window says instead of a path when the planner may not plan
+-- (Pathfinder:Requirement's keys).
+local REQUIREMENT_NOTICES = {
+    noAddon = "LazyProf needs Auctionator or TSM for prices. Install one, visit the auction house and scan it, then reopen the profession.",
+    noData = "Auctionator / TSM has no prices yet: visit the auction house and scan it.",
+    selfFound = "LazyProf plans with auction house prices, so it does not plan for Self-Found characters.",
+}
+function Text.RequirementNotice(key)
+    return REQUIREMENT_NOTICES[key]
+end
+
 -- Row text for a skill range the path could not cover (a gap, or a gap stage).
 function Text.GapText(gap)
     return string.format("No recipe for %d-%d: train elsewhere or missing data",

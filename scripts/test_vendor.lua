@@ -18,7 +18,6 @@ local LazyProf = harness.loadLazyProf({
     "Modules/Shopping/VendorMemory.lua",
     "Modules/Pricing/Providers/Vendor.lua",
     "Modules/Pricing/PriceManager.lua",
-    "Modules/Recipes/SelfFound.lua",
 })
 local Memory, Vendor, PM = LazyProf.VendorMemory, LazyProf.PriceProviders.vendor, LazyProf.PriceManager
 LazyProf.db.global = { characters = {} }
@@ -111,17 +110,5 @@ T.section("provider order", function()
     _G.CraftLib = nil
 end)
 
-T.section("self-found", function()
-    local SF = LazyProf.SelfFound
-    _G.CraftLib = { GetVendorBuyPrice = function() return nil end,
-        GetRecipeByProduct = function(_, itemId)
-            if itemId == THREAD or itemId == INK then return { { professionKey = "tailoring" } } end
-        end }
-    SF:BeginRecalc({})
-    T.check("a reagent seen at a vendor counts as obtainable without the auction house", SF:IsReagentObtainable(THREAD) == true)
-    T.check("one never seen, made only by a profession the character lacks, does not", SF:IsReagentObtainable(INK) == false)
-    SF:EndRecalc()
-    _G.CraftLib = nil
-end)
 
 T.finish()

@@ -178,7 +178,6 @@ local STRATEGY_FILES = {
     "Core/Config.lua",
     "Core/CharStore.lua",
     "Modules/Recipes/Availability.lua",
-    "Modules/Recipes/SelfFound.lua",
     "Modules/Pathfinder/Pins.lua",
     "Modules/Pathfinder/StrategyCore.lua",
     "Modules/Pathfinder/Strategies/Cheapest.lua",
@@ -221,10 +220,8 @@ T.section("receipt invariants on the snapshot fixtures", function()
         local prices = harness.priceTable(recipes)
 
         LP.RecipeAvailability:BeginRecalc()
-        LP.SelfFound:BeginRecalc({})
         local steps, meta = LP.PathfinderStrategies.cheapest:Calculate(case.from, case.to,
             LP.Utils.DeepCopy(recipes), {}, prices, 0, {})
-        LP.SelfFound:EndRecalc()
         LP.RecipeAvailability:EndRecalc()
         local path = { steps = steps, gaps = meta.gaps, complete = meta.complete, prices = prices,
             currentSkill = case.from, actualSkill = case.from, targetSkill = case.to, racialBonus = 0,

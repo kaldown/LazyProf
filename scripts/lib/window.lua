@@ -27,7 +27,6 @@ function M.recipe(id, name, orange, yellow, green, gray, opts)
         source = opts.source or { type = "trainer", npcName = "Any Tailoring Trainer" },
         _sourceInfo = opts.sourceInfo,
         _isUnavailable = opts.unavailable,
-        _unavailableReason = opts.reason,
     }
 end
 

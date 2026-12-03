@@ -66,7 +66,7 @@ LazyProf.Client = {
 
 local function fresh(profile)
     LazyProf.db.global = { characters = {} }
-    LazyProf.db.char = { learnedRecipes = {}, selfFoundMode = false }
+    LazyProf.db.char = { learnedRecipes = {} }
     LazyProf.db.profile.includeBankItems = true
     LazyProf.db.profile.includeAltCharacters = true
     LazyProf.db.profile.includeGuildBank = false
@@ -153,14 +153,6 @@ T.section("no Syndicator: the bags of this character only", function()
     T.check("alts alone asked for: the same", (select(3, scan())).bagsOnly == true)
     LazyProf.db.profile.includeAltCharacters = false
     T.check("neither asked for: nothing to say", select(3, scan()) == nil)
-    -- A Self-Found character gets no alt stock from Syndicator either: alts
-    -- alone are then nothing Syndicator would add.
-    LazyProf.db.profile.includeAltCharacters = true
-    LazyProf.db.char.selfFoundMode = true
-    T.check("Self-Found, alts alone: nothing to say", select(3, scan()) == nil)
-    LazyProf.db.profile.includeBankItems = true
-    T.check("Self-Found, bank asked for: only the bags count", (select(3, scan())).bagsOnly == true)
-    LazyProf.db.char.selfFoundMode = false
     -- The guild bank alone is no reason: it always needed Syndicator, and says so.
     LazyProf.db.profile.includeBankItems, LazyProf.db.profile.includeAltCharacters = false, false
     LazyProf.db.profile.includeGuildBank = true
@@ -201,37 +193,14 @@ T.section("Syndicator present: bank, mail, auctions, alts and guild bank", funct
         and combined[2592] == nil and meta == nil, combined[2589])
     LazyProf.db.profile.includeAltCharacters = true
 
-    -- A Self-Found character gets nothing from the alts.
-    LazyProf.db.char.selfFoundMode = true
-    combined, breakdown = scan()
-    T.eq("Self-Found: bags, own bank and own mail", combined[2589], 5 + 30 + 4)
-    T.check("Self-Found: no alt stock from Syndicator", breakdown[2589].alts == nil and combined[2592] == nil)
-    T.eq("Self-Found: own auctions still count", breakdown[765].auctions, 6)
-    -- Nor from the guild bank, which is other characters' stock as well.
+    -- The scanner does not look at Self-Found (such characters get no plan
+    -- at all): the game's flag changes nothing, the options alone decide.
+    client.gameSelfFound = true
     LazyProf.db.profile.includeGuildBank = true
     combined, breakdown = scan()
-    T.check("Self-Found: the guild bank is not counted although it is turned on",
-        combined[2589] == 5 + 30 + 4 and breakdown[2589].guildBank == nil, combined[2589])
-    LazyProf.db.char.selfFoundMode = false
-    combined, breakdown = Inventory:ScanAll()      -- same frame: the scan made as Self-Found must not answer
-    T.eq("(with the mode off the guild bank counts)", breakdown[2589].guildBank, 500)
-    -- The game's own flag, with the setting off: the same.
-    client.gameSelfFound = true
-    combined, breakdown = Inventory:ScanAll()
-    T.check("the game's Self-Found flag: no alt stock and no guild bank from Syndicator",
-        combined[2589] == 5 + 30 + 4 and breakdown[2589].alts == nil and breakdown[2589].guildBank == nil, combined[2589])
-    -- The adapter answers true or false; anything else is not the flag.
-    for _, value in ipairs({ 1, "yes" }) do
-        client.gameSelfFound = value
-        T.eq("a flag that is not true is none (" .. type(value) .. ")", (scan())[2589], 5 + 30 + 4 + 50 + 60 + 500)
-    end
-    -- A flag that cannot be read: the setting alone decides, and the scan works.
-    client.gameSelfFound = "fail"
-    local ok, failed = pcall(scan)
-    T.check("an unreadable flag does not stop the scan", ok and failed[2589] == 5 + 30 + 4 + 50 + 60 + 500, failed)
-    LazyProf.db.char.selfFoundMode = true
-    T.eq("and the setting still decides", (scan())[2589], 5 + 30 + 4)
-    LazyProf.db.char.selfFoundMode = false
+    T.eq("game Self-Found flag: alts and guild bank still count", combined[2589], 5 + 30 + 4 + 50 + 60 + 500)
+    T.check("the alt's and the guild bank's stock", breakdown[2589].alts["Alt-Realm"].bags == 50
+        and breakdown[2589].guildBank == 500)
     client.gameSelfFound = false
     LazyProf.db.profile.includeGuildBank = false
 
@@ -267,15 +236,6 @@ T.section("frame cache", function()
     T.eq("bank items turned off in the same frame, nothing else", (Inventory:ScanAll())[2589], 59)
     LazyProf.db.profile.includeBankItems = true
     T.eq("and on again", (Inventory:ScanAll())[2589], 149)
-    LazyProf.db.char.selfFoundMode = true
-    T.eq("Self-Found turned on in the same frame, nothing else", (Inventory:ScanAll())[2589], 39)
-    LazyProf.db.char.selfFoundMode = false
-    -- The game's own Self-Found flag is asked at every scan: a scan made
-    -- under the other answer does not serve.
-    client.gameSelfFound = true
-    T.eq("the game's Self-Found flag reads true in the same frame, nothing else", (Inventory:ScanAll())[2589], 39)
-    client.gameSelfFound = false
-    T.eq("and false again", (Inventory:ScanAll())[2589], 149)
     T.check("guild bank off", (select(2, Inventory:ScanAll()))[2589].guildBank == nil)
     LazyProf.db.profile.includeGuildBank = true
     T.eq("guild bank turned on in the same frame, nothing else", (select(2, Inventory:ScanAll()))[2589].guildBank, 500)
@@ -308,25 +268,23 @@ T.section("diagnostic lines", function()
     Inventory:RunDiagnostic(lines)
     local text = table.concat(lines, "\n")
     T.eq("without Syndicator: the source line says the bags only", lines[1], "source: the bags only (Syndicator is not installed)")
-    T.eq("the settings, and beside the Self-Found setting what the game's own flag reads", lines[2],
-        "settings: bank=true alts=true guildBank=false selfFound=false gameSelfFound=false")
+    T.eq("the settings, and what the game's own Self-Found flag reads", lines[2],
+        "settings: bank=true alts=true guildBank=false gameSelfFound=false")
     T.check("no line about remembered stock", not text:find("memory", 1, true) and not text:find("remembered", 1, true)
         and not text:find("bank visit", 1, true), text)
 
     installSyndicator()
-    LazyProf.db.char.selfFoundMode = true
     client.gameSelfFound = true
     lines = {}
     Inventory:RunDiagnostic(lines)
     T.eq("with Syndicator: the source line names it", lines[1], "source: Syndicator (bank, mail, auctions, alts and guild bank)")
-    T.eq("the settings as they stand", lines[2], "settings: bank=true alts=true guildBank=false selfFound=true gameSelfFound=true")
+    T.eq("the settings as they stand", lines[2], "settings: bank=true alts=true guildBank=false gameSelfFound=true")
     client.gameSelfFound = "fail"
     lines = {}
     local ok, err = pcall(Inventory.RunDiagnostic, Inventory, lines)
     T.check("an unreadable flag: no Lua error", ok, err)
     T.check("and the line says so", (lines[2] or ""):find("gameSelfFound=not readable: ", 1, true) ~= nil, lines[2])
     client.gameSelfFound = false
-    LazyProf.db.char.selfFoundMode = false
 end)
 
 -- ===========================================================================
@@ -533,34 +491,17 @@ T.section("options", function()
     _G.Syndicator = nil
     T.check("the forget button is gone", stockOptions.forgetStock == nil)
 
-    -- Self-Found: what it means for stock.
-    local selfFound = LazyProf.options.args.general.args.selfFoundMode
-    local selfFoundText = text(selfFound.desc)
-    for _, sentence in ipairs({
-        "Such a character cannot be sent anything: stock of your other characters and of the guild bank is not counted for it.",
-        "A character the game itself marks Self-Found is treated this way for stock even with this setting off.",
-    }) do
-        T.check("Self-Found: says, word for word: " .. sentence:sub(1, 44) .. "...", selfFoundText:find(sentence, 1, true) ~= nil,
-            selfFoundText)
-    end
-    T.check("Self-Found: says nothing of a memory of LazyProf's own", not selfFoundText:find("remembers", 1, true), selfFoundText)
-    T.check("alts: says, word for word, that a Self-Found character gets no alt stock",
-        text(alts.desc):find("A character in Self-Found mode cannot be sent anything, so no alt stock is counted for it.", 1, true) ~= nil,
-        text(alts.desc))
-    T.check("guild bank: says, word for word, that it is not counted for a Self-Found character",
-        text(guild.desc):find("A character in Self-Found mode cannot be handed anything, so the guild bank is not counted for it.",
-            1, true) ~= nil, text(guild.desc))
+    T.eq("no Self-Found mode option", LazyProf.options.args.general.args.selfFoundMode, nil)
+    T.check("alts: says nothing of Self-Found", not text(alts.desc):find("Self-Found", 1, true), text(alts.desc))
+    T.check("guild bank: says nothing of Self-Found", not text(guild.desc):find("Self-Found", 1, true), text(guild.desc))
     local reasons = {}
     local savedRecalc = LazyProf.Recalculate
     LazyProf.Recalculate = function(_, reason) reasons[#reasons + 1] = reason end
-    selfFound.set(nil, true)
-    T.check("Self-Found on: stored, and planned again", LazyProf.db.char.selfFoundMode == true and reasons[1] == "setting changed")
-    selfFound.set(nil, false)
     bank.set(nil, false)
-    T.check("bank option: stored, and planned again", LazyProf.db.profile.includeBankItems == false and reasons[3] == "setting changed")
+    T.check("bank option: stored, and planned again", LazyProf.db.profile.includeBankItems == false and reasons[1] == "setting changed")
     bank.set(nil, true)
     LazyProf.Recalculate = savedRecalc
-    for _, option in ipairs({ bank, alts, guild, selfFound }) do
+    for _, option in ipairs({ bank, alts, guild }) do
         T.check("plain ASCII: " .. option.name, not (text(option.desc) .. option.name):find("[\128-\255]"))
     end
 end)
@@ -588,16 +529,13 @@ T.section("init wiring", function()
             planned = Inventory:ScanAll()
             return nil
         end }
-        local display, general = LazyProf.options.args.display.args, LazyProf.options.args.general.args
+        local display = LazyProf.options.args.display.args
         nextFrame()
         T.eq("this frame's scan counts the alt", (Inventory:ScanAll())[2589], 149)
         display.includeAltCharacters.set(nil, false)
         T.eq("alts turned off in the same frame: the planning scans again", planned[2589], 39)
         display.includeAltCharacters.set(nil, true)
         T.eq("and on again", planned[2589], 149)
-        general.selfFoundMode.set(nil, true)
-        T.eq("Self-Found turned on in the same frame", planned[2589], 39)
-        general.selfFoundMode.set(nil, false)
         display.includeBankItems.set(nil, false)
         T.eq("bank items turned off in the same frame", planned[2589], 59)
         display.includeBankItems.set(nil, true)
@@ -700,10 +638,11 @@ T.section("init wiring", function()
         -- names everything that goes, so nothing is a surprise later.
         local msg = LazyProf.RESET_MESSAGE
         for _, what in ipairs({ "vendor prices", "trainers", "targets", "chosen recipes", "routes",
-                "craft-or-buy choices", "window positions", "Self-Found", "known recipes" }) do
+                "craft-or-buy choices", "window positions", "known recipes" }) do
             T.check("the message names what is cleared: " .. what, msg:find(what, 1, true) ~= nil, msg)
         end
         T.check("the message says nothing of remembered stock", not msg:find("remembered stock", 1, true), msg)
+        T.check("the message says nothing of Self-Found", not msg:find("Self-Found", 1, true), msg)
         local button = LazyProf.options.args.debug and LazyProf.options.args.debug.args.resetDB
         if not button then
             for _, group in pairs(LazyProf.options.args) do
@@ -716,7 +655,7 @@ T.section("init wiring", function()
         T.check("Reset All Settings: its texts say nothing of remembered stock",
             not button.desc:find("remembered stock", 1, true) and not button.confirmText:find("remembered stock", 1, true)
             and not button.desc:find("bank", 1, true) and not button.confirmText:find("bank", 1, true), button.desc)
-        for _, what in ipairs({ "chosen recipes", "routes", "window positions", "Self-Found", "known recipes" }) do
+        for _, what in ipairs({ "chosen recipes", "routes", "craft-or-buy choices", "window positions", "known recipes" }) do
             T.check("Reset All Settings: its confirmation names " .. what, button.confirmText:find(what, 1, true) ~= nil,
                 button.confirmText)
         end

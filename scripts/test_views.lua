@@ -1604,7 +1604,7 @@ T.section("path list", function()
         fine.source = { type = "vendor" }
         local belt = recipe(38, "Belt", 120, 150, 160, 170)
         local hat = recipe(39, "Hat", 120, 150, 160, 170)
-        hat._isUnavailable, hat._unavailableReason = true, "Needs Alchemy"
+        hat._isUnavailable = true
         local alts = {
             { recipe = shoulders, score = 1, color = "orange", expectedSkillups = 1 },
             { recipe = pants, score = 2, color = "orange", expectedSkillups = 1 },
@@ -2869,7 +2869,7 @@ T.section("uses line on bundled Forever data: what an earlier craft made", funct
     local LP = harness.loadLazyProf({
         "Core/Constants.lua", "Core/Utils.lua", "Core/Client/Family.lua", "Core/Client/Classic.lua",
         "Core/Config.lua", "Core/CharStore.lua", "Modules/Recipes/Availability.lua",
-        "Modules/Recipes/SelfFound.lua", "Modules/Pathfinder/Pins.lua", "Modules/Pathfinder/StrategyCore.lua",
+        "Modules/Pathfinder/Pins.lua", "Modules/Pathfinder/StrategyCore.lua",
         "Modules/Pathfinder/Strategies/Cheapest.lua", "Modules/Pathfinder/MaterialResolver.lua",
         "Modules/Pathfinder/Pathfinder.lua", "Modules/Guide/Text.lua", "Modules/Guide/Stages.lua",
         "Modules/Guide/Views.lua",
@@ -2883,9 +2883,7 @@ T.section("uses line on bundled Forever data: what an earlier craft made", funct
     for _, r in ipairs(recipes) do r.learned = false end
     local prices = harness.priceTable(recipes)
     LP.RecipeAvailability:BeginRecalc()
-    LP.SelfFound:BeginRecalc({})
     local steps, meta = LP.PathfinderStrategies.cheapest:Calculate(1, 150, recipes, {}, prices, 0, {})
-    LP.SelfFound:EndRecalc()
     LP.RecipeAvailability:EndRecalc()
     local path = { steps = steps, gaps = meta.gaps, complete = meta.complete, prices = prices,
         currentSkill = 1, actualSkill = 1, targetSkill = 150, racialBonus = 0, milestones = prof.milestones,

@@ -20,7 +20,6 @@ local FILES = {
     "Core/Config.lua",
     "Core/CharStore.lua",
     "Modules/Recipes/Availability.lua",
-    "Modules/Recipes/SelfFound.lua",
     "Modules/Pathfinder/Pins.lua",
     "Modules/Pathfinder/StrategyCore.lua",
     "Modules/Pathfinder/Strategies/Cheapest.lua",
@@ -368,7 +367,6 @@ T.section("alternatives and pins", function()
     local B = recipe(2, "B", 1, 11, 21, 31, { unlearned = true, sourceInfo = { type = "vendor", cost = 1000 } })
     local C = recipe(3, "C", 1, 400, 410, 420)
     C._isUnavailable = true
-    C._unavailableReason = "Needs Alchemy"
     local alts = {
         { recipe = A, score = 1, color = "orange", expectedSkillups = 1, craftCost = 100 },
         { recipe = B, score = 2, color = "orange", expectedSkillups = 1, craftCost = 200 },
@@ -388,7 +386,6 @@ T.section("alternatives and pins", function()
     T.eq("projected cost uses owned stock and adds the recipe fee", b.projectedCost, (24 - 5) * 200 + 1000)
     T.eq("cost delta against what the stage costs you", b.costDelta, (24 - 5) * 200 + 1000 - 2000)
     T.check("an unavailable alternative stays, flagged", st.alternatives[2].unavailable == true)
-    T.eq("with its reason", st.alternatives[2].reason, "Needs Alchemy")
     T.check("pinned stage is marked", st.pinned == true)
     T.check("without pins it is not", not Stages.Build(path, { prices = PRICES, milestones = MILESTONES })[1].pinned)
 end)
@@ -464,9 +461,7 @@ T.section("an alternative's crafts over the run", function()
     local Twin = recipe(6, "Twin", 1, 10, 15, 20, { reagents = { { itemId = 101, count = 1, name = "MatA" } } })
     LazyProf.db.profile.strategy = "cheapest"
     LazyProf.RecipeAvailability:BeginRecalc()
-    LazyProf.SelfFound:BeginRecalc({})
     local steps, meta = LazyProf.PathfinderStrategies.cheapest:Calculate(5, 15, { R, Twin }, {}, PRICES, 0, {})
-    LazyProf.SelfFound:EndRecalc()
     LazyProf.RecipeAvailability:EndRecalc()
     local planned = Stages.Build({ targetSkill = 15, steps = steps, gaps = meta.gaps }, { prices = PRICES, milestones = MILESTONES })
     local crossed, twins = false, 0
@@ -687,9 +682,7 @@ T.section("stage snapshot", function()
     local prices = harness.priceTable(recipes)
     LP.db.profile.strategy = "cheapest"
     LP.RecipeAvailability:BeginRecalc()
-    LP.SelfFound:BeginRecalc({})
     local steps, meta = LP.PathfinderStrategies.cheapest:Calculate(1, 300, recipes, {}, prices, 0, {})
-    LP.SelfFound:EndRecalc()
     LP.RecipeAvailability:EndRecalc()
     local total = 0
     for _, s in ipairs(steps) do total = total + s.totalCost end

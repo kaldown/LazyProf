@@ -22,7 +22,6 @@ local FILES = {
     "Core/Client/Classic.lua",
     "Core/Config.lua",
     "Modules/Recipes/Availability.lua",
-    "Modules/Recipes/SelfFound.lua",
     "Modules/Pathfinder/Pins.lua",
     "Modules/Pathfinder/StrategyCore.lua",
     "Modules/Pathfinder/Strategies/Cheapest.lua",
@@ -110,16 +109,13 @@ local function reset()
     known = {}
     bags = {}
     stubClient()
-    LazyProf.db.char.selfFoundMode = nil
     LazyProf.db.char.learnedRecipes = {}
     LazyProf.db.profile.suggestUnlearnedRecipes = true
 end
 
 local function candidates(strategyName, recipes, skill)
     A:BeginRecalc()
-    LazyProf.SelfFound:BeginRecalc({})
     local c = LazyProf.PathfinderStrategies[strategyName]:GetCandidates(recipes, skill or 10, 0)
-    LazyProf.SelfFound:EndRecalc()
     A:EndRecalc()
     return c
 end
@@ -127,10 +123,8 @@ end
 local function calculate(strategyName, recipes, from, to, pins, ctx)
     LazyProf.db.profile.strategy = strategyName
     A:BeginRecalc()
-    LazyProf.SelfFound:BeginRecalc({})
     local steps, meta = LazyProf.PathfinderStrategies[strategyName]:Calculate(
         from, to, recipes, {}, prices(recipes), 0, pins, ctx)
-    LazyProf.SelfFound:EndRecalc()
     A:EndRecalc()
     return steps, meta
 end
@@ -197,11 +191,6 @@ for _, strategyName in ipairs({ "cheapest", "fastest" }) do
         reset()
         bags[7102] = 1
         eq(p .. "foreign pattern in the bags -> not a candidate", ids(candidates(strategyName, fixture())), "104,105")
-
-        reset()
-        LazyProf.db.char.selfFoundMode = true
-        local found = ids(candidates(strategyName, fixture()))
-        check(p .. "Self-Found on -> still out", not found:find("102", 1, true) and not found:find("101", 1, true), found)
     end)
 end
 
