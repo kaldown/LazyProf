@@ -507,6 +507,11 @@ Views.GAP_TOOLTIP = {
 
 local function GapTooltip(stage)
     local lines = { { text = Text.GapText(stage), r = 1, g = 0.5, b = 0.4 } }
+    if stage.reason == "no price" then
+        lines[#lines + 1] = { text = Text.GAP_NO_PRICE_HINT, r = 0.7, g = 0.7, b = 0.7 }
+        lines[#lines + 1] = { text = Views.GAP_TOOLTIP[3], r = 0.7, g = 0.7, b = 0.7 }
+        return lines
+    end
     for _, text in ipairs(Views.GAP_TOOLTIP) do
         lines[#lines + 1] = { text = text, r = 0.7, g = 0.7, b = 0.7 }
     end
@@ -1092,14 +1097,28 @@ local function RankRow(stage, view)
 end
 
 -- A range no recipe covers: a red-tinted frame of its own, "NOW" at its right
--- while the player is in it.
-local function GapRow(stage, isCurrent)
-    return {
-        kind = "line", card = "gap:" .. stage.key, cardStyle = "gap", stage = stage,
+-- while the player is in it. A "no price" gap (recipes there are, but each
+-- needs a reagent without an auction price) says what to do in a dim line
+-- under it, and offers its recipes in the Other recipes panel.
+local function AddGap(rows, stage, isCurrent, view, ctx)
+    local card = "gap:" .. stage.key
+    local alpha = stage.done and 0.5 or 1
+    rows[#rows + 1] = {
+        kind = "line", card = card, cardStyle = "gap", stage = stage,
         text = Text.GapText(stage), color = GAP_RED,
         right = isCurrent and "NOW" or nil, rightColor = isCurrent and GOLD or nil,
-        alpha = stage.done and 0.5 or 1, tooltip = GapTooltip(stage),
+        alpha = alpha, tooltip = GapTooltip(stage),
     }
+    if stage.reason ~= "no price" then return end
+    rows[#rows + 1] = { kind = "line", card = card, stage = stage, wrap = true, color = DIM, alpha = alpha,
+                        text = Text.GAP_NO_PRICE_HINT }
+    local alts = stage.alternatives or {}
+    if #alts > 0 then
+        rows[#rows + 1] = { kind = "actions", card = card, stage = stage, buttons = {
+            { text = "Other recipes (" .. #alts .. ")", pressed = (view.otherRecipesFrom == stage.from),
+              onClick = function() ctx.onOtherRecipes(stage) end },
+        } }
+    end
 end
 
 -- The Crafts tab: the path in skill order, each craft run a framed, numbered
@@ -1147,7 +1166,7 @@ function Views.Path(view, ctx)
         elseif stage.kind == "rank" then
             rows[#rows + 1] = RankRow(stage, view)
         elseif stage.kind == "gap" then
-            rows[#rows + 1] = GapRow(stage, stage == current)
+            AddGap(rows, stage, stage == current, view, ctx)
         end
     end
     if next(index.numberOf) then
@@ -1210,6 +1229,47 @@ local function LearnNote(alt, profile)
     return "to learn"
 end
 
+-- The Other recipes panel for a "no price" gap: what could cover the
+-- stretch, each with Use.
+--   a section title, "Gap" with "skill 245 to 250" at the right
+--   the hint (scan, or choose a recipe and get the reagents yourself)
+--   the column titles, "Recipe" and "Cost a point"
+--   one row per alternative (Stages' order: unpriced first, then green):
+--     unpriced - known or to learn, and which reagents have no auction price
+--     green    - known or to learn; its cost a point (the fee not in it) and
+--                its chance
+--   a last line saying what Use does
+local function GapRecipes(view, stage, ctx)
+    local range = string.format("%d to %d", stage.fromDisplay, stage.toDisplay)
+    local metrics = LazyProf.Widgets and LazyProf.Widgets.RowListMetrics
+    local rows = {
+        { kind = "group", stage = stage, text = "Gap", right = "skill " .. range, rightColor = GREY },
+        { kind = "line", stage = stage, wrap = true, color = GREY, text = Text.GAP_NO_PRICE_HINT },
+        { kind = "line", font = "GameFontNormalSmall", color = GOLD, text = "Recipe",
+          right = "Cost a point", rightColor = GOLD, rightInset = metrics and metrics.PICK_BUTTON_ROOM },
+    }
+    for _, alt in ipairs(stage.alternatives or {}) do
+        local icon, iconMissing = LazyProf.Stages.RunIcon(alt.recipe)
+        local row = {
+            kind = "pick", stage = stage, alt = alt, icon = icon, iconMissing = iconMissing,
+            text = alt.recipe.name or "Unknown", color = Views.DifficultyColor(alt.color),
+            sub = LearnNote(alt, view.profile),
+            onClick = function() ctx.onShowRecipe(alt.recipe, stage.fromDisplay) end,
+            button = { text = "Use", tooltip = UseTooltip(alt), onClick = function() ctx.onUseAlternative(stage, alt) end },
+        }
+        if alt.kind == "green" then
+            row.right, row.rightColor = Short(Round(alt.costPerPoint)) .. " a point", WHITE
+            row.right2, row.right2Color = string.format("%d%% chance", math.floor(alt.expectedSkillups * 100 + 0.5)), GREY
+        else
+            row.sub = row.sub .. ", " .. Text.NoPriceFor(alt.unpricedNames or {})
+        end
+        rows[#rows + 1] = row
+    end
+    rows[#rows + 1] = { kind = "line", wrap = true, color = GREY,
+                        text = "Use puts the recipe into the plan for skill " .. range .. " and plans again." }
+    return rows
+end
+
 -- The rows of the Other recipes panel beside the window: what else could
 -- cover the craft run `stage` of `view`, against what the plan does there.
 --   a section title, "Step 1" with "skill 282 to 290" at the right
@@ -1229,6 +1289,9 @@ end
 -- Rows carry `stage`, and `alt` on an alternative's row.
 -- ctx: onShowRecipe(recipe, skill), onUseAlternative(stage, alt), onResetPin(stage).
 function Views.OtherRecipes(view, stage, ctx)
+    if stage.kind == "gap" then
+        return GapRecipes(view, stage, ctx)
+    end
     local number = Views.CraftIndex(view.stages).numberOf[stage]
     local range = string.format("%d to %d", stage.fromDisplay, stage.toDisplay)
     local rows = {

@@ -521,5 +521,42 @@ section("no price: UnpricedReagents", function()
 end)
 
 
+section("no price: gap stage", function()
+    local p = "no price: the gap stage carries what the window shows: "
+    local steps, meta = run("cheapest", 1, 40, { U })
+    local path = { targetSkill = 40, steps = steps, gaps = meta.gaps }
+    local stages = Stages.Build(path, { prices = PRICES })
+    local gap = stages[1] or {}
+    check(p .. "a gap stage", gap.kind == "gap", gap.kind)
+    check(p .. "its reason", gap.reason == "no price", gap.reason)
+    check(p .. "its items", gap.items and gap.items[1] and gap.items[1].name == "MatU")
+    check(p .. "one alternative", gap.alternatives and #gap.alternatives == 1, gap.alternatives and #gap.alternatives)
+    local alt = gap.alternatives and gap.alternatives[1] or {}
+    check(p .. "unpriced", alt.kind == "unpriced", alt.kind)
+    check(p .. "its unpriced reagent", alt.unpricedNames and alt.unpricedNames[1] == "MatU")
+    check(p .. "its recipe, colour, skill-ups", alt.recipe and alt.recipe.id == 11 and alt.color == "orange"
+        and alt.expectedSkillups == 1)
+    check(p .. "fee and unavailable", alt.fee == 0 and alt.unavailable == false)
+
+    p = "no price: gap stage with greens: unpriced first: "
+    LazyProf.db.profile.includeGreenRecipes = false
+    local U50 = recipe(11, "U", 50, 70, 80, 90)
+    local G = recipe(4, "G", 1, 10, 20, 52)
+    steps, meta = run("cheapest", 1, 60, { U50, G }, { prices = { [104] = 100 } })
+    stages = Stages.Build({ targetSkill = 60, steps = steps, gaps = meta.gaps }, { prices = { [104] = 100 } })
+    local priced
+    for _, s in ipairs(stages) do if s.kind == "gap" and s.reason == "no price" then priced = s end end
+    check(p .. "a no price gap stage", priced ~= nil)
+    local alts = priced and priced.alternatives or {}
+    check(p .. "two alternatives", #alts == 2, #alts)
+    check(p .. "unpriced U first", alts[1] and alts[1].kind == "unpriced" and alts[1].recipe.id == 11)
+    check(p .. "then green G with its cost a point", alts[2] and alts[2].kind == "green" and alts[2].recipe.id == 4
+        and alts[2].costPerPoint > 0 and alts[2].unpricedNames == nil)
+    local noRecipe
+    for _, s in ipairs(stages) do if s.kind == "gap" and s.reason == "no recipe" then noRecipe = s end end
+    check(p .. "a no recipe gap stage has no alternatives", noRecipe and #(noRecipe.alternatives or {}) == 0)
+end)
+
+
 print(string.format("\n%d/%d checks passed", total - failures, total))
 os.exit(failures == 0 and 0 or 1)

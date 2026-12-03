@@ -2969,4 +2969,101 @@ do
     T.eq("next: no path", Views.NextStep({ missing = base }), nil)
 end
 
+
+T.section("no-price gap", function()
+    local Text = LazyProf.GuideText
+    local Utils = LazyProf.Utils
+    local BASS = recipe(60, "Smoked Summer Bass", 225, 250, 262, 275,
+        { reagents = { { itemId = 13756, count = 1, name = "Raw Summer Bass" } } })
+    local GREENR = recipe(61, "Spiced Chili", 200, 215, 230, 252)
+    local function gapOf(extra)
+        local g = { from = 245, to = 250, reason = "no price",
+            items = { { itemId = 13756, name = "Raw Summer Bass" } },
+            candidates = { { recipe = BASS, color = "orange", expectedSkillups = 1 } }, greens = {} }
+        for k, v in pairs(extra or {}) do g[k] = v end
+        return g
+    end
+    local gap = gapOf()
+    T.eq("gap text", Text.GapText(gap), "No priced recipe for 245-250: no auction price for Raw Summer Bass.")
+    T.eq("item list: one", Text.ItemList({ "A" }), "A")
+    T.eq("item list: two", Text.ItemList({ "A", "B" }), "A and B")
+    T.eq("item list: five", Text.ItemList({ "A", "B", "C", "D", "E" }), "A, B and 3 more")
+    T.eq("no price for", Text.NoPriceFor({ "A", "B" }), "no auction price for A and B")
+    local five = gapOf({ items = { { name = "Raw Summer Bass" }, { name = "Raw Spotted Yellowtail" },
+        { name = "C" }, { name = "D" }, { name = "E" } } })
+    T.eq("gap text: five items", Text.GapText(five),
+        "No priced recipe for 245-250: no auction price for Raw Summer Bass, Raw Spotted Yellowtail and 3 more.")
+    T.eq("gap text: two items", Text.GapText(gapOf({ items = { { name = "A" }, { name = "B" } } })),
+        "No priced recipe for 245-250: no auction price for A and B.")
+    T.eq("gap text: no recipe unchanged", Text.GapText({ from = 38, to = 50, reason = "no recipe" }),
+        "No recipe for 38-50: train elsewhere or missing data")
+    T.eq("hint", Text.GAP_NO_PRICE_HINT, "Scan the auction house, or choose a recipe and get the reagents yourself.")
+
+    local calls = {}
+    local ctx = {
+        onShowRecipe = function(r) calls[#calls + 1] = "recipe:" .. r.name end,
+        onUseAlternative = function(stage, alt) calls[#calls + 1] = "use:" .. alt.recipe.name .. ":" .. stage.kind
+            .. ":" .. stage.from .. "-" .. stage.to end,
+        onResetPin = function() end,
+        onOtherRecipes = function(stage) calls[#calls + 1] = "other:" .. stage.kind .. ":" .. stage.from end,
+        onToggleExpand = function() end,
+    }
+    local function gapPath(g)
+        return makePath({ currentSkill = 245, actualSkill = 245, targetSkill = 250, steps = {}, gaps = { g },
+            totalCost = 0, prices = { [161] = 100 } })
+    end
+    local view = shopView(gapPath(gap))
+    local gapStage = view.stages[1]
+    T.eq("fixture: a gap stage", gapStage and gapStage.kind, "gap")
+    local rows = Views.Path(view, ctx)
+    local card = "gap:" .. gapStage.key
+    local inCard = {}
+    for _, r in ipairs(rows) do if r.card == card then inCard[#inCard + 1] = r end end
+    T.eq("crafts: three rows in the gap card", #inCard, 3)
+    T.eq("crafts: the red line", inCard[1] and inCard[1].text, Text.GapText(gap))
+    T.eq("crafts: the hint line", inCard[2] and inCard[2].text, Text.GAP_NO_PRICE_HINT)
+    T.check("crafts: the hint wraps", inCard[2] and inCard[2].wrap == true)
+    local actions = inCard[3] or {}
+    T.eq("crafts: an actions row", actions.kind, "actions")
+    local button = actions.buttons and actions.buttons[1] or {}
+    T.eq("crafts: its button", button.text, "Other recipes (1)")
+    T.eq("crafts: not pressed", button.pressed, false)
+    button.onClick()
+    T.eq("crafts: it opens the panel for the gap", calls[#calls], "other:gap:245")
+    view.otherRecipesFrom = 245
+    local pressed = Views.Path(view, ctx)
+    for _, r in ipairs(pressed) do
+        if r.kind == "actions" then T.eq("crafts: pressed while the panel shows it", r.buttons[1].pressed, true) end
+    end
+    local plainRows = Views.Path(shopView(gapPath({ from = 245, to = 250, reason = "no recipe" })), ctx)
+    T.eq("crafts: a no recipe gap: one row", #plainRows, 1)
+    T.eq("crafts: a no recipe gap: as before", plainRows[1].text, "No recipe for 245-250: train elsewhere or missing data")
+    local tip = inCard[1].tooltip or {}
+    T.eq("tooltip: gap text, hint, continues", (tip[1] and tip[1].text or "") .. " | " .. (tip[2] and tip[2].text or "")
+        .. " | " .. (tip[3] and tip[3].text or ""),
+        Text.GapText(gap) .. " | " .. Text.GAP_NO_PRICE_HINT .. " | The path continues after the gap; totals exclude it.")
+
+    -- The panel for the gap.
+    local withGreen = gapOf({ greens = { { recipe = GREENR, color = "green", expectedSkillups = 0.08, costPerPoint = 12345.4 } } })
+    view = shopView(gapPath(withGreen))
+    gapStage = view.stages[1]
+    rows = Views.OtherRecipes(view, gapStage, ctx)
+    T.eq("panel: group", rows[1].kind .. " | " .. rows[1].text .. " | " .. rows[1].right, "group | Gap | skill 245 to 250")
+    T.eq("panel: hint", rows[2].text, Text.GAP_NO_PRICE_HINT)
+    T.eq("panel: column titles", rows[3].text .. " | " .. rows[3].right, "Recipe | Cost a point")
+    local bass, chili = rows[4], rows[5]
+    T.eq("panel: bass row", bass.kind .. " | " .. bass.text, "pick | Smoked Summer Bass")
+    T.eq("panel: bass sub", bass.sub, "you know it, no auction price for Raw Summer Bass")
+    T.eq("panel: bass no right", bass.right, nil)
+    T.eq("panel: green row", chili.text, "Spiced Chili")
+    T.eq("panel: green sub", chili.sub, "you know it")
+    T.eq("panel: green right", chili.right, Utils.FormatMoneyShort(12345) .. " a point")
+    T.eq("panel: green right2", chili.right2, "8% chance")
+    T.eq("panel: last line", rows[#rows].text, "Use puts the recipe into the plan for skill 245 to 250 and plans again.")
+    bass.button.onClick()
+    T.eq("panel: Use calls onUseAlternative with the gap", calls[#calls], "use:Smoked Summer Bass:gap:245-250")
+    chili.button.onClick()
+    T.eq("panel: Use on the green", calls[#calls], "use:Spiced Chili:gap:245-250")
+end)
+
 T.finish()

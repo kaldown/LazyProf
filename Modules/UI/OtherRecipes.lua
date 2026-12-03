@@ -8,11 +8,14 @@
 -- "Compare" (the window's ctx.onOtherRecipes, which calls Toggle); asking
 -- for the step it already shows closes it.
 --
+-- It shows a "no price" gap too (the gap's "Other recipes (N)"): the
+-- recipes that could cover the stretch, each with Use.
+--
 -- It remembers the skill its run starts at (`from`) and the run's recipe
--- (`recipeId`). Whenever the window draws a new view (a Use, a Reset, a
--- skill-up, another target or selling mode) it calls Refresh: the panel then
--- shows the craft run that covers that skill, else the first run of that
--- recipe, else it closes.
+-- (`recipeId`; nil for a gap). Whenever the window draws a new view (a Use,
+-- a Reset, a skill-up, another target or selling mode) it calls Refresh: the
+-- panel then shows the craft run or "no price" gap that covers that skill,
+-- else the first run of that recipe, else it closes.
 --
 -- It belongs to the window: the window closes it when it hides itself or
 -- takes a path of another profession (GuideWindow), so it has no Escape
@@ -48,13 +51,20 @@ local function Showing(self)
     return frame:IsShown() or frame._wasShownBeforeCombat == true or frame._pendingShow == true
 end
 
--- The craft run of `view` the panel is about: the one that covers `from`,
--- else the first run of the recipe, else nil.
+-- A stage the panel can show: a craft run, or a gap with recipes left out
+-- for a reagent without a price.
+local function Shows(stage)
+    return stage ~= nil and (stage.kind == "craft" or (stage.kind == "gap" and stage.reason == "no price"))
+end
+
+-- The stage of `view` the panel is about: the craft run or "no price" gap
+-- that covers `from`, else the first run of the recipe, else nil.
 local function FindRun(view, from, recipeId)
     local stages = view and view.stages or {}
     for _, stage in ipairs(stages) do
-        if stage.kind == "craft" and stage.from <= from and from < stage.to then return stage end
+        if Shows(stage) and stage.from <= from and from < stage.to then return stage end
     end
+    if recipeId == nil then return nil end
     for _, stage in ipairs(stages) do
         if stage.kind == "craft" and stage.recipe.id == recipeId then return stage end
     end
@@ -144,7 +154,7 @@ function OtherRecipes:Draw(stage, toTop)
     local rows = LazyProf.GuideViews.OtherRecipes(window.view or {}, stage, window:Context())
     -- (The plan's own run is drawn with the run's icon.)
     self.waiting = {}
-    if stage.iconMissing and stage.recipe.itemId then
+    if stage.iconMissing and stage.recipe and stage.recipe.itemId then
         self.waiting[stage.recipe.itemId] = true
     end
     for _, row in ipairs(rows) do
@@ -155,11 +165,12 @@ function OtherRecipes:Draw(stage, toTop)
     self.list:Render(rows, toTop)
 end
 
--- Show the other recipes of the craft run `stage` (a stage of the window's view).
+-- Show the other recipes of the craft run or "no price" gap `stage` (a
+-- stage of the window's view).
 function OtherRecipes:Show(stage)
-    if not (stage and stage.kind == "craft") then return end
+    if not Shows(stage) then return end
     if not self.frame then self:Initialize() end
-    self.from, self.recipeId = stage.from, stage.recipe.id
+    self.from, self.recipeId = stage.from, stage.recipe and stage.recipe.id or nil
     if self.frame:IsShown() then
         self:Draw(stage, true)
     else
@@ -220,8 +231,9 @@ function OtherRecipes:Refresh(toTop)
         self:Hide()
         return
     end
-    toTop = toTop or stage.recipe.id ~= self.recipeId
-    self.from, self.recipeId = stage.from, stage.recipe.id
+    local recipeId = stage.recipe and stage.recipe.id or nil
+    toTop = toTop or recipeId ~= self.recipeId
+    self.from, self.recipeId = stage.from, recipeId
     self:Draw(stage, toTop)
 end
 

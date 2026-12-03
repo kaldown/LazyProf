@@ -43,6 +43,39 @@ function Stages.RecipeFee(recipe)
     return 0
 end
 
+-- The recipes a "no price" gap could use, for the Other recipes panel:
+-- those left out for a reagent without a price first ("unpriced", with the
+-- names of those reagents), then the priced green recipes too slow for the
+-- bridge ("green", with their cost a point, the fee not in it); within a
+-- kind the better chance first, then the recipe id. Empty for any other gap.
+local function GapAlternatives(gap)
+    local list = {}
+    if gap.reason ~= "no price" then return list end
+    local noPrice = {}
+    for _, item in ipairs(gap.items or {}) do noPrice[item.itemId] = true end
+    local function byChance(a, b)
+        if a.expectedSkillups ~= b.expectedSkillups then return a.expectedSkillups > b.expectedSkillups end
+        return a.recipe.id < b.recipe.id
+    end
+    local unpriced, greens = {}, {}
+    for _, c in ipairs(gap.candidates or {}) do
+        local names = {}
+        for _, reagent in ipairs(c.recipe.reagents or {}) do
+            if noPrice[reagent.itemId] then names[#names + 1] = reagent.name or "?" end
+        end
+        unpriced[#unpriced + 1] = { recipe = c.recipe, color = c.color, expectedSkillups = c.expectedSkillups,
+            fee = Stages.RecipeFee(c.recipe), kind = "unpriced", unpricedNames = names, unavailable = false }
+    end
+    for _, g in ipairs(gap.greens or {}) do
+        greens[#greens + 1] = { recipe = g.recipe, color = g.color, expectedSkillups = g.expectedSkillups,
+            fee = Stages.RecipeFee(g.recipe), kind = "green", costPerPoint = g.costPerPoint, unavailable = false }
+    end
+    table.sort(unpriced, byChance)
+    table.sort(greens, byChance)
+    for _, alt in ipairs(greens) do unpriced[#unpriced + 1] = alt end
+    return unpriced
+end
+
 -- The cap a character works under: the real one, or the first cap for a
 -- profession not learned yet.
 function Stages.LiveCap(maxRank, milestones)
@@ -375,6 +408,7 @@ function Stages.Build(path, opts)
             close()
             local gap = entry.gap
             stages[#stages + 1] = { kind = "gap", from = gap.from, to = gap.to, reason = gap.reason,
+                                    items = gap.items, alternatives = GapAlternatives(gap),
                                     fromDisplay = math.floor(gap.from), toDisplay = math.floor(gap.to) }
         else
             local step = entry.step
