@@ -624,7 +624,7 @@ local function ReachText(stage, alt)
     return "only up to " .. tostring(alt.coversTo)
 end
 
--- Tooltip of an alternative of `stage`: what it is, why it may be blocked,
+-- Tooltip of an alternative of `stage`: what it is, whether it can be had,
 -- what it costs over the run and what its crafts sell for. On the VANILLA
 -- profile, whose recipe data types every recipe as trainer-taught, an
 -- unlearned recipe's source and fee are not named.
@@ -636,13 +636,9 @@ local function AlternativeTooltip(alt, stage, profile)
     if not recipe.learned then
         lines[#lines + 1] = { text = sourceKnown and ("[!] Unlearned: " .. Utils.GetSourceDescription(recipe.source))
             or "[!] Unlearned", r = 1, g = 0.53, b = 0 }
-        if alt.unavailable and not alt.reason then
+        if alt.unavailable then
             lines[#lines + 1] = { text = "Not currently obtainable", r = 1, g = 0.3, b = 0.3 }
         end
-    end
-    -- An explicit block reason also applies to learned recipes.
-    if alt.reason then
-        lines[#lines + 1] = { text = alt.reason, r = 1, g = 0.3, b = 0.3 }
     end
     lines[#lines + 1] = { text = string.format("Difficulty: %s (%d%% skillup chance)", tostring(alt.color),
         (alt.expectedSkillups or 0) * 100), r = 0.7, g = 0.7, b = 0.7 }
