@@ -8,6 +8,10 @@ LazyProf.PathfinderStrategies = LazyProf.PathfinderStrategies or {}
 LazyProf.PathfinderStrategies.cheapest = {
     name = "Cheapest",
     logScoring = true,
+    -- Ranks by what the player pays: a recipe with a reagent to buy that has
+    -- no price is never picked by the loop itself, and a run is cut where
+    -- owned stock of such a reagent runs out (StrategyCore.Run).
+    ranksByPrice = true,
 
     -- Calculate optimal path from currentSkill to targetSkill
     -- racialBonus: skill bonus from racial trait (e.g., Gnome +15 Engineering)

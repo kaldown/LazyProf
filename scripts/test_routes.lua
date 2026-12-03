@@ -353,7 +353,18 @@ T.section("stock scoring: against the whole run, not one craft", function()
     T.check("unpriced but owned for the whole run: priced", priced == true and cost == 100, tostring(cost))
     cost, priced = LazyProf.StrategyCore.ReagentCostPerCraft(cheapest, unpricedOwned, 100, 110, { [999] = 3 }, prices, 0,
         { recipes = { unpricedOwned } })
-    T.check("unpriced and only partly owned: not priced", priced == false)
+    -- Owned for some crafts but not the whole run: the run is capped at what
+    -- the stock covers and the cost is worked out over those crafts.
+    local cap
+    cost, priced, cap = LazyProf.StrategyCore.ReagentCostPerCraft(cheapest, unpricedOwned, 100, 110, { [999] = 3 }, prices, 0,
+        { recipes = { unpricedOwned } })
+    T.check("unpriced and only partly owned: priced over the stock", priced == true and cap == 3 and cost == 100,
+        tostring(priced) .. " " .. tostring(cap) .. " " .. tostring(cost))
+    -- Owned for less than one craft: not priced.
+    local unpricedTwo = recipe(5, "Two odd", { reagents = { { itemId = X, count = 1 }, { itemId = 999, count = 2 } } })
+    cost, priced, cap = LazyProf.StrategyCore.ReagentCostPerCraft(cheapest, unpricedTwo, 100, 110, { [999] = 1 }, prices, 0,
+        { recipes = { unpricedTwo } })
+    T.check("unpriced and owned for less than one craft: not priced", priced == false and cap == nil)
 
     -- Nothing owned (or zero counts): the run's quantity is never needed.
     local noQuantity = setmetatable({ CalculateQuantity = function() error("quantity asked for with nothing owned") end },
