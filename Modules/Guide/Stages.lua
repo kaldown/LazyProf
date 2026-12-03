@@ -209,15 +209,33 @@ end
 -- An alternative that cannot bring the skill to the stage's end has
 -- covers = false and coversTo, the skill it gets to, and no projected figures
 -- or differences: they would compare a part of the run with the whole.
-local function Alternatives(stage, inventoryBefore, prices, stagePay, saleValues, margin, racialBonus)
+local function Alternatives(stage, inventoryBefore, prices, stagePay, saleValues, margin, racialBonus, madePrices)
     local out = {}
+    madePrices = madePrices or {}
+    -- What a unit costs to get: its buy price, else what making it costs
+    -- (the path's made prices); nil when neither.
+    local function priceOf(itemId)
+        local price = prices[itemId]
+        if price ~= nil and price > 0 then return price end
+        return madePrices[itemId]
+    end
     for _, alt in ipairs(stage.fragments[1].alternatives or {}) do
         if alt.recipe.id ~= stage.recipe.id then
-            local priced = true
+            local crafts, reached = CraftsOver(alt.recipe, stage.from, stage.to, racialBonus)
+            if crafts then crafts = WithMargin(crafts, margin) end
+            -- Priced when every reagent has a price (to buy, or to make), or
+            -- the stock before the stage covers it: for all the crafts over
+            -- the run when they are known, else for one craft (as the
+            -- planner's stock rule).
+            local unpricedNames
             for _, reagent in ipairs(alt.recipe.reagents or {}) do
-                local price = prices[reagent.itemId]
-                if not price or price <= 0 then priced = false end
+                if priceOf(reagent.itemId) == nil
+                        and (inventoryBefore[reagent.itemId] or 0) < reagent.count * (crafts or 1) then
+                    unpricedNames = unpricedNames or {}
+                    unpricedNames[#unpricedNames + 1] = reagent.name or "?"
+                end
             end
+            local priced = unpricedNames == nil
             local fee = Stages.RecipeFee(alt.recipe)
             local saleEach = saleValues[alt.recipe.id] or 0
             local entry = {
@@ -231,25 +249,15 @@ local function Alternatives(stage, inventoryBefore, prices, stagePay, saleValues
                 saleEach = saleEach,
                 covers = true,
                 unavailable = alt.recipe._isUnavailable and true or false,
+                -- The reagents with no price to buy or make them and not
+                -- owned for its crafts, by name ("no auction price for ...").
+                unpricedNames = unpricedNames,
             }
-            -- The reagents with no price to buy them, by name ("no auction
-            -- price for ..."). Owned stock is not asked about: `priced` does
-            -- not ask either, so the names are there exactly when it is false.
-            local SC = LazyProf.StrategyCore
-            if not priced and SC then
-                local names = {}
-                for _, item in ipairs(SC.UnpricedReagents(alt.recipe, {}, prices)) do
-                    names[#names + 1] = item.name or "?"
-                end
-                entry.unpricedNames = names
-            end
-            local crafts, reached = CraftsOver(alt.recipe, stage.from, stage.to, racialBonus)
             if crafts then
-                crafts = WithMargin(crafts, margin)
                 local reagentCost = 0
                 for _, reagent in ipairs(alt.recipe.reagents or {}) do
                     local missing = math.max(0, reagent.count * crafts - (inventoryBefore[reagent.itemId] or 0))
-                    reagentCost = reagentCost + Round((prices[reagent.itemId] or 0) * missing)
+                    reagentCost = reagentCost + Round((priceOf(reagent.itemId) or 0) * missing)
                 end
                 entry.projectedCrafts = crafts
                 entry.projectedCost = reagentCost + fee
@@ -365,6 +373,8 @@ end
 --   marginPercent  nil / 0 = off
 --   inventory      owned counts { [itemId] = n } (default none)
 --   prices         { [itemId] = copper } (default path.prices)
+--   madePrices     { [itemId] = copper } what a reagent without a buy price
+--                  costs to make (default path.madePrices; see Pathfinder)
 --   racialBonus    default path.racialBonus
 --   milestones     the profession's caps (default path.milestones)
 --   pins           pin list, to mark pinned stages
@@ -378,6 +388,7 @@ end
 function Stages.Build(path, opts)
     opts = opts or {}
     local prices = opts.prices or path.prices or {}
+    local madePrices = opts.madePrices or path.madePrices or {}
     local racialBonus = opts.racialBonus or path.racialBonus or 0
     local milestones = opts.milestones or path.milestones or {}
     local actual = opts.actualSkill
@@ -525,7 +536,8 @@ function Stages.Build(path, opts)
             stage.color, stage.colorChanges = Colors(stage.recipe, stage.from, stage.to, racialBonus)
             stage.pinned = (LazyProf.Pins.Find(opts.pins, stage.from) == stage.recipe.id) or nil
             stage.alternatives = Alternatives(stage, before, prices,
-                stage.outOfPocketCost + (stage.feeIncluded and 0 or stage.fee), saleValues, margin, racialBonus)
+                stage.outOfPocketCost + (stage.feeIncluded and 0 or stage.fee), saleValues, margin, racialBonus,
+                madePrices)
         end
     end
 

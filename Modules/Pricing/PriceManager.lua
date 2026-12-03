@@ -259,11 +259,13 @@ function PriceManager:PathReagentIds(path)
 end
 
 -- Counts the path's reagent prices by source: total, tsm, auctionator,
--- vendor, unpriced (no vendor and no auction price), stale (Auctionator
+-- vendor, unpriced (no vendor and no auction price), made (no price to buy,
+-- but the plan makes it: path.madePrices), stale (Auctionator
 -- prices PRICE_STALE_DAYS or more old) and oldestAuctionatorDays. Reads the
 -- prices the calculation used.
 function PriceManager:PathSummary(path)
-    local s = { total = 0, tsm = 0, auctionator = 0, vendor = 0, unpriced = 0, stale = 0 }
+    local s = { total = 0, tsm = 0, auctionator = 0, vendor = 0, unpriced = 0, made = 0, stale = 0 }
+    local madePrices = path and path.madePrices or {}
     for _, itemId in ipairs(self:PathReagentIds(path)) do
         local info = self:PeekPriceInfo(itemId)
         s.total = s.total + 1
@@ -278,7 +280,13 @@ function PriceManager:PathSummary(path)
         elseif info.source == "Vendor" then
             s.vendor = s.vendor + 1
         elseif info.source == "none" then
-            s.unpriced = s.unpriced + 1
+            -- No price to buy it; one the plan makes from priced reagents
+            -- (Pathfinder's made prices) is not missing a price.
+            if madePrices[itemId] ~= nil then
+                s.made = s.made + 1
+            else
+                s.unpriced = s.unpriced + 1
+            end
         end
     end
     return s
@@ -301,6 +309,7 @@ function PriceManager.SummaryLines(s)
     if s.tsm > 0 then parts[#parts + 1] = "TSM " .. tostring(s.tsm) end
     if s.auctionator > 0 then parts[#parts + 1] = "Auctionator " .. tostring(s.auctionator) end
     if s.vendor > 0 then parts[#parts + 1] = "vendor " .. tostring(s.vendor) end
+    if (s.made or 0) > 0 then parts[#parts + 1] = "made " .. tostring(s.made) end
     if s.unpriced > 0 then parts[#parts + 1] = "none " .. tostring(s.unpriced) end
     lines[#lines + 1] = { text = "Prices: " .. table.concat(parts, ", "), r = 0.6, g = 0.6, b = 0.6,
                           kind = "breakdown" }

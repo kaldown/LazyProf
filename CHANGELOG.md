@@ -8,8 +8,9 @@ LazyProf no longer guesses prices. A reagent without a real price is never count
 
 ### Changed
 
-- LazyProf needs TSM or Auctionator for prices. Without one the window says so; with one that has no prices yet, it says to scan the auction house.
+- LazyProf needs TSM or Auctionator for prices. Without one the window says so; with one that has no prices at all yet, it says to scan the auction house. When it has prices, but none for part of your skill range, the plan shows that stretch as a gap instead.
 - A stretch of skill where no recipe has a price for all its reagents is shown as a gap that names the reagents without an auction price. Its "Other recipes" button lists recipes to choose with "Use".
+- A reagent without an auction price that you can make from priced reagents (a bolt of cloth, for example) is planned as made, not left out. The Shopping tab lists what you make it from.
 - A recipe you choose whose reagent has no auction price is marked "get it yourself". The Shopping tab lists such reagents in a group of their own, they are left out of "Buy" and "Buy all", and the cost boxes and the arrow tooltip say what is not counted ("Not counted: 20 Raw Summer Bass (no auction price)").
 - A reagent a vendor sells uses the price seen at a merchant first, then the merchant prices TSM and Auctionator recorded, then the built-in list.
 - A recipe you can only get from the auction house counts only with an Auctionator price seen in the last three days, or a TSM price.

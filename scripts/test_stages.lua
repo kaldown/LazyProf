@@ -405,6 +405,27 @@ T.section("an alternative without a price names its reagent", function()
     T.eq("the unpriced alternative", u.recipe.id, 9)
     T.eq("it carries the reagent's name", table.concat(u.unpricedNames or {}, ","), "Raw Summer Bass")
     T.check("not priced", u.priced == false)
+
+    -- Owned stock of the unpriced reagent that covers the alternative's
+    -- crafts over the run (10 here) prices it, as the planner does.
+    st = Stages.Build(path, { prices = { [101] = 100 }, milestones = MILESTONES, inventory = { [777] = 20 } })[1]
+    u = st.alternatives[1]
+    T.check("owned for every craft: priced", u.priced == true)
+    T.check("and names nothing", u.unpricedNames == nil)
+    T.eq("its cost is the priced reagent's only", u.projectedCost, 10 * 100)
+    st = Stages.Build(path, { prices = { [101] = 100 }, milestones = MILESTONES, inventory = { [777] = 3 } })[1]
+    u = st.alternatives[1]
+    T.check("owned for some crafts only: not priced", u.priced == false)
+    T.eq("and still named", table.concat(u.unpricedNames or {}, ","), "Raw Summer Bass")
+
+    -- A made price (the path's madePrices) prices it too, and its projected
+    -- cost counts what making costs.
+    path.madePrices = { [777] = 40 }
+    st = Stages.Build(path, { prices = { [101] = 100 }, milestones = MILESTONES })[1]
+    u = st.alternatives[1]
+    T.check("made price: priced", u.priced == true and u.unpricedNames == nil)
+    T.eq("made price: counted in its cost", u.projectedCost, 10 * 100 + 10 * 40)
+    path.madePrices = nil
 end)
 
 -- An alternative's crafts are counted the way the planner counts a run:

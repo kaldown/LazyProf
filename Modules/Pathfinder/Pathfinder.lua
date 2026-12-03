@@ -45,6 +45,56 @@ local function CollectPrices(recipes)
     return LazyProf.PriceManager:GetPrices(reagentIds), reagentIds
 end
 
+-- Made prices: what one unit costs to make, one level deep, for the items
+-- of `ids` that have no buy price and that the shopping list would make
+-- (MaterialResolver: the character can craft the item and every reagent of
+-- the craft is priced or owned). { [itemId] = copper per unit }.
+-- Kept apart from the buy prices on purpose: the planner prices a recipe
+-- with them (StrategyCore.ReagentCostPerCraft, through the run context),
+-- but no Shopping row, receipt or report ever shows one as a price to buy.
+-- None when the list would buy the item instead: material resolution
+-- "never" (or the Fastest strategy, whose list never makes automatically)
+-- unless the player chose "craft", or the player's choice "buy".
+-- Owned stock counts only for reagents of the craft that have no price
+-- (they cost nothing to buy; a priced reagent is counted at its price).
+local function CollectMadePrices(ids, prices, inventory)
+    local made = {}
+    local Resolver = LazyProf.MaterialResolver
+    if not Resolver then return made end
+    local MR = Constants.MATERIAL_RESOLUTION
+    local profile = LazyProf.db.profile
+    local mode = MR.NONE
+    if profile.strategy == Constants.STRATEGY.CHEAPEST then
+        mode = profile.materialResolution or MR.COST_COMPARE
+    end
+    local choices = LazyProf.CharStore and LazyProf.CharStore:Get().craftChoices or {}
+    local unpricedStock
+    for _, itemId in ipairs(ids or {}) do
+        local price = prices[itemId]
+        if not (price ~= nil and price > 0) then
+            local choice = choices[itemId]
+            local itemMode = mode
+            if choice == "craft" then itemMode = MR.ALWAYS_CRAFT end
+            if choice ~= "buy" and itemMode ~= MR.NONE then
+                if not unpricedStock then
+                    unpricedStock = {}
+                    for owned, count in pairs(inventory or {}) do
+                        local p = prices[owned]
+                        if count > 0 and not (p ~= nil and p > 0) then unpricedStock[owned] = count end
+                    end
+                end
+                -- No choice passed: a craft with a reagent to buy without a
+                -- price is never usable here, "craft" chosen or not.
+                local result = Resolver:ResolveMaterial(itemId, 1, unpricedStock, prices, {}, itemMode, nil)
+                if result.shouldCraft and result.craftRecipe and result.craftsNeeded and result.yield then
+                    made[itemId] = result.craftCost / (result.craftsNeeded * result.yield)
+                end
+            end
+        end
+    end
+    return made
+end
+
 -- Is the range of a recipe within [startSkill, targetSkill]? (The filter of
 -- UsableStock: learnable by the target, not grey before the start.)
 local function InRange(recipe, startSkill, targetSkill, racialBonus)
@@ -211,6 +261,10 @@ function Pathfinder:BuildPath(run)
         return nil, noticeKey
     end
 
+    -- One-level craft costs of the reagents without a buy price that the
+    -- shopping list would make (never written into `prices`).
+    local madePrices = CollectMadePrices(askedIds, prices, inventory)
+
     -- Log owned materials summary (guarded: GetItemInfo + string building per
     -- owned item runs every recalc and is wasted when debug logging is off)
     if LazyProf:IsDebugEnabled("pathfinder") then
@@ -264,7 +318,7 @@ function Pathfinder:BuildPath(run)
     local steps, meta, route = self:PlanRoutes({
         strategy = strategy, strategyName = strategyName,
         startSkill = startSkill, targetSkill = targetSkill, recipes = run.recipes,
-        prices = prices, racialBonus = racialBonus, pins = pins,
+        prices = prices, madePrices = madePrices, racialBonus = racialBonus, pins = pins,
         inventory = inventory, sourceBreakdown = sourceBreakdown, sale = sale,
         previous = remembers and store.route or nil,
     })
@@ -306,6 +360,9 @@ function Pathfinder:BuildPath(run)
         totalCost = Utils.Sum(steps, "totalCost"),
         -- What the stage builder and the shopping list are computed from
         prices = prices,
+        -- What the reagents without a buy price cost to make (see
+        -- CollectMadePrices): never a price to buy
+        madePrices = madePrices,
         inventory = inventory,
         sourceBreakdown = sourceBreakdown,
         stockMeta = stockMeta,
@@ -535,7 +592,8 @@ function Pathfinder:PlanRoutes(args)
 
     local function build(key, inventory, rankSale, replay)
         local steps, meta = strategy:Calculate(args.startSkill, args.targetSkill, args.recipes, inventory,
-            args.prices, args.racialBonus, args.pins, { rankSale = rankSale, sale = saleValues, replay = replay })
+            args.prices, args.racialBonus, args.pins,
+            { rankSale = rankSale, sale = saleValues, replay = replay, madePrices = args.madePrices })
         local account = self:Account(steps, args.inventory, args.sourceBreakdown, args.prices, saleValues)
         return {
             key = key, steps = steps, meta = meta,

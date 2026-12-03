@@ -75,6 +75,17 @@ end
 -- otherwise.
 local function ReagentCostPerCraft(strategy, recipe, skill, targetSkill, inventory, prices, racialBonus, ctx)
     local memo = ctx and ctx.costMemo
+    -- A reagent with no buy price that the shopping list makes is priced by
+    -- what making it costs (ctx.madePrices, see Pathfinder); never written
+    -- into `prices`.
+    local madePrices = ctx and ctx.madePrices
+    local function priceOf(itemId)
+        local price = prices[itemId]
+        if price ~= nil and price > 0 then return price end
+        local made = madePrices and madePrices[itemId]
+        if made ~= nil and made >= 0 then return made, true end
+        return nil
+    end
     local known = memo and memo[recipe]
     if known then
         return known[1], known[2], known[3]
@@ -85,10 +96,7 @@ local function ReagentCostPerCraft(strategy, recipe, skill, targetSkill, invento
     local function costOver(quantity)
         local cost = 0
         for _, reagent in ipairs(recipe.reagents) do
-            local price = prices[reagent.itemId]
-            if not (price ~= nil and price > 0) then
-                price = 0
-            end
+            local price = priceOf(reagent.itemId) or 0
             local owned = inventory[reagent.itemId] or 0
             if owned <= 0 then
                 cost = cost + (price * reagent.count)
@@ -105,8 +113,8 @@ local function ReagentCostPerCraft(strategy, recipe, skill, targetSkill, invento
     local cost, priced, cap = 0, true, nil
     local quantity
     for _, reagent in ipairs(recipe.reagents) do
-        local price = prices[reagent.itemId]
-        local hasPrice = (price ~= nil and price > 0)
+        local price = priceOf(reagent.itemId)
+        local hasPrice = price ~= nil
         if not hasPrice then
             price = 0
         end
@@ -156,14 +164,19 @@ local function ReagentCostPerCraft(strategy, recipe, skill, targetSkill, invento
     return cost, priced, cap
 end
 
--- The reagents of `recipe` that have no price (none, or not above zero) and
--- that the stock does not cover for one craft: { { itemId, name }, ... } in
--- the recipe's order.
-local function UnpricedReagents(recipe, inventory, prices)
+-- The reagents of `recipe` that have no price (none, or not above zero; a
+-- made price, madePrices[itemId], counts as one, zero included: made from
+-- owned stock, as in ReagentCostPerCraft) and that the
+-- stock does not cover for one craft: { { itemId, name }, ... } in the
+-- recipe's order.
+local function UnpricedReagents(recipe, inventory, prices, madePrices)
     local list = {}
+    inventory = inventory or {}
     for _, reagent in ipairs(recipe.reagents or {}) do
         local price = prices[reagent.itemId]
-        if not (price ~= nil and price > 0) and (inventory[reagent.itemId] or 0) < reagent.count then
+        local made = madePrices and madePrices[reagent.itemId]
+        if not (price ~= nil and price > 0) and not (made ~= nil and made >= 0)
+                and (inventory[reagent.itemId] or 0) < reagent.count then
             list[#list + 1] = { itemId = reagent.itemId, name = reagent.name }
         end
     end
@@ -378,7 +391,7 @@ end
 -- for a reagent without a price (the main pass's, and the bridge pass's
 -- whose chance is at or over the bridge floor); items: those reagents; greens:
 -- priced green recipes the bridge turned down for their low chance.
-local function NoPriceInfo(main, wide, skill, racialBonus, inventory, prices)
+local function NoPriceInfo(main, wide, skill, racialBonus, inventory, prices, madePrices)
     local candidates, items, seenItem, seenRecipe = {}, {}, {}, {}
     local minChance = LazyProf.Constants.BRIDGE_MIN_CHANCE
     local function add(alt)
@@ -386,7 +399,7 @@ local function NoPriceInfo(main, wide, skill, racialBonus, inventory, prices)
         seenRecipe[alt.recipe.id] = true
         candidates[#candidates + 1] = { recipe = alt.recipe, color = alt.color,
             expectedSkillups = alt.expectedSkillups }
-        for _, item in ipairs(UnpricedReagents(alt.recipe, inventory, prices)) do
+        for _, item in ipairs(UnpricedReagents(alt.recipe, inventory, prices, madePrices)) do
             if not seenItem[item.itemId] then
                 seenItem[item.itemId] = true
                 items[#items + 1] = item
@@ -450,7 +463,8 @@ LazyProf.StrategyCore = {
     -- Without ctx the output is exactly what it was before sale values existed.
     Run = function(_core, self, currentSkill, targetSkill, recipes, inventory, prices, racialBonus, pins, ctx)
         racialBonus = racialBonus or 0
-        local scoreCtx = { rankSale = ctx and ctx.rankSale or nil, sale = ctx and ctx.sale or nil, recipes = recipes }
+        local scoreCtx = { rankSale = ctx and ctx.rankSale or nil, sale = ctx and ctx.sale or nil, recipes = recipes,
+            madePrices = ctx and ctx.madePrices or nil }
         local replay = ctx and ctx.replay or nil
         local wholeBounds = replay ~= nil and replay.at ~= currentSkill
 
@@ -631,7 +645,8 @@ LazyProf.StrategyCore = {
                 -- (3) or up to the target when there is none.
                 -- A stretch where recipes were left out for a reagent without
                 -- a price is a "no price" gap, saying which.
-                local info = NoPriceInfo(main, wide, simulatedSkill, racialBonus, simulatedInventory, prices)
+                local info = NoPriceInfo(main, wide, simulatedSkill, racialBonus, simulatedInventory, prices,
+                    scoreCtx.madePrices)
                 local reason = info and GAP_NO_PRICE or GAP_NO_RECIPE
                 local nextSkill = self:FindNextRecipeSkill(recipes, simulatedSkill, targetSkill, racialBonus)
                 if nextSkill then

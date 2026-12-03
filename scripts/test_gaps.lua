@@ -520,6 +520,28 @@ section("no price: UnpricedReagents", function()
     check(p .. "zero price counts as none", #SC.UnpricedReagents(U, {}, { [111] = 0 }) == 1)
 end)
 
+-- A reagent without a buy price that the character makes from priced
+-- reagents has a made price (Pathfinder's madePrices, handed in the run
+-- context): the recipe is priced by it, never through the buy-price table.
+section("no price: made prices", function()
+    local p = "no price: made prices: "
+    local strategy = LazyProf.PathfinderStrategies.cheapest
+    local cost, priced = SC.ReagentCostPerCraft(strategy, U, 1, 40, {}, {}, 0, { madePrices = { [111] = 70 } })
+    check(p .. "priced by the made price", priced == true, priced)
+    check(p .. "costs the made price", cost == 70, cost)
+    cost, priced = SC.ReagentCostPerCraft(strategy, U, 1, 40, {}, { [111] = 50 }, 0, { madePrices = { [111] = 70 } })
+    check(p .. "a buy price wins over the made price", cost == 50, cost)
+    check(p .. "UnpricedReagents: a made price covers it", #SC.UnpricedReagents(U, {}, {}, { [111] = 70 }) == 0)
+    check(p .. "UnpricedReagents: a made price of zero (from owned stock) covers it too",
+        #SC.UnpricedReagents(U, {}, {}, { [111] = 0 }) == 0)
+    cost, priced = SC.ReagentCostPerCraft(strategy, U, 1, 40, {}, {}, 0, { madePrices = { [111] = 0 } })
+    check(p .. "ReagentCostPerCraft agrees on a zero made price", priced == true and cost == 0)
+    local steps, meta = run("cheapest", 1, 30, { U }, { prices = {}, ctx = { madePrices = { [111] = 70 } } })
+    check(p .. "planned with no gap", #meta.gaps == 0 and allSteps(steps, 11), #meta.gaps)
+    steps, meta = run("cheapest", 1, 30, { U }, { prices = {} })
+    check(p .. "without it a no-price gap", meta.gaps[1] and meta.gaps[1].reason == SC.GAP_NO_PRICE)
+end)
+
 
 section("no price: gap stage", function()
     local p = "no price: the gap stage carries what the window shows: "

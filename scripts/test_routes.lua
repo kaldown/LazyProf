@@ -1750,6 +1750,91 @@ T.section("requirement: nothing left is not a missing-data case", function()
     T.check("nothing left", path ~= nil and path.nothingLeft == true)
 end)
 
+-- A reagent the character makes from priced reagents (a bolt from cloth) and
+-- that has no buy price is planned at its made price: the recipe using it is
+-- not a "no price" stretch, the shopping list makes it, and the made price
+-- never stands in the buy-price table (no Shopping row shows it as a buy
+-- price). Not when the shopping list would not make it: material resolution
+-- "never" (always buy) or the player's choice "buy" for the item.
+T.section("made prices: a reagent made from priced reagents", function()
+    local LazyProf = loadRoutes()
+    local PF = LazyProf.Pathfinder
+    local milestones = { 75, 150, 225, 300 }
+    local CLOTH, BOLT, BOLT_RECIPE = 30, 31, 900
+    local boltRecipe = { id = BOLT_RECIPE, name = "Bolt", itemId = BOLT, learned = true, skillRequired = 1,
+        skillRange = { orange = 1, yellow = 25, green = 35, gray = 50 },
+        reagents = { { itemId = CLOTH, count = 2, name = "Cloth" } } }
+    _G.CraftLib.GetRecipeByProduct = function(_, itemId)
+        if itemId == BOLT then return { { recipe = boltRecipe, professionKey = "tailoring" } } end
+        return nil
+    end
+    LazyProf.db.char.learnedRecipes = { tailoring = { [BOLT_RECIPE] = true } }
+    LazyProf.PriceManager.PeekPriceInfo = function(_, id)
+        if id == CLOTH then return { price = 100, source = "TSM" } end
+        return { source = "none" }
+    end
+    LazyProf.PriceManager.GetPrices = function(_, ids)
+        local prices = {}
+        for _, id in ipairs(ids) do if id == CLOTH then prices[id] = 100 end end
+        return prices
+    end
+    LazyProf.PriceProviders = { tsm = { IsAvailable = function() return true end } }
+    LazyProf.Client.IsSelfFoundCharacter = function() return false end
+    LazyProf.Inventory.ScanAll = function() return {}, {} end
+    local function shirts()
+        return { recipe(1, "Shirt", { itemId = 601, reagents = { { itemId = BOLT, count = 1, name = "Bolt" } } }) }
+    end
+    local function build()
+        return PF:BuildPath({
+            profKey = "tailoring", profData = { name = "Tailoring", milestones = milestones },
+            recipes = shirts(), startSkill = 100, actualSkill = 100, hasProfession = true,
+        })
+    end
+    PF:SetTargetSkill("tailoring", 120, 100, milestones)
+    LazyProf.db.profile.strategy = "cheapest"
+    LazyProf.db.profile.materialResolution = "cost"
+    local choices = LazyProf.CharStore:Get().craftChoices
+
+    local path = build()
+    T.check("fixture: a path", path ~= nil)
+    T.eq("no gap: the bolt is priced as made", path and #path.gaps, 0)
+    T.check("the shirt is planned", path and #path.steps > 0 and onlyRecipe(path.steps) == 1)
+    T.check("the made price is not in the buy-price table", path and path.prices[BOLT] == nil)
+    T.eq("the path carries the made price (2 cloth)", path and path.madePrices and path.madePrices[BOLT], 200)
+    local missing = PF:CalculateMissingMaterials(path.steps, {}, {}, path.prices)
+    local boltRow, clothRow
+    for _, row in ipairs(missing.rows or {}) do
+        if row.itemId == BOLT then boltRow = row end
+        if row.itemId == CLOTH then clothRow = row end
+    end
+    T.check("the shopping list makes the bolt", boltRow ~= nil and boltRow.crafted == true)
+    T.check("its row shows no buy price", boltRow ~= nil and boltRow.unitPrice == nil)
+    T.check("and buys the cloth", clothRow ~= nil and clothRow.unitPrice == 100)
+
+    -- Always buy: the list would not make it, so no made price.
+    LazyProf.db.profile.materialResolution = "none"
+    path = build()
+    T.check("always buy: a no-price gap", path and path.gaps[1] and path.gaps[1].reason == LazyProf.StrategyCore.GAP_NO_PRICE)
+    T.check("always buy: no made price", path and (path.madePrices or {})[BOLT] == nil)
+    LazyProf.db.profile.materialResolution = "cost"
+
+    -- The player's choice "buy" for the bolt: the same.
+    choices[BOLT] = "buy"
+    path = build()
+    T.check("choice buy: a no-price gap", path and path.gaps[1] and path.gaps[1].reason == LazyProf.StrategyCore.GAP_NO_PRICE)
+    choices[BOLT] = nil
+
+    -- A bolt whose cloth has no price either: no made price.
+    LazyProf.PriceManager.GetPrices = function() return {} end
+    path = build()
+    T.check("cloth unpriced too: a no-price gap", path and path.gaps[1] and path.gaps[1].reason == LazyProf.StrategyCore.GAP_NO_PRICE)
+    -- Owned cloth covers the made price (no price for cloth, but owned).
+    LazyProf.Inventory.ScanAll = function() return { [CLOTH] = 100 }, { [CLOTH] = { bags = 100 } } end
+    path = build()
+    T.eq("cloth owned: made at no cost to buy", path and path.madePrices and path.madePrices[BOLT], 0)
+    _G.CraftLib.GetRecipeByProduct = function() return nil end
+end)
+
 -- Property: on real recipe data the kept route never costs the player more than
 -- the market-price route, whatever is owned and whatever the crafts sell for;
 -- and with neither, the route is the snapshot's.

@@ -433,6 +433,16 @@ section("summary", function()
     check(p .. "no estimate or loading counts", s.estimate == nil and s.loading == nil)
     check(p .. "5-day-old Auctionator price is stale", s.stale == 1 and s.oldestAuctionatorDays == 5)
 
+    -- A reagent without a buy price that the plan makes (path.madePrices) is
+    -- not one with "no auction price": it is counted as made.
+    path.madePrices = { [2996] = 80 }
+    s = pm:PathSummary(path)
+    check(p .. "made reagent counted as made", s.made == 1 and s.unpriced == 2, tostring(s.made) .. " " .. s.unpriced)
+    local made = pm.SummaryLines(s)
+    check(p .. "breakdown names it", made[1].text:find("made 1", 1, true) ~= nil, made[1].text)
+    check(p .. "and the problem line counts the rest", made[2].text:find("2 reagents have", 1, true) == 1, made[2].text)
+    path.madePrices = nil
+
     -- Reports read the prices the calculation used, even past the cache TTL.
     local readAt = pm.cache[2589].timestamp
     tsmValues.DBRecent["i:2589"] = 999

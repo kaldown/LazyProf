@@ -113,6 +113,58 @@ for _, case in ipairs(CASES) do
     end
 end
 
+-- Forever Tailoring with its own made reagents (bolts, mooncloth) not on the
+-- auction house: without made prices most of the range is "no price" gaps;
+-- with them (what the reagents cost to make from priced cloth, as the
+-- planner's made prices give) the whole range is covered.
+do
+    local CraftLib = harness.loadCraftLib(16001, { camelot = true })
+    local LazyProf = harness.loadLazyProf(LAZYPROF_FILES)
+    local recipes = LazyProf.Utils.DeepCopy(CraftLib:GetProfession("tailoring").recipes)
+    for _, r in ipairs(recipes) do r.learned = false end
+    local prices = harness.priceTable(recipes)
+    local makes = {}
+    for _, r in ipairs(recipes) do
+        if r.itemId then makes[r.itemId] = makes[r.itemId] or r end
+    end
+    local madePrices, removed = {}, 0
+    for _, r in ipairs(recipes) do
+        for _, reagent in ipairs(r.reagents) do
+            local maker = makes[reagent.itemId]
+            if maker and prices[reagent.itemId] and not madePrices[reagent.itemId] then
+                local cost, priced = 0, true
+                for _, source in ipairs(maker.reagents) do
+                    if makes[source.itemId] or not prices[source.itemId] then priced = false end
+                    cost = cost + (prices[source.itemId] or 0) * source.count
+                end
+                if priced then
+                    madePrices[reagent.itemId] = cost
+                    removed = removed + 1
+                end
+            end
+        end
+    end
+    for itemId in pairs(madePrices) do prices[itemId] = nil end
+    local function uncovered(ctx)
+        LazyProf.db.profile.strategy = "cheapest"
+        LazyProf.RecipeAvailability:BeginRecalc()
+        local steps, meta = LazyProf.PathfinderStrategies.cheapest:Calculate(1, 300, LazyProf.Utils.DeepCopy(recipes),
+            {}, prices, 0, {}, ctx)
+        LazyProf.RecipeAvailability:EndRecalc()
+        local length = 0
+        for _, gap in ipairs(meta.gaps) do length = length + (gap.to - gap.from) end
+        return length, steps
+    end
+    check("forever tailoring made reagents: fixture removes their prices", removed >= 4, removed)
+    local without = uncovered(nil)
+    check("forever tailoring made reagents: without made prices, gaps", without > 50, without)
+    local with, steps = uncovered({ madePrices = madePrices })
+    check("forever tailoring made reagents: with made prices, no gap", with == 0, with)
+    check("forever tailoring made reagents: reaches 300", lastSkill(steps) >= 299, lastSkill(steps))
+    summary[#summary + 1] = string.format("forever tailoring, %d made reagents unpriced: %.1f points uncovered without made prices, %.1f with",
+        removed, without, with)
+end
+
 for _, line in ipairs(summary) do print("INFO: " .. line) end
 print(string.format("\n%d/%d checks passed", total - failures, total))
 os.exit(failures == 0 and 0 or 1)
