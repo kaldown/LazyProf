@@ -381,14 +381,17 @@ function PriceManager:RunDiagnostic(lines)
         add("route: kept=" .. tostring(route.kept) .. " candidates=" .. tostring(#route.candidates)
             .. (route.ms and string.format(" planned in %.0f ms", route.ms) or "")
             .. (route.keepMargin and (" keep margin=" .. money(route.keepMargin)) or ""))
-        local first = route.candidates[1]
+        local kept = route.candidates[1]
+        for _, candidate in ipairs(route.candidates) do
+            if candidate.key == route.kept then kept = candidate end
+        end
         for _, candidate in ipairs(route.candidates) do
             local net = candidate.net < 0 and ("gain " .. money(-candidate.net)) or money(candidate.net)
             local line = "candidate " .. tostring(candidate.key) .. ": net=" .. net
                 .. " spend=" .. money(candidate.spend) .. " sale=" .. money(candidate.sale)
             if not candidate.eligible then
-                line = line .. string.format(" (not eligible: leaves %.0f more skill points uncovered)",
-                    (candidate.gapLength or 0) - (first.gapLength or 0))
+                line = line .. string.format(" (covers less: leaves %.0f more skill points uncovered)",
+                    (candidate.gapLength or 0) - (kept.gapLength or 0))
             end
             add(line)
         end

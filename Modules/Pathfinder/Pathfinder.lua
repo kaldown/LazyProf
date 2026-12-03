@@ -223,8 +223,8 @@ local function GapLength(gaps)
     return length
 end
 
--- A candidate may leave this much more of the range uncovered than the
--- market-price route and still be kept (a bridge can stop at a fractional skill).
+-- Two candidates whose uncovered skill points differ by no more than this
+-- cover as much (a bridge can stop at a fractional skill).
 local GAP_TOLERANCE = 1
 
 -- The owned stock a route from startSkill to targetSkill can use: the counts
@@ -389,16 +389,24 @@ local KEEP_MARGIN = 0.05
 --           while nothing is owned, so nothing can be stranded).
 -- Every candidate is costed the same way - Account over its steps with the
 -- real stock: what is left to buy, plus recipes, minus what the crafts sell
--- for. Of market, sale and stock the lowest amount wins; a tie keeps the
--- earlier one. The previous route - the plan in hand - is kept instead when
--- it costs no more than the market route and no more than that winner plus a
--- small margin (KEEP_MARGIN): once the player holds the reagents of a plan,
--- many routes cost next to nothing, and without this the planner would wander
--- between them and strand what was bought.
--- Because the market route is always a candidate and the plan in hand is
--- never kept above it, the kept route never costs the player more than the
--- market route by this accounting. A candidate that leaves more of the range
--- uncovered than the market route cannot win by doing less.
+-- for. Candidates are compared by coverage first, then by that amount: of
+-- market, sale and stock the one that leaves the fewest skill points
+-- uncovered (gaps: no recipe, or no price) wins, and among those that cover
+-- as much (within GAP_TOLERANCE) the lowest amount wins; a tie keeps the
+-- earlier one. Uncovered points cost nothing, so without coverage first a
+-- route with a "no price" gap would look cheaper than one that pays for
+-- those points with owned stock. The previous route - the plan in hand - is
+-- kept instead when it covers more than that winner, or when it covers as
+-- much, costs no more than the winner plus a small margin (KEEP_MARGIN) and,
+-- if the market route covers as much too, no more than the market route:
+-- once the player holds the reagents of a plan, many routes cost next to
+-- nothing, and without this the planner would wander between them and
+-- strand what was bought.
+-- Between routes of equal coverage the guarantee holds: when the market
+-- route covers as much as the kept route, the kept route never costs the
+-- player more than it by this accounting. A route that covers more may cost
+-- more: it pays for skill points the cheaper route leaves uncovered.
+-- `eligible` on a candidate says it covers as much as the kept route.
 -- Any other strategy is one run, costed the same way.
 -- Returns steps, meta, route = { kept = key, candidates = { { key, net,
 -- spend, sale, gapLength, eligible }, ... }, keepMargin = copper or nil,
@@ -440,26 +448,39 @@ function Pathfinder:PlanRoutes(args)
         built[1] = build(args.strategyName or "route", {}, nil)
     end
 
+    -- Two routes cover as much when their uncovered points differ by no more
+    -- than GAP_TOLERANCE.
+    local function same(a, b)
+        return math.abs(a.gapLength - b.gapLength) <= GAP_TOLERANCE
+    end
+
     local market = built[1]
     local kept = market
     for i = 2, #built do
         local candidate = built[i]
-        candidate.eligible = candidate.gapLength <= market.gapLength + GAP_TOLERANCE
-        if candidate.eligible and candidate.net < kept.net then
+        if candidate.gapLength < kept.gapLength - GAP_TOLERANCE
+            or (same(candidate, kept) and candidate.net < kept.net) then
             kept = candidate
         end
     end
 
-    -- The plan in hand stays unless it is dearer than the market route or
-    -- another route is clearly cheaper.
+    -- The plan in hand stays when it covers more, or covers as much and is
+    -- not clearly dearer than the winner (nor dearer than a market route
+    -- that covers as much).
     local keepMargin
     if previous then
         built[#built + 1] = previous
-        previous.eligible = previous.gapLength <= market.gapLength + GAP_TOLERANCE
         keepMargin = KEEP_MARGIN * self:Account(market.steps, {}, {}, args.prices).spend
-        if previous.eligible and previous.net <= market.net and previous.net <= kept.net + keepMargin then
+        if previous.gapLength < kept.gapLength - GAP_TOLERANCE then
+            kept = previous
+        elseif same(previous, kept) and previous.net <= kept.net + keepMargin
+            and (not same(market, previous) or previous.net <= market.net) then
             kept = previous
         end
+    end
+
+    for _, candidate in ipairs(built) do
+        candidate.eligible = candidate.gapLength <= kept.gapLength + GAP_TOLERANCE
     end
 
     local route = { kept = kept.key, candidates = {}, keepMargin = keepMargin }

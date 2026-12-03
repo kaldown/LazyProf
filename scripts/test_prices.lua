@@ -531,7 +531,7 @@ section("diagnostic", function()
     check(p .. "route: a candidate's amounts",
         text:find("candidate market: net=12g 34s 56c spend=13g sale=65s 44c", 1, true) ~= nil, text)
     check(p .. "route: a candidate that covers less says so",
-        text:find("candidate sale: net=15g spend=16g sale=1g (not eligible: leaves 6 more skill points uncovered)", 1, true) ~= nil, text)
+        text:find("candidate sale: net=15g spend=16g sale=1g (covers less: leaves 6 more skill points uncovered)", 1, true) ~= nil, text)
     check(p .. "route: a net gain is printed as a gain",
         text:find("candidate stock: net=gain 2s 50c spend=97s 50c sale=1g", 1, true) ~= nil, text)
     check(p .. "sale values: mode and counts",

@@ -700,6 +700,55 @@ T.section("candidates: a route that covers less cannot win", function()
     T.eq("a tie keeps the earlier candidate", route.kept, "market")
 end)
 
+T.section("candidates: covering more beats costing less", function()
+    local LazyProf = loadRoutes()
+    local a = recipe(1, "A", { reagents = { { itemId = 40, count = 1, name = "Mat" } } })
+    local prices = { [40] = 100 }
+    -- The market route leaves 105-110 uncovered (no price there); the second
+    -- candidate pays for those points and covers everything.
+    local calls = 0
+    local fake = { Calculate = function()
+        calls = calls + 1
+        if calls == 1 then
+            return { { recipe = a, quantity = 5, skillStart = 100, skillEnd = 105, totalCost = 500 } },
+                { complete = false, gaps = { { from = 105, to = 110, reason = "no price" } } }
+        end
+        return { { recipe = a, quantity = 10, skillStart = 100, skillEnd = 110, totalCost = 1000 } },
+            { complete = true, gaps = {} }
+    end }
+    local sale = { values = { [1] = 10 }, rank = { [1] = 10 } }
+    local steps, meta, route = plan(LazyProf, "cheapest", 100, 110, { a }, prices, sale, nil, nil, fake)
+    T.check("fixture: the market route is cheaper", candidate(route, "market").net < candidate(route, "sale").net)
+    T.eq("the route that covers more is kept", route.kept, "sale")
+    T.check("the market route covers less", candidate(route, "market").eligible == false)
+    T.check("the kept route is eligible", candidate(route, "sale").eligible == true)
+    T.eq("with its steps", steps[1].quantity, 10)
+    T.check("and its meta", meta.complete == true)
+end)
+
+T.section("candidates: the plan in hand that covers more is kept over a cheaper market route", function()
+    local LazyProf = loadRoutes()
+    local X, Y = 70, 71
+    local a = recipe(1, "A", { yellow = 130, green = 140, gray = 150, reagents = { { itemId = X, count = 1, name = "X" } } })
+    local b = recipe(2, "B", { yellow = 130, green = 140, gray = 150, reagents = { { itemId = Y, count = 1, name = "Y" } } })
+    -- Market and stock leave 105-110 uncovered; the remembered plan covers it all.
+    local fake = { Calculate = function(_, _, _, _, _, _, _, _, ctx)
+        if ctx and ctx.replay then
+            return { { recipe = a, quantity = 10, skillStart = 100, skillEnd = 110, totalCost = 1000 } },
+                { complete = true, gaps = {} }
+        end
+        return { { recipe = a, quantity = 5, skillStart = 100, skillEnd = 105, totalCost = 500 } },
+            { complete = false, gaps = { { from = 105, to = 110, reason = "no price" } } }
+    end }
+    local memory = { { from = 100, to = 110, recipeId = 1 } }
+    local _, _, route = plan(LazyProf, "cheapest", 100, 110, { a, b }, { [X] = 100, [Y] = 100 }, nil,
+        { [Y] = 1 }, { [Y] = { bags = 1 } }, fake, nil, memory)
+    T.check("fixture: the market route is cheaper", candidate(route, "market").net < candidate(route, "previous").net)
+    T.eq("the plan in hand that covers more is kept", route.kept, "previous")
+    T.check("the market route covers less", candidate(route, "market").eligible == false)
+    T.check("so does the stock route", candidate(route, "stock").eligible == false)
+end)
+
 T.section("candidates: owned stock can shape the route", function()
     local LazyProf = loadRoutes()
     local X, Y = 70, 71
@@ -1591,7 +1640,7 @@ T.section("the owner's Leatherworking 250-255 on Forever data", function()
     end
 end)
 
-T.section("property: never dearer than the market route", function()
+T.section("property: never dearer than a market route that covers as much", function()
     local kept = {}
     for _, case in ipairs(CASES) do
         local CraftLib = harness.loadCraftLib(case.interface, { sod = case.sod, camelot = case.camelot })
@@ -1634,8 +1683,13 @@ T.section("property: never dearer than the market route", function()
             local steps, meta, route = plan(LazyProf, "cheapest", case.from, case.to, fresh(), prices, variant.sale,
                 variant.inventory, variant.breakdown)
             local market, keptCandidate = candidate(route, "market"), candidate(route, route.kept)
-            T.check(case.name .. " (" .. variant.label .. "): the kept route is not dearer than the market route",
-                keptCandidate.net <= market.net, tostring(keptCandidate.net) .. " vs " .. tostring(market.net))
+            T.check(case.name .. " (" .. variant.label .. "): the kept route covers at least as much as the market route",
+                keptCandidate.gapLength <= market.gapLength + 1,
+                tostring(keptCandidate.gapLength) .. " vs " .. tostring(market.gapLength))
+            if math.abs(market.gapLength - keptCandidate.gapLength) <= 1 then
+                T.check(case.name .. " (" .. variant.label .. "): not dearer than the market route when it covers as much",
+                    keptCandidate.net <= market.net, tostring(keptCandidate.net) .. " vs " .. tostring(market.net))
+            end
             T.check(case.name .. " (" .. variant.label .. "): more than one route was planned", #route.candidates > 1)
             kept[#kept + 1] = string.format("%s (%s): kept %s of %d", case.name, variant.label, route.kept, #route.candidates)
         end
