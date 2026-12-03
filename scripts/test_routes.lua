@@ -1828,10 +1828,13 @@ T.section("made prices: a reagent made from priced reagents", function()
     LazyProf.PriceManager.GetPrices = function() return {} end
     path = build()
     T.check("cloth unpriced too: a no-price gap", path and path.gaps[1] and path.gaps[1].reason == LazyProf.StrategyCore.GAP_NO_PRICE)
-    -- Owned cloth covers the made price (no price for cloth, but owned).
+    -- Owned cloth without a price gives no made price: a made price comes
+    -- only from priced reagents (the stretch is a "no price" gap).
     LazyProf.Inventory.ScanAll = function() return { [CLOTH] = 100 }, { [CLOTH] = { bags = 100 } } end
     path = build()
-    T.eq("cloth owned: made at no cost to buy", path and path.madePrices and path.madePrices[BOLT], 0)
+    T.check("cloth owned but unpriced: no made price", path and (path.madePrices or {})[BOLT] == nil)
+    T.check("cloth owned but unpriced: a no-price gap",
+        path and path.gaps[1] and path.gaps[1].reason == LazyProf.StrategyCore.GAP_NO_PRICE)
     _G.CraftLib.GetRecipeByProduct = function() return nil end
 end)
 

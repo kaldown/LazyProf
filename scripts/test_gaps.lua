@@ -532,10 +532,10 @@ section("no price: made prices", function()
     cost, priced = SC.ReagentCostPerCraft(strategy, U, 1, 40, {}, { [111] = 50 }, 0, { madePrices = { [111] = 70 } })
     check(p .. "a buy price wins over the made price", cost == 50, cost)
     check(p .. "UnpricedReagents: a made price covers it", #SC.UnpricedReagents(U, {}, {}, { [111] = 70 }) == 0)
-    check(p .. "UnpricedReagents: a made price of zero (from owned stock) covers it too",
-        #SC.UnpricedReagents(U, {}, {}, { [111] = 0 }) == 0)
+    check(p .. "UnpricedReagents: a made price of zero does not count",
+        #SC.UnpricedReagents(U, {}, {}, { [111] = 0 }) == 1)
     cost, priced = SC.ReagentCostPerCraft(strategy, U, 1, 40, {}, {}, 0, { madePrices = { [111] = 0 } })
-    check(p .. "ReagentCostPerCraft agrees on a zero made price", priced == true and cost == 0)
+    check(p .. "ReagentCostPerCraft agrees on a zero made price", priced == false)
     local steps, meta = run("cheapest", 1, 30, { U }, { prices = {}, ctx = { madePrices = { [111] = 70 } } })
     check(p .. "planned with no gap", #meta.gaps == 0 and allSteps(steps, 11), #meta.gaps)
     steps, meta = run("cheapest", 1, 30, { U }, { prices = {} })

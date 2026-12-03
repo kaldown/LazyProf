@@ -425,6 +425,10 @@ T.section("an alternative without a price names its reagent", function()
     u = st.alternatives[1]
     T.check("made price: priced", u.priced == true and u.unpricedNames == nil)
     T.eq("made price: counted in its cost", u.projectedCost, 10 * 100 + 10 * 40)
+    -- A made price of zero is no price.
+    path.madePrices = { [777] = 0 }
+    st = Stages.Build(path, { prices = { [101] = 100 }, milestones = MILESTONES })[1]
+    T.check("made price zero: not priced", st.alternatives[1].priced == false)
     path.madePrices = nil
 end)
 

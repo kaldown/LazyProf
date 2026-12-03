@@ -83,7 +83,7 @@ local function ReagentCostPerCraft(strategy, recipe, skill, targetSkill, invento
         local price = prices[itemId]
         if price ~= nil and price > 0 then return price end
         local made = madePrices and madePrices[itemId]
-        if made ~= nil and made >= 0 then return made, true end
+        if made ~= nil and made > 0 then return made, true end
         return nil
     end
     local known = memo and memo[recipe]
@@ -165,8 +165,8 @@ local function ReagentCostPerCraft(strategy, recipe, skill, targetSkill, invento
 end
 
 -- The reagents of `recipe` that have no price (none, or not above zero; a
--- made price, madePrices[itemId], counts as one, zero included: made from
--- owned stock, as in ReagentCostPerCraft) and that the
+-- made price above zero, madePrices[itemId], counts as one, as in
+-- ReagentCostPerCraft) and that the
 -- stock does not cover for one craft: { { itemId, name }, ... } in the
 -- recipe's order.
 local function UnpricedReagents(recipe, inventory, prices, madePrices)
@@ -175,7 +175,7 @@ local function UnpricedReagents(recipe, inventory, prices, madePrices)
     for _, reagent in ipairs(recipe.reagents or {}) do
         local price = prices[reagent.itemId]
         local made = madePrices and madePrices[reagent.itemId]
-        if not (price ~= nil and price > 0) and not (made ~= nil and made >= 0)
+        if not (price ~= nil and price > 0) and not (made ~= nil and made > 0)
                 and (inventory[reagent.itemId] or 0) < reagent.count then
             list[#list + 1] = { itemId = reagent.itemId, name = reagent.name }
         end

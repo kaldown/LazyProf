@@ -217,7 +217,9 @@ local function Alternatives(stage, inventoryBefore, prices, stagePay, saleValues
     local function priceOf(itemId)
         local price = prices[itemId]
         if price ~= nil and price > 0 then return price end
-        return madePrices[itemId]
+        local made = madePrices[itemId]
+        if made ~= nil and made > 0 then return made end
+        return nil
     end
     for _, alt in ipairs(stage.fragments[1].alternatives or {}) do
         if alt.recipe.id ~= stage.recipe.id then

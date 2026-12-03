@@ -48,16 +48,16 @@ end
 -- Made prices: what one unit costs to make, one level deep, for the items
 -- of `ids` that have no buy price and that the shopping list would make
 -- (MaterialResolver: the character can craft the item and every reagent of
--- the craft is priced or owned). { [itemId] = copper per unit }.
+-- the craft has a price). { [itemId] = copper per unit, above zero }.
 -- Kept apart from the buy prices on purpose: the planner prices a recipe
 -- with them (StrategyCore.ReagentCostPerCraft, through the run context),
 -- but no Shopping row, receipt or report ever shows one as a price to buy.
 -- None when the list would buy the item instead: material resolution
 -- "never" (or the Fastest strategy, whose list never makes automatically)
 -- unless the player chose "craft", or the player's choice "buy".
--- Owned stock counts only for reagents of the craft that have no price
--- (they cost nothing to buy; a priced reagent is counted at its price).
-local function CollectMadePrices(ids, prices, inventory)
+-- Only from priced reagents: owned stock is not counted (a reagent of the
+-- craft without a price makes the craft unusable here, owned or not).
+local function CollectMadePrices(ids, prices)
     local made = {}
     local Resolver = LazyProf.MaterialResolver
     if not Resolver then return made end
@@ -68,7 +68,6 @@ local function CollectMadePrices(ids, prices, inventory)
         mode = profile.materialResolution or MR.COST_COMPARE
     end
     local choices = LazyProf.CharStore and LazyProf.CharStore:Get().craftChoices or {}
-    local unpricedStock
     for _, itemId in ipairs(ids or {}) do
         local price = prices[itemId]
         if not (price ~= nil and price > 0) then
@@ -76,18 +75,12 @@ local function CollectMadePrices(ids, prices, inventory)
             local itemMode = mode
             if choice == "craft" then itemMode = MR.ALWAYS_CRAFT end
             if choice ~= "buy" and itemMode ~= MR.NONE then
-                if not unpricedStock then
-                    unpricedStock = {}
-                    for owned, count in pairs(inventory or {}) do
-                        local p = prices[owned]
-                        if count > 0 and not (p ~= nil and p > 0) then unpricedStock[owned] = count end
-                    end
-                end
-                -- No choice passed: a craft with a reagent to buy without a
-                -- price is never usable here, "craft" chosen or not.
-                local result = Resolver:ResolveMaterial(itemId, 1, unpricedStock, prices, {}, itemMode, nil)
+                -- No stock and no choice passed: a craft with a reagent
+                -- without a price is never usable here.
+                local result = Resolver:ResolveMaterial(itemId, 1, {}, prices, {}, itemMode, nil)
                 if result.shouldCraft and result.craftRecipe and result.craftsNeeded and result.yield then
-                    made[itemId] = result.craftCost / (result.craftsNeeded * result.yield)
+                    local each = result.craftCost / (result.craftsNeeded * result.yield)
+                    if each > 0 then made[itemId] = each end
                 end
             end
         end
@@ -263,7 +256,7 @@ function Pathfinder:BuildPath(run)
 
     -- One-level craft costs of the reagents without a buy price that the
     -- shopping list would make (never written into `prices`).
-    local madePrices = CollectMadePrices(askedIds, prices, inventory)
+    local madePrices = CollectMadePrices(askedIds, prices)
 
     -- Log owned materials summary (guarded: GetItemInfo + string building per
     -- owned item runs every recalc and is wasted when debug logging is off)
