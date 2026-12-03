@@ -8,11 +8,8 @@
 -- says. Without Syndicator only the carried bags count; a scan that was
 -- asked for bank or alt stock then says so (its meta.bagsOnly), and the
 -- Shopping tab tells the player in one line.
--- A Self-Found character cannot be sent anything, so nothing that belongs to
--- other characters is counted for it (alts, the guild bank). A character is
--- Self-Found here when the game itself marks it so (the client adapter asks)
--- or the addon's Self-Found setting is on; which recipes the planner allows
--- follows the setting alone.
+-- (A Self-Found character gets no plan at all - Pathfinder:Requirement - so
+-- the scan does not look at the flag.)
 local ADDON_NAME, LazyProf = ...
 
 LazyProf.Inventory = {}
@@ -189,27 +186,6 @@ function Inventory:UsesSyndicator()
     return (Syndicator and Syndicator.API) and true or false
 end
 
--- The addon's own Self-Found setting (per character, off by default).
-local function SelfFoundSetting()
-    local char = LazyProf.db and LazyProf.db.char
-    return (char and char.selfFoundMode) and true or false
-end
-
--- A Self-Found character cannot be sent anything: nothing of the other
--- characters is counted for it. It is one when the setting is on or the
--- game itself marks it (the adapter's answer, asked at every call and never
--- kept: a scan made under the other answer must not serve). The adapter's
--- call runs protected: when it fails the setting alone decides.
-local function IsSelfFound()
-    if SelfFoundSetting() then return true end
-    local Client = LazyProf.Client
-    local asked, marked = pcall(Client.IsSelfFoundCharacter, Client)
-    if not asked then
-        LazyProf:Debug("pathfinder", "Inventory scan: the game's Self-Found flag could not be read: " .. tostring(marked))
-    end
-    return asked and marked == true
-end
-
 -- Frame-level cache: ScanAll is called many times per frame (once per recipe in
 -- GetCandidates). Cache results so only the first call per frame does real work.
 local scanCache = { time = 0, combined = nil, breakdown = nil, meta = nil }
@@ -241,9 +217,9 @@ end
 Inventory.AltCounts = AltCounts
 
 -- Stock from Syndicator: the character's bank, mail and auctions, the alts,
--- the guild bank (the last two not for a Self-Found character: selfFound,
--- as the scan found it). logLines: build the lines for the debug log.
-local function AddSyndicatorStock(self, combined, breakdown, countAlts, selfFound, logLines)
+-- the guild bank, each as its option says. logLines: build the lines for
+-- the debug log.
+local function AddSyndicatorStock(self, combined, breakdown, countAlts, logLines)
     local charName = Syndicator.API.GetCurrentCharacter()
     local charData = charName and Syndicator.API.GetByCharacterFullName(charName)
 
@@ -263,7 +239,7 @@ local function AddSyndicatorStock(self, combined, breakdown, countAlts, selfFoun
         end
     end
 
-    -- Alt characters (if enabled, and the character can be sent things)
+    -- Alt characters (if enabled)
     if countAlts then
         local currentChar = Syndicator.API.GetCurrentCharacter()
         local allChars = Syndicator.API.GetAllCharacters()
@@ -302,9 +278,8 @@ local function AddSyndicatorStock(self, combined, breakdown, countAlts, selfFoun
         LazyProf:Debug("pathfinder", "Inventory scan: alts not counted")
     end
 
-    -- Guild bank (if enabled). It is other characters' stock as well: a
-    -- Self-Found character, which cannot be handed anything, does not count it.
-    if LazyProf.db.profile.includeGuildBank and not selfFound then
+    -- Guild bank (if enabled)
+    if LazyProf.db.profile.includeGuildBank then
         local guildItems = self:ScanGuildBank()
         mergeSource(guildItems, "guildBank", nil, combined, breakdown)
 
@@ -323,9 +298,9 @@ end
 --                        alts = { [name] = { bags, bank, mail, auctions } } } }
 --   meta               what the scan says of the stock it could count; nil
 --                      when there is nothing to say. { bagsOnly = true }:
---                      bank or alt stock was asked for (its setting is on, and
---                      for alts the character is not Self-Found) but only the
---                      carried bags count, as Syndicator is not installed.
+--                      bank or alt stock was asked for (its setting is on) but
+--                      only the carried bags count, as Syndicator is not
+--                      installed.
 function Inventory:ScanAll()
     -- Return cached results if called again in the same frame, unless a
     -- setting that decides which stock counts has changed since
@@ -334,11 +309,10 @@ function Inventory:ScanAll()
     local countBank = profile.includeBankItems and true or false
     local wantAlts = profile.includeAltCharacters and true or false
     local countGuild = profile.includeGuildBank and true or false
-    local selfFound = IsSelfFound()
     local syndicator = self:UsesSyndicator()
     if scanCache.combined and scanCache.time == now and scanCache.countBank == countBank
             and scanCache.wantAlts == wantAlts and scanCache.countGuild == countGuild
-            and scanCache.selfFound == selfFound and scanCache.syndicator == syndicator then
+            and scanCache.syndicator == syndicator then
         return scanCache.combined, scanCache.breakdown, scanCache.meta
     end
 
@@ -359,9 +333,9 @@ function Inventory:ScanAll()
     end
 
     -- 2. Everything outside the bags: from Syndicator, or nothing
-    local countAlts = wantAlts and not selfFound
+    local countAlts = wantAlts
     if syndicator then
-        AddSyndicatorStock(self, combined, breakdown, countAlts, selfFound, logLines)
+        AddSyndicatorStock(self, combined, breakdown, countAlts, logLines)
     else
         if countBank or countAlts then
             meta = { bagsOnly = true }
@@ -376,7 +350,7 @@ function Inventory:ScanAll()
     scanCache.breakdown = breakdown
     scanCache.meta = meta
     scanCache.countBank, scanCache.wantAlts = countBank, wantAlts
-    scanCache.countGuild, scanCache.selfFound = countGuild, selfFound
+    scanCache.countGuild = countGuild
     scanCache.syndicator = syndicator
 
     return combined, breakdown, meta
@@ -563,11 +537,10 @@ function Inventory:RunDiagnostic(lines)
     else
         add("source: the bags only (Syndicator is not installed)")
     end
-    -- The Self-Found setting and the game's own flag, apart: either makes
-    -- the character Self-Found for stock.
+    -- The game's own Self-Found flag (such a character gets no plan at all).
     local flagRead, gameFlag = pcall(Client.IsSelfFoundCharacter, Client)
     add("settings: bank=" .. tostring(profile.includeBankItems) .. " alts=" .. tostring(profile.includeAltCharacters)
-        .. " guildBank=" .. tostring(profile.includeGuildBank) .. " selfFound=" .. tostring(SelfFoundSetting())
+        .. " guildBank=" .. tostring(profile.includeGuildBank)
         .. " gameSelfFound=" .. (flagRead and tostring(gameFlag == true) or ("not readable: " .. tostring(gameFlag))))
 
     -- A section of its own: whatever Syndicator hands back, the lines above stay.

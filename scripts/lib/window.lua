@@ -27,7 +27,6 @@ function M.recipe(id, name, orange, yellow, green, gray, opts)
         source = opts.source or { type = "trainer", npcName = "Any Tailoring Trainer" },
         _sourceInfo = opts.sourceInfo,
         _isUnavailable = opts.unavailable,
-        _unavailableReason = opts.reason,
     }
 end
 
@@ -64,6 +63,7 @@ local FILES = {
     "Core/Config.lua",
     "Core/CharStore.lua",
     "Modules/Pathfinder/Pins.lua",
+    "Modules/Pathfinder/StrategyCore.lua",
     "Modules/Guide/Text.lua",
     "Modules/Guide/Stages.lua",
     "Modules/Guide/Views.lua",
@@ -165,7 +165,9 @@ function M.load(family, extraFiles)
     }
     addon.PriceManager = {
         cache = {},
-        PathSummary = function() return env.priceSummary or { total = 2, tsm = 2, stale = 0, unpriced = 0, loading = 0 } end,
+        marketCache = {},
+        Forget = function(self, itemId) self.cache[itemId] = nil self.marketCache[itemId] = nil end,
+        PathSummary = function() return env.priceSummary or { total = 2, tsm = 2, stale = 0, unpriced = 0 } end,
         SummaryLines = function() return env.priceLines or { { text = "Prices: TSM 2", r = 0.6, g = 0.6, b = 0.6 } } end,
         PeekPriceInfo = function(_, itemId) return (env.priceInfo or {})[itemId] or { price = M.PRICES[itemId], source = "TSM", detail = "DBRecent" } end,
         PriceLine = function(info) return "Price: " .. tostring(info and info.source) end,

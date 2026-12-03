@@ -163,9 +163,9 @@ T.section("waiting for item data", function()
         if not info[itemId] then return nil end
         return "Item", nil, 1, 1, 1, "", "", 1, "", "icon", info[itemId]
     end
-    -- Reagent 900 has an auction price, reagent 901 only the sell estimate.
+    -- Reagent 900 has an auction price, reagent 901 none.
     LazyProf.PriceManager = { MarketPrice = function() return nil end,
-        PeekPriceInfo = function(_, itemId) return { source = (itemId == 901) and "VendorSell" or "TSM" } end,
+        PeekPriceInfo = function(_, itemId) return { source = (itemId == 901) and "none" or "TSM" } end,
         IsRealSource = function(i) return i.source == "TSM" end }
     local recipes = { recipe(1, 701), recipe(2, 702),
         recipe(3, 703, { reagents = { { itemId = 900, count = 1 }, { itemId = 901, count = 1 } } }) }

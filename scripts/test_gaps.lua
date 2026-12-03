@@ -19,7 +19,6 @@ local FILES = {
     "Core/CharStore.lua",
     "Modules/Pricing/SaleValue.lua",
     "Modules/Recipes/Availability.lua",
-    "Modules/Recipes/SelfFound.lua",
     "Modules/Pathfinder/Pins.lua",
     "Modules/Pathfinder/StrategyCore.lua",
     "Modules/Pathfinder/Strategies/Cheapest.lua",
@@ -65,12 +64,12 @@ local B = recipe(2, "B", 50, 60, 70, 80)
 local PRICES = { [101] = 100, [102] = 200, [103] = 300 }
 local STRATEGIES = { "cheapest", "fastest" }
 
-local function run(strategyName, from, to, recipes)
+-- opts (optional): { prices, pins, inventory, ctx }
+local function run(strategyName, from, to, recipes, opts)
+    opts = opts or {}
     LazyProf.RecipeAvailability:BeginRecalc()
-    LazyProf.SelfFound:BeginRecalc({})
     local steps, meta = LazyProf.PathfinderStrategies[strategyName]:Calculate(
-        from, to, Utils.DeepCopy(recipes), {}, PRICES, 0, {})
-    LazyProf.SelfFound:EndRecalc()
+        from, to, Utils.DeepCopy(recipes), opts.inventory or {}, opts.prices or PRICES, 0, opts.pins or {}, opts.ctx)
     LazyProf.RecipeAvailability:EndRecalc()
     return steps, meta
 end
@@ -279,7 +278,8 @@ section("pathfinder", function()
         end,
     }
     LazyProf.db.char.learnedRecipes = { testprof = { [1] = true, [2] = true } }
-    LazyProf.PriceManager = { GetPrices = function() return PRICES end, cache = {} }
+    LazyProf.PriceManager = { GetPrices = function() return PRICES end, cache = {},
+        PeekPriceInfo = function() return { price = 100, source = "TSM" } end }
     LazyProf.Inventory.ScanBags = function() return {} end
     LazyProf.db.profile.strategy = "cheapest"
     LazyProf.Client.PlayerSkill = function() return 0 end   -- not learned: planned from 1
@@ -320,6 +320,263 @@ section("stages", function()
     for _, stage in ipairs(stages) do order[#order + 1] = stage.kind end
     check(p .. "gaps interleave by skill", table.concat(order, ",") == "craft,gap,craft,gap", table.concat(order, ","))
     check(p .. "the gap after the last run starts where it does", stages[4].kind == "gap" and stages[4].from == 78, stages[4].from)
+end)
+
+
+-- ===========================================================================
+-- 10. No price: a recipe whose reagent to buy has no price is never picked
+--     by the planner; the stretch is recorded as a "no price" gap
+-- ===========================================================================
+local SC = LazyProf.StrategyCore
+local U = recipe(11, "U", 1, 20, 30, 40)          -- reagent 111: no price
+local function allSteps(steps, id)
+    if #steps == 0 then return false end
+    for _, s in ipairs(steps) do if s.recipe.id ~= id then return false end end
+    return true
+end
+local function sumQuantity(steps, id)
+    local n = 0
+    for _, s in ipairs(steps) do if s.recipe.id == id then n = n + s.quantity end end
+    return n
+end
+
+section("no price: never picked", function()
+    local p = "no price: an unpriced recipe is never picked automatically: "
+    check(p .. "the constants", SC.GAP_NO_RECIPE == "no recipe" and SC.GAP_NO_PRICE == "no price")
+    local steps, meta = run("cheapest", 1, 40, { U })
+    check(p .. "no steps", #steps == 0, #steps)
+    check(p .. "one gap", #meta.gaps == 1, #meta.gaps)
+    local g = meta.gaps[1] or {}
+    check(p .. "gap 1-40", g.from == 1 and g.to == 40, tostring(g.from) .. "-" .. tostring(g.to))
+    check(p .. "reason", g.reason == "no price", g.reason)
+    check(p .. "item id", g.items and g.items[1] and g.items[1].itemId == 111)
+    check(p .. "item name", g.items and g.items[1] and g.items[1].name == "MatU")
+    check(p .. "candidate", g.candidates and g.candidates[1] and g.candidates[1].recipe.id == 11)
+    check(p .. "candidate colour and skill-ups", g.candidates and g.candidates[1]
+        and g.candidates[1].color == "orange" and g.candidates[1].expectedSkillups == 1)
+    check(p .. "greens empty", g.greens and #g.greens == 0)
+    check(p .. "complete == false", meta.complete == false)
+end)
+
+section("no price: fastest", function()
+    local p = "no price: fastest still picks it: "
+    local steps, meta = run("fastest", 1, 30, { U })
+    check(p .. "no gap", #meta.gaps == 0, #meta.gaps)
+    check(p .. "every step is U", allSteps(steps, 11))
+end)
+
+section("no price: priced wins", function()
+    local p = "no price: a priced recipe wins: "
+    local steps, meta = run("cheapest", 1, 30, { U, A })
+    check(p .. "every step is A", allSteps(steps, 1))
+    check(p .. "no gap", #meta.gaps == 0, #meta.gaps)
+end)
+
+section("no price: pin", function()
+    local p = "no price: a pin is obeyed: "
+    local pins = { { from = 1, to = 40, recipeId = 11 } }
+    local steps, meta = run("cheapest", 1, 30, { U, A }, { pins = pins })
+    check(p .. "every step is U", allSteps(steps, 11))
+    check(p .. "no gap", #meta.gaps == 0, #meta.gaps)
+
+    p = "no price: a pin holds when the price appears: "
+    steps, meta = run("cheapest", 1, 30, { U, A },
+        { pins = pins, prices = { [101] = 100, [111] = 500 } })
+    check(p .. "every step is U (the pin)", allSteps(steps, 11))
+    check(p .. "no gap", #meta.gaps == 0, #meta.gaps)
+end)
+
+section("no price: mixed", function()
+    local p = "no price: mixed candidates: "
+    local C1 = recipe(3, "C", 1, 20, 30, 40, { unlearned = true })
+    LazyProf.db.profile.suggestUnlearnedRecipes = false
+    local steps, meta = run("cheapest", 1, 40, { U, C1 })
+    LazyProf.db.profile.suggestUnlearnedRecipes = true
+    check(p .. "no steps", #steps == 0, #steps)
+    check(p .. "one gap", #meta.gaps == 1, #meta.gaps)
+    local g = meta.gaps[1] or {}
+    check(p .. "reason", g.reason == "no price", g.reason)
+    check(p .. "only U is a candidate", g.candidates and #g.candidates == 1 and g.candidates[1].recipe.id == 11,
+        g.candidates and #g.candidates)
+end)
+
+section("no price: reasons do not merge", function()
+    local p = "no price: gaps of different reasons do not merge: "
+    local U10 = recipe(11, "U", 10, 20, 30, 40)
+    local steps, meta = run("cheapest", 1, 40, { U10 })
+    check(p .. "two gaps", #meta.gaps == 2, #meta.gaps)
+    local g1, g2 = meta.gaps[1] or {}, meta.gaps[2] or {}
+    check(p .. "1-10 no recipe", g1.from == 1 and g1.to == 10 and g1.reason == "no recipe",
+        tostring(g1.from) .. "-" .. tostring(g1.to) .. " " .. tostring(g1.reason))
+    check(p .. "no recipe gap carries no items", g1.items == nil)
+    check(p .. "10-40 no price", g2.from == 10 and g2.to == 40 and g2.reason == "no price",
+        tostring(g2.from) .. "-" .. tostring(g2.to) .. " " .. tostring(g2.reason))
+end)
+
+section("no price: merge", function()
+    local p = "no price: adjacent no-price gaps merge with their items: "
+    local V = recipe(12, "V", 20, 40, 50, 60)       -- reagent 112: no price
+    local steps, meta = run("cheapest", 1, 40, { U, V })
+    check(p .. "one gap", #meta.gaps == 1, #meta.gaps)
+    local g = meta.gaps[1] or {}
+    check(p .. "1-40", g.from == 1 and g.to == 40, tostring(g.from) .. "-" .. tostring(g.to))
+    check(p .. "two items", g.items and #g.items == 2, g.items and #g.items)
+    check(p .. "items sorted by name", g.items and g.items[1].name == "MatU" and g.items[2].name == "MatV")
+    check(p .. "two candidates", g.candidates and #g.candidates == 2, g.candidates and #g.candidates)
+end)
+
+section("no price: greens", function()
+    local p = "no price: priced greens the bridge rejected are listed: "
+    LazyProf.db.profile.includeGreenRecipes = false
+    local U50 = recipe(11, "U", 50, 70, 80, 90)
+    local G = recipe(4, "G", 1, 10, 20, 52)
+    local prices = { [104] = 100 }
+    check(p .. "G under the floor at 50", chance(50, G) < LazyProf.Constants.BRIDGE_MIN_CHANCE, chance(50, G))
+    local steps, meta = run("cheapest", 1, 60, { U50, G }, { prices = prices })
+    local gap
+    for _, g in ipairs(meta.gaps) do if g.from == 50 then gap = g end end
+    check(p .. "a gap at 50", gap ~= nil)
+    check(p .. "it is no price", gap and gap.reason == "no price", gap and gap.reason)
+    check(p .. "G is listed", gap and gap.greens and gap.greens[1] and gap.greens[1].recipe.id == 4)
+    check(p .. "its cost a point", gap and gap.greens and gap.greens[1] and gap.greens[1].costPerPoint > 0)
+    check(p .. "its colour", gap and gap.greens and gap.greens[1] and gap.greens[1].color == "green")
+    local before = meta.gaps[1] or {}
+    check(p .. "the stretch before 50 is a no recipe gap", before.reason == "no recipe" and before.to == 50,
+        tostring(before.reason) .. " " .. tostring(before.to))
+end)
+
+section("no price: unpriced greens", function()
+    local p = "no price: only unpriced green recipes -> no price gap: "
+    LazyProf.db.profile.includeGreenRecipes = false
+    local W = recipe(13, "W", 1, 5, 10, 60)          -- reagent 113: no price
+    check(p .. "W is green and over the floor at 20",
+        Utils.GetSkillColor(20, W.skillRange) == "green" and chance(20, W) >= LazyProf.Constants.BRIDGE_MIN_CHANCE)
+    local steps, meta = run("cheapest", 20, 30, { W })
+    check(p .. "no steps", #steps == 0, #steps)
+    check(p .. "one gap", #meta.gaps == 1, #meta.gaps)
+    local g = meta.gaps[1] or {}
+    check(p .. "reason", g.reason == "no price", g.reason)
+    check(p .. "W in candidates", g.candidates and #g.candidates == 1 and g.candidates[1].recipe.id == 13,
+        g.candidates and #g.candidates)
+    check(p .. "its reagent", g.items and g.items[1] and g.items[1].itemId == 113)
+    check(p .. "not listed as a rejected green", g.greens and #g.greens == 0)
+end)
+
+section("no price: stock", function()
+    local p = "no price: owned stock covers part of the run: "
+    local steps, meta = run("cheapest", 1, 40, { U }, { inventory = { [111] = 10 } })
+    check(p .. "first step is U", steps[1] and steps[1].recipe.id == 11)
+    check(p .. "every step is U", allSteps(steps, 11))
+    check(p .. "ten crafts in all", sumQuantity(steps, 11) == 10, sumQuantity(steps, 11))
+    check(p .. "ends at 11", math.abs(lastEnd(steps) - 11) < 1e-9, lastEnd(steps))
+    check(p .. "one gap", #meta.gaps == 1, #meta.gaps)
+    local g = meta.gaps[1] or {}
+    check(p .. "gap from 11, no price", math.abs((g.from or 0) - 11) < 1e-9 and g.reason == "no price",
+        tostring(g.from) .. " " .. tostring(g.reason))
+
+    -- 7 owned: a five-craft run, then a run cut to the 2 the stock covers
+    p = "no price: a run is cut to what the stock covers: "
+    steps, meta = run("cheapest", 1, 40, { U }, { inventory = { [111] = 7 } })
+    check(p .. "seven crafts in all", sumQuantity(steps, 11) == 7, sumQuantity(steps, 11))
+    check(p .. "the last run is 2", steps[#steps] and steps[#steps].quantity == 2,
+        steps[#steps] and steps[#steps].quantity)
+    check(p .. "ends at 8", math.abs(lastEnd(steps) - 8) < 1e-9, lastEnd(steps))
+    check(p .. "then a no price gap", meta.gaps[1] and meta.gaps[1].reason == "no price")
+
+    p = "no price: fastest ignores the stock cap: "
+    steps, meta = run("fastest", 1, 30, { U }, { inventory = { [111] = 7 } })
+    check(p .. "no gap", #meta.gaps == 0, #meta.gaps)
+    check(p .. "more than the stock", sumQuantity(steps, 11) > 7, sumQuantity(steps, 11))
+    check(p .. "first run as CalculateQuantity gives", steps[1] and steps[1].quantity
+        == LazyProf.PathfinderStrategies.fastest:CalculateQuantity(U, 1, 30, { U }, 0))
+end)
+
+section("no price: replay", function()
+    local p = "no price: a remembered range naming an unpriced recipe is not replayed: "
+    local ctx = { replay = { { from = 1, to = 40, recipeId = 11 }, at = 1 } }
+    local steps, meta = run("cheapest", 1, 30, { U, A }, { ctx = ctx })
+    check(p .. "every step is A", allSteps(steps, 1))
+end)
+
+section("no price: ReagentCostPerCraft", function()
+    local p = "no price: stock cap: "
+    local strategy = LazyProf.PathfinderStrategies.cheapest
+    local cost, priced, cap = SC.ReagentCostPerCraft(strategy, U, 1, 40, { [111] = 2 }, {}, 0, nil)
+    check(p .. "priced over the stock", priced == true)
+    check(p .. "cap 2", cap == 2, cap)
+    check(p .. "cost 0", cost == 0, cost)
+    cost, priced, cap = SC.ReagentCostPerCraft(strategy, U, 1, 40, {}, {}, 0, nil)
+    check(p .. "nothing owned: not priced, no cap", priced == false and cap == nil)
+    cost, priced, cap = SC.ReagentCostPerCraft(strategy, U, 1, 40, { [111] = 50 }, {}, 0, nil)
+    check(p .. "whole run owned: priced, no cap", priced == true and cap == nil)
+end)
+
+section("no price: UnpricedReagents", function()
+    local p = "no price: UnpricedReagents: "
+    local list = SC.UnpricedReagents(U, {}, {})
+    check(p .. "one entry", #list == 1 and list[1].itemId == 111 and list[1].name == "MatU")
+    check(p .. "owned for a craft: empty", #SC.UnpricedReagents(U, { [111] = 1 }, {}) == 0)
+    check(p .. "priced: empty", #SC.UnpricedReagents(U, {}, { [111] = 5 }) == 0)
+    check(p .. "zero price counts as none", #SC.UnpricedReagents(U, {}, { [111] = 0 }) == 1)
+end)
+
+-- A reagent without a buy price that the character makes from priced
+-- reagents has a made price (Pathfinder's madePrices, handed in the run
+-- context): the recipe is priced by it, never through the buy-price table.
+section("no price: made prices", function()
+    local p = "no price: made prices: "
+    local strategy = LazyProf.PathfinderStrategies.cheapest
+    local cost, priced = SC.ReagentCostPerCraft(strategy, U, 1, 40, {}, {}, 0, { madePrices = { [111] = 70 } })
+    check(p .. "priced by the made price", priced == true, priced)
+    check(p .. "costs the made price", cost == 70, cost)
+    cost, priced = SC.ReagentCostPerCraft(strategy, U, 1, 40, {}, { [111] = 50 }, 0, { madePrices = { [111] = 70 } })
+    check(p .. "a buy price wins over the made price", cost == 50, cost)
+    check(p .. "UnpricedReagents: a made price covers it", #SC.UnpricedReagents(U, {}, {}, { [111] = 70 }) == 0)
+    check(p .. "UnpricedReagents: a made price of zero does not count",
+        #SC.UnpricedReagents(U, {}, {}, { [111] = 0 }) == 1)
+    cost, priced = SC.ReagentCostPerCraft(strategy, U, 1, 40, {}, {}, 0, { madePrices = { [111] = 0 } })
+    check(p .. "ReagentCostPerCraft agrees on a zero made price", priced == false)
+    local steps, meta = run("cheapest", 1, 30, { U }, { prices = {}, ctx = { madePrices = { [111] = 70 } } })
+    check(p .. "planned with no gap", #meta.gaps == 0 and allSteps(steps, 11), #meta.gaps)
+    steps, meta = run("cheapest", 1, 30, { U }, { prices = {} })
+    check(p .. "without it a no-price gap", meta.gaps[1] and meta.gaps[1].reason == SC.GAP_NO_PRICE)
+end)
+
+
+section("no price: gap stage", function()
+    local p = "no price: the gap stage carries what the window shows: "
+    local steps, meta = run("cheapest", 1, 40, { U })
+    local path = { targetSkill = 40, steps = steps, gaps = meta.gaps }
+    local stages = Stages.Build(path, { prices = PRICES })
+    local gap = stages[1] or {}
+    check(p .. "a gap stage", gap.kind == "gap", gap.kind)
+    check(p .. "its reason", gap.reason == "no price", gap.reason)
+    check(p .. "its items", gap.items and gap.items[1] and gap.items[1].name == "MatU")
+    check(p .. "one alternative", gap.alternatives and #gap.alternatives == 1, gap.alternatives and #gap.alternatives)
+    local alt = gap.alternatives and gap.alternatives[1] or {}
+    check(p .. "unpriced", alt.kind == "unpriced", alt.kind)
+    check(p .. "its unpriced reagent", alt.unpricedNames and alt.unpricedNames[1] == "MatU")
+    check(p .. "its recipe, colour, skill-ups", alt.recipe and alt.recipe.id == 11 and alt.color == "orange"
+        and alt.expectedSkillups == 1)
+    check(p .. "fee and unavailable", alt.fee == 0 and alt.unavailable == false)
+
+    p = "no price: gap stage with greens: unpriced first: "
+    LazyProf.db.profile.includeGreenRecipes = false
+    local U50 = recipe(11, "U", 50, 70, 80, 90)
+    local G = recipe(4, "G", 1, 10, 20, 52)
+    steps, meta = run("cheapest", 1, 60, { U50, G }, { prices = { [104] = 100 } })
+    stages = Stages.Build({ targetSkill = 60, steps = steps, gaps = meta.gaps }, { prices = { [104] = 100 } })
+    local priced
+    for _, s in ipairs(stages) do if s.kind == "gap" and s.reason == "no price" then priced = s end end
+    check(p .. "a no price gap stage", priced ~= nil)
+    local alts = priced and priced.alternatives or {}
+    check(p .. "two alternatives", #alts == 2, #alts)
+    check(p .. "unpriced U first", alts[1] and alts[1].kind == "unpriced" and alts[1].recipe.id == 11)
+    check(p .. "then green G with its cost a point", alts[2] and alts[2].kind == "green" and alts[2].recipe.id == 4
+        and alts[2].costPerPoint > 0 and alts[2].unpricedNames == nil)
+    local noRecipe
+    for _, s in ipairs(stages) do if s.kind == "gap" and s.reason == "no recipe" then noRecipe = s end end
+    check(p .. "a no recipe gap stage has no alternatives", noRecipe and #(noRecipe.alternatives or {}) == 0)
 end)
 
 

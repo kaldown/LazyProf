@@ -75,12 +75,12 @@ addon.Utils = {
 
 assert(loadfile("Core/Init.lua"))("LazyProf", addon)
 assert(loadfile("Modules/Recipes/Availability.lua"))("LazyProf", addon)
-assert(loadfile("Modules/Recipes/SelfFound.lua"))("LazyProf", addon)
 assert(loadfile("Modules/Pathfinder/Pins.lua"))("LazyProf", addon)
 assert(loadfile("Modules/Pathfinder/StrategyCore.lua"))("LazyProf", addon)
 assert(loadfile("Modules/Pathfinder/Strategies/Cheapest.lua"))("LazyProf", addon)
 local LP = _G.LazyProf
 assert(LP == addon, "Init.lua did not expose the shared addon table as _G.LazyProf")
+local realRecalculate = LP.Recalculate   -- sections below replace it with counters
 
 -- ---------------------------------------------------------------------------
 -- Harness
@@ -151,20 +151,20 @@ end)
 -- C: OnItemInfoReceived drives the coalescing path (not the per-event recalc)
 -- ===========================================================================
 section("C", function()
-    LP.PriceManager = { flooredItems = { [123] = true, [456] = true }, cache = { [123] = {} } }
+    -- Reagent prices never wait for item data (no stand-in price to refine):
+    -- an arrival alone schedules nothing.
+    LP.PriceManager = { cache = { [123] = { price = 5 } } }
     local schedCount = 0
     local saved = LP.ScheduleItemInfoRecalc
     LP.ScheduleItemInfoRecalc = function(_self) schedCount = schedCount + 1 end
 
-    LP:OnItemInfoReceived("e", 999, true)   -- not a floored item
-    check("C unfloored item -> no schedule", schedCount == 0, schedCount)
-
-    LP:OnItemInfoReceived("e", 123, true)   -- floored -> coalesced schedule + cleared
-    check("C floored item -> one coalesced schedule", schedCount == 1, schedCount)
-    check("C floored item cleared from flooredItems", LP.PriceManager.flooredItems[123] == nil)
-
-    LP:OnItemInfoReceived("e", 456, false)  -- success == false -> ignored
-    check("C failed item-info -> no schedule", schedCount == 1, schedCount)
+    LP:OnItemInfoReceived("e", 999, true)
+    check("C item nothing waits for -> no schedule", schedCount == 0, schedCount)
+    LP:OnItemInfoReceived("e", 123, true)
+    check("C a priced reagent's data -> no schedule, cache kept", schedCount == 0
+        and LP.PriceManager.cache[123] ~= nil, schedCount)
+    LP:OnItemInfoReceived("e", 456, false)
+    check("C failed item-info -> no schedule", schedCount == 0, schedCount)
 
     -- A crafted item a sale value is waiting for: its arrival plans again
     -- through the same coalescing path, and so does its failure (the "still
@@ -178,16 +178,13 @@ section("C", function()
         return was
     end }
     LP:OnItemInfoReceived("e", 700, true)
-    check("C waited sale item -> one coalesced schedule", schedCount == 2, schedCount)
+    check("C waited sale item -> one coalesced schedule", schedCount == 1, schedCount)
     LP:OnItemInfoReceived("e", 701, false)
-    check("C waited sale item that failed -> scheduled too", schedCount == 3, schedCount)
+    check("C waited sale item that failed -> scheduled too", schedCount == 2, schedCount)
     check("C the sale module is told the outcome", told[1] == "700:true" and told[2] == "701:false", table.concat(told, " "))
     LP:OnItemInfoReceived("e", 999, true)
-    check("C unrelated item with sale values present -> no schedule", schedCount == 3, schedCount)
-    LP.PriceManager.flooredItems[800] = true
-    waited[800] = true
-    LP:OnItemInfoReceived("e", 800, true)
-    check("C floored reagent that is also a waited item -> one schedule, not two", schedCount == 4, schedCount)
+    check("C unrelated item with sale values present -> no schedule", schedCount == 2, schedCount)
+    check("C no list of floored items is created", LP.PriceManager.flooredItems == nil)
     LP.SaleValue = nil
 
     LP.ScheduleItemInfoRecalc = saved
@@ -249,7 +246,7 @@ section("C3", function()
         WaitsForIcon = function(_, itemId) return waiting[itemId] == true end,
     }
     LP.Recalculate = function() recalcs = recalcs + 1 end
-    LP.PriceManager = { flooredItems = {}, cache = {} }
+    LP.PriceManager = { cache = {} }
 
     -- The wiring: only items the window waits for, and only when loaded.
     local redraws = 0
@@ -263,12 +260,13 @@ section("C3", function()
     LP:OnItemInfoReceived("e", 9001, true)
     check("C3 a waited item -> one redraw scheduled", redraws == 1, redraws)
     check("C3 and no recalculation scheduled", scheduledRecalcs == 0, scheduledRecalcs)
-    -- An item that plans again anyway (a floored reagent) needs no redraw of
-    -- its own: the recalculation draws the window.
-    LP.PriceManager.flooredItems[9002] = true
+    -- An item that plans again anyway (a crafted item a sale value waited
+    -- for) needs no redraw of its own: the recalculation draws the window.
+    LP.SaleValue = { OnItemInfo = function(_, itemId) return itemId == 9002 end }
     LP:OnItemInfoReceived("e", 9002, true)
     check("C3 an item that plans again -> the recalculation only", scheduledRecalcs == 1 and redraws == 1,
         tostring(scheduledRecalcs) .. "/" .. tostring(redraws))
+    LP.SaleValue = nil
     LP.ScheduleIconRedraw = savedRedraw
     LP.ScheduleItemInfoRecalc = savedSched
 
@@ -581,6 +579,61 @@ section("K", function()
     _G.Syndicator = nil
     Inventory:InvalidateCache()
     LP.Client, LP.db, LP.Debug = savedClient, savedDb, savedDebug
+end)
+
+-- ===========================================================================
+-- R: a calculation refused for a missing requirement shows its notice, not
+-- the "no recipe data" one, and drops the path shown before
+-- ===========================================================================
+section("R", function()
+    assert(loadfile("Modules/Guide/Text.lua"))("LazyProf", LP)
+    local savedPF, savedClient, savedWindow, savedArrow = LP.Pathfinder, LP.Client, LP.GuideWindow, LP.ArrowManager
+    local savedInventory, savedNoData = LP.Inventory, LP.ShowNoDataNotice
+    local shown, noData, hidden = {}, 0, 0
+    LP.Inventory = nil
+    LP.ArrowManager = nil
+    LP.Pathfinder = {
+        currentPath = { steps = {} },
+        Calculate = function() return nil, "selfFound" end,
+    }
+    LP.Client = { IsOpen = function() return true end, GetLine = function() return "cooking", 100 end }
+    local dropped = 0
+    LP.GuideWindow = {
+        ShowRequirementNotice = function(_, text) shown[#shown + 1] = text end,
+        DropShoppingPath = function() dropped = dropped + 1 end,
+        HideLive = function() hidden = hidden + 1 end,
+        RefreshPlanning = function() end,
+    }
+    LP.ShowNoDataNotice = function() noData = noData + 1 end
+    local savedPM, expired = LP.PriceManager, 0
+    LP.PriceManager = { ExpireUnpriced = function() expired = expired + 1 end }
+    LP.unpricedExpired = nil
+    LP.Recalculate = realRecalculate
+    LP:Recalculate("test")
+    check("R the first full recalculation expires cached no-prices", expired == 1, expired)
+    LP:Recalculate("test")
+    check("R only once", expired == 1, expired)
+    LP.PriceManager = savedPM
+    shown, hidden = {}, 0
+    LP.Pathfinder.currentPath = { steps = {} }
+    LP:Recalculate("test")
+    check("R the Self-Found notice is passed on", shown[1] == "LazyProf plans with auction house prices, so it does not plan for Self-Found characters.",
+        shown[1])
+    check("R the old path is dropped", LP.Pathfinder.currentPath == nil)
+    check("R the live view was hidden first", hidden == 1, hidden)
+    check("R no 'no recipe data' notice", noData == 0, noData)
+    -- No notice key: the old behaviour.
+    LP.Pathfinder.Calculate = function() return nil end
+    LP:Recalculate("test")
+    check("R no key: the 'no recipe data' notice", noData == 1 and #shown == 1, noData)
+    -- Profession window closed: no notice.
+    LP.Pathfinder.Calculate = function() return nil, "noAddon" end
+    LP.Client.IsOpen = function() return false end
+    LP:Recalculate("test")
+    check("R window closed: nothing shown", #shown == 1, #shown)
+    check("R window closed: the merchant's path is dropped all the same", dropped == 1, dropped)
+    LP.Pathfinder, LP.Client, LP.GuideWindow, LP.ArrowManager = savedPF, savedClient, savedWindow, savedArrow
+    LP.Inventory, LP.ShowNoDataNotice = savedInventory, savedNoData
 end)
 
 print(string.format("\n%d/%d checks passed", total - failures, total))

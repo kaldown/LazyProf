@@ -117,27 +117,42 @@ the path chose other recipes than you expected, or you are not sure whether your
 data is current. Run it with a path calculated (open a profession window first). Works on
 every client.
 
-**Which price wins:** a vendor price first; then an Auctionator price `seen today`, once you
-have been at the auction house since login or /reload (a scan made this session is newer
-than the TSM data loaded at login; Auctionator only reports whole days, so "today" alone
-could be this morning); then the market sources in `order` (TSM first by default, with its
-own fallback values); then the vendor sell estimate. Closing the auction house expires the
-5-minute price cache, so the next path reads a scan you just made.
+**Which price wins:** a vendor price first (a price seen at a merchant, then TSM's and
+Auctionator's merchant data, then the list of vendor items LazyProf ships); then an
+Auctionator price `seen today`, once you have been at the auction house since login or
+/reload (a scan made this session is newer than the TSM data loaded at login; Auctionator
+only reports whole days, so "today" alone could be this morning); then the market sources in
+`order` (TSM first by default, with its own fallback values). Nothing else: a reagent none of
+these prices has no price, and LazyProf never makes one up (no vendor sell value, no
+placeholder copper). Closing the auction house expires the 5-minute price cache, so the next
+path reads a scan you just made.
+
+A recipe (pattern) bought at the auction house needs a recent price: a fresh Auctionator
+price, else TSM's minimum buyout, else an Auctionator price less than `staleAfterDays` old.
+An older Auctionator price, or one whose age Auctionator cannot tell, does not make the
+recipe buyable.
+
+LazyProf plans only with TSM or Auctionator installed and with auction data for the reagents
+in range that are not vendor items; it does not plan for a Self-Found character. The
+`requirement:` line says which of these stopped it.
 
 | Line | Meaning |
 |------|---------|
-| `diag prices: tsm=.. auctionator=.. auctionatorAge=.. vendor=.. order=.. tsmSource=.. sellFallback=.. staleAfterDays=N` | Which price sources are installed, the market source order, the TSM value LazyProf asks for, whether the vendor sell estimate is used, and after how many days an Auctionator price counts as stale. `auctionatorAge=false` means Auctionator cannot tell the age of its prices. |
+| `diag prices: tsm=.. auctionator=.. auctionatorAge=.. vendor=.. order=.. tsmSource=.. staleAfterDays=N` | Which price sources are installed, the market source order, the TSM value LazyProf asks for, and after how many days an Auctionator price counts as stale. `auctionatorAge=false` means Auctionator cannot tell the age of its prices (then no Auctionator price counts for a recipe at all, only TSM's). |
 | `note: ...` | TSM does not tell other addons when its data was synced: check the TSM desktop app for its last sync. |
-| `summary: reagents=N tsm=.. auctionator=.. vendor=.. estimate=.. loading=.. noPrice=.. stale=.. oldestAuctionatorDays=..` | How the path's reagents were priced, as the last calculation used them. `estimate` = only the vendor sell value was available; `loading` = no price yet because the item data is still loading; `noPrice` = no auction price and no sell value (or the sell estimate is off), so a scan is needed; `stale` = Auctionator prices `staleAfterDays` or more days old. |
+| `requirement: tsm=.. auctionator=.. planning=on` / `planning=off (<reason>)` | Whether the planner may plan. `selfFound` = the game marks the character Self-Found; `noAddon` = neither TSM nor Auctionator is installed; `noData` = an auction addon is there but has no price for any reagent in range that is not a vendor item (visit the auction house and scan it). Printed before `path: no path yet`. |
+| `summary: reagents=N tsm=.. auctionator=.. vendor=.. noPrice=.. stale=.. oldestAuctionatorDays=..` | How the path's reagents were priced, as the last calculation used them. `noPrice` = no vendor and no auction price, so a scan is needed (or get the reagent yourself); `stale` = Auctionator prices `staleAfterDays` or more days old. |
 | `route: kept=<name> candidates=N planned in <ms> ms keep margin=<money>` | Which candidate route the planner kept. Under Cheapest it plans up to four and keeps the one you pay least for: `market` (market prices, nothing owned: the route as it was before sale value and stock counted), `sale` (recipes ranked by cost after what the craft sells for), `stock` (as `sale`, with your stock counted against whole runs) and `previous` (the plan in hand: the route kept by the last calculation, carried on from your current skill; planned only while you own a reagent that some usable recipe takes). Of the first three the cheapest wins; `previous` is kept instead unless it is dearer than `market` or another route is clearly cheaper (by more than 5% of what the market route costs with nothing owned), so a plan you bought the reagents for does not change over small differences. `keep margin` is that amount (printed only when a plan in hand was planned). Pinning or resetting a recipe forgets the remembered recipe for that skill range. Fastest plans one route, named `fastest`. |
-| `candidate <name>: net=.. spend=.. sale=..` | What that route costs you: `spend` = reagents still to buy with your stock taken off, plus recipes; `sale` = what its crafts sell for; `net` = spend minus sale (`gain` when the crafts sell for more). `(not eligible: ...)` marks a route that covers less of the skill range than the market route, so it cannot be kept. |
+| `candidate <name>: net=.. spend=.. sale=..` | What that route costs you: `spend` = reagents still to buy with your stock taken off, plus recipes; `sale` = what its crafts sell for; `net` = spend minus sale (`gain` when the crafts sell for more). `(covers less: leaves N more skill points uncovered)` marks a route that covers less of the skill range than the best candidate, so it cannot be kept. |
 | `sale values: mode=.. counted=N ranked=N loading=N` | The "Count what crafts sell for" setting, how many recipes have a sale value, how many of those may be used for ranking (every reagent has a real price) and how many crafted items are still waiting for item data. |
+| `gap <from>-<to> <reason>: <itemId> <name>, ... \| candidates: <recipeId> <name>, ...` | A stretch the plan does not cover. `no recipe` = no usable recipe there; `no price` = recipes exist but a reagent they need has no price (the items listed). `candidates` are the recipes that could cover it if you get those reagents yourself. Items and candidates are left out when there are none. |
+| `recipe <id> <name>: <price> <source>` | A recipe of the plan bought at the auction house, once per recipe: the price counted and where it came from (`Auctionator, seen 2 days ago`, `TSM price`). |
 | `<itemId> <name>: <price> <source> \| tsm=.. auctionator=.. vendor=.. sell=..` | One reagent: the price LazyProf uses and where it came from, then what each source says (`n/a` = source not installed, `-` = no value; `(DBMarket)` is the TSM value that answered, `(2d)` the Auctionator age in days). |
 | `... DISAGREE` | TSM and Auctionator differ by more than half for this item: one of them is likely out of date. |
+| `... AH ABOVE VENDOR` | An auction price is more than 1.5 times the vendor price of this item: the vendor price is the one used; buy it at a vendor. |
 | `... STALE` | The price used is an Auctionator price at least `staleAfterDays` old: rescan the auction house. |
 
-What to do: `loading` items fill in by themselves as the client loads item data (`/reload`
-if they stay); `noPrice`, `stale` or `DISAGREE` items need a fresh auction scan (Auctionator)
+What to do: `noPrice`, `stale` or `DISAGREE` items need a fresh auction scan (Auctionator)
 or a desktop-app sync (TSM). The arrow tooltip shows the same summary and warnings, so does
 the price line of the window (under More options; hover it), the cost boxes show the first
 warning in orange, and the tooltip of a reagent row shows that item's price and source.
@@ -220,7 +235,7 @@ Syndicator addon only; without it only the bags of the character you play count.
 | `bag[N] slots=.. used=..` | Each carried bag as the client reports it: bags 0-5 on WoW Forever (5 is the reagent bag), 0-4 on the other clients (there without `used=`, and after an `api:` line saying which container calls the client has). |
 | `adapter bags: items=N` | How many different items LazyProf reads in your bags. |
 | `source: Syndicator (...)` / `source: the bags only (Syndicator is not installed)` | Where stock outside the bags comes from. |
-| `settings: bank=.. alts=.. guildBank=.. selfFound=.. gameSelfFound=..` | The three stock options, the Self-Found setting and the game's own Self-Found flag. Either of the last two makes the character Self-Found for stock: no alt stock and no guild bank then. |
+| `settings: bank=.. alts=.. guildBank=.. gameSelfFound=..` | The three stock options and the game's own Self-Found flag. LazyProf does not plan for a Self-Found character (it plans with auction house prices). |
 | `syndicator: not installed` | Syndicator is missing: only the bags count. |
 | `syndicator: characters=N current="Name-Realm"` | How many characters Syndicator knows, and which one it takes for the character you play. |
 | `syndicator character: "Name-Realm" [current] key=value ...` | One line per character Syndicator knows (at most 60, then `syndicator: N more`): its full name, `[current]` for the one you play, and every plain value (text, number, true/false) of its record's `details`, sorted by key. `details: none`, `record: none` or `record: <error>` say that part could not be read. On WoW Forever Syndicator records the ruleset as the realm ("PvP"). |
@@ -408,8 +423,8 @@ Verify CraftLib is loaded and has profession data:
 
 4. Verify pricing:
    - `/lp diag prices` lists every reagent price of the path and where it came from
-   - A reagent with no auction price is estimated from its vendor sell value (the
-     "Estimate from vendor sell value when no AH price" option, on by default)
+   - A reagent with no vendor or auction price has no price: recipes that need it are not
+     ranked on a guess; the stretch they would cover is shown as uncovered (`gap ...` lines)
 
 5. Under Cheapest the recipe is not chosen by reagent cost alone: what the craft sells
    for and what you own count too. See "My Path Changed Although Nothing Looks Different".
@@ -491,7 +506,8 @@ A window that was last on the Guide or Steps tab opens on Path.
 Every amount that is part of a sum is written to the copper, so that what the window shows
 adds up: the cost boxes, the cost of each step, "Learn first" fees, the recipe rows and
 the totals, and the merchant panel. "You spend" equals the total in the head of the
-"Buy" group plus the total in the head of the "Learn" group on the Shopping tab, and the merchant panel's rows add up to "Buy all". The cost columns and
+"Buy" group plus the total in the head of the "Learn" group on the Shopping tab, and the
+merchant panel's rows add up to "Buy all". The cost columns and
 the merchant panel's rows used to show only the two largest units, and then they did not.
 Only comparisons stay short: the difference shown for an alternative ("+14s") and the cost
 per craft in an opened row (More options).
@@ -505,9 +521,9 @@ Syndicator addon. "Include bank items" and "Include alt characters" are on by de
 (Settings, Display, "Your stock"); without Syndicator they are greyed out and only the bags
 of the character you play count, and the Shopping tab says so in its first line ("Only the
 bags of this character are counted. Install Syndicator to count your bank and alts too.").
-"Include guild bank" is off by default. A character in Self-Found mode (the setting, or the
-game's own mark) counts no alt stock and no guild bank. Stock that is counted but not in your
-bags is listed under "Collect first" on the Shopping tab. `/lp diag stock` shows where the
+"Include guild bank" is off by default. LazyProf does not plan for a character the game
+marks Self-Found. Stock that is counted but not in your bags is listed under "Collect first"
+on the Shopping tab. `/lp diag stock` shows where the
 stock is counted from and what Syndicator knows of each character.
 
 ### Nothing Left / Target Reached

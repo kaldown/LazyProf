@@ -102,6 +102,9 @@ function harness.loadLazyProf(files)
     -- Nothing owned: snapshots pin pure market-price scoring.
     LazyProf.Inventory = { ScanAll = function() return {}, {} end }
     LazyProf.db = { profile = {}, char = { learnedRecipes = {}, priceCache = {} }, global = { characters = {} } }
+    -- An auction addon is installed (the planner plans nothing without one);
+    -- a loaded provider file replaces the entry.
+    LazyProf.PriceProviders = { tsm = { name = "TSM", IsAvailable = function() return true end } }
     for _, path in ipairs(files) do
         loadChunk(path, "LazyProf", LazyProf)
         if path == "Core/Config.lua" then

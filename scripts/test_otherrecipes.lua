@@ -411,4 +411,57 @@ for _, family in ipairs({ "forever", "classic" }) do
     end)
 end
 
+
+-- A "no price" gap at 200-300 after the Gloves and the Shirt: the Bass has
+-- a reagent without an auction price.
+local BASS = W.recipe(6, "Bass", 190, 250, 270, 300)
+local function noPriceGap()
+    return { from = 200, to = 300, reason = "no price", items = { { itemId = 106, name = "MatBass" } },
+        candidates = { { recipe = BASS, color = "orange", expectedSkillups = 1 } }, greens = {} }
+end
+local function gapStageOf(view)
+    for _, stage in ipairs(view.stages) do
+        if stage.kind == "gap" then return stage end
+    end
+end
+
+for _, family in ipairs({ "forever", "classic" }) do
+    T.section(family .. ": a no price gap", function()
+        local p = family .. ": gap: "
+        local env = load(family)
+        local other = env.addon.OtherRecipes
+        env.window:Update(path({ gaps = { noPriceGap() } }))
+        T.check(p .. "fixture: the gap's button on the Crafts tab", W.findButton(env.window, "Other recipes (1)") ~= nil)
+        press(env, "Other recipes (1)")
+        T.eq(p .. "the panel shows", other.frame.shown, true)
+        T.eq(p .. "about the gap", other.from, 200)
+        T.eq(p .. "no recipe of its own", other.recipeId, nil)
+        T.eq(p .. "its title row", other.list.rows[1].desc.text .. " | " .. other.list.rows[1].desc.right, "Gap | skill 200 to 300")
+        T.eq(p .. "one alternative", #altRows(other), 1)
+        T.eq(p .. "the button is held down", actionButton(env, "Other recipes (1)").pressed, true)
+
+        env.window:Update(pathAfterSkillUp())   -- gaps of W.path: a no recipe gap at 200
+        T.eq(p .. "a no recipe gap at the same skill: it closes", other.frame.shown, false)
+
+        env.window:Update(path({ gaps = { noPriceGap() } }))
+        other:Show(gapStageOf(env.window.view))
+        T.eq(p .. "Show with the gap stage", other.frame.shown, true)
+        local again = path({ currentSkill = 144, actualSkill = 144, gaps = { noPriceGap() }, steps = {
+            W.step(W.GLOVES, 144, 150, 6, 600), W.step(W.GLOVES, 150, 160, 12, 1200), W.step(W.SHIRT, 160, 200, 40, 8000) } })
+        env.window:Update(again)
+        T.eq(p .. "a new view with the gap at the same skill: still open", other.frame.shown and other.from, 200)
+        T.eq(p .. "still its rows", other.list.rows[1].desc.text, "Gap")
+
+        env.calls = {}
+        pressUse(env, other, 1)
+        local pins = env.addon.CharStore:Profession("tailoring").pins
+        T.check(p .. "Use pins the gap's range", #pins == 1 and pins[1].from == 200 and pins[1].to == 300
+            and pins[1].recipeId == 6)
+        env.addon.Pins.RemoveAt(pins, 200)
+
+        env.window:Update(path({ gaps = {} }))
+        T.eq(p .. "the gap gone: it closes", other.frame.shown, false)
+    end)
+end
+
 T.finish()

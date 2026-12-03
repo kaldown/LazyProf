@@ -161,12 +161,13 @@ function Availability:IsRecipeAvailableUncached(recipe)
 
     -- 4. Quest/Rep/Drop/World Drop/Unknown - check AH
     if recipeItemId then
-        local ahPrice, ahSource = self:GetAHPrice(recipeItemId)
+        local ahPrice, ahSource, ahAge = self:GetAHPrice(recipeItemId)
         if ahPrice then
             return true, {
                 type = "ah",
                 price = ahPrice,
                 source = ahSource,
+                ageDays = ahAge,
                 itemId = recipeItemId
             }
         end
@@ -239,22 +240,27 @@ function Availability:FindRecipeInInventory(itemId)
 end
 
 -- Check if an item is listed on the Auction House
--- Returns: price (copper), source ("TSM"|"Auctionator") or nil, nil if not listed
+-- Returns: price (copper), source ("TSM"|"Auctionator"), ageDays (days since
+-- Auctionator last saw it; nil for TSM), or nil when no recent price is known.
+-- An Auctionator price counts only when its age is known and below
+-- Constants.PRICE_STALE_DAYS: a pattern seen weeks ago is not buyable now.
 function Availability:GetAHPrice(itemId)
     if not itemId then
         return nil, nil
     end
 
+    local auctionator = Auctionator and Auctionator.API and Auctionator.API.v1
+    local age
+    if auctionator and auctionator.GetAuctionAgeByItemID then
+        age = auctionator.GetAuctionAgeByItemID("LazyProf", itemId)
+    end
+
     -- A fresh Auctionator price (seen today, auction house visited this
     -- session) is newer than TSM's snapshot (same rule as PriceManager:GetPriceInfo).
-    local auctionator = Auctionator and Auctionator.API and Auctionator.API.v1
-    if auctionator and auctionator.GetAuctionAgeByItemID then
-        local age = auctionator.GetAuctionAgeByItemID("LazyProf", itemId)
-        if LazyProf.PriceManager:IsFreshAge(age) then
-            local price = auctionator.GetAuctionPriceByItemID("LazyProf", itemId)
-            if price and price > 0 then
-                return price, "Auctionator"
-            end
+    if auctionator and LazyProf.PriceManager:IsFreshAge(age) then
+        local price = auctionator.GetAuctionPriceByItemID("LazyProf", itemId)
+        if price and price > 0 then
+            return price, "Auctionator", age
         end
     end
 
@@ -267,11 +273,12 @@ function Availability:GetAHPrice(itemId)
         end
     end
 
-    -- Fallback to Auctionator
-    if Auctionator and Auctionator.API and Auctionator.API.v1 then
-        local price = Auctionator.API.v1.GetAuctionPriceByItemID("LazyProf", itemId)
+    -- Fallback to Auctionator, only with a recent age (without the age call
+    -- the age cannot be told, so nothing).
+    if auctionator and type(age) == "number" and age < LazyProf.Constants.PRICE_STALE_DAYS then
+        local price = auctionator.GetAuctionPriceByItemID("LazyProf", itemId)
         if price and price > 0 then
-            return price, "Auctionator"
+            return price, "Auctionator", age
         end
     end
 

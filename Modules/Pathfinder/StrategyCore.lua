@@ -3,9 +3,16 @@
 -- A strategy supplies ScoreRecipe, GetCandidates, CalculateQuantity,
 -- CalculateTotalCostAndSkillups, GetExpectedSkillups, ConsumeReagents and
 -- FindNextRecipeSkill, plus an optional `logScoring` flag that enables the
--- per-skill scoring debug output.
+-- per-skill scoring debug output and an optional `ranksByPrice` flag (a run
+-- is then cut where owned stock of a reagent without a price runs out).
 --
 -- Run returns `steps, meta` with meta = { complete = bool, gaps = { {from, to, reason}, ... } }.
+-- reason is GAP_NO_RECIPE, or GAP_NO_PRICE when recipes were there but each
+-- needs a reagent to buy without a price; such a gap also carries
+-- items = { {itemId, name}, ... } (by name), candidates = { {recipe, color,
+-- expectedSkillups}, ... } and greens = { {recipe, color, expectedSkillups,
+-- costPerPoint}, ... } (priced green recipes the bridge turned down). The
+-- loop never picks a recipe whose score is math.huge itself; a pin may.
 -- When no recipe can be chosen at the simulated skill the loop never stops
 -- silently: (1) with green recipes excluded by the setting it retries with
 -- green allowed, keeping only recipes whose skill-up chance is at least
@@ -16,6 +23,9 @@ local ADDON_NAME, LazyProf = ...
 local Utils = LazyProf.Utils
 
 local GAP_NO_RECIPE = "no recipe"
+-- Recipes there were, but every one needs a reagent to buy that has no price
+-- (Cheapest never picks such a recipe itself).
+local GAP_NO_PRICE = "no price"
 
 -- The lowest skill above `skill` at which a recipe becomes learnable; false
 -- when there is none. (A run is cut there: the new recipe may be better.)
@@ -55,21 +65,56 @@ end
 -- ctx: the run's scoring context or nil ({ recipes, bridge, costMemo, ... }).
 --   Within one scoring pass (same skill, same stock) a recipe's result is
 --   kept in ctx.costMemo, and the next recipe unlock is looked up once.
--- Returns cost, priced. priced is false when a reagent that has to be bought
--- has no price (or one not above zero); such a reagent adds nothing to the
--- cost. A reagent the stock covers for the whole run needs no price.
+-- Returns cost, priced, stockCap. priced is false when a reagent that has to
+-- be bought has no price (or one not above zero); such a reagent adds
+-- nothing to the cost. A reagent the stock covers for the whole run needs no
+-- price. A reagent with no price that the stock covers for at least one
+-- craft but not for the whole run caps the run: stockCap is the number of
+-- crafts the stock covers (the lowest over such reagents), the cost is
+-- worked out over that many crafts and priced stays true. stockCap is nil
+-- otherwise.
 local function ReagentCostPerCraft(strategy, recipe, skill, targetSkill, inventory, prices, racialBonus, ctx)
     local memo = ctx and ctx.costMemo
+    -- A reagent with no buy price that the shopping list makes is priced by
+    -- what making it costs (ctx.madePrices, see Pathfinder); never written
+    -- into `prices`.
+    local madePrices = ctx and ctx.madePrices
+    local function priceOf(itemId)
+        local price = prices[itemId]
+        if price ~= nil and price > 0 then return price end
+        local made = madePrices and madePrices[itemId]
+        if made ~= nil and made > 0 then return made, true end
+        return nil
+    end
     local known = memo and memo[recipe]
     if known then
-        return known[1], known[2]
+        return known[1], known[2], known[3]
     end
 
-    local cost, priced = 0, true
+    -- The cost of one craft over a run of `quantity` crafts (nil: nothing
+    -- owned is looked at, so no quantity is needed).
+    local function costOver(quantity)
+        local cost = 0
+        for _, reagent in ipairs(recipe.reagents) do
+            local price = priceOf(reagent.itemId) or 0
+            local owned = inventory[reagent.itemId] or 0
+            if owned <= 0 then
+                cost = cost + (price * reagent.count)
+            else
+                local toBuy = math.max(0, reagent.count * quantity - owned)
+                if toBuy > 0 then
+                    cost = cost + price * toBuy / quantity
+                end
+            end
+        end
+        return cost
+    end
+
+    local cost, priced, cap = 0, true, nil
     local quantity
     for _, reagent in ipairs(recipe.reagents) do
-        local price = prices[reagent.itemId]
-        local hasPrice = (price ~= nil and price > 0)
+        local price = priceOf(reagent.itemId)
+        local hasPrice = price ~= nil
         if not hasPrice then
             price = 0
         end
@@ -95,28 +140,62 @@ local function ReagentCostPerCraft(strategy, recipe, skill, targetSkill, invento
             end
             local toBuy = math.max(0, reagent.count * quantity - owned)
             if toBuy > 0 then
-                if not hasPrice then priced = false end
-                cost = cost + price * toBuy / quantity
+                if hasPrice then
+                    cost = cost + price * toBuy / quantity
+                elseif owned >= reagent.count then
+                    local covers = math.floor(owned / reagent.count)
+                    cap = cap and math.min(cap, covers) or covers
+                else
+                    priced = false
+                end
             end
         end
     end
 
-    if memo then
-        memo[recipe] = { cost, priced }
+    if not priced then
+        cap = nil
+    elseif cap then
+        cost = costOver(cap)
     end
-    return cost, priced
+
+    if memo then
+        memo[recipe] = { cost, priced, cap }
+    end
+    return cost, priced, cap
+end
+
+-- The reagents of `recipe` that have no price (none, or not above zero; a
+-- made price above zero, madePrices[itemId], counts as one, as in
+-- ReagentCostPerCraft) and that the
+-- stock does not cover for one craft: { { itemId, name }, ... } in the
+-- recipe's order.
+local function UnpricedReagents(recipe, inventory, prices, madePrices)
+    local list = {}
+    inventory = inventory or {}
+    for _, reagent in ipairs(recipe.reagents or {}) do
+        local price = prices[reagent.itemId]
+        local made = madePrices and madePrices[reagent.itemId]
+        if not (price ~= nil and price > 0) and not (made ~= nil and made > 0)
+                and (inventory[reagent.itemId] or 0) < reagent.count then
+            list[#list + 1] = { itemId = reagent.itemId, name = reagent.name }
+        end
+    end
+    return list
 end
 
 -- Best first. A recipe that costs nothing (ScoreRecipe's second value,
 -- `leaves`: what one craft leaves the player) comes before every recipe that
 -- costs something; among those, the one that leaves more per craft; then the
 -- lowest score. A strategy that gives no second value is ranked by score
--- alone, exactly as before (ruling P130).
+-- alone, exactly as before (ruling P130). Equal on all of that, the lower
+-- recipe id comes first, so the order is total: which of two equal recipes
+-- wins never depends on the other candidates or on table.sort's order.
 local function Better(a, b)
     local freeA, freeB = a.leaves ~= nil, b.leaves ~= nil
     if freeA ~= freeB then return freeA end
     if freeA and a.leaves ~= b.leaves then return a.leaves > b.leaves end
-    return a.score < b.score
+    if a.score ~= b.score then return a.score < b.score end
+    return a.recipe.id < b.recipe.id
 end
 
 -- Score every candidate and return the alternatives list, best first (Better).
@@ -143,8 +222,8 @@ local function ScoreCandidates(strategy, candidates, skill, targetSkill, invento
         local expectedSkillups = strategy:GetExpectedSkillups(recipe, skill, racialBonus)
 
         -- Per-craft cost for display, by the same rule the scoring uses
-        local craftCost = ReagentCostPerCraft(strategy, recipe, skill, targetSkill, inventory, prices,
-            racialBonus, scoreCtx)
+        local craftCost, priced, stockCap = ReagentCostPerCraft(strategy, recipe, skill, targetSkill,
+            inventory, prices, racialBonus, scoreCtx)
 
         table.insert(alternatives, {
             recipe = recipe,
@@ -153,6 +232,8 @@ local function ScoreCandidates(strategy, candidates, skill, targetSkill, invento
             color = color,
             expectedSkillups = expectedSkillups,
             craftCost = craftCost,
+            stockCap = stockCap,
+            unpriced = (not priced) or nil,
         })
     end
     table.sort(alternatives, Better)
@@ -170,13 +251,15 @@ local function ScoreCandidates(strategy, candidates, skill, targetSkill, invento
     return alternatives
 end
 
--- Select the best available recipe (unavailable ones are never auto-selected);
--- a pinned recipe overrides the optimizer. `accept`, when given, must also hold
--- for the chosen recipe, pinned or not.
+-- Select the best available recipe: unavailable ones and ones whose score is
+-- unknown (math.huge: a reagent to buy without a price) are never
+-- auto-selected; a pinned recipe overrides the optimizer, whatever its score.
+-- `accept`, when given, must also hold for the chosen recipe, pinned or not.
 local function PickBest(alternatives, pinnedId, accept)
     local best, bestScore
     for _, alt in ipairs(alternatives) do
-        if not alt.recipe._isUnavailable and (not accept or accept(alt.recipe)) then
+        if not alt.recipe._isUnavailable and alt.score < math.huge
+                and (not accept or accept(alt.recipe)) then
             best = alt.recipe
             bestScore = alt.score
             break
@@ -250,21 +333,114 @@ local function Replayable(alternatives, recipeId, accept)
     return nil
 end
 
--- Record a gap; a gap that starts where the previous one ended extends it.
-local function AddGap(gaps, from, to, reason)
+local function ItemOrder(a, b)
+    local nameA, nameB = a.name or "", b.name or ""
+    if nameA ~= nameB then return nameA < nameB end
+    return a.itemId < b.itemId
+end
+
+-- Append the entries of `from` to `into` that are not there yet, `keyOf`
+-- telling two entries apart (the first one seen is kept).
+local function Union(into, from, keyOf)
+    local seen = {}
+    for _, entry in ipairs(into) do seen[keyOf(entry)] = true end
+    for _, entry in ipairs(from or {}) do
+        local key = keyOf(entry)
+        if not seen[key] then
+            seen[key] = true
+            into[#into + 1] = entry
+        end
+    end
+end
+local function ItemKey(entry) return entry.itemId end
+local function RecipeKey(entry) return entry.recipe.id end
+
+-- Record a gap; a gap of the same reason that starts where the previous one
+-- ended extends it. info (a "no price" gap only): { items, candidates,
+-- greens }, joined into the extended gap without repeats.
+local function AddGap(gaps, from, to, reason, info)
     local last = gaps[#gaps]
     if last and last.to == from and last.reason == reason then
         last.to = to
+        if info then
+            last.items = last.items or {}
+            last.candidates = last.candidates or {}
+            last.greens = last.greens or {}
+            Union(last.items, info.items, ItemKey)
+            Union(last.candidates, info.candidates, RecipeKey)
+            Union(last.greens, info.greens, RecipeKey)
+            table.sort(last.items, ItemOrder)
+        end
     else
-        table.insert(gaps, { from = from, to = to, reason = reason })
+        local gap = { from = from, to = to, reason = reason }
+        if info then
+            gap.items, gap.candidates, gap.greens = info.items, info.candidates, info.greens
+            table.sort(gap.items, ItemOrder)
+        end
+        table.insert(gaps, gap)
     end
     if LazyProf:IsDebugEnabled("scoring") then
-        LazyProf:Debug("scoring", string.format("GAP: no recipe for %.2f-%.2f (%s)", from, to, reason))
+        LazyProf:Debug("scoring", string.format("GAP: %s for %.2f-%.2f (%s)",
+            reason == GAP_NO_PRICE and "no priced recipe" or "no recipe", from, to, reason))
     end
+end
+
+-- What a "no price" gap says, or nil when the stretch has no recipe at all.
+-- main: the alternatives of the main pass; wide: those of the bridge pass
+-- (nil when it did not run). candidates: the obtainable recipes left out
+-- for a reagent without a price (the main pass's, and the bridge pass's
+-- whose chance is at or over the bridge floor); items: those reagents; greens:
+-- priced green recipes the bridge turned down for their low chance.
+local function NoPriceInfo(main, wide, skill, racialBonus, inventory, prices, madePrices)
+    local candidates, items, seenItem, seenRecipe = {}, {}, {}, {}
+    local minChance = LazyProf.Constants.BRIDGE_MIN_CHANCE
+    local function add(alt)
+        if seenRecipe[alt.recipe.id] then return end
+        seenRecipe[alt.recipe.id] = true
+        candidates[#candidates + 1] = { recipe = alt.recipe, color = alt.color,
+            expectedSkillups = alt.expectedSkillups }
+        for _, item in ipairs(UnpricedReagents(alt.recipe, inventory, prices, madePrices)) do
+            if not seenItem[item.itemId] then
+                seenItem[item.itemId] = true
+                items[#items + 1] = item
+            end
+        end
+    end
+    for _, alt in ipairs(main or {}) do
+        if not alt.recipe._isUnavailable and alt.unpriced and alt.score == math.huge then
+            add(alt)
+        end
+    end
+    -- Green recipes the bridge could have used (chance at or over its
+    -- floor) but for a reagent without a price: the stretch has recipes,
+    -- just no priced one (ruling R3).
+    for _, alt in ipairs(wide or {}) do
+        if not alt.recipe._isUnavailable and alt.unpriced and alt.score == math.huge
+                and Utils.GetSkillUpChance(skill - racialBonus, alt.recipe.skillRange) >= minChance then
+            add(alt)
+        end
+    end
+    if #candidates == 0 then
+        return nil
+    end
+    local greens = {}
+    for _, alt in ipairs(wide or {}) do
+        if alt.color == "green" and alt.score < math.huge and not alt.recipe._isUnavailable
+                and Utils.GetSkillUpChance(skill - racialBonus, alt.recipe.skillRange) < minChance then
+            greens[#greens + 1] = { recipe = alt.recipe, color = alt.color,
+                expectedSkillups = alt.expectedSkillups,
+                costPerPoint = alt.craftCost / alt.expectedSkillups }
+        end
+    end
+    return { items = items, candidates = candidates, greens = greens }
 end
 
 LazyProf.StrategyCore = {
     ReagentCostPerCraft = ReagentCostPerCraft,
+    UnpricedReagents = UnpricedReagents,
+    Better = Better,
+    GAP_NO_RECIPE = GAP_NO_RECIPE,
+    GAP_NO_PRICE = GAP_NO_PRICE,
 
     -- pins: optional pin list (Modules/Pathfinder/Pins.lua); with none the
     -- loop's output is what the optimizer picks.
@@ -287,7 +463,8 @@ LazyProf.StrategyCore = {
     -- Without ctx the output is exactly what it was before sale values existed.
     Run = function(_core, self, currentSkill, targetSkill, recipes, inventory, prices, racialBonus, pins, ctx)
         racialBonus = racialBonus or 0
-        local scoreCtx = { rankSale = ctx and ctx.rankSale or nil, sale = ctx and ctx.sale or nil, recipes = recipes }
+        local scoreCtx = { rankSale = ctx and ctx.rankSale or nil, sale = ctx and ctx.sale or nil, recipes = recipes,
+            madePrices = ctx and ctx.madePrices or nil }
         local replay = ctx and ctx.replay or nil
         local wholeBounds = replay ~= nil and replay.at ~= currentSkill
 
@@ -326,6 +503,7 @@ LazyProf.StrategyCore = {
                 simulatedInventory, prices, racialBonus, purchasedRecipes, nil, scoreCtx)
             local best, bestScore = PickBest(alternatives, pinnedId)
             local bridge = false
+            local main, wide = alternatives, nil
 
             -- Carrying on with a remembered route: its recipe for this skill,
             -- unless the player pinned something here.
@@ -347,6 +525,7 @@ LazyProf.StrategyCore = {
                 local wideCandidates = self:GetCandidates(recipes, simulatedSkill, racialBonus, true)
                 local wideAlternatives = ScoreCandidates(self, wideCandidates, simulatedSkill, targetSkill,
                     simulatedInventory, prices, racialBonus, purchasedRecipes, " [bridge: green allowed]", scoreCtx, true)
+                wide = wideAlternatives
                 local function overFloor(recipe)
                     return Utils.GetSkillUpChance(effectiveSkill, recipe.skillRange) >= minChance
                 end
@@ -408,6 +587,20 @@ LazyProf.StrategyCore = {
                     quantity = BridgeCut(self, best, simulatedSkill, quantity, racialBonus)
                 end
 
+                -- A reagent without a price that the stock covers for only
+                -- part of the run: the run stops where the stock runs out
+                -- (a strategy that ranks by price; a pin is the player's call).
+                if self.ranksByPrice and not pinned then
+                    for _, alt in ipairs(alternatives) do
+                        if alt.recipe.id == best.id then
+                            if alt.stockCap then
+                                quantity = math.max(1, math.min(quantity, alt.stockCap))
+                            end
+                            break
+                        end
+                    end
+                end
+
                 local totalSkillups, totalCost = self:CalculateTotalCostAndSkillups(best, simulatedSkill, quantity, simulatedInventory, prices, racialBonus, purchasedRecipes)
                 local skillEnd = math.min(simulatedSkill + totalSkillups, targetSkill)
 
@@ -450,12 +643,17 @@ LazyProf.StrategyCore = {
             if not made then
                 -- (2) Gap up to the next skill where a recipe becomes learnable,
                 -- (3) or up to the target when there is none.
+                -- A stretch where recipes were left out for a reagent without
+                -- a price is a "no price" gap, saying which.
+                local info = NoPriceInfo(main, wide, simulatedSkill, racialBonus, simulatedInventory, prices,
+                    scoreCtx.madePrices)
+                local reason = info and GAP_NO_PRICE or GAP_NO_RECIPE
                 local nextSkill = self:FindNextRecipeSkill(recipes, simulatedSkill, targetSkill, racialBonus)
                 if nextSkill then
-                    AddGap(gaps, simulatedSkill, nextSkill, GAP_NO_RECIPE)
+                    AddGap(gaps, simulatedSkill, nextSkill, reason, info)
                     simulatedSkill = nextSkill
                 else
-                    AddGap(gaps, simulatedSkill, targetSkill, GAP_NO_RECIPE)
+                    AddGap(gaps, simulatedSkill, targetSkill, reason, info)
                     break
                 end
             end

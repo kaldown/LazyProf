@@ -23,7 +23,6 @@ local LazyProf = harness.loadLazyProf({
     "Core/CharStore.lua",
     "Modules/Pricing/SaleValue.lua",
     "Modules/Recipes/Availability.lua",
-    "Modules/Recipes/SelfFound.lua",
     "Modules/Pathfinder/Pins.lua",
     "Modules/Pathfinder/StrategyCore.lua",
     "Modules/Pathfinder/Strategies/Cheapest.lua",
@@ -98,10 +97,8 @@ local PRICES = { [101] = 100, [103] = 300, [104] = 5000 }
 
 local function run(strategyName, pins)
     LazyProf.RecipeAvailability:BeginRecalc()
-    LazyProf.SelfFound:BeginRecalc({})
     local steps = LazyProf.PathfinderStrategies[strategyName]:Calculate(
         1, 40, Utils.DeepCopy({ A, C, LATE }), {}, PRICES, 0, pins)
-    LazyProf.SelfFound:EndRecalc()
     LazyProf.RecipeAvailability:EndRecalc()
     return steps
 end

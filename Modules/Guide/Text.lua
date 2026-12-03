@@ -6,8 +6,46 @@ local ADDON_NAME, LazyProf = ...
 local Text = {}
 LazyProf.GuideText = Text
 
--- Row text for a skill range the path could not cover (a gap, or a gap stage).
+-- What the window says instead of a path when the planner may not plan
+-- (Pathfinder:Requirement's keys).
+local REQUIREMENT_NOTICES = {
+    noAddon = "LazyProf needs Auctionator or TSM for prices. Install one, visit the auction house and scan it, then reopen the profession.",
+    noData = "Auctionator / TSM has no prices yet: visit the auction house and scan it.",
+    selfFound = "LazyProf plans with auction house prices, so it does not plan for Self-Found characters.",
+}
+function Text.RequirementNotice(key)
+    return REQUIREMENT_NOTICES[key]
+end
+
+-- Names as one phrase: "A", "A and B", "A, B and 3 more".
+function Text.ItemList(names)
+    local n = #names
+    if n == 0 then return "" end
+    if n == 1 then return names[1] end
+    if n == 2 then return names[1] .. " and " .. names[2] end
+    return string.format("%s, %s and %d more", names[1], names[2], n - 2)
+end
+
+-- "no auction price for <items>".
+function Text.NoPriceFor(names)
+    return "no auction price for " .. Text.ItemList(names)
+end
+
+-- The second line of a "no price" gap: what the player can do.
+Text.GAP_NO_PRICE_HINT = "Scan the auction house, or choose a recipe and get the reagents yourself."
+
+-- Row text for a skill range the path could not cover (a gap, or a gap
+-- stage): with reason "no price" it names the reagents without a price.
 function Text.GapText(gap)
+    if gap.reason == "no price" then
+        local names = {}
+        for _, item in ipairs(gap.items or {}) do names[#names + 1] = item.name or "?" end
+        if #names == 0 then
+            return string.format("No priced recipe for %d-%d.", math.floor(gap.from), math.floor(gap.to))
+        end
+        return string.format("No priced recipe for %d-%d: %s.", math.floor(gap.from), math.floor(gap.to),
+            Text.NoPriceFor(names))
+    end
     return string.format("No recipe for %d-%d: train elsewhere or missing data",
         math.floor(gap.from), math.floor(gap.to))
 end

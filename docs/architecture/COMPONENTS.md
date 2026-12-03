@@ -24,10 +24,9 @@ LazyProf/
 │   ├── Pricing/
 │   │   ├── PriceManager.lua   # Provider orchestration, caching, price provenance, /lp diag prices
 │   │   ├── SaleValue.lua      # What one craft of a recipe sells for (vendor, auction, nothing)
-│   │   └── Providers/         # TSM, Auctionator, Vendor (buy price), VendorSell (sell-value estimate)
+│   │   └── Providers/         # TSM, Auctionator, Vendor (buy price)
 │   ├── Recipes/
-│   │   ├── Availability.lua   # Recipe source checking (trainer/vendor/drop/inventory/AH)
-│   │   └── SelfFound.lua      # Self-Found mode: what is obtainable without the auction house
+│   │   └── Availability.lua   # Recipe source checking (trainer/vendor/drop/inventory/AH)
 │   ├── Pathfinder/
 │   │   ├── Pins.lua           # Pinned recipes as skill ranges
 │   │   ├── StrategyCore.lua   # The simulation loop both strategies share (gaps, bridges, pins,
@@ -86,7 +85,7 @@ Defines `STRATEGY`, `DISPLAY_MODE`, `PRICE_SOURCE`, `TSM_PRICE_SOURCE`, `MATERIA
 
 **Events registered here**:
 - `BAG_UPDATE` - lightweight refresh: the stock is rescanned into the shown path and the window redrawn. A change of stock never plans the route again by itself
-- `GET_ITEM_INFO_RECEIVED` - item data arrived for a reagent priced by the floor, or for a crafted item whose sale value was waiting: one recalculation once the stream has gone quiet. Data for a crafted item the Crafts tab shows a question mark for: one redraw (never a recalculation), batched the same way
+- `GET_ITEM_INFO_RECEIVED` - item data arrived for a crafted item whose sale value was waiting: one recalculation once the stream has gone quiet. Data for a crafted item the Crafts tab shows a question mark for: one redraw (never a recalculation), batched the same way
 - `AUCTION_HOUSE_CLOSED` - cached prices are expired and, with a profession window open, the path is planned again
 
 **Debug system**: Category-based logging with real-time window, category/bracket filtering, copy filtered/all. The `/lp diag ...` dumps open in a copyable window.
@@ -165,11 +164,11 @@ The bags are read live through the client adapter (`Client:BagContents`: bags 0-
 5. Guild bank (when "Include guild bank" is on - off by default)
 6. Alt characters: their bags, bank, mail and listings (when "Include alt characters" is on - the default)
 
-A character in Self-Found mode cannot be sent anything, so no alt stock and no guild bank is counted for it. It is Self-Found here when the setting is on or the game itself marks it so (the adapter's `IsSelfFoundCharacter`, asked at every scan); which recipes the planner allows follows the setting alone.
+LazyProf does not plan for a Self-Found character (it plans with auction house prices), so the scan makes no exception for one.
 
-Returns the `combined` inventory, a `sourceBreakdown` that says where each item is and a `meta` table, nil when there is nothing to say: `{ bagsOnly = true }` when bank or alt stock was asked for (its setting on; for alts, the character not Self-Found) and Syndicator is not installed, so only the carried bags count. It travels on the path as `path.stockMeta`, and the Shopping tab's first line ("Only the bags of this character are counted. Install Syndicator to count your bank and alts too.") is worded from it. The same stock is used for the route (Cheapest), every total and the shopping list.
+Returns the `combined` inventory, a `sourceBreakdown` that says where each item is and a `meta` table, nil when there is nothing to say: `{ bagsOnly = true }` when bank or alt stock was asked for (its setting on) and Syndicator is not installed, so only the carried bags count. It travels on the path as `path.stockMeta`, and the Shopping tab's first line ("Only the bags of this character are counted. Install Syndicator to count your bank and alts too.") is worded from it. The same stock is used for the route (Cheapest), every total and the shopping list.
 
-A scan is cached for the frame. The frame's scan answers only while the stock settings (bank, alts, guild bank, Self-Found) and whether Syndicator is there are what they were; `InvalidateCache()` drops it, and every recalculation calls that.
+A scan is cached for the frame. The frame's scan answers only while the stock settings (bank, alts, guild bank) and whether Syndicator is there are what they were; `InvalidateCache()` drops it, and every recalculation calls that.
 
 `RunDiagnostic` adds the scanner's part of `/lp diag stock`: where stock outside the bags comes from, the stock settings and, with Syndicator, a line per character it knows with the plain values of its record (read defensively, at most 60 characters).
 
@@ -177,9 +176,9 @@ A scan is cached for the frame. The frame's scan answers only while the stock se
 
 **Purpose**: Abstract pricing across multiple providers with caching, and remember where each price came from.
 
-**Reagent price chain**: a vendor buy price first; then an Auctionator price seen today, once the auction house was visited this session; then the market providers in the configured order (TSM, Auctionator); then, with the estimate option on (the default), the vendor sell value and after it a 1-copper floor (item data still loading, or the item has no sell value); with the option off, no price. Prices are cached for 5 minutes; leaving the auction house expires the cache.
+**Reagent price chain**: a vendor buy price first (the price seen at a merchant, then TSM's and Auctionator's merchant records, then the shipped vendor list); then an Auctionator price seen today, once the auction house was visited this session; then the market providers in the configured order (TSM, Auctionator); otherwise the item has no price (source "none") - never its vendor sell value or a placeholder. Prices are cached for 5 minutes; leaving the auction house expires the cache.
 
-`MarketPrice` gives what the auction addons say an item goes for (never a vendor price, an estimate or the floor); the sale value of a crafted item is built on it. `PathSummary` / `SummaryLines` count a path's prices by source and word the warnings; `RunDiagnostic` is `/lp diag prices`.
+`MarketPrice` gives what the auction addons say an item goes for (never a vendor price); the sale value of a crafted item is built on it. `PathSummary` / `SummaryLines` count a path's prices by source and word the warnings; `RunDiagnostic` is `/lp diag prices`.
 
 ### SaleValue.lua
 
@@ -191,9 +190,9 @@ A scan is cached for the frame. The frame's scan answers only while the stock se
 
 One item per craft is assumed, and a recipe without a crafted item (an enchant) sells for nothing. `Build` returns the values of the recipes that can be on the path, their sources, and a `rank` table holding only the recipes whose every reagent has a real price (a vendor's or an auction addon's): only those may be ranked by sale value. Crafted items whose data the client has not delivered count as loading for 20 seconds; when the data arrives the path is planned again.
 
-### Providers (TSM.lua, Auctionator.lua, Vendor.lua, VendorSell.lua)
+### Providers (TSM.lua, Auctionator.lua, Vendor.lua)
 
-Each implements `IsAvailable()` and `GetPrice(itemId)`. TSM supports a configurable price source (Recent/MinBuyout/Market/RegionAvg) and falls back to the others when it has no value. Vendor gives vendor buy prices: from TSM or Auctionator's merchant data, from merchants LazyProf saw itself (`Modules/Shopping/VendorMemory.lua`), then from the vendor list shipped with the recipe data. VendorSell gives an item's vendor sell value, used as the last-resort estimate.
+Each implements `IsAvailable()` and `GetPrice(itemId)`. TSM supports a configurable price source (Recent/MinBuyout/Market/RegionAvg) and falls back to the others when it has no value. Vendor gives vendor buy prices: from TSM or Auctionator's merchant data, from merchants LazyProf saw itself (`Modules/Shopping/VendorMemory.lua`), then from the vendor list shipped with the recipe data.
 
 ## UI Components
 

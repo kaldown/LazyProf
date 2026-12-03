@@ -39,7 +39,8 @@ local function Store()
 end
 
 -- Remember what a merchant sells (items: Client:MerchantItems()). Returns the
--- item ids whose remembered price is new or changed.
+-- item ids whose remembered price is new or changed; what the price manager
+-- cached for those items is dropped, so the next lookup reads the new price.
 function VendorMemory:Record(items)
     local changed = {}
     local store = Store()
@@ -54,6 +55,8 @@ function VendorMemory:Record(items)
             if store[item.itemId] ~= unitPrice then
                 store[item.itemId] = unitPrice
                 changed[#changed + 1] = item.itemId
+                local pm = LazyProf.PriceManager
+                if pm and pm.Forget then pm:Forget(item.itemId) end
             end
         end
     end

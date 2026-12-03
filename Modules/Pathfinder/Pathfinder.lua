@@ -42,7 +42,155 @@ local function CollectPrices(recipes)
         end
     end
 
-    return LazyProf.PriceManager:GetPrices(reagentIds)
+    return LazyProf.PriceManager:GetPrices(reagentIds), reagentIds
+end
+
+-- Made prices: what one unit costs to make, one level deep, for the items
+-- of `ids` that have no buy price and that the shopping list would make
+-- (MaterialResolver: the character can craft the item and every reagent of
+-- the craft has a price). { [itemId] = copper per unit, above zero }.
+-- Kept apart from the buy prices on purpose: the planner prices a recipe
+-- with them (StrategyCore.ReagentCostPerCraft, through the run context),
+-- but no Shopping row, receipt or report ever shows one as a price to buy.
+-- None when the list would buy the item instead: material resolution
+-- "never" (or the Fastest strategy, whose list never makes automatically)
+-- unless the player chose "craft", or the player's choice "buy".
+-- Only from priced reagents: owned stock is not counted (a reagent of the
+-- craft without a price makes the craft unusable here, owned or not).
+local function CollectMadePrices(ids, prices)
+    local made = {}
+    local Resolver = LazyProf.MaterialResolver
+    if not Resolver then return made end
+    local MR = Constants.MATERIAL_RESOLUTION
+    local profile = LazyProf.db.profile
+    local mode = MR.NONE
+    if profile.strategy == Constants.STRATEGY.CHEAPEST then
+        mode = profile.materialResolution or MR.COST_COMPARE
+    end
+    local choices = LazyProf.CharStore and LazyProf.CharStore:Get().craftChoices or {}
+    for _, itemId in ipairs(ids or {}) do
+        local price = prices[itemId]
+        if not (price ~= nil and price > 0) then
+            local choice = choices[itemId]
+            local itemMode = mode
+            if choice == "craft" then itemMode = MR.ALWAYS_CRAFT end
+            if choice ~= "buy" and itemMode ~= MR.NONE then
+                -- No stock and no choice passed: a craft with a reagent
+                -- without a price is never usable here.
+                local result = Resolver:ResolveMaterial(itemId, 1, {}, prices, {}, itemMode, nil)
+                if result.shouldCraft and result.craftRecipe and result.craftsNeeded and result.yield then
+                    local each = result.craftCost / (result.craftsNeeded * result.yield)
+                    if each > 0 then made[itemId] = each end
+                end
+            end
+        end
+    end
+    return made
+end
+
+-- Is the range of a recipe within [startSkill, targetSkill]? (The filter of
+-- UsableStock: learnable by the target, not grey before the start.)
+local function InRange(recipe, startSkill, targetSkill, racialBonus)
+    local range = recipe.skillRange
+    return (recipe.skillRequired or 0) <= targetSkill
+        and (not range or (range.gray or math.huge) + racialBonus > startSkill)
+end
+
+-- What the planner needs before it plans: nil when it can plan, else the
+-- key of the notice the window shows instead of a path.
+--   "selfFound": the game flags the character Self-Found (LazyProf plans
+--                with auction prices; it does not plan for such characters)
+--   "noAddon":   neither TSM nor Auctionator is there to price reagents
+--   "noData":    an auction addon is there but has no data: neither TSM nor
+--                Auctionator prices any item of the set the calculation asked
+--                about (askedIds: CollectPrices' list - every reagent of the
+--                profession and what those are made from; all reagents of
+--                `recipes` when not given), the range needs a reagent that is
+--                not a vendor item, and the player owns none of the range's
+--                reagents that are not vendor items (owned stock can be
+--                planned with). Scanned data that only lacks this range's
+--                reagents is not "no data": the plan shows "no price" gaps,
+--                each with its recipes and Use. Reads the prices the
+--                calculation collected (PeekPriceInfo).
+-- inventory: owned counts by item id, or nil.
+function Pathfinder:Requirement(recipes, startSkill, targetSkill, racialBonus, askedIds, inventory)
+    local Client = LazyProf.Client
+    if Client and Client.IsSelfFoundCharacter then
+        local asked, flagged = pcall(Client.IsSelfFoundCharacter, Client)
+        if asked and flagged == true then return "selfFound" end
+    end
+    local providers = LazyProf.PriceProviders or {}
+    local function available(provider)
+        if not (provider and provider.IsAvailable) then return false end
+        local ok, yes = pcall(provider.IsAvailable, provider)
+        return ok and yes and true or false
+    end
+    if not (available(providers.tsm) or available(providers.auctionator)) then
+        return "noAddon"
+    end
+    -- Nothing left to plan is not a missing-data case.
+    if startSkill >= targetSkill then return nil end
+    racialBonus = racialBonus or 0
+    inventory = inventory or {}
+    local pm = LazyProf.PriceManager
+    local infoOf = {}
+    local function sourceOf(itemId)
+        local info = infoOf[itemId]
+        if info == nil then
+            info = pm:PeekPriceInfo(itemId) or false
+            infoOf[itemId] = info
+        end
+        return info and info.source
+    end
+    local function market(itemId)
+        local source = sourceOf(itemId)
+        return source == "TSM" or source == "Auctionator"
+    end
+
+    -- Does the range need an auction price at all, and is any of what it
+    -- needs owned?
+    local seen, needsMarket = {}, false
+    for _, recipe in ipairs(recipes or {}) do
+        if InRange(recipe, startSkill, targetSkill, racialBonus) then
+            for _, reagent in ipairs(recipe.reagents or {}) do
+                local itemId = reagent.itemId
+                if itemId ~= nil and not seen[itemId] then
+                    seen[itemId] = true
+                    if market(itemId) then return nil end
+                    if sourceOf(itemId) ~= "Vendor" then
+                        if (inventory[itemId] or 0) > 0 then return nil end
+                        needsMarket = true
+                    end
+                end
+            end
+        end
+    end
+    if not needsMarket then return nil end
+
+    -- Does the auction addon price anything the calculation asked about?
+    if askedIds then
+        for _, itemId in ipairs(askedIds) do
+            if market(itemId) then return nil end
+        end
+    else
+        for _, recipe in ipairs(recipes or {}) do
+            for _, reagent in ipairs(recipe.reagents or {}) do
+                if reagent.itemId ~= nil and market(reagent.itemId) then return nil end
+            end
+        end
+    end
+    return "noData"
+end
+
+-- Keep the requirement verdict of a calculation: the live one's in
+-- lastNotice (what /lp diag prices reports), a planning one's in
+-- planningNotice.
+function Pathfinder:SetNotice(run, key)
+    if run and run.planning then
+        self.planningNotice = key
+    else
+        self.lastNotice = key
+    end
 end
 
 -- Run the strategy and build the path object.
@@ -51,6 +199,10 @@ end
 -- The path runs from startSkill to the profession's target (GetTargetSkill).
 -- When the start is already at or past the target there is nothing to plan:
 -- no steps, no gaps, path.nothingLeft = true.
+-- Returns nil and a notice key (see Requirement) when the planner may not
+-- plan; the key is kept (nil after a path) in Pathfinder.lastNotice for the
+-- live calculation and Pathfinder.planningNotice for a planning one
+-- (SetNotice), so a planning view never stands in for the live window.
 function Pathfinder:BuildPath(run)
     local profKey, profData = run.profKey, run.profData
     local startSkill, actualSkill = run.startSkill, run.actualSkill
@@ -81,9 +233,30 @@ function Pathfinder:BuildPath(run)
         LazyProf:Debug("pathfinder", string.format("Active pins (%d): %s", #pins, table.concat(pinDetails, ", ")))
     end
 
+    local prices, askedIds = CollectPrices(run.recipes)
+
+    -- Get racial profession bonus
+    local racialBonus = Utils.GetRacialProfessionBonus(profKey)
+    if racialBonus > 0 then
+        LazyProf:Debug("pathfinder", string.format("Racial bonus detected: +%d for %s", racialBonus, tostring(profKey)))
+    end
+
     -- Get inventory (bags + all enabled sources); stockMeta is { bagsOnly =
     -- true } when the bank or alts are asked for and only the bags can be read
     local inventory, sourceBreakdown, stockMeta = LazyProf.Inventory:ScanAll()
+
+    -- No plan without an auction addon, its data, or for a Self-Found
+    -- character: the window says why instead.
+    local noticeKey = self:Requirement(run.recipes, startSkill, targetSkill, racialBonus, askedIds, inventory)
+    self:SetNotice(run, noticeKey)
+    if noticeKey then
+        LazyProf:Debug("pathfinder", "No path: requirement " .. noticeKey)
+        return nil, noticeKey
+    end
+
+    -- One-level craft costs of the reagents without a buy price that the
+    -- shopping list would make (never written into `prices`).
+    local madePrices = CollectMadePrices(askedIds, prices)
 
     -- Log owned materials summary (guarded: GetItemInfo + string building per
     -- owned item runs every recalc and is wasted when debug logging is off)
@@ -107,20 +280,12 @@ function Pathfinder:BuildPath(run)
         end
     end
 
-    local prices = CollectPrices(run.recipes)
-
     -- Get strategy
     local strategyName = LazyProf.db.profile.strategy
     local strategy = LazyProf.PathfinderStrategies[strategyName]
     if not strategy then
         LazyProf:Debug("pathfinder", "Unknown strategy: " .. tostring(strategyName))
         return nil
-    end
-
-    -- Get racial profession bonus
-    local racialBonus = Utils.GetRacialProfessionBonus(profKey)
-    if racialBonus > 0 then
-        LazyProf:Debug("pathfinder", string.format("Racial bonus detected: +%d for %s", racialBonus, tostring(profKey)))
     end
 
     -- What one craft of each usable recipe sells for (by the setting)
@@ -137,7 +302,6 @@ function Pathfinder:BuildPath(run)
     -- Memoize recipe availability for the duration of this synchronous scoring
     -- pass (IsRecipeAvailable is called per unlearned candidate per step).
     LazyProf.RecipeAvailability:BeginRecalc()
-    LazyProf.SelfFound:BeginRecalc(inventory)
     -- The route the last calculation kept for this profession is planned as
     -- a candidate too (Cheapest only; Fastest has one route, and a what-if
     -- from skill 1 is not the plan the player follows: neither uses or
@@ -147,11 +311,10 @@ function Pathfinder:BuildPath(run)
     local steps, meta, route = self:PlanRoutes({
         strategy = strategy, strategyName = strategyName,
         startSkill = startSkill, targetSkill = targetSkill, recipes = run.recipes,
-        prices = prices, racialBonus = racialBonus, pins = pins,
+        prices = prices, madePrices = madePrices, racialBonus = racialBonus, pins = pins,
         inventory = inventory, sourceBreakdown = sourceBreakdown, sale = sale,
         previous = remembers and store.route or nil,
     })
-    LazyProf.SelfFound:EndRecalc()
     LazyProf.RecipeAvailability:EndRecalc()
     if remembers then
         if #steps == 0 then
@@ -190,6 +353,9 @@ function Pathfinder:BuildPath(run)
         totalCost = Utils.Sum(steps, "totalCost"),
         -- What the stage builder and the shopping list are computed from
         prices = prices,
+        -- What the reagents without a buy price cost to make (see
+        -- CollectMadePrices): never a price to buy
+        madePrices = madePrices,
         inventory = inventory,
         sourceBreakdown = sourceBreakdown,
         stockMeta = stockMeta,
@@ -223,8 +389,9 @@ local function GapLength(gaps)
     return length
 end
 
--- A candidate may leave this much more of the range uncovered than the
--- market-price route and still be kept (a bridge can stop at a fractional skill).
+-- A candidate that leaves no more than this many skill points uncovered
+-- beyond the best coverage covers as much (a bridge can stop at a
+-- fractional skill).
 local GAP_TOLERANCE = 1
 
 -- The owned stock a route from startSkill to targetSkill can use: the counts
@@ -235,9 +402,7 @@ local function UsableStock(recipes, inventory, startSkill, targetSkill, racialBo
     if not inventory or next(inventory) == nil then return nil end
     local stock
     for _, recipe in ipairs(recipes) do
-        local range = recipe.skillRange
-        if (recipe.skillRequired or 0) <= targetSkill
-                and (not range or (range.gray or math.huge) + racialBonus > startSkill) then
+        if InRange(recipe, startSkill, targetSkill, racialBonus) then
             for _, reagent in ipairs(recipe.reagents or {}) do
                 local owned = inventory[reagent.itemId] or 0
                 if owned > 0 then
@@ -389,16 +554,25 @@ local KEEP_MARGIN = 0.05
 --           while nothing is owned, so nothing can be stranded).
 -- Every candidate is costed the same way - Account over its steps with the
 -- real stock: what is left to buy, plus recipes, minus what the crafts sell
--- for. Of market, sale and stock the lowest amount wins; a tie keeps the
--- earlier one. The previous route - the plan in hand - is kept instead when
--- it costs no more than the market route and no more than that winner plus a
--- small margin (KEEP_MARGIN): once the player holds the reagents of a plan,
--- many routes cost next to nothing, and without this the planner would wander
--- between them and strand what was bought.
--- Because the market route is always a candidate and the plan in hand is
--- never kept above it, the kept route never costs the player more than the
--- market route by this accounting. A candidate that leaves more of the range
--- uncovered than the market route cannot win by doing less.
+-- for. Candidates are compared by coverage first, then by that amount: the
+-- best coverage is the fewest skill points any candidate leaves uncovered
+-- (gaps: no recipe, or no price); of market, sale and stock, those within
+-- GAP_TOLERANCE of it cover as much, and among them the lowest amount wins;
+-- a tie keeps the earlier one. Uncovered points cost nothing, so without
+-- coverage first a route with a "no price" gap would look cheaper than one
+-- that pays for those points with owned stock. The previous route - the plan in hand - is
+-- kept instead when it alone covers as much, or when it covers as much,
+-- costs no more than the winner plus a small margin (KEEP_MARGIN) and, if
+-- the market route covers as much too, no more than the market route:
+-- once the player holds the reagents of a plan, many routes cost next to
+-- nothing, and without this the planner would wander between them and
+-- strand what was bought.
+-- Between routes of equal coverage the guarantee holds: when the market
+-- route covers as much as the kept route, the kept route never costs the
+-- player more than it by this accounting. A route that covers more may cost
+-- more: it pays for skill points the cheaper route leaves uncovered.
+-- `eligible` on a candidate says it covers as much as the kept route: it
+-- is within GAP_TOLERANCE of the best coverage.
 -- Any other strategy is one run, costed the same way.
 -- Returns steps, meta, route = { kept = key, candidates = { { key, net,
 -- spend, sale, gapLength, eligible }, ... }, keepMargin = copper or nil,
@@ -411,7 +585,8 @@ function Pathfinder:PlanRoutes(args)
 
     local function build(key, inventory, rankSale, replay)
         local steps, meta = strategy:Calculate(args.startSkill, args.targetSkill, args.recipes, inventory,
-            args.prices, args.racialBonus, args.pins, { rankSale = rankSale, sale = saleValues, replay = replay })
+            args.prices, args.racialBonus, args.pins,
+            { rankSale = rankSale, sale = saleValues, replay = replay, madePrices = args.madePrices })
         local account = self:Account(steps, args.inventory, args.sourceBreakdown, args.prices, saleValues)
         return {
             key = key, steps = steps, meta = meta,
@@ -440,26 +615,46 @@ function Pathfinder:PlanRoutes(args)
         built[1] = build(args.strategyName or "route", {}, nil)
     end
 
+    -- The best coverage: the fewest uncovered skill points of any candidate,
+    -- the plan in hand included. A route covers as much when it leaves at
+    -- most GAP_TOLERANCE more than that (measured against the minimum, so
+    -- the tolerance cannot stack from one candidate to the next).
+    local best = math.huge
+    for _, candidate in ipairs(built) do
+        best = math.min(best, candidate.gapLength)
+    end
+    if previous then
+        best = math.min(best, previous.gapLength)
+    end
+    local function coversBest(candidate)
+        return candidate.gapLength <= best + GAP_TOLERANCE
+    end
+
+    -- Among those that cover as much, the lowest amount; a tie keeps the
+    -- earlier one.
     local market = built[1]
-    local kept = market
-    for i = 2, #built do
-        local candidate = built[i]
-        candidate.eligible = candidate.gapLength <= market.gapLength + GAP_TOLERANCE
-        if candidate.eligible and candidate.net < kept.net then
+    local kept
+    for _, candidate in ipairs(built) do
+        if coversBest(candidate) and (not kept or candidate.net < kept.net) then
             kept = candidate
         end
     end
 
-    -- The plan in hand stays unless it is dearer than the market route or
-    -- another route is clearly cheaper.
+    -- The plan in hand stays when it covers as much and is not clearly
+    -- dearer than the winner, nor dearer than a market route that covers as
+    -- much; or when nothing else covers as much.
     local keepMargin
     if previous then
         built[#built + 1] = previous
-        previous.eligible = previous.gapLength <= market.gapLength + GAP_TOLERANCE
         keepMargin = KEEP_MARGIN * self:Account(market.steps, {}, {}, args.prices).spend
-        if previous.eligible and previous.net <= market.net and previous.net <= kept.net + keepMargin then
+        if coversBest(previous) and (not kept or (previous.net <= kept.net + keepMargin
+            and (not coversBest(market) or previous.net <= market.net))) then
             kept = previous
         end
+    end
+
+    for _, candidate in ipairs(built) do
+        candidate.eligible = coversBest(candidate)
     end
 
     local route = { kept = kept.key, candidates = {}, keepMargin = keepMargin }
@@ -478,6 +673,8 @@ end
 -- Calculate the path for the open profession, from the character's real skill.
 -- reason: optional string describing what triggered this calculation
 function Pathfinder:Calculate(reason)
+    -- A calculation that returns early must not leave an older refusal.
+    self.lastNotice = nil
     -- Get active profession
     local profData = LazyProf.Professions:GetActive()
     if not profData then
@@ -493,7 +690,8 @@ function Pathfinder:Calculate(reason)
     end
 
     local profKey = LazyProf.Professions.active
-    self.currentPath = self:BuildPath({
+    local noticeKey
+    self.currentPath, noticeKey = self:BuildPath({
         profKey = profKey,
         profData = profData,
         -- Recipes with learned status from the open window
@@ -503,7 +701,7 @@ function Pathfinder:Calculate(reason)
         hasProfession = true,
         reason = reason,
     })
-    return self.currentPath
+    return self.currentPath, noticeKey
 end
 
 -- Calculate the path for any profession, without its window (planning).
@@ -511,7 +709,9 @@ end
 -- learned yet from 1. opts.planFromOne plans a learned profession from 1 as a
 -- what-if (the window then lists the runs already done too, dimmed).
 -- opts: { planFromOne = bool, reason = string }
+-- Returns the path, or nil and a notice key (see Requirement).
 function Pathfinder:CalculateForProfession(profKey, opts)
+    self.planningNotice = nil
     opts = opts or {}
     local profData = LazyProf.Professions:Get(profKey)
     if not profData then

@@ -106,22 +106,14 @@ function LazyProf:OnAuctionHouseClosed()
     end
 end
 
--- When a reagent we could only price with the absolute floor (because its
--- GetItemInfo data had not arrived yet) finishes caching, drop the floor and
--- recalculate so the path reflects the real vendor sell value.
--- The same goes for a crafted item whose sale value was waiting for its data;
--- there a failed load counts too, because the "still loading" note has to go.
+-- When a crafted item whose sale value was waiting for its data arrives,
+-- recalculate; a failed load counts too, because the "still loading" note has
+-- to go.
 -- A crafted item the Crafts tab shows a question mark for (its icon) only
 -- needs the window redrawn (ScheduleIconRedraw).
 function LazyProf:OnItemInfoReceived(event, itemId, success)
     local changed = false
     if self.SaleValue and self.SaleValue:OnItemInfo(itemId, success) then
-        changed = true
-    end
-    local pm = self.PriceManager
-    if success and pm and pm.flooredItems and pm.flooredItems[itemId] then
-        pm.flooredItems[itemId] = nil
-        pm.cache[itemId] = nil
         changed = true
     end
     if changed then
@@ -399,6 +391,14 @@ function LazyProf:RefreshShoppingList()
 end
 
 function LazyProf:Recalculate(reason)
+    -- The first full recalculation after login: a "no price" cached before
+    -- the auction addons had their data is asked again.
+    if not self.unpricedExpired then
+        self.unpricedExpired = true
+        if self.PriceManager and self.PriceManager.ExpireUnpriced then
+            self.PriceManager:ExpireUnpriced()
+        end
+    end
     -- A setting that decides which stock counts may just have changed: this
     -- frame's earlier scan must not answer for the new plan.
     if self.Inventory then
@@ -415,15 +415,27 @@ function LazyProf:Recalculate(reason)
         self.ArrowManager:InvalidateCache()
     end
 
-    local path = self.Pathfinder:Calculate(reason)
+    local path, noticeKey = self.Pathfinder:Calculate(reason)
     if path then
         self:UpdateDisplay()
     else
-        -- No matching profession data - drop the previous profession's path
-        -- (so nothing redraws it later) and hide panels
+        -- No path (no profession data, or a requirement is missing) - drop
+        -- the previous profession's path (so nothing redraws it later), hide
+        -- panels, then say why
         self.Pathfinder.currentPath = nil
         self:HideDisplay()
-        self:ShowNoDataNotice()
+        local text = noticeKey and self.GuideText and self.GuideText.RequirementNotice(noticeKey)
+        if text then
+            if self.GuideWindow and self.Client:IsOpen() then
+                self.GuideWindow:ShowRequirementNotice(text)
+            elseif self.GuideWindow and self.GuideWindow.DropShoppingPath then
+                -- Window closed: nothing to show, but an open merchant
+                -- panel has no path to shop for any more.
+                self.GuideWindow:DropShoppingPath()
+            end
+        else
+            self:ShowNoDataNotice()
+        end
     end
 
     -- A planning view calculates its own path: plan it again too
@@ -619,8 +631,8 @@ function LazyProf:RunLearnedDiagnostic(topic)
 end
 
 -- /lp diag prices: every reagent price of the current path, where it came from
--- (vendor, TSM and which TSM value, Auctionator and its age in days, vendor
--- sell estimate, none yet) and what each source says. Read-only.
+-- (vendor, TSM and which TSM value, Auctionator and its age in days, or no
+-- price) and what each source says. Read-only.
 function LazyProf:RunPriceDiagnostic()
     local out = {}
     self.PriceManager:RunDiagnostic(out)

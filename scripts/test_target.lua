@@ -20,7 +20,6 @@ local LazyProf = harness.loadLazyProf({
     "Core/CharStore.lua",
     "Modules/Pricing/SaleValue.lua",
     "Modules/Recipes/Availability.lua",
-    "Modules/Recipes/SelfFound.lua",
     "Modules/Pathfinder/Pins.lua",
     "Modules/Pathfinder/StrategyCore.lua",
     "Modules/Pathfinder/Strategies/Cheapest.lua",
@@ -47,7 +46,8 @@ LazyProf.Professions = {
 }
 LazyProf.Client.PlayerSkill = function() return realSkill end
 LazyProf.Client.GetLine = function() return "testprof", windowSkill, 300 end
-LazyProf.PriceManager = { GetPrices = function() return { [101] = 100 } end, cache = {} }
+LazyProf.PriceManager = { GetPrices = function() return { [101] = 100 } end, cache = {},
+    PeekPriceInfo = function() return { price = 100, source = "TSM" } end }
 LazyProf.Inventory.ScanBags = function() return {} end
 LazyProf.db.char.learnedRecipes = { testprof = { [1] = true } }
 LazyProf.db.profile.strategy = "cheapest"
@@ -227,8 +227,21 @@ T.section("settings migration", function()
     T.eq("migrate: a stored fastest goes back to cheapest", sv2.profiles.A.strategy, "cheapest")
     T.eq("migrate: cheapest stays", sv2.profiles.B.strategy, "cheapest")
     T.eq("migrate: a profile without one stays without", sv2.profiles.C.strategy, nil)
+    local sv3 = { profiles = { Off = { useVendorSellFallback = false }, On = { useVendorSellFallback = true } } }
+    migrate(sv3)
+    T.eq("migrate: the retired sell-value estimate setting is dropped (off)", sv3.profiles.Off.useVendorSellFallback, nil)
+    T.eq("migrate: the retired sell-value estimate setting is dropped (on)", sv3.profiles.On.useVendorSellFallback, nil)
+    T.eq("settings: no sell-value estimate toggle", LazyProf.options.args.pricing
+        and LazyProf.options.args.pricing.args.useVendorSellFallback, nil)
+    T.eq("defaults: no sell-value estimate", LazyProf.defaults.profile.useVendorSellFallback, nil)
     T.eq("settings: no strategy select", LazyProf.options.args.general.args.strategy, nil)
     T.eq("settings: no strategy warning", LazyProf.options.args.general.args.strategyWarning, nil)
+    local sv4 = { char = { ["A - R"] = { selfFoundMode = true, learnedRecipes = { x = {} } }, ["B - R"] = "junk" } }
+    migrate(sv4)
+    T.eq("migrate: the retired Self-Found mode is dropped", sv4.char["A - R"].selfFoundMode, nil)
+    T.check("migrate: the rest of the character's data stays", sv4.char["A - R"].learnedRecipes.x ~= nil)
+    T.eq("settings: no Self-Found mode option", LazyProf.options.args.general.args.selfFoundMode, nil)
+    T.eq("defaults: no Self-Found mode", LazyProf.defaults.char.selfFoundMode, nil)
     T.check("no saved data: no error", pcall(migrate, nil) and pcall(migrate, {}))
 
     -- The bags and banks an unreleased build remembered itself are dropped,

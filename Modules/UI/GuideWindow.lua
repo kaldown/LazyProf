@@ -1183,6 +1183,23 @@ function GuideWindow:ShowNotice(text)
     self:DisplayLive()
 end
 
+-- The planner may not plan (no auction addon, no auction data, a Self-Found
+-- character): the notice says why, and the merchant panel has no path to
+-- shop for any more.
+function GuideWindow:ShowRequirementNotice(text)
+    self:DropShoppingPath()
+    self:ShowNotice(text)
+end
+
+-- No path to shop for any more: an open merchant panel drops its rows now,
+-- not at its next refresh.
+function GuideWindow:DropShoppingPath()
+    self.shoppingPath = nil
+    if LazyProf.MerchantPanel and LazyProf.Client:IsMerchantOpen() then
+        LazyProf.MerchantPanel:Refresh()
+    end
+end
+
 -- There is no path for the open profession (and no notice): the live view
 -- goes; a planning view is not touched.
 function GuideWindow:HideLive()
@@ -1254,15 +1271,21 @@ end
 -- Calculate the planning path of a profession and show it.
 function GuideWindow:LoadPlanning(profKey, reason)
     local planFromOne = LazyProf.CharStore:Get().planFromOne
-    local path = LazyProf.Pathfinder:CalculateForProfession(profKey, {
+    local path, noticeKey = LazyProf.Pathfinder:CalculateForProfession(profKey, {
         planFromOne = planFromOne and planFromOne[profKey] or false,
         reason = reason,
     })
     local info = LazyProf.Constants.PROFESSIONS[profKey]
+    local requirement = noticeKey and LazyProf.GuideText.RequirementNotice(noticeKey)
+    if requirement then
+        -- No plan for this character at all: nothing to shop for either.
+        self:DropShoppingPath()
+    end
     self.planning = {
         profKey = profKey,
         path = path,
-        notice = (not path) and ("No recipe data for " .. (info and info.name or tostring(profKey)) .. " yet.") or nil,
+        notice = requirement
+            or ((not path) and ("No recipe data for " .. (info and info.name or tostring(profKey)) .. " yet.") or nil),
     }
     if self.mode == "planning" then
         self:DisplayPlanning()

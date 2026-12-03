@@ -19,7 +19,6 @@ local STRATEGY_FILES = {
     "Core/Config.lua",
     "Core/CharStore.lua",
     "Modules/Recipes/Availability.lua",
-    "Modules/Recipes/SelfFound.lua",
     "Modules/Pathfinder/Pins.lua",
     "Modules/Pathfinder/StrategyCore.lua",
     "Modules/Pathfinder/Strategies/Cheapest.lua",
@@ -53,9 +52,7 @@ local function run(LazyProf, strategyName, from, to, recipes, inventory, prices,
     local strategy = LazyProf.PathfinderStrategies[strategyName]
     LazyProf.db.profile.strategy = strategyName
     LazyProf.RecipeAvailability:BeginRecalc()
-    LazyProf.SelfFound:BeginRecalc({})
     local steps, meta = strategy:Calculate(from, to, recipes, inventory or {}, prices, 0, {}, ctx)
-    LazyProf.SelfFound:EndRecalc()
     LazyProf.RecipeAvailability:EndRecalc()
     return steps, meta
 end
@@ -107,6 +104,32 @@ T.section("ranking by cost after the sale", function()
     steps = run(LazyProf, "fastest", 100, 120, recipes, {}, prices, { rankSale = sale, sale = sale })
     T.check("fastest: steps carry the sale value of their recipe",
         steps[1].saleEach == sale[steps[1].recipe.id])
+end)
+
+T.section("ranking: equal scores are ordered by recipe id", function()
+    local LazyProf = load()
+    local SC = LazyProf.StrategyCore
+    local prices = { [40] = 100 }
+    local function pair()
+        local opts = { yellow = 130, green = 140, gray = 150,
+                       reagents = { { itemId = 40, count = 1, name = "Reagent" } } }
+        return recipe(7, "Seven", opts), recipe(3, "Three", opts)
+    end
+
+    local r7, r3 = pair()
+    local steps = run(LazyProf, "cheapest", 100, 110, { r7, r3 }, {}, prices)
+    T.eq("input order 7,3: recipe 3 first", steps[1].recipe.id, 3)
+
+    r7, r3 = pair()
+    steps = run(LazyProf, "cheapest", 100, 110, { r3, r7 }, {}, prices)
+    T.eq("input order 3,7: recipe 3 first", steps[1].recipe.id, 3)
+    T.eq("alternatives in id order", steps[1].alternatives[1].recipe.id, 3)
+    T.eq("alternatives in id order (second)", steps[1].alternatives[2].recipe.id, 7)
+
+    T.check("Better is total",
+        type(SC.Better) == "function"
+        and SC.Better({ recipe = { id = 3 }, score = 1 }, { recipe = { id = 7 }, score = 1 })
+        and not SC.Better({ recipe = { id = 7 }, score = 1 }, { recipe = { id = 3 }, score = 1 }))
 end)
 
 T.section("the zero floor", function()
@@ -327,7 +350,18 @@ T.section("stock scoring: against the whole run, not one craft", function()
     T.check("unpriced but owned for the whole run: priced", priced == true and cost == 100, tostring(cost))
     cost, priced = LazyProf.StrategyCore.ReagentCostPerCraft(cheapest, unpricedOwned, 100, 110, { [999] = 3 }, prices, 0,
         { recipes = { unpricedOwned } })
-    T.check("unpriced and only partly owned: not priced", priced == false)
+    -- Owned for some crafts but not the whole run: the run is capped at what
+    -- the stock covers and the cost is worked out over those crafts.
+    local cap
+    cost, priced, cap = LazyProf.StrategyCore.ReagentCostPerCraft(cheapest, unpricedOwned, 100, 110, { [999] = 3 }, prices, 0,
+        { recipes = { unpricedOwned } })
+    T.check("unpriced and only partly owned: priced over the stock", priced == true and cap == 3 and cost == 100,
+        tostring(priced) .. " " .. tostring(cap) .. " " .. tostring(cost))
+    -- Owned for less than one craft: not priced.
+    local unpricedTwo = recipe(5, "Two odd", { reagents = { { itemId = X, count = 1 }, { itemId = 999, count = 2 } } })
+    cost, priced, cap = LazyProf.StrategyCore.ReagentCostPerCraft(cheapest, unpricedTwo, 100, 110, { [999] = 1 }, prices, 0,
+        { recipes = { unpricedTwo } })
+    T.check("unpriced and owned for less than one craft: not priced", priced == false and cap == nil)
 
     -- Nothing owned (or zero counts): the run's quantity is never needed.
     local noQuantity = setmetatable({ CalculateQuantity = function() error("quantity asked for with nothing owned") end },
@@ -495,14 +529,12 @@ local function plan(LazyProf, strategyName, from, to, recipes, prices, sale, inv
                     racialBonus)
     LazyProf.db.profile.strategy = strategyName
     LazyProf.RecipeAvailability:BeginRecalc()
-    LazyProf.SelfFound:BeginRecalc({})
     local steps, meta, route = LazyProf.Pathfinder:PlanRoutes({
         strategy = strategy or LazyProf.PathfinderStrategies[strategyName], strategyName = strategyName,
         startSkill = from, targetSkill = to, recipes = recipes, prices = prices, racialBonus = racialBonus or 0,
         pins = pins or {},
         inventory = inventory or {}, sourceBreakdown = breakdown or {}, sale = sale, previous = previous,
     })
-    LazyProf.SelfFound:EndRecalc()
     LazyProf.RecipeAvailability:EndRecalc()
     return steps, meta, route
 end
@@ -661,6 +693,84 @@ T.section("candidates: a route that covers less cannot win", function()
     steps, meta, route = plan(LazyProf, "cheapest", 100, 110, { a }, prices, sale, nil, nil, fake({}, 10))
     T.eq("fixture: same amount", route.candidates[2].net, route.candidates[1].net)
     T.eq("a tie keeps the earlier candidate", route.kept, "market")
+end)
+
+T.section("candidates: covering more beats costing less", function()
+    local LazyProf = loadRoutes()
+    local a = recipe(1, "A", { reagents = { { itemId = 40, count = 1, name = "Mat" } } })
+    local prices = { [40] = 100 }
+    -- The market route leaves 105-110 uncovered (no price there); the second
+    -- candidate pays for those points and covers everything.
+    local calls = 0
+    local fake = { Calculate = function()
+        calls = calls + 1
+        if calls == 1 then
+            return { { recipe = a, quantity = 5, skillStart = 100, skillEnd = 105, totalCost = 500 } },
+                { complete = false, gaps = { { from = 105, to = 110, reason = "no price" } } }
+        end
+        return { { recipe = a, quantity = 10, skillStart = 100, skillEnd = 110, totalCost = 1000 } },
+            { complete = true, gaps = {} }
+    end }
+    local sale = { values = { [1] = 10 }, rank = { [1] = 10 } }
+    local steps, meta, route = plan(LazyProf, "cheapest", 100, 110, { a }, prices, sale, nil, nil, fake)
+    T.check("fixture: the market route is cheaper", candidate(route, "market").net < candidate(route, "sale").net)
+    T.eq("the route that covers more is kept", route.kept, "sale")
+    T.check("the market route covers less", candidate(route, "market").eligible == false)
+    T.check("the kept route is eligible", candidate(route, "sale").eligible == true)
+    T.eq("with its steps", steps[1].quantity, 10)
+    T.check("and its meta", meta.complete == true)
+end)
+
+T.section("candidates: tolerance does not stack", function()
+    local LazyProf = loadRoutes()
+    local X = 70
+    local a = recipe(1, "A", { yellow = 130, green = 140, gray = 150, reagents = { { itemId = X, count = 1, name = "X" } } })
+    -- market leaves 0, sale 0.9 and is cheaper, stock 1.8 and is cheaper still.
+    local plans = {
+        { quantity = 10, gaps = {} },
+        { quantity = 9, gaps = { { from = 109.1, to = 110, reason = "no price" } } },
+        { quantity = 8, gaps = { { from = 108.2, to = 110, reason = "no price" } } },
+    }
+    local calls = 0
+    local fake = { Calculate = function()
+        calls = calls + 1
+        local p = plans[calls]
+        return { { recipe = a, quantity = p.quantity, skillStart = 100, skillEnd = 110 - (10 - p.quantity), totalCost = 0 } },
+            { complete = #p.gaps == 0, gaps = p.gaps }
+    end }
+    local sale = { values = { [1] = 10 }, rank = { [1] = 10 } }
+    local _, _, route = plan(LazyProf, "cheapest", 100, 110, { a }, { [X] = 100 }, sale,
+        { [X] = 1 }, { [X] = { bags = 1 } }, fake)
+    T.eq("fixture: three candidates", #route.candidates, 3)
+    T.eq("fixture: the third is the stock route", route.candidates[3].key, "stock")
+    T.check("fixture: nets fall", candidate(route, "sale").net < candidate(route, "market").net
+        and candidate(route, "stock").net < candidate(route, "sale").net)
+    T.eq("the cheaper of the routes within tolerance of the best coverage is kept", route.kept, "sale")
+    T.check("the stock route covers less", candidate(route, "stock").eligible == false)
+    T.check("the market route covers as much", candidate(route, "market").eligible == true)
+end)
+
+T.section("candidates: the plan in hand that covers more is kept over a cheaper market route", function()
+    local LazyProf = loadRoutes()
+    local X, Y = 70, 71
+    local a = recipe(1, "A", { yellow = 130, green = 140, gray = 150, reagents = { { itemId = X, count = 1, name = "X" } } })
+    local b = recipe(2, "B", { yellow = 130, green = 140, gray = 150, reagents = { { itemId = Y, count = 1, name = "Y" } } })
+    -- Market and stock leave 105-110 uncovered; the remembered plan covers it all.
+    local fake = { Calculate = function(_, _, _, _, _, _, _, _, ctx)
+        if ctx and ctx.replay then
+            return { { recipe = a, quantity = 10, skillStart = 100, skillEnd = 110, totalCost = 1000 } },
+                { complete = true, gaps = {} }
+        end
+        return { { recipe = a, quantity = 5, skillStart = 100, skillEnd = 105, totalCost = 500 } },
+            { complete = false, gaps = { { from = 105, to = 110, reason = "no price" } } }
+    end }
+    local memory = { { from = 100, to = 110, recipeId = 1 } }
+    local _, _, route = plan(LazyProf, "cheapest", 100, 110, { a, b }, { [X] = 100, [Y] = 100 }, nil,
+        { [Y] = 1 }, { [Y] = { bags = 1 } }, fake, nil, memory)
+    T.check("fixture: the market route is cheaper", candidate(route, "market").net < candidate(route, "previous").net)
+    T.eq("the plan in hand that covers more is kept", route.kept, "previous")
+    T.check("the market route covers less", candidate(route, "market").eligible == false)
+    T.check("so does the stock route", candidate(route, "stock").eligible == false)
 end)
 
 T.section("candidates: owned stock can shape the route", function()
@@ -967,9 +1077,7 @@ T.section("the planner always finishes", function()
         end
         LazyProf.db.profile.strategy = "cheapest"
         LazyProf.RecipeAvailability:BeginRecalc()
-        LazyProf.SelfFound:BeginRecalc({})
         local ok, result, meta = pcall(cheapest.Calculate, cheapest, from, to, recipes, inventory or {}, prices, 0, pins or {}, ctx)
-        LazyProf.SelfFound:EndRecalc()
         LazyProf.RecipeAvailability:EndRecalc()
         cheapest.CalculateTotalCostAndSkillups = original
         return ok, result, meta
@@ -1469,6 +1577,267 @@ T.section("the whole calculation", function()
     LazyProf.db.profile.saleValueMode = "vendor"
 end)
 
+-- What the planner needs before it plans anything: a character that is not
+-- Self-Found, an auction addon, and auction data for the reagents that are
+-- not vendor items.
+T.section("requirement", function()
+    local LazyProf = loadRoutes()
+    local PF = LazyProf.Pathfinder
+    local milestones = { 75, 150, 225, 300 }
+    local THREAD = 20
+    local sources = {}
+    LazyProf.PriceManager.PeekPriceInfo = function(_, id)
+        local source = sources[id] or "none"
+        return { price = source ~= "none" and 100 or nil, source = source }
+    end
+    LazyProf.PriceManager.GetPrices = function(_, ids)
+        local prices = {}
+        for _, id in ipairs(ids) do
+            if sources[id] and sources[id] ~= "none" then prices[id] = 1000 end
+        end
+        return prices
+    end
+    local tsm = { IsAvailable = function() return true end }
+    local auctionator = { IsAvailable = function() return false end }
+    LazyProf.PriceProviders = { tsm = tsm, auctionator = auctionator }
+    local selfFound = false
+    LazyProf.Client.IsSelfFoundCharacter = function()
+        if selfFound == "fail" then error("flag unreadable") end
+        return selfFound
+    end
+    local function recipes()
+        local list = example()
+        list[1].reagents[#list[1].reagents + 1] = { itemId = THREAD, count = 1, name = "Thread" }
+        -- Grey before 100: its reagent is out of range and counts for nothing.
+        list[#list + 1] = recipe(3, "Old Boots", { itemId = 503, orange = 50, yellow = 60, green = 70, gray = 80,
+            reagents = { { itemId = 99, count = 1, name = "Old Hide" } } })
+        return list
+    end
+    local function build(from)
+        return PF:BuildPath({
+            profKey = "leatherworking", profData = { name = "Leatherworking", milestones = milestones },
+            recipes = recipes(), startSkill = from or 100, actualSkill = from or 100, hasProfession = true,
+        })
+    end
+    PF:SetTargetSkill("leatherworking", 120, 100, milestones)
+
+    -- Self-Found comes first, whatever else is missing.
+    selfFound = true
+    tsm.IsAvailable = function() return false end
+    T.eq("game Self-Found: no plan", PF:Requirement(recipes(), 100, 120, 0), "selfFound")
+    local path, key = build()
+    T.check("game Self-Found: BuildPath returns no path but the key", path == nil and key == "selfFound", tostring(key))
+    T.eq("and the planner remembers why", PF.lastNotice, "selfFound")
+
+    -- No auction addon.
+    selfFound = false
+    T.eq("no auction addon", PF:Requirement(recipes(), 100, 120, 0), "noAddon")
+    selfFound = "fail"
+    T.eq("a Self-Found flag that cannot be read counts as not Self-Found", PF:Requirement(recipes(), 100, 120, 0), "noAddon")
+    selfFound = false
+    auctionator.IsAvailable = function() return true end
+    T.check("Auctionator alone is enough", PF:Requirement(recipes(), 100, 120, 0) ~= "noAddon")
+    auctionator.IsAvailable = function() return false end
+    tsm.IsAvailable = function() return true end
+
+    -- An addon, but no auction price for any reagent that is not a vendor item.
+    sources = { [THREAD] = "Vendor" }
+    T.eq("addon, no auction data", PF:Requirement(recipes(), 100, 120, 0), "noData")
+    path, key = build()
+    T.check("addon, no auction data: no path, the key", path == nil and key == "noData", tostring(key))
+    -- A planning calculation keeps its verdict apart from the live one.
+    PF.lastNotice = nil
+    local planned, planKey = PF:BuildPath({
+        profKey = "leatherworking", profData = { name = "Leatherworking", milestones = milestones },
+        recipes = recipes(), startSkill = 100, actualSkill = 100, hasProfession = true, planning = true,
+    })
+    T.check("planning, no data: no path, the key", planned == nil and planKey == "noData", tostring(planKey))
+    T.eq("planning: its verdict is kept apart", PF.planningNotice, "noData")
+    T.eq("planning: the live notice is untouched", PF.lastNotice, nil)
+    build()
+
+    -- A calculation that returns early (no open profession, unknown
+    -- profession) forgets the reason a calculation before it gave.
+    T.eq("the refusal is remembered", PF.lastNotice, "noData")
+    local savedProfessions = LazyProf.Professions
+    LazyProf.Professions = { GetActive = function() return nil end, Get = function() return nil end }
+    PF:Calculate("test")
+    T.eq("an early return from Calculate leaves no notice", PF.lastNotice, nil)
+    PF.planningNotice = "noData"
+    PF.lastNotice = "noAddon"
+    PF:CalculateForProfession("nothing")
+    T.eq("an early return from CalculateForProfession leaves no planning notice", PF.planningNotice, nil)
+    T.eq("and leaves the live notice alone", PF.lastNotice, "noAddon")
+    PF.lastNotice = nil
+    LazyProf.Professions = savedProfessions
+
+    -- A reagent without an item id is skipped, not an error.
+    do
+        local list = recipes()
+        list[1].reagents[#list[1].reagents + 1] = { count = 1, name = "Nameless" }
+        local ok, result = pcall(PF.Requirement, PF, list, 100, 120, 0)
+        T.check("a reagent without an item id: no error", ok, tostring(result))
+        T.eq("and the answer is unchanged", result, "noData")
+    end
+
+    -- One reagent with a TSM price among unpriced ones is enough.
+    sources = { [THREAD] = "none", [LEATHER] = "TSM" }
+    T.eq("one TSM-priced reagent: plan", PF:Requirement(recipes(), 100, 120, 0), nil)
+    sources = { [LEATHER] = "Auctionator" }
+    T.eq("one Auctionator-priced reagent: plan", PF:Requirement(recipes(), 100, 120, 0), nil)
+    -- The verdict is about the auction addon having data at all, not about
+    -- the range: one TSM price for a reagent of a recipe outside the range
+    -- (grey before the start) is enough to plan, and the range's unpriced
+    -- reagents speak as "no price" gaps.
+    sources = { [99] = "TSM" }
+    T.eq("a priced reagent anywhere in the profession: plan", PF:Requirement(recipes(), 100, 120, 0), nil)
+    path, key = build()
+    T.check("a path, not the no-data notice", path ~= nil and key == nil, tostring(key))
+    local noPrice = path and path.gaps[1]
+    T.check("the range shows as a no-price gap", noPrice ~= nil and noPrice.reason == LazyProf.StrategyCore.GAP_NO_PRICE,
+        noPrice and noPrice.reason)
+    T.eq("and no notice remembered", PF.lastNotice, nil)
+    -- The set asked about is the calculation's (CollectPrices: every reagent
+    -- of the profession and what those are made from), when given.
+    sources = { [77] = "TSM" }
+    T.eq("a priced item of the asked set: plan", PF:Requirement(recipes(), 100, 120, 0, { 77 }), nil)
+    T.eq("not in the asked set: no data", PF:Requirement(recipes(), 100, 120, 0, { 99, THREAD }), "noData")
+
+    -- Owned reagents never make a range "no data": with no auction price at
+    -- all, a reagent of the range in the bags still lets the planner plan.
+    sources = {}
+    T.eq("no auction price, nothing owned: no data", PF:Requirement(recipes(), 100, 120, 0, nil, {}), "noData")
+    T.eq("no auction price, a reagent of the range owned: plan",
+        PF:Requirement(recipes(), 100, 120, 0, nil, { [LEATHER] = 40 }), nil)
+    T.eq("owned, but only for a recipe outside the range: no data",
+        PF:Requirement(recipes(), 100, 120, 0, nil, { [99] = 40 }), "noData")
+end)
+
+T.section("requirement: all vendor reagents plan", function()
+    local LazyProf = loadRoutes()
+    local PF = LazyProf.Pathfinder
+    local milestones = { 75, 150, 225, 300 }
+    LazyProf.PriceManager.PeekPriceInfo = function() return { price = 1000, source = "Vendor" } end
+    LazyProf.PriceManager.GetPrices = function(_, ids)
+        local prices = {}
+        for _, id in ipairs(ids) do prices[id] = 1000 end
+        return prices
+    end
+    LazyProf.Client.IsSelfFoundCharacter = function() return false end
+    T.eq("every reagent from a vendor: nothing missing", PF:Requirement(example(), 100, 120, 0), nil)
+    PF:SetTargetSkill("leatherworking", 120, 100, milestones)
+    local path, key = PF:BuildPath({
+        profKey = "leatherworking", profData = { name = "Leatherworking", milestones = milestones },
+        recipes = example(), startSkill = 100, actualSkill = 100, hasProfession = true,
+    })
+    T.check("a path with steps", path ~= nil and #path.steps > 0 and key == nil, tostring(key))
+    T.eq("and no notice remembered", PF.lastNotice, nil)
+end)
+
+T.section("requirement: nothing left is not a missing-data case", function()
+    local LazyProf = loadRoutes()
+    local PF = LazyProf.Pathfinder
+    local milestones = { 75, 150, 225, 300 }
+    LazyProf.PriceManager.PeekPriceInfo = function() return { source = "none" } end
+    LazyProf.PriceManager.GetPrices = function() return {} end
+    LazyProf.Client.IsSelfFoundCharacter = function() return false end
+    T.eq("start at the target: no notice", PF:Requirement(example(), 120, 120, 0), nil)
+    PF:SetTargetSkill("leatherworking", 120, 100, milestones)
+    local path = PF:BuildPath({
+        profKey = "leatherworking", profData = { name = "Leatherworking", milestones = milestones },
+        recipes = example(), startSkill = 120, actualSkill = 120, hasProfession = true,
+    })
+    T.check("nothing left", path ~= nil and path.nothingLeft == true)
+end)
+
+-- A reagent the character makes from priced reagents (a bolt from cloth) and
+-- that has no buy price is planned at its made price: the recipe using it is
+-- not a "no price" stretch, the shopping list makes it, and the made price
+-- never stands in the buy-price table (no Shopping row shows it as a buy
+-- price). Not when the shopping list would not make it: material resolution
+-- "never" (always buy) or the player's choice "buy" for the item.
+T.section("made prices: a reagent made from priced reagents", function()
+    local LazyProf = loadRoutes()
+    local PF = LazyProf.Pathfinder
+    local milestones = { 75, 150, 225, 300 }
+    local CLOTH, BOLT, BOLT_RECIPE = 30, 31, 900
+    local boltRecipe = { id = BOLT_RECIPE, name = "Bolt", itemId = BOLT, learned = true, skillRequired = 1,
+        skillRange = { orange = 1, yellow = 25, green = 35, gray = 50 },
+        reagents = { { itemId = CLOTH, count = 2, name = "Cloth" } } }
+    _G.CraftLib.GetRecipeByProduct = function(_, itemId)
+        if itemId == BOLT then return { { recipe = boltRecipe, professionKey = "tailoring" } } end
+        return nil
+    end
+    LazyProf.db.char.learnedRecipes = { tailoring = { [BOLT_RECIPE] = true } }
+    LazyProf.PriceManager.PeekPriceInfo = function(_, id)
+        if id == CLOTH then return { price = 100, source = "TSM" } end
+        return { source = "none" }
+    end
+    LazyProf.PriceManager.GetPrices = function(_, ids)
+        local prices = {}
+        for _, id in ipairs(ids) do if id == CLOTH then prices[id] = 100 end end
+        return prices
+    end
+    LazyProf.PriceProviders = { tsm = { IsAvailable = function() return true end } }
+    LazyProf.Client.IsSelfFoundCharacter = function() return false end
+    LazyProf.Inventory.ScanAll = function() return {}, {} end
+    local function shirts()
+        return { recipe(1, "Shirt", { itemId = 601, reagents = { { itemId = BOLT, count = 1, name = "Bolt" } } }) }
+    end
+    local function build()
+        return PF:BuildPath({
+            profKey = "tailoring", profData = { name = "Tailoring", milestones = milestones },
+            recipes = shirts(), startSkill = 100, actualSkill = 100, hasProfession = true,
+        })
+    end
+    PF:SetTargetSkill("tailoring", 120, 100, milestones)
+    LazyProf.db.profile.strategy = "cheapest"
+    LazyProf.db.profile.materialResolution = "cost"
+    local choices = LazyProf.CharStore:Get().craftChoices
+
+    local path = build()
+    T.check("fixture: a path", path ~= nil)
+    T.eq("no gap: the bolt is priced as made", path and #path.gaps, 0)
+    T.check("the shirt is planned", path and #path.steps > 0 and onlyRecipe(path.steps) == 1)
+    T.check("the made price is not in the buy-price table", path and path.prices[BOLT] == nil)
+    T.eq("the path carries the made price (2 cloth)", path and path.madePrices and path.madePrices[BOLT], 200)
+    local missing = PF:CalculateMissingMaterials(path.steps, {}, {}, path.prices)
+    local boltRow, clothRow
+    for _, row in ipairs(missing.rows or {}) do
+        if row.itemId == BOLT then boltRow = row end
+        if row.itemId == CLOTH then clothRow = row end
+    end
+    T.check("the shopping list makes the bolt", boltRow ~= nil and boltRow.crafted == true)
+    T.check("its row shows no buy price", boltRow ~= nil and boltRow.unitPrice == nil)
+    T.check("and buys the cloth", clothRow ~= nil and clothRow.unitPrice == 100)
+
+    -- Always buy: the list would not make it, so no made price.
+    LazyProf.db.profile.materialResolution = "none"
+    path = build()
+    T.check("always buy: a no-price gap", path and path.gaps[1] and path.gaps[1].reason == LazyProf.StrategyCore.GAP_NO_PRICE)
+    T.check("always buy: no made price", path and (path.madePrices or {})[BOLT] == nil)
+    LazyProf.db.profile.materialResolution = "cost"
+
+    -- The player's choice "buy" for the bolt: the same.
+    choices[BOLT] = "buy"
+    path = build()
+    T.check("choice buy: a no-price gap", path and path.gaps[1] and path.gaps[1].reason == LazyProf.StrategyCore.GAP_NO_PRICE)
+    choices[BOLT] = nil
+
+    -- A bolt whose cloth has no price either: no made price.
+    LazyProf.PriceManager.GetPrices = function() return {} end
+    path = build()
+    T.check("cloth unpriced too: a no-price gap", path and path.gaps[1] and path.gaps[1].reason == LazyProf.StrategyCore.GAP_NO_PRICE)
+    -- Owned cloth without a price gives no made price: a made price comes
+    -- only from priced reagents (the stretch is a "no price" gap).
+    LazyProf.Inventory.ScanAll = function() return { [CLOTH] = 100 }, { [CLOTH] = { bags = 100 } } end
+    path = build()
+    T.check("cloth owned but unpriced: no made price", path and (path.madePrices or {})[BOLT] == nil)
+    T.check("cloth owned but unpriced: a no-price gap",
+        path and path.gaps[1] and path.gaps[1].reason == LazyProf.StrategyCore.GAP_NO_PRICE)
+    _G.CraftLib.GetRecipeByProduct = function() return nil end
+end)
+
 -- Property: on real recipe data the kept route never costs the player more than
 -- the market-price route, whatever is owned and whatever the crafts sell for;
 -- and with neither, the route is the snapshot's.
@@ -1554,7 +1923,7 @@ T.section("the owner's Leatherworking 250-255 on Forever data", function()
     end
 end)
 
-T.section("property: never dearer than the market route", function()
+T.section("property: never dearer than a market route that covers as much", function()
     local kept = {}
     for _, case in ipairs(CASES) do
         local CraftLib = harness.loadCraftLib(case.interface, { sod = case.sod, camelot = case.camelot })
@@ -1597,8 +1966,13 @@ T.section("property: never dearer than the market route", function()
             local steps, meta, route = plan(LazyProf, "cheapest", case.from, case.to, fresh(), prices, variant.sale,
                 variant.inventory, variant.breakdown)
             local market, keptCandidate = candidate(route, "market"), candidate(route, route.kept)
-            T.check(case.name .. " (" .. variant.label .. "): the kept route is not dearer than the market route",
-                keptCandidate.net <= market.net, tostring(keptCandidate.net) .. " vs " .. tostring(market.net))
+            T.check(case.name .. " (" .. variant.label .. "): the kept route covers at least as much as the market route",
+                keptCandidate.gapLength <= market.gapLength + 1,
+                tostring(keptCandidate.gapLength) .. " vs " .. tostring(market.gapLength))
+            if math.abs(market.gapLength - keptCandidate.gapLength) <= 1 then
+                T.check(case.name .. " (" .. variant.label .. "): not dearer than the market route when it covers as much",
+                    keptCandidate.net <= market.net, tostring(keptCandidate.net) .. " vs " .. tostring(market.net))
+            end
             T.check(case.name .. " (" .. variant.label .. "): more than one route was planned", #route.candidates > 1)
             kept[#kept + 1] = string.format("%s (%s): kept %s of %d", case.name, variant.label, route.kept, #route.candidates)
         end
