@@ -165,6 +165,8 @@ function M.load(family, extraFiles)
     }
     addon.PriceManager = {
         cache = {},
+        marketCache = {},
+        Forget = function(self, itemId) self.cache[itemId] = nil self.marketCache[itemId] = nil end,
         PathSummary = function() return env.priceSummary or { total = 2, tsm = 2, stale = 0, unpriced = 0 } end,
         SummaryLines = function() return env.priceLines or { { text = "Prices: TSM 2", r = 0.6, g = 0.6, b = 0.6 } } end,
         PeekPriceInfo = function(_, itemId) return (env.priceInfo or {})[itemId] or { price = M.PRICES[itemId], source = "TSM", detail = "DBRecent" } end,

@@ -96,9 +96,20 @@ function PriceManager:GetPriceInfo(itemId)
         return record(first.provider, first.price, first.detail, first.ageDays)
     end
 
-    -- No vendor and no auction price: the item has no price. Not cached, so
-    -- the next lookup asks the sources again.
-    return { price = nil, source = "none", timestamp = time() }
+    -- No vendor and no auction price: the item has no price. Cached like a
+    -- price (an auction house visit expires it, a merchant price seen for the
+    -- item drops it: Forget), so a thin auction house does not make every
+    -- calculation ask every source again for every unpriced item.
+    local none = { price = nil, source = "none", timestamp = time() }
+    self.cache[itemId] = none
+    return none
+end
+
+-- Drop what is cached for an item (a price became known elsewhere, such as
+-- at a merchant): the next lookup reads the sources again.
+function PriceManager:Forget(itemId)
+    self.cache[itemId] = nil
+    self.marketCache[itemId] = nil
 end
 
 -- What the auction addons say an item goes for, or nil: market sources only

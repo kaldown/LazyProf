@@ -164,13 +164,10 @@ function MerchantPanel:Refresh()
     local items = Client:MerchantItems()
 
     -- Vendor prices seen here are remembered; a price that is new replaces
-    -- whatever the last calculation used for that item.
+    -- whatever the last calculation used for that item (Record drops the
+    -- cached prices of the changed items).
     local changed = LazyProf.VendorMemory:Record(items)
     if #changed > 0 then
-        local pm = LazyProf.PriceManager
-        for _, itemId in ipairs(changed) do
-            if pm and pm.cache then pm.cache[itemId] = nil end
-        end
         if Client:IsOpen() then
             LazyProf:ScheduleRecalculation("vendor price seen")
         end

@@ -204,7 +204,25 @@ section("provenance", function()
     info = pm:GetPriceInfo(2996)
     check(p .. "no market price: no price, not the sell value", info.price == nil and info.source == "none",
         tostring(info.price) .. " " .. tostring(info.source))
-    check(p .. "no price is not cached", pm.cache[2996] == nil)
+    check(p .. "no price is cached like a price", pm.cache[2996] ~= nil and pm.cache[2996].source == "none")
+    -- A cached "none" is not asked of the sources again within the TTL.
+    local asked = 0
+    local savedProviders = pm.providers
+    pm.providers = { { name = "TSM", GetPrice = function() asked = asked + 1 return nil end } }
+    now = now + 10
+    pm:GetPriceInfo(2996)
+    check(p .. "within the TTL no source is asked again", asked == 0, asked)
+    now = now + 400
+    pm:GetPriceInfo(2996)
+    check(p .. "after the TTL the sources are asked again", asked == 1, asked)
+    -- An auction house visit expires it like any other entry.
+    pm:GetPriceInfo(2996)
+    check(p .. "and then cached again", asked == 1, asked)
+    pm:OnAuctionHouseVisited()
+    pm:GetPriceInfo(2996)
+    check(p .. "an auction house visit expires a cached no-price", asked == 2, asked)
+    pm.providers = savedProviders
+    pm.auctionHouseVisited = false
     now = 1000
 end)
 
@@ -215,7 +233,7 @@ section("no price yet", function()
     local info = pm:GetPriceInfo(7777)
     check(p .. "uncached item: no price, not the floor", info.price == nil and info.source == "none",
         tostring(info.price) .. " " .. tostring(info.source))
-    check(p .. "not cached", pm.cache[7777] == nil)
+    check(p .. "cached as no price", pm.cache[7777] and pm.cache[7777].source == "none")
     check(p .. "no list of floored items", pm.flooredItems == nil)
 
     info = pm:GetPriceInfo(8888)

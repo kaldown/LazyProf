@@ -57,7 +57,14 @@ T.section("memory", function()
     T.eq("count", Memory:Count(), 3)
 
     T.eq("seeing the same price again changes nothing", #Memory:Record({ item(THREAD, 100) }), 0)
-    changed = Memory:Record({ item(THREAD, 120) })
+    -- A price cached before the merchant was seen is dropped when the
+    -- merchant price is new or changed, so the next lookup reads it.
+    PM.cache[THREAD] = { price = nil, source = "none", timestamp = 1000 }
+    PM.marketCache[THREAD] = { price = 999, timestamp = 1000 }
+    PM.cache[DYE] = { price = 350, source = "Vendor", timestamp = 1000 }
+    changed = Memory:Record({ item(THREAD, 120), item(DYE, 350) })
+    T.check("a changed merchant price drops the cached price", PM.cache[THREAD] == nil and PM.marketCache[THREAD] == nil)
+    T.check("an unchanged one keeps it", PM.cache[DYE] ~= nil)
     T.check("a new price replaces the old one", Memory:Get(THREAD) == 120 and changed[1] == THREAD)
     T.eq("a sold-out item (stock 0) is not remembered", #Memory:Record({ item(SALT, 500, { stock = 0 }) }), 0)
     T.eq("an unknown stock value is not remembered", #Memory:Record({ item(SALT, 500, { stock = false }) }), 0)
