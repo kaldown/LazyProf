@@ -726,6 +726,35 @@ T.section("candidates: covering more beats costing less", function()
     T.check("and its meta", meta.complete == true)
 end)
 
+T.section("candidates: tolerance does not stack", function()
+    local LazyProf = loadRoutes()
+    local X = 70
+    local a = recipe(1, "A", { yellow = 130, green = 140, gray = 150, reagents = { { itemId = X, count = 1, name = "X" } } })
+    -- market leaves 0, sale 0.9 and is cheaper, stock 1.8 and is cheaper still.
+    local plans = {
+        { quantity = 10, gaps = {} },
+        { quantity = 9, gaps = { { from = 109.1, to = 110, reason = "no price" } } },
+        { quantity = 8, gaps = { { from = 108.2, to = 110, reason = "no price" } } },
+    }
+    local calls = 0
+    local fake = { Calculate = function()
+        calls = calls + 1
+        local p = plans[calls]
+        return { { recipe = a, quantity = p.quantity, skillStart = 100, skillEnd = 110 - (10 - p.quantity), totalCost = 0 } },
+            { complete = #p.gaps == 0, gaps = p.gaps }
+    end }
+    local sale = { values = { [1] = 10 }, rank = { [1] = 10 } }
+    local _, _, route = plan(LazyProf, "cheapest", 100, 110, { a }, { [X] = 100 }, sale,
+        { [X] = 1 }, { [X] = { bags = 1 } }, fake)
+    T.eq("fixture: three candidates", #route.candidates, 3)
+    T.eq("fixture: the third is the stock route", route.candidates[3].key, "stock")
+    T.check("fixture: nets fall", candidate(route, "sale").net < candidate(route, "market").net
+        and candidate(route, "stock").net < candidate(route, "sale").net)
+    T.eq("the cheaper of the routes within tolerance of the best coverage is kept", route.kept, "sale")
+    T.check("the stock route covers less", candidate(route, "stock").eligible == false)
+    T.check("the market route covers as much", candidate(route, "market").eligible == true)
+end)
+
 T.section("candidates: the plan in hand that covers more is kept over a cheaper market route", function()
     local LazyProf = loadRoutes()
     local X, Y = 70, 71

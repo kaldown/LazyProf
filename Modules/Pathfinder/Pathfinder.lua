@@ -223,8 +223,9 @@ local function GapLength(gaps)
     return length
 end
 
--- Two candidates whose uncovered skill points differ by no more than this
--- cover as much (a bridge can stop at a fractional skill).
+-- A candidate that leaves no more than this many skill points uncovered
+-- beyond the best coverage covers as much (a bridge can stop at a
+-- fractional skill).
 local GAP_TOLERANCE = 1
 
 -- The owned stock a route from startSkill to targetSkill can use: the counts
@@ -389,16 +390,16 @@ local KEEP_MARGIN = 0.05
 --           while nothing is owned, so nothing can be stranded).
 -- Every candidate is costed the same way - Account over its steps with the
 -- real stock: what is left to buy, plus recipes, minus what the crafts sell
--- for. Candidates are compared by coverage first, then by that amount: of
--- market, sale and stock the one that leaves the fewest skill points
--- uncovered (gaps: no recipe, or no price) wins, and among those that cover
--- as much (within GAP_TOLERANCE) the lowest amount wins; a tie keeps the
--- earlier one. Uncovered points cost nothing, so without coverage first a
--- route with a "no price" gap would look cheaper than one that pays for
--- those points with owned stock. The previous route - the plan in hand - is
--- kept instead when it covers more than that winner, or when it covers as
--- much, costs no more than the winner plus a small margin (KEEP_MARGIN) and,
--- if the market route covers as much too, no more than the market route:
+-- for. Candidates are compared by coverage first, then by that amount: the
+-- best coverage is the fewest skill points any candidate leaves uncovered
+-- (gaps: no recipe, or no price); of market, sale and stock, those within
+-- GAP_TOLERANCE of it cover as much, and among them the lowest amount wins;
+-- a tie keeps the earlier one. Uncovered points cost nothing, so without
+-- coverage first a route with a "no price" gap would look cheaper than one
+-- that pays for those points with owned stock. The previous route - the plan in hand - is
+-- kept instead when it alone covers as much, or when it covers as much,
+-- costs no more than the winner plus a small margin (KEEP_MARGIN) and, if
+-- the market route covers as much too, no more than the market route:
 -- once the player holds the reagents of a plan, many routes cost next to
 -- nothing, and without this the planner would wander between them and
 -- strand what was bought.
@@ -406,7 +407,8 @@ local KEEP_MARGIN = 0.05
 -- route covers as much as the kept route, the kept route never costs the
 -- player more than it by this accounting. A route that covers more may cost
 -- more: it pays for skill points the cheaper route leaves uncovered.
--- `eligible` on a candidate says it covers as much as the kept route.
+-- `eligible` on a candidate says it covers as much as the kept route: it
+-- is within GAP_TOLERANCE of the best coverage.
 -- Any other strategy is one run, costed the same way.
 -- Returns steps, meta, route = { kept = key, candidates = { { key, net,
 -- spend, sale, gapLength, eligible }, ... }, keepMargin = copper or nil,
@@ -448,39 +450,46 @@ function Pathfinder:PlanRoutes(args)
         built[1] = build(args.strategyName or "route", {}, nil)
     end
 
-    -- Two routes cover as much when their uncovered points differ by no more
-    -- than GAP_TOLERANCE.
-    local function same(a, b)
-        return math.abs(a.gapLength - b.gapLength) <= GAP_TOLERANCE
+    -- The best coverage: the fewest uncovered skill points of any candidate,
+    -- the plan in hand included. A route covers as much when it leaves at
+    -- most GAP_TOLERANCE more than that (measured against the minimum, so
+    -- the tolerance cannot stack from one candidate to the next).
+    local best = math.huge
+    for _, candidate in ipairs(built) do
+        best = math.min(best, candidate.gapLength)
+    end
+    if previous then
+        best = math.min(best, previous.gapLength)
+    end
+    local function coversBest(candidate)
+        return candidate.gapLength <= best + GAP_TOLERANCE
     end
 
+    -- Among those that cover as much, the lowest amount; a tie keeps the
+    -- earlier one.
     local market = built[1]
-    local kept = market
-    for i = 2, #built do
-        local candidate = built[i]
-        if candidate.gapLength < kept.gapLength - GAP_TOLERANCE
-            or (same(candidate, kept) and candidate.net < kept.net) then
+    local kept
+    for _, candidate in ipairs(built) do
+        if coversBest(candidate) and (not kept or candidate.net < kept.net) then
             kept = candidate
         end
     end
 
-    -- The plan in hand stays when it covers more, or covers as much and is
-    -- not clearly dearer than the winner (nor dearer than a market route
-    -- that covers as much).
+    -- The plan in hand stays when it covers as much and is not clearly
+    -- dearer than the winner, nor dearer than a market route that covers as
+    -- much; or when nothing else covers as much.
     local keepMargin
     if previous then
         built[#built + 1] = previous
         keepMargin = KEEP_MARGIN * self:Account(market.steps, {}, {}, args.prices).spend
-        if previous.gapLength < kept.gapLength - GAP_TOLERANCE then
-            kept = previous
-        elseif same(previous, kept) and previous.net <= kept.net + keepMargin
-            and (not same(market, previous) or previous.net <= market.net) then
+        if coversBest(previous) and (not kept or (previous.net <= kept.net + keepMargin
+            and (not coversBest(market) or previous.net <= market.net))) then
             kept = previous
         end
     end
 
     for _, candidate in ipairs(built) do
-        candidate.eligible = candidate.gapLength <= kept.gapLength + GAP_TOLERANCE
+        candidate.eligible = coversBest(candidate)
     end
 
     local route = { kept = kept.key, candidates = {}, keepMargin = keepMargin }
