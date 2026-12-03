@@ -383,7 +383,7 @@ section("no price: pin", function()
 
     p = "no price: a pin holds when the price appears: "
     steps, meta = run("cheapest", 1, 30, { U, A },
-        { pins = pins, prices = { [101] = 100, [111] = 1 } })
+        { pins = pins, prices = { [101] = 100, [111] = 500 } })
     check(p .. "every step is U (the pin)", allSteps(steps, 11))
     check(p .. "no gap", #meta.gaps == 0, #meta.gaps)
 end)
@@ -445,6 +445,23 @@ section("no price: greens", function()
     local before = meta.gaps[1] or {}
     check(p .. "the stretch before 50 is a no recipe gap", before.reason == "no recipe" and before.to == 50,
         tostring(before.reason) .. " " .. tostring(before.to))
+end)
+
+section("no price: unpriced greens", function()
+    local p = "no price: only unpriced green recipes -> no price gap: "
+    LazyProf.db.profile.includeGreenRecipes = false
+    local W = recipe(13, "W", 1, 5, 10, 60)          -- reagent 113: no price
+    check(p .. "W is green and over the floor at 20",
+        Utils.GetSkillColor(20, W.skillRange) == "green" and chance(20, W) >= LazyProf.Constants.BRIDGE_MIN_CHANCE)
+    local steps, meta = run("cheapest", 20, 30, { W })
+    check(p .. "no steps", #steps == 0, #steps)
+    check(p .. "one gap", #meta.gaps == 1, #meta.gaps)
+    local g = meta.gaps[1] or {}
+    check(p .. "reason", g.reason == "no price", g.reason)
+    check(p .. "W in candidates", g.candidates and #g.candidates == 1 and g.candidates[1].recipe.id == 13,
+        g.candidates and #g.candidates)
+    check(p .. "its reagent", g.items and g.items[1] and g.items[1].itemId == 113)
+    check(p .. "not listed as a rejected green", g.greens and #g.greens == 0)
 end)
 
 section("no price: stock", function()

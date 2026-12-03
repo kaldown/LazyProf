@@ -374,28 +374,43 @@ end
 
 -- What a "no price" gap says, or nil when the stretch has no recipe at all.
 -- main: the alternatives of the main pass; wide: those of the bridge pass
--- (nil when it did not run). candidates: the main pass's obtainable recipes
--- left out for a reagent without a price; items: those reagents; greens:
+-- (nil when it did not run). candidates: the obtainable recipes left out
+-- for a reagent without a price (the main pass's, and the bridge pass's
+-- whose chance is at or over the bridge floor); items: those reagents; greens:
 -- priced green recipes the bridge turned down for their low chance.
 local function NoPriceInfo(main, wide, skill, racialBonus, inventory, prices)
-    local candidates, items, seenItem = {}, {}, {}
+    local candidates, items, seenItem, seenRecipe = {}, {}, {}, {}
+    local minChance = LazyProf.Constants.BRIDGE_MIN_CHANCE
+    local function add(alt)
+        if seenRecipe[alt.recipe.id] then return end
+        seenRecipe[alt.recipe.id] = true
+        candidates[#candidates + 1] = { recipe = alt.recipe, color = alt.color,
+            expectedSkillups = alt.expectedSkillups }
+        for _, item in ipairs(UnpricedReagents(alt.recipe, inventory, prices)) do
+            if not seenItem[item.itemId] then
+                seenItem[item.itemId] = true
+                items[#items + 1] = item
+            end
+        end
+    end
     for _, alt in ipairs(main or {}) do
         if not alt.recipe._isUnavailable and alt.unpriced and alt.score == math.huge then
-            candidates[#candidates + 1] = { recipe = alt.recipe, color = alt.color,
-                expectedSkillups = alt.expectedSkillups }
-            for _, item in ipairs(UnpricedReagents(alt.recipe, inventory, prices)) do
-                if not seenItem[item.itemId] then
-                    seenItem[item.itemId] = true
-                    items[#items + 1] = item
-                end
-            end
+            add(alt)
+        end
+    end
+    -- Green recipes the bridge could have used (chance at or over its
+    -- floor) but for a reagent without a price: the stretch has recipes,
+    -- just no priced one (ruling R3).
+    for _, alt in ipairs(wide or {}) do
+        if not alt.recipe._isUnavailable and alt.unpriced and alt.score == math.huge
+                and Utils.GetSkillUpChance(skill - racialBonus, alt.recipe.skillRange) >= minChance then
+            add(alt)
         end
     end
     if #candidates == 0 then
         return nil
     end
     local greens = {}
-    local minChance = LazyProf.Constants.BRIDGE_MIN_CHANCE
     for _, alt in ipairs(wide or {}) do
         if alt.color == "green" and alt.score < math.huge and not alt.recipe._isUnavailable
                 and Utils.GetSkillUpChance(skill - racialBonus, alt.recipe.skillRange) < minChance then
