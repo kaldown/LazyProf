@@ -4,6 +4,10 @@ All notable changes to LazyProf will be documented in this file.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-03
+
+**Requires Auctionator or TSM for prices.**
+
 LazyProf no longer guesses prices. A reagent without a real price is never counted as cheap, and the window says what to do about it.
 
 ### Changed
