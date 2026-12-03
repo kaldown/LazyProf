@@ -160,13 +160,17 @@ function Resolver:ResolveMaterial(itemId, quantity, inventory, prices, visitedSe
         return BuyResult(prices, itemId, quantity, true)
     end
 
-    -- Decide: craft or buy?
-    local buyCost = (prices[itemId] or 0) * quantity
+    -- Decide: craft or buy? An item with no buy price is not free to buy:
+    -- with a craft whose reagents are all priced or owned (every usable
+    -- option here is, unless the player chose "craft") it is crafted.
+    local buyPrice = prices[itemId]
+    local hasBuyPrice = buyPrice ~= nil and buyPrice > 0
+    local buyCost = (hasBuyPrice and buyPrice or 0) * quantity
     local shouldCraft = false
     if mode == Constants.MATERIAL_RESOLUTION.ALWAYS_CRAFT then
         shouldCraft = true
     elseif mode == Constants.MATERIAL_RESOLUTION.COST_COMPARE then
-        shouldCraft = bestCraftCost < buyCost
+        shouldCraft = (not hasBuyPrice) or bestCraftCost < buyCost
     end
 
     return {
@@ -183,7 +187,8 @@ function Resolver:ResolveMaterial(itemId, quantity, inventory, prices, visitedSe
     }
 end
 
--- Get effective price for a material (considering crafting)
+-- Get effective price for a material (considering crafting); nil when
+-- neither a buy price nor a fully priced craft gives one.
 function Resolver:GetEffectivePrice(itemId, inventory, prices, resolutionMode)
     local result = self:ResolveMaterial(itemId, 1, inventory, prices, {}, resolutionMode)
 
@@ -193,5 +198,9 @@ function Resolver:GetEffectivePrice(itemId, inventory, prices, resolutionMode)
         return result.craftCost / (result.craftsNeeded * result.yield)
     end
 
-    return prices[itemId] or 0
+    local price = prices[itemId]
+    if price ~= nil and price > 0 then
+        return price
+    end
+    return nil
 end

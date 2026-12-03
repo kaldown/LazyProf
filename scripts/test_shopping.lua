@@ -431,4 +431,29 @@ T.section("recipes to learn", function()
     T.eq("the gold total is the gold", m.recipeCosts, 370)
 end)
 
+T.section("craft-or-buy without a buy price", function()
+    local R = LazyProf.MaterialResolver
+    local cost = LazyProf.Constants.MATERIAL_RESOLUTION.COST_COMPARE
+    local noBolt = { [CLOTH] = 100, [THREAD] = 10 }
+
+    local res = R:ResolveMaterial(BOLT, 4, {}, noBolt, {}, cost)
+    T.check("craft-or-buy: an unpriced reagent with a priced craft is crafted", res.shouldCraft == true)
+    T.eq("craft-or-buy: its craft cost", res.craftCost, 1200)
+    T.eq("craft-or-buy: the effective price is the craft's", R:GetEffectivePrice(BOLT, {}, noBolt, cost), 300)
+
+    local res2 = R:ResolveMaterial(BOLT, 4, {}, { [THREAD] = 10 }, {}, cost)
+    T.check("craft-or-buy: neither priced: bought (shown as unpriced)", res2.shouldCraft == false)
+    T.check("craft-or-buy: GetEffectivePrice is nil without any price",
+        R:GetEffectivePrice(BOLT, {}, { [THREAD] = 10 }, cost) == nil)
+    T.check("craft-or-buy: GetEffectivePrice is nil for an item nobody makes without a price",
+        R:GetEffectivePrice(THREAD, {}, {}, cost) == nil)
+    T.eq("craft-or-buy: a bought item keeps its price", R:GetEffectivePrice(THREAD, {}, { [THREAD] = 10 }, cost), 10)
+
+    local res3 = R:ResolveMaterial(BOLT, 4, { [CLOTH] = 12 }, { [THREAD] = 10 }, {}, cost)
+    T.check("craft-or-buy: an unpriced reagent whose craft the stock covers is crafted", res3.shouldCraft == true)
+
+    local res4 = R:ResolveMaterial(BOLT, 4, {}, noBolt, {}, cost, "buy")
+    T.check("craft-or-buy: the player's buy still wins", res4.shouldCraft == false)
+end)
+
 T.finish()
