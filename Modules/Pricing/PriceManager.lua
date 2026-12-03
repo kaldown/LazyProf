@@ -414,7 +414,7 @@ function PriceManager:RunDiagnostic(lines)
             local name, _, _, _, _, _, _, _, _, _, sell = LazyProf.Client:GetItemInfo(itemId)
             local tsmText, tsmPrice = ProviderValue("tsm", itemId)
             local aucText, aucPrice = ProviderValue("auctionator", itemId)
-            local vendorText = ProviderValue("vendor", itemId)
+            local vendorText, vendorPrice = ProviderValue("vendor", itemId)
             local line = tostring(itemId) .. " " .. (name or ("item:" .. tostring(itemId))) .. ": "
                 .. (info.price and Utils.FormatMoney(info.price) or "-") .. " " .. PriceManager.DescribeSource(info)
                 .. " | tsm=" .. tsmText .. " auctionator=" .. aucText .. " vendor=" .. vendorText
@@ -422,6 +422,9 @@ function PriceManager:RunDiagnostic(lines)
             if tsmPrice and aucPrice
                     and math.max(tsmPrice, aucPrice) > DISAGREE_RATIO * math.min(tsmPrice, aucPrice) then
                 line = line .. " DISAGREE"
+            end
+            if vendorPrice and math.max(tsmPrice or 0, aucPrice or 0) > DISAGREE_RATIO * vendorPrice then
+                line = line .. " AH ABOVE VENDOR"
             end
             if IsStale(info) then line = line .. " STALE" end
             add(line)

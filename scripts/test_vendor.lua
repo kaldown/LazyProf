@@ -84,11 +84,20 @@ T.section("provider order", function()
     T.check("a remembered price comes before the shipped list", price == 120 and detail == "seen")
 
     _G.Auctionator = { API = { v1 = { GetVendorPriceByItemID = function(_, itemId) return itemId == THREAD and 110 or nil end } } }
-    price, detail = Vendor:GetPrice(THREAD)
-    T.check("Auctionator's merchant data comes before the memory", price == 110 and detail == "Auctionator")
     _G.TSM_API = { GetCustomPriceValue = function(source, key) return (source == "vendorbuy" and key == "i:1") and 105 or nil end }
     price, detail = Vendor:GetPrice(THREAD)
-    T.check("TSM's merchant data comes first", price == 105 and detail == "TSM")
+    T.check("a price seen at a merchant comes first", price == 120 and detail == "seen", tostring(price) .. " " .. tostring(detail))
+    local saved = Memory:Get(THREAD)
+    LazyProf.db.global.vendorPrices[THREAD] = nil
+    price, detail = Vendor:GetPrice(THREAD)
+    T.check("then TSM's merchant data", price == 105 and detail == "TSM", tostring(price) .. " " .. tostring(detail))
+    _G.TSM_API = nil
+    price, detail = Vendor:GetPrice(THREAD)
+    T.check("then Auctionator's merchant data", price == 110 and detail == "Auctionator")
+    _G.Auctionator = nil
+    price, detail = Vendor:GetPrice(THREAD)
+    T.check("then only the list", price == 90 and detail == "list")
+    LazyProf.db.global.vendorPrices[THREAD] = saved
     _G.TSM_API, _G.Auctionator = nil, nil
 
     -- Through the price manager every one of them is a vendor price.

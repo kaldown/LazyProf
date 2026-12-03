@@ -488,6 +488,22 @@ section("diagnostic", function()
     check(p .. "sources that disagree are flagged",
         text:find("2592 Wool Cloth:[^\n]*DISAGREE") ~= nil, text)
     check(p .. "agreeing sources are not flagged", text:find("2589 Linen Cloth:[^\n]*DISAGREE") == nil, text)
+    do
+        tsmValues.vendorbuy["i:3001"], tsmValues.DBRecent["i:3001"] = 10, 16
+        tsmValues.vendorbuy["i:3002"], tsmValues.DBRecent["i:3002"] = 10, 15
+        local a2 = loadPricing()
+        a2.Pathfinder = { currentPath = pathWith(3001, 3002) }
+        local l2 = {}
+        a2.PriceManager:RunDiagnostic(l2)
+        local t2 = table.concat(l2, "\n")
+        check(p .. "an auction price above 1.5 x the vendor price is flagged",
+            t2:find("3001 [^\n]*AH ABOVE VENDOR") ~= nil, t2)
+        check(p .. "exactly 1.5 x is not flagged", t2:find("3002 [^\n]*AH ABOVE VENDOR") == nil, t2)
+        check(p .. "the vendor price is still the one used",
+            a2.PriceManager:GetPriceInfo(3001).source == "Vendor", tostring(a2.PriceManager:GetPriceInfo(3001).source))
+        tsmValues.vendorbuy["i:3001"], tsmValues.DBRecent["i:3001"] = nil, nil
+        tsmValues.vendorbuy["i:3002"], tsmValues.DBRecent["i:3002"] = nil, nil
+    end
     check(p .. "stale price flagged", text:find("4306 Silk Cloth:[^\n]*STALE") ~= nil, text)
     check(p .. "uncached item named by id", text:find("7777 item:7777: ", 1, true) ~= nil, text)
     check(p .. "plain ASCII", not text:find("[\128-\255]"))

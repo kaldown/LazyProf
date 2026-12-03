@@ -2,13 +2,14 @@
 -- Vendor BUY prices: what a reagent costs at a merchant. Looked up before any
 -- market price (a vendor is a guaranteed supply at a fixed price). Sources,
 -- in order:
---   1. TSM / Auctionator, which record merchant prices as the player visits
---      merchants;
---   2. prices LazyProf saw at merchants itself (Modules/Shopping/VendorMemory.lua);
+--   1. prices LazyProf saw at merchants itself (Modules/Shopping/VendorMemory.lua):
+--      what this character pays, reputation discount included;
+--   2. TSM, then Auctionator, which record merchant prices as the player
+--      visits merchants;
 --   3. the vendor-reagent list shipped with the recipe data, where the client
 --      has one.
--- GetPrice returns the price and where it came from ("TSM", "Auctionator",
--- "seen", "list"); every one of them is reported as a vendor price.
+-- GetPrice returns the price and where it came from ("seen", "TSM",
+-- "Auctionator", "list"); every one of them is reported as a vendor price.
 local ADDON_NAME, LazyProf = ...
 
 LazyProf.PriceProviders = LazyProf.PriceProviders or {}
@@ -21,6 +22,14 @@ LazyProf.PriceProviders.vendor = {
     end,
 
     GetPrice = function(self, itemId)
+        -- Seen at a merchant by LazyProf: the price this character pays,
+        -- reputation discount included
+        local memory = LazyProf.VendorMemory
+        local seen = memory and memory:Get(itemId)
+        if seen and seen > 0 then
+            return seen, "seen"
+        end
+
         -- TSM tracks vendor buy prices when players visit merchants
         if TSM_API then
             local price = TSM_API.GetCustomPriceValue("vendorbuy", "i:" .. itemId)
@@ -36,13 +45,6 @@ LazyProf.PriceProviders.vendor = {
             if price and price > 0 then
                 return price, "Auctionator"
             end
-        end
-
-        -- Seen at a merchant by LazyProf
-        local memory = LazyProf.VendorMemory
-        local seen = memory and memory:Get(itemId)
-        if seen and seen > 0 then
-            return seen, "seen"
         end
 
         -- The shipped list of vendor-stocked reagents
