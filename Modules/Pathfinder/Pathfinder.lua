@@ -42,7 +42,7 @@ local function CollectPrices(recipes)
         end
     end
 
-    return LazyProf.PriceManager:GetPrices(reagentIds)
+    return LazyProf.PriceManager:GetPrices(reagentIds), reagentIds
 end
 
 -- Is the range of a recipe within [startSkill, targetSkill]? (The filter of
@@ -58,11 +58,19 @@ end
 --   "selfFound": the game flags the character Self-Found (LazyProf plans
 --                with auction prices; it does not plan for such characters)
 --   "noAddon":   neither TSM nor Auctionator is there to price reagents
---   "noData":    an auction addon is there, but none of the reagents of the
---                recipes in range that are not vendor items has a price
---                from it (never scanned). Reads the prices the calculation
---                collected (PeekPriceInfo).
-function Pathfinder:Requirement(recipes, startSkill, targetSkill, racialBonus)
+--   "noData":    an auction addon is there but has no data: neither TSM nor
+--                Auctionator prices any item of the set the calculation asked
+--                about (askedIds: CollectPrices' list - every reagent of the
+--                profession and what those are made from; all reagents of
+--                `recipes` when not given), the range needs a reagent that is
+--                not a vendor item, and the player owns none of the range's
+--                reagents that are not vendor items (owned stock can be
+--                planned with). Scanned data that only lacks this range's
+--                reagents is not "no data": the plan shows "no price" gaps,
+--                each with its recipes and Use. Reads the prices the
+--                calculation collected (PeekPriceInfo).
+-- inventory: owned counts by item id, or nil.
+function Pathfinder:Requirement(recipes, startSkill, targetSkill, racialBonus, askedIds, inventory)
     local Client = LazyProf.Client
     if Client and Client.IsSelfFoundCharacter then
         local asked, flagged = pcall(Client.IsSelfFoundCharacter, Client)
@@ -80,7 +88,24 @@ function Pathfinder:Requirement(recipes, startSkill, targetSkill, racialBonus)
     -- Nothing left to plan is not a missing-data case.
     if startSkill >= targetSkill then return nil end
     racialBonus = racialBonus or 0
+    inventory = inventory or {}
     local pm = LazyProf.PriceManager
+    local infoOf = {}
+    local function sourceOf(itemId)
+        local info = infoOf[itemId]
+        if info == nil then
+            info = pm:PeekPriceInfo(itemId) or false
+            infoOf[itemId] = info
+        end
+        return info and info.source
+    end
+    local function market(itemId)
+        local source = sourceOf(itemId)
+        return source == "TSM" or source == "Auctionator"
+    end
+
+    -- Does the range need an auction price at all, and is any of what it
+    -- needs owned?
     local seen, needsMarket = {}, false
     for _, recipe in ipairs(recipes or {}) do
         if InRange(recipe, startSkill, targetSkill, racialBonus) then
@@ -88,15 +113,41 @@ function Pathfinder:Requirement(recipes, startSkill, targetSkill, racialBonus)
                 local itemId = reagent.itemId
                 if itemId ~= nil and not seen[itemId] then
                     seen[itemId] = true
-                    local info = pm:PeekPriceInfo(itemId)
-                    local source = info and info.source
-                    if source == "TSM" or source == "Auctionator" then return nil end
-                    if source ~= "Vendor" then needsMarket = true end
+                    if market(itemId) then return nil end
+                    if sourceOf(itemId) ~= "Vendor" then
+                        if (inventory[itemId] or 0) > 0 then return nil end
+                        needsMarket = true
+                    end
                 end
             end
         end
     end
-    return needsMarket and "noData" or nil
+    if not needsMarket then return nil end
+
+    -- Does the auction addon price anything the calculation asked about?
+    if askedIds then
+        for _, itemId in ipairs(askedIds) do
+            if market(itemId) then return nil end
+        end
+    else
+        for _, recipe in ipairs(recipes or {}) do
+            for _, reagent in ipairs(recipe.reagents or {}) do
+                if reagent.itemId ~= nil and market(reagent.itemId) then return nil end
+            end
+        end
+    end
+    return "noData"
+end
+
+-- Keep the requirement verdict of a calculation: the live one's in
+-- lastNotice (what /lp diag prices reports), a planning one's in
+-- planningNotice.
+function Pathfinder:SetNotice(run, key)
+    if run and run.planning then
+        self.planningNotice = key
+    else
+        self.lastNotice = key
+    end
 end
 
 -- Run the strategy and build the path object.
@@ -106,7 +157,9 @@ end
 -- When the start is already at or past the target there is nothing to plan:
 -- no steps, no gaps, path.nothingLeft = true.
 -- Returns nil and a notice key (see Requirement) when the planner may not
--- plan; Pathfinder.lastNotice holds that key (nil after a path).
+-- plan; the key is kept (nil after a path) in Pathfinder.lastNotice for the
+-- live calculation and Pathfinder.planningNotice for a planning one
+-- (SetNotice), so a planning view never stands in for the live window.
 function Pathfinder:BuildPath(run)
     local profKey, profData = run.profKey, run.profData
     local startSkill, actualSkill = run.startSkill, run.actualSkill
@@ -137,7 +190,7 @@ function Pathfinder:BuildPath(run)
         LazyProf:Debug("pathfinder", string.format("Active pins (%d): %s", #pins, table.concat(pinDetails, ", ")))
     end
 
-    local prices = CollectPrices(run.recipes)
+    local prices, askedIds = CollectPrices(run.recipes)
 
     -- Get racial profession bonus
     local racialBonus = Utils.GetRacialProfessionBonus(profKey)
@@ -145,18 +198,18 @@ function Pathfinder:BuildPath(run)
         LazyProf:Debug("pathfinder", string.format("Racial bonus detected: +%d for %s", racialBonus, tostring(profKey)))
     end
 
+    -- Get inventory (bags + all enabled sources); stockMeta is { bagsOnly =
+    -- true } when the bank or alts are asked for and only the bags can be read
+    local inventory, sourceBreakdown, stockMeta = LazyProf.Inventory:ScanAll()
+
     -- No plan without an auction addon, its data, or for a Self-Found
     -- character: the window says why instead.
-    local noticeKey = self:Requirement(run.recipes, startSkill, targetSkill, racialBonus)
-    self.lastNotice = noticeKey
+    local noticeKey = self:Requirement(run.recipes, startSkill, targetSkill, racialBonus, askedIds, inventory)
+    self:SetNotice(run, noticeKey)
     if noticeKey then
         LazyProf:Debug("pathfinder", "No path: requirement " .. noticeKey)
         return nil, noticeKey
     end
-
-    -- Get inventory (bags + all enabled sources); stockMeta is { bagsOnly =
-    -- true } when the bank or alts are asked for and only the bags can be read
-    local inventory, sourceBreakdown, stockMeta = LazyProf.Inventory:ScanAll()
 
     -- Log owned materials summary (guarded: GetItemInfo + string building per
     -- owned item runs every recalc and is wasted when debug logging is off)
@@ -607,7 +660,7 @@ end
 -- opts: { planFromOne = bool, reason = string }
 -- Returns the path, or nil and a notice key (see Requirement).
 function Pathfinder:CalculateForProfession(profKey, opts)
-    self.lastNotice = nil
+    self.planningNotice = nil
     opts = opts or {}
     local profData = LazyProf.Professions:Get(profKey)
     if not profData then

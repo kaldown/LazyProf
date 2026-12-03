@@ -1645,6 +1645,16 @@ T.section("requirement", function()
     T.eq("addon, no auction data", PF:Requirement(recipes(), 100, 120, 0), "noData")
     path, key = build()
     T.check("addon, no auction data: no path, the key", path == nil and key == "noData", tostring(key))
+    -- A planning calculation keeps its verdict apart from the live one.
+    PF.lastNotice = nil
+    local planned, planKey = PF:BuildPath({
+        profKey = "leatherworking", profData = { name = "Leatherworking", milestones = milestones },
+        recipes = recipes(), startSkill = 100, actualSkill = 100, hasProfession = true, planning = true,
+    })
+    T.check("planning, no data: no path, the key", planned == nil and planKey == "noData", tostring(planKey))
+    T.eq("planning: its verdict is kept apart", PF.planningNotice, "noData")
+    T.eq("planning: the live notice is untouched", PF.lastNotice, nil)
+    build()
 
     -- A calculation that returns early (no open profession, unknown
     -- profession) forgets the reason a calculation before it gave.
@@ -1653,9 +1663,12 @@ T.section("requirement", function()
     LazyProf.Professions = { GetActive = function() return nil end, Get = function() return nil end }
     PF:Calculate("test")
     T.eq("an early return from Calculate leaves no notice", PF.lastNotice, nil)
-    PF.lastNotice = "noData"
+    PF.planningNotice = "noData"
+    PF.lastNotice = "noAddon"
     PF:CalculateForProfession("nothing")
-    T.eq("an early return from CalculateForProfession leaves no notice", PF.lastNotice, nil)
+    T.eq("an early return from CalculateForProfession leaves no planning notice", PF.planningNotice, nil)
+    T.eq("and leaves the live notice alone", PF.lastNotice, "noAddon")
+    PF.lastNotice = nil
     LazyProf.Professions = savedProfessions
 
     -- A reagent without an item id is skipped, not an error.
@@ -1672,10 +1685,32 @@ T.section("requirement", function()
     T.eq("one TSM-priced reagent: plan", PF:Requirement(recipes(), 100, 120, 0), nil)
     sources = { [LEATHER] = "Auctionator" }
     T.eq("one Auctionator-priced reagent: plan", PF:Requirement(recipes(), 100, 120, 0), nil)
-    -- Only out-of-range reagents priced: still no data.
+    -- The verdict is about the auction addon having data at all, not about
+    -- the range: one TSM price for a reagent of a recipe outside the range
+    -- (grey before the start) is enough to plan, and the range's unpriced
+    -- reagents speak as "no price" gaps.
     sources = { [99] = "TSM" }
-    T.eq("a priced reagent of a recipe grey before the start does not count", PF:Requirement(recipes(), 100, 120, 0), "noData")
-    T.eq("unless the racial bonus keeps that recipe in range", PF:Requirement(recipes(), 100, 120, 25), nil)
+    T.eq("a priced reagent anywhere in the profession: plan", PF:Requirement(recipes(), 100, 120, 0), nil)
+    path, key = build()
+    T.check("a path, not the no-data notice", path ~= nil and key == nil, tostring(key))
+    local noPrice = path and path.gaps[1]
+    T.check("the range shows as a no-price gap", noPrice ~= nil and noPrice.reason == LazyProf.StrategyCore.GAP_NO_PRICE,
+        noPrice and noPrice.reason)
+    T.eq("and no notice remembered", PF.lastNotice, nil)
+    -- The set asked about is the calculation's (CollectPrices: every reagent
+    -- of the profession and what those are made from), when given.
+    sources = { [77] = "TSM" }
+    T.eq("a priced item of the asked set: plan", PF:Requirement(recipes(), 100, 120, 0, { 77 }), nil)
+    T.eq("not in the asked set: no data", PF:Requirement(recipes(), 100, 120, 0, { 99, THREAD }), "noData")
+
+    -- Owned reagents never make a range "no data": with no auction price at
+    -- all, a reagent of the range in the bags still lets the planner plan.
+    sources = {}
+    T.eq("no auction price, nothing owned: no data", PF:Requirement(recipes(), 100, 120, 0, nil, {}), "noData")
+    T.eq("no auction price, a reagent of the range owned: plan",
+        PF:Requirement(recipes(), 100, 120, 0, nil, { [LEATHER] = 40 }), nil)
+    T.eq("owned, but only for a recipe outside the range: no data",
+        PF:Requirement(recipes(), 100, 120, 0, nil, { [99] = 40 }), "noData")
 end)
 
 T.section("requirement: all vendor reagents plan", function()
