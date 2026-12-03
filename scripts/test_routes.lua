@@ -109,6 +109,32 @@ T.section("ranking by cost after the sale", function()
         steps[1].saleEach == sale[steps[1].recipe.id])
 end)
 
+T.section("ranking: equal scores are ordered by recipe id", function()
+    local LazyProf = load()
+    local SC = LazyProf.StrategyCore
+    local prices = { [40] = 100 }
+    local function pair()
+        local opts = { yellow = 130, green = 140, gray = 150,
+                       reagents = { { itemId = 40, count = 1, name = "Reagent" } } }
+        return recipe(7, "Seven", opts), recipe(3, "Three", opts)
+    end
+
+    local r7, r3 = pair()
+    local steps = run(LazyProf, "cheapest", 100, 110, { r7, r3 }, {}, prices)
+    T.eq("input order 7,3: recipe 3 first", steps[1].recipe.id, 3)
+
+    r7, r3 = pair()
+    steps = run(LazyProf, "cheapest", 100, 110, { r3, r7 }, {}, prices)
+    T.eq("input order 3,7: recipe 3 first", steps[1].recipe.id, 3)
+    T.eq("alternatives in id order", steps[1].alternatives[1].recipe.id, 3)
+    T.eq("alternatives in id order (second)", steps[1].alternatives[2].recipe.id, 7)
+
+    T.check("Better is total",
+        type(SC.Better) == "function"
+        and SC.Better({ recipe = { id = 3 }, score = 1 }, { recipe = { id = 7 }, score = 1 })
+        and not SC.Better({ recipe = { id = 7 }, score = 1 }, { recipe = { id = 3 }, score = 1 }))
+end)
+
 T.section("the zero floor", function()
     local LazyProf = load()
     local cheapest = LazyProf.PathfinderStrategies.cheapest

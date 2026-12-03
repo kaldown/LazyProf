@@ -111,12 +111,15 @@ end
 -- `leaves`: what one craft leaves the player) comes before every recipe that
 -- costs something; among those, the one that leaves more per craft; then the
 -- lowest score. A strategy that gives no second value is ranked by score
--- alone, exactly as before (ruling P130).
+-- alone, exactly as before (ruling P130). Equal on all of that, the lower
+-- recipe id comes first, so the order is total: which of two equal recipes
+-- wins never depends on the other candidates or on table.sort's order.
 local function Better(a, b)
     local freeA, freeB = a.leaves ~= nil, b.leaves ~= nil
     if freeA ~= freeB then return freeA end
     if freeA and a.leaves ~= b.leaves then return a.leaves > b.leaves end
-    return a.score < b.score
+    if a.score ~= b.score then return a.score < b.score end
+    return a.recipe.id < b.recipe.id
 end
 
 -- Score every candidate and return the alternatives list, best first (Better).
@@ -265,6 +268,7 @@ end
 
 LazyProf.StrategyCore = {
     ReagentCostPerCraft = ReagentCostPerCraft,
+    Better = Better,
 
     -- pins: optional pin list (Modules/Pathfinder/Pins.lua); with none the
     -- loop's output is what the optimizer picks.
