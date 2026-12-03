@@ -75,6 +75,13 @@ T.section("plan", function()
     T.check("a crafted reagent is not bought", reasons["Bolt"] == nil)
     T.eq("four skipped", #plan.skipped, 4)
 
+    -- A reagent without an auction price that this merchant sells has a
+    -- real price here: it is planned like any other.
+    local fished = Queue.Plan({ row(13756, "Raw Summer Bass", 20, { unpriced = true }) }, { item(1, 13756, "Raw Summer Bass", 9) })
+    T.eq("an unpriced row the merchant sells is planned", #fished.entries, 1)
+    T.eq("at the merchant's price", fished.total, 180)
+    T.eq("nothing skipped", #fished.skipped, 0)
+
     local empty = Queue.Plan({}, items)
     T.eq("no rows: nothing to do", #empty.entries + #empty.skipped, 0)
     T.eq("no rows: zero total", empty.total, 0)

@@ -199,6 +199,27 @@ local STOCK_SAVES = "your own stock saves"
 --            summary's first problem line, else how many rows of the list
 --            have something to buy and no price
 -- Every amount is written to the copper, so the lines add up as shown.
+-- A shopping row the player gets himself: something left to buy, no auction
+-- price, and not made by the list (a reagent of a recipe chosen with Use, such
+-- as fish he catches). The amounts leave it out, and the window says so.
+local function GetsItself(row)
+    return (row.toBuy or 0) > 0 and row.unpriced and not row.crafted and true or false
+end
+
+-- "Not counted: 20 Raw Summer Bass (no auction price)": the rows the player
+-- gets himself, in the list's order (Text.ItemList's rule beyond two). Nil
+-- without such a row.
+local function NotCountedNote(rows)
+    local parts = {}
+    for _, row in ipairs(rows or {}) do
+        if GetsItself(row) then
+            parts[#parts + 1] = tostring(row.toBuy) .. " " .. tostring(row.name or "Unknown")
+        end
+    end
+    if #parts == 0 then return nil end
+    return "Not counted: " .. Text.ItemList(parts) .. " (no auction price)"
+end
+
 function Views.Receipt(view)
     local lines = {}
     local path, account = view.path, view.account
@@ -237,13 +258,18 @@ function Views.Receipt(view)
     end
 
     -- Rows with something to buy and no price: the amounts leave them out.
-    local crafted, unpriced, noBuyPrice = {}, 0, 0
+    -- `unpriced` counts every such row; `unpricedMade` those the list makes
+    -- (the rest the player gets himself: the "not counted" line names them).
+    local crafted, unpriced, unpricedMade, noBuyPrice = {}, 0, 0, 0
     for _, row in ipairs(account.missing and account.missing.rows or {}) do
         if row.crafted then
             crafted[#crafted + 1] = row
             if row.unitPrice == nil then noBuyPrice = noBuyPrice + 1 end
         end
-        if (row.toBuy or 0) > 0 and row.unpriced then unpriced = unpriced + 1 end
+        if (row.toBuy or 0) > 0 and row.unpriced then
+            unpriced = unpriced + 1
+            if row.crafted then unpricedMade = unpricedMade + 1 end
+        end
     end
     -- What making reagents saves is only known when everything bought for
     -- them has a price, and every reagent made has a price to buy it (there
@@ -268,18 +294,25 @@ function Views.Receipt(view)
         add({ key = "margin", note = string.format("Includes %d%% spare crafts", view.marginPercent) })
     end
 
-    -- The price summary looks at the path's own reagents; what the list buys
-    -- to make reagents can lack a price as well.
+    -- What the player gets himself, named: the amounts leave it out.
+    local notCounted = NotCountedNote(account.missing and account.missing.rows)
+    if notCounted then
+        add({ key = "notcounted", note = notCounted, color = ORANGE })
+    end
+
+    -- The price summary looks at the path's own reagents (its "no auction
+    -- price" line says what the line above names already); what the list
+    -- buys to make reagents can lack a price as well.
     local problem
     for _, line in ipairs(view.priceLines or {}) do
-        if line.problem then
+        if line.problem and not (notCounted and line.kind == "unpriced") then
             problem = line.text
             break
         end
     end
-    if not problem and unpriced > 0 then
-        problem = unpriced == 1 and "1 reagent on the list has no price - the amounts leave it out."
-            or (tostring(unpriced) .. " reagents on the list have no price - the amounts leave them out.")
+    if not problem and unpricedMade > 0 then
+        problem = unpricedMade == 1 and "1 reagent on the list has no price - the amounts leave it out."
+            or (tostring(unpricedMade) .. " reagents on the list have no price - the amounts leave them out.")
     end
     if problem then
         add({ key = "problem", note = problem, color = ORANGE })
@@ -476,7 +509,8 @@ local function CraftTooltip(stage, unpriced, made)
         lines[#lines + 1] = { text = "A reagent you make has no price to buy it, so the run's cost is not known."
             .. " The Shopping tab lists what you make it from.", r = 1, g = 0.5, b = 0 }
     elseif unpriced then
-        lines[#lines + 1] = { text = "A reagent has no price, so the cost is not known.", r = 1, g = 0.5, b = 0 }
+        lines[#lines + 1] = { text = "A reagent has no auction price - get it yourself. The cost leaves it out.",
+            r = 1, g = 0.5, b = 0 }
     else
         if stage.quantity > 0 then
             local perCraft = math.floor(pay / stage.quantity + 0.5)
@@ -618,6 +652,8 @@ local function AlternativeTooltip(alt, stage, profile)
         if alt.fee > 0 and sourceKnown then
             lines[#lines + 1] = { text = "Includes " .. Money(alt.fee) .. " to learn the recipe", r = 0.7, g = 0.7, b = 0.7 }
         end
+    elseif alt.unpricedNames and #alt.unpricedNames > 0 then
+        lines[#lines + 1] = { text = "No auction price for " .. Text.ItemList(alt.unpricedNames), r = 1, g = 0.4, b = 0.4 }
     else
         lines[#lines + 1] = { text = "Missing price data", r = 1, g = 0.4, b = 0.4 }
     end
@@ -754,8 +790,8 @@ end
 -- What a run uses, one chip per reagent in recipe order: "<need> <name>",
 -- and in its tag what is still to do - the earlier runs that make some of it
 -- ("from 1"), what is still to get ("buy 14", or "make 14" when the shopping
--- list makes it) and "no price" when it has to be bought without a price
--- ("no buy price" when it is made and has none) - joined with ", "; no tag
+-- list makes it, with "no buy price" when it has none; "get 14" when it has
+-- no auction price: the player gets it himself) - joined with ", "; no tag
 -- when there is nothing to say. Green with a tick: owned stock and earlier
 -- runs cover it; white: some of it is to get; orange: to get, and no price to
 -- buy it. `crafted` = { [itemId] = true } for the shopping list's crafted rows.
@@ -784,12 +820,12 @@ local function ReagentChips(stage, numberOf, crafted)
                     notes[#notes + 1] = "no buy price"
                     unpriced = true
                 end
+            elseif not mat.price then
+                -- No auction price: the player gets it himself.
+                notes[#notes + 1] = "get " .. tostring(mat.missing)
+                unpriced = true
             else
                 notes[#notes + 1] = "buy " .. tostring(mat.missing)
-                if not mat.price then
-                    notes[#notes + 1] = "no price"
-                    unpriced = true
-                end
             end
         end
         local chip = {
@@ -828,6 +864,19 @@ local function UnpricedToBuy(stage)
         if mat.missing > 0 and not mat.price then return true end
     end
     return false
+end
+
+-- One orange line per reagent of the run the player gets himself (still to
+-- get, no price, not made by the list): "Raw Summer Bass: no auction price -
+-- get it yourself". `crafted` as in ReagentChips.
+local function GetYourselfLines(rows, stage, crafted, card, alpha, onClick)
+    for _, mat in ipairs(stage.materials or {}) do
+        if mat.missing > 0 and not mat.price and not crafted[mat.itemId] then
+            rows[#rows + 1] = { kind = "line", card = card, stage = stage, wrap = true, color = ORANGE,
+                                text = tostring(mat.name or "Unknown") .. ": no auction price - get it yourself",
+                                alpha = alpha, onClick = onClick }
+        end
+    end
 end
 
 -- Every reagent of the run without a price to buy it is one the shopping
@@ -1054,6 +1103,7 @@ local function AddRun(rows, stage, learn, isCurrent, number, place, index, craft
     end
 
     if open then
+        GetYourselfLines(rows, stage, crafted, card, alpha, toggle)
         AddOpenedRun(rows, stage, (learn and not learn.done) and learn or nil, view, ctx, card, toggle)
         return
     end
@@ -1061,6 +1111,7 @@ local function AddRun(rows, stage, learn, isCurrent, number, place, index, craft
         kind = "chips", card = card, stage = stage, chips = ReagentChips(stage, index.numberOf, crafted),
         toggle = { text = "Details", onClick = toggle }, onClick = toggle, alpha = alpha,
     }
+    GetYourselfLines(rows, stage, crafted, card, alpha, toggle)
     -- Said once, in the run with the "Learn first" strip (a rank step can
     -- split a recipe into several runs); inside an opened run the same text
     -- is part of its learn lines.
@@ -1260,8 +1311,8 @@ local function GapRecipes(view, stage, ctx)
         if alt.kind == "green" then
             row.right, row.rightColor = Short(Round(alt.costPerPoint)) .. " a point", WHITE
             row.right2, row.right2Color = string.format("%d%% chance", math.floor(alt.expectedSkillups * 100 + 0.5)), GREY
-        else
-            row.sub = row.sub .. ", " .. Text.NoPriceFor(alt.unpricedNames or {})
+        elseif alt.unpricedNames and #alt.unpricedNames > 0 then
+            row.sub = row.sub .. ", " .. Text.NoPriceFor(alt.unpricedNames)
         end
         rows[#rows + 1] = row
     end
@@ -1283,7 +1334,8 @@ end
 --     in its difficulty colour, whether it is known or to learn, and at the
 --     right what it changes for the player - the cost over the run over the
 --     crafts (CostDifference, CraftsDifference), or how far it gets when it
---     cannot cover the run, or "no price"; half strength when it cannot be
+--     cannot cover the run; one without a price says under its name which
+--     reagents have none ("no auction price for ..."); half strength when it cannot be
 --     obtained; a click shows its recipe details, Use puts it into the plan
 --   a last line saying what Use does
 -- Rows carry `stage`, and `alt` on an alternative's row.
@@ -1330,8 +1382,9 @@ function Views.OtherRecipes(view, stage, ctx)
         elseif alt.priced then
             row.right, row.rightColor = CostDifference(alt.costDelta)
             row.right2, row.right2Color = CraftsDifference(alt.craftsDelta)
-        else
-            row.right, row.rightColor = "no price", GREY
+        elseif alt.unpricedNames and #alt.unpricedNames > 0 then
+            -- (Said under the name: which reagents, not just that one is missing.)
+            row.sub = row.sub .. ", " .. Text.NoPriceFor(alt.unpricedNames)
         end
         rows[#rows + 1] = row
     end
@@ -1361,9 +1414,11 @@ local COLLECT = {
 -- The line over the list on the Crafts tab: what to do before crafting.
 -- Returns { kind, text, button } or nil (no path, nothing left, or the player
 -- is on a gap). First that applies:
---   shop    anything to fetch, buy or make: "Before you craft: take 64 Blue
---           Dye from the bank, then buy 2 reagents and 1 recipe." (button =
---           true: it points at the Shopping tab)
+--   shop    anything to fetch, buy, get yourself or make: "Before you
+--           craft: take 64 Blue Dye from the bank, then buy 2 reagents and 1
+--           recipe." (button = true: it points at the Shopping tab); a
+--           reagent with no auction price is not bought: "get 20 Raw Summer
+--           Bass yourself" (one) or "get 3 reagents yourself" (several)
 --   learn   the step the player is on is a recipe to learn
 --   rank    the step the player is on is a rank to train
 --   ready   the player is on a craft run: "Ready: craft 12x Gloves."
@@ -1398,13 +1453,16 @@ function Views.NextStep(view)
         parts[#parts + 1] = string.format("collect %d items", fetched)
     end
 
-    local reagents, made, madeRow = 0, 0, nil
+    local reagents, made, madeRow, own, ownRow = 0, 0, nil, 0, nil
     for _, row in ipairs(missing.rows or {}) do
         if row.crafted then
             made = made + 1
             madeRow = row
         end
-        if (row.toBuy or 0) > 0 then
+        if GetsItself(row) then
+            own = own + 1
+            ownRow = row
+        elseif (row.toBuy or 0) > 0 then
             reagents = reagents + 1
         end
     end
@@ -1416,6 +1474,11 @@ function Views.NextStep(view)
         parts[#parts + 1] = "buy " .. Plural(reagents, "reagent", "reagents")
     elseif recipes > 0 then
         parts[#parts + 1] = "buy " .. Plural(recipes, "recipe", "recipes")
+    end
+    if own == 1 then
+        parts[#parts + 1] = string.format("get %d %s yourself", ownRow.toBuy, ownRow.name or "Unknown")
+    elseif own > 1 then
+        parts[#parts + 1] = "get " .. Plural(own, "reagent", "reagents") .. " yourself"
     end
     if made == 1 then
         parts[#parts + 1] = string.format("make %d %s", madeRow.craftQuantity or 0, madeRow.name or "Unknown")
@@ -1615,7 +1678,7 @@ end
 -- order:
 --   a grey line when only the bags count though bank or alt stock was asked
 --     for (Views.BAGS_ONLY_LINE above), in no frame
--- then up to three frames (rows sharing a `card`), in the order the player
+-- then up to four frames (rows sharing a `card`), in the order the player
 -- acts, each under a "group" head row:
 --   "Collect first" (card "collect", no total), when there is anything to
 --     fetch: owned stock that is not in the bags, one row per item and place
@@ -1624,14 +1687,19 @@ end
 --     left to buy. In it: "No reagents needed in this path." when the path
 --     needs none; else "No reagents left to buy." (green) when nothing is
 --     left to buy, then the table (need / have / buy / cost, a "vendor"
---     mark): reagents with something left to buy, the dearest first and
---     those without a price last; then the reagents the character makes,
+--     mark): reagents with something left to buy, the dearest first (one
+--     without an auction price is in "Get yourself" below); then the
+--     reagents the character makes,
 --     each with what it is made from beneath it; then, under the dim title
 --     "You already have", the reagents already owned, dimmed, by name, their
 --     Buy cell a tick (Views.TICK). Under each reagent a grey note says what
 --     it is for (ShoppingNote: "for steps" and the Crafts tab's numbers of
 --     the runs that use it, from view.stages, as badges; or the crafted
 --     reagent it is made into)
+--   "Get yourself (no auction price)" (card "getself", no total), when a
+--     reagent left to buy has no auction price and the list does not make it
+--     (a recipe chosen with Use): those rows, by name, out of "Buy" and its
+--     count, their Cost cell empty, each with its note
 --   "Learn" (card "learn"), when a recipe costs something: its total is
 --     missing.recipeCosts (gold only). A row per recipe with its price in
 --     gold (empty for a currency alone), and under it a note: where it comes
@@ -1679,7 +1747,7 @@ function Views.Shopping(view, ctx)
     local items = missing.rows or {}
     local toBuyRows = 0
     for _, row in ipairs(items) do
-        if row.toBuy > 0 then toBuyRows = toBuyRows + 1 end
+        if row.toBuy > 0 and not GetsItself(row) then toBuyRows = toBuyRows + 1 end
     end
     local head = { kind = "group", icon = Views.ICON_BUY, text = "Buy", rightInset = TotalInset() }
     if toBuyRows > 0 then
@@ -1692,10 +1760,12 @@ function Views.Shopping(view, ctx)
     if #items == 0 then
         add({ kind = "line", height = 26, color = DIM, text = "No reagents needed in this path." }, "buy")
     else
-        local toBuy, crafted, owned = {}, {}, {}
+        local toBuy, crafted, owned, own = {}, {}, {}, {}
         for _, row in ipairs(items) do
             if row.crafted then
                 crafted[#crafted + 1] = row
+            elseif GetsItself(row) then
+                own[#own + 1] = row
             elseif row.toBuy > 0 then
                 toBuy[#toBuy + 1] = row
             else
@@ -1705,6 +1775,7 @@ function Views.Shopping(view, ctx)
         table.sort(toBuy, DearestFirst)
         table.sort(crafted, DearestFirst)
         table.sort(owned, ByName)
+        table.sort(own, ByName)
         if view.advanced and view.hideOwned then
             owned = {}
         end
@@ -1723,12 +1794,15 @@ function Views.Shopping(view, ctx)
         end
 
         local table_ = {}
-        local function addItem(row, isOwned)
+        local function addItem(row, isOwned, into)
+            into = into or table_
             local alpha = isOwned and 0.55 or nil
             local buy = row.toBuy > 0 and tostring(row.toBuy) or "-"
             local cost
             if row.toBuy <= 0 then
                 cost = row.crafted and "" or "-"
+            elseif GetsItself(row) then
+                cost = ""
             elseif row.unpriced then
                 cost = "?"
             else
@@ -1752,10 +1826,10 @@ function Views.Shopping(view, ctx)
             if row.craftable and (view.advanced or row.choice) and ctx.onCraftChoice then
                 desc.button = ChoiceButton(row, ctx)
             end
-            table_[#table_ + 1] = desc
+            into[#into + 1] = desc
             local note = ShoppingNote(row.itemId, index, parents)
             if note then
-                table_[#table_ + 1] = {
+                into[#into + 1] = {
                     kind = "line", sub = true, note = true, indent = 16, height = 14,
                     text = note.text, badges = note.badges, after = note.after,
                     bg = BG_SUB, hoverBg = BG_ROW_HOVER, alpha = alpha,
@@ -1763,7 +1837,7 @@ function Views.Shopping(view, ctx)
                 }
             end
             for _, child in ipairs(row.crafted and row.children or {}) do
-                table_[#table_ + 1] = {
+                into[#into + 1] = {
                     kind = "cols", indent = 14, text = child.name, color = GREY,
                     cols = { tostring(child.need), "", "", "" }, colColors = { [1] = GREY },
                     mark = "in list", itemId = child.itemId,
@@ -1786,6 +1860,15 @@ function Views.Shopping(view, ctx)
         if #table_ > 0 then
             add(Views.ReagentHeader(), "buy")
             for _, desc in ipairs(table_) do add(desc, "buy") end
+        end
+
+        -- What has no auction price stands apart: the player gets it
+        -- himself, and no total counts it.
+        if #own > 0 then
+            add({ kind = "group", icon = Views.ICON_BUY, text = "Get yourself (no auction price)" }, "getself")
+            local ownRows = {}
+            for _, row in ipairs(own) do addItem(row, false, ownRows) end
+            for _, desc in ipairs(ownRows) do add(desc, "getself") end
         end
     end
 

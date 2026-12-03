@@ -390,6 +390,23 @@ T.section("alternatives and pins", function()
     T.check("without pins it is not", not Stages.Build(path, { prices = PRICES, milestones = MILESTONES })[1].pinned)
 end)
 
+-- An alternative whose reagent has no price names that reagent.
+T.section("an alternative without a price names its reagent", function()
+    local A = recipe(1, "A", 1, 400, 410, 420)
+    local U = recipe(9, "Unpriced", 1, 400, 410, 420,
+        { reagents = { { itemId = 777, count = 1, name = "Raw Summer Bass" }, { itemId = 101, count = 1, name = "MatA" } } })
+    local alts = {
+        { recipe = A, score = 1, color = "orange", expectedSkillups = 1, craftCost = 100 },
+        { recipe = U, score = math.huge, color = "orange", expectedSkillups = 1, craftCost = 0 },
+    }
+    local path = { targetSkill = 75, steps = { step(A, 1, 11, 10, 1000, { alternatives = alts }) }, gaps = {}, totalCost = 1000 }
+    local st = Stages.Build(path, { prices = { [101] = 100 }, milestones = MILESTONES })[1]
+    local u = st.alternatives[1]
+    T.eq("the unpriced alternative", u.recipe.id, 9)
+    T.eq("it carries the reagent's name", table.concat(u.unpricedNames or {}, ","), "Raw Summer Bass")
+    T.check("not priced", u.priced == false)
+end)
+
 -- An alternative's crafts are counted the way the planner counts a run:
 -- craft by craft, each craft moving the skill by its chance at that skill.
 T.section("an alternative's crafts over the run", function()

@@ -22,6 +22,7 @@ local LazyProf = harness.loadLazyProf({
     "Core/Config.lua",
     "Core/CharStore.lua",
     "Modules/Pathfinder/Pins.lua",
+    "Modules/Pathfinder/StrategyCore.lua",
     "Modules/Pathfinder/MaterialResolver.lua",
     "Modules/Pathfinder/Pathfinder.lua",
     "Modules/Guide/Text.lua",
@@ -207,8 +208,8 @@ T.section("receipt", function()
     -- A reagent to buy without a price: left out of the amount, and said.
     r, keys = receipt(shopView(makePath()))
     T.eq("a reagent without a price adds nothing", r.spend.amount, "59s")
-    T.eq("a reagent without a price: the receipt says so", keys, "spend,problem")
-    T.eq("a reagent without a price: wording", r.problem.note, "1 reagent on the list has no price - the amounts leave it out.")
+    T.eq("a reagent without a price: the receipt says so", keys, "spend,notcounted")
+    T.eq("a reagent without a price: wording", r.notcounted.note, "Not counted: 60 Odd Dust (no auction price)")
 
     -- A recipe to learn: the note splits the amount.
     local boots = recipe(4, "Boots", 143, 200, 210, 220, { unlearned = true, sourceInfo = { type = "vendor", cost = 2000 } })
@@ -389,10 +390,12 @@ T.section("receipt", function()
     view.priceLines = { { text = "Prices: TSM 1", r = 0.6, g = 0.6, b = 0.6 } }
     r, keys = receipt(view)
     T.eq("unpriced source: nothing is spent that is known", r.spend.amount, "0c")
-    T.eq("unpriced source: no making line, and a problem line", keys, "spend,problem")
-    T.eq("unpriced source: the problem line says what is left out", r.problem.note,
-        "1 reagent on the list has no price - the amounts leave it out.")
-    T.check("unpriced source: in orange", r.problem.color[1] == 1 and r.problem.color[2] == 0.5)
+    -- (The Cloth is bought, not made, and has no auction price: the player
+    -- gets it himself, and the line names it.)
+    T.eq("unpriced source: no making line, and a not counted line", keys, "spend,notcounted")
+    T.eq("unpriced source: the line says what is left out", r.notcounted.note,
+        "Not counted: 60 Cloth (no auction price)")
+    T.check("unpriced source: in orange", r.notcounted.color[1] == 1 and r.notcounted.color[2] == 0.5)
     -- The price summary's own problem line comes first when there is one.
     view.priceLines = { { text = "Prices: none 1" }, { text = "1 reagent has no price at all - scan.", problem = true } }
     r = receipt(view)
@@ -401,8 +404,8 @@ T.section("receipt", function()
     LazyProf.CharStore:Get().craftChoices[BAR] = "craft"
     view = shopView(craftPath({ [BOLT] = 500, [BAR] = 300 }, { step(shirt, 100, 110, 10, 0), step(sword, 110, 120, 10, 0) }))
     r, keys = receipt(view)
-    T.eq("two unpriced sources", r.problem.note, "2 reagents on the list have no price - the amounts leave them out.")
-    T.eq("two unpriced sources: no making line", keys, "spend,problem")
+    T.eq("two unpriced sources", r.notcounted and r.notcounted.note, "Not counted: 60 Cloth and 20 Ore (no auction price)")
+    T.eq("two unpriced sources: no making line", keys, "spend,notcounted")
     LazyProf.CharStore:Get().craftChoices[BOLT] = nil
     LazyProf.CharStore:Get().craftChoices[BAR] = nil
     -- The player makes the Bolt, which has no price to buy it, from Cloth
@@ -1060,7 +1063,7 @@ T.section("crafts tab: framed steps", function()
     T.check("unpriced: in orange", s.amountColor ~= nil and s.amountColor[1] == 1 and s.amountColor[2] == 0.5)
     T.eq("unpriced: the caption stays", s.caption, "reagents to buy")
     T.eq("unpriced: its chip says so", chipTexts(rows, "step:1"),
-        "120 Rugged Leather [buy 116] / 12 Rune Thread [buy 12, no price] / 24 Blue Dye [ok]")
+        "120 Rugged Leather [buy 116] / 12 Rune Thread [get 12] / 24 Blue Dye [ok]")
     T.check("unpriced: the chip is orange", inCard(rows, "step:1", "chips").chips[2].color[2] == 0.5)
 
     -- The title above the list.
@@ -1228,12 +1231,13 @@ T.section("other recipes panel", function()
     T.eq("cannot cover at all", pick(rows, "Grey Belt").right, "no skill-ups here")
     T.check("cannot cover at all: no second line", pick(rows, "Grey Belt").right2 == nil)
     local odd = pick(rows, "Odd Gloves")
-    T.eq("unpriced: no price", odd.right .. " " .. table.concat(odd.rightColor, ","), "no price 0.7,0.7,0.7")
+    T.eq("unpriced: which reagent has no price, under its name", odd.sub, "you know it, no auction price for Odd Dust")
+    T.eq("unpriced: no right text", odd.right, nil)
     T.check("unpriced: no second line", odd.right2 == nil)
     T.eq("unavailable: half strength", pick(rows, "Lost Hat").alpha, 0.5)
     T.eq("unavailable: still a Use", pick(rows, "Lost Hat").button.text, "Use")
     T.eq("unavailable: Use says to get it yourself", pick(rows, "Lost Hat").button.tooltip[3].text, "You will need to obtain this recipe yourself.")
-    T.eq("to learn, no fee known", pick(rows, "Dropped Cloak").sub, "to learn")
+    T.eq("to learn, no fee known", pick(rows, "Dropped Cloak").sub, "to learn, no auction price for MatDropped Cloak")
     -- On the VANILLA profile the recipe data's fees are not trusted.
     view = otherView({ profile = "VANILLA" })
     T.eq("VANILLA: to learn, without the fee", pick(Views.OtherRecipes(view, view.stages[1], ctx), "Heavy Scorpid Leggings").sub, "to learn")
@@ -1536,7 +1540,7 @@ T.section("crafts list", function()
             end
         end
     end
-    T.check("no price: said, in orange", dust ~= nil and dust.tag == "buy 60, no price" and dust.color[2] == 0.5)
+    T.check("no price: said, in orange", dust ~= nil and dust.tag == "get 60" and dust.color[2] == 0.5)
 
     -- Numbers count craft runs only: a rank step between two runs of one
     -- recipe makes them two numbered crafts; rank and gap rows have none.
@@ -1869,7 +1873,7 @@ T.section("path list", function()
     rows = Views.Path(shopView(unknownRun, { liveCap = 150, expanded = closed() }), ctx)
     T.eq("fixture: the run's cost is not known", rows[4].amount, "?")
     T.check("unpriced run: no close alternative", closeAlt(rows) == nil)
-    T.eq("unpriced run: its tooltip says why there is no cost", rows[4].tooltip[4].text, "A reagent has no price, so the cost is not known.")
+    T.eq("unpriced run: its tooltip says why there is no cost", rows[4].tooltip[4].text, "A reagent has no auction price - get it yourself. The cost leaves it out.")
     T.check("unpriced run: and states none", (function()
         for _, line in ipairs(rows[4].tooltip) do
             if line.text:find("Cost", 1, true) or line.text:find("Per craft", 1, true) then return false end
@@ -1998,7 +2002,8 @@ T.section("path list", function()
     local advancedUnknown = listPath()
     advancedUnknown.prices[131] = nil
     rows = Views.Path(shopView(advancedUnknown, { liveCap = 150, expanded = { [BOOTS_KEY] = true }, advanced = true, inventory = { [131] = 4 } }), ctx)
-    T.eq("more options, unpriced run: no per-craft line", rowLines(rows)[3], "  Reagent | Need,Have,Buy,Cost")
+    T.eq("more options, unpriced run: the reagent to get yourself first", rowLines(rows)[3], "  MatDark Boots: no auction price - get it yourself")
+    T.eq("more options, unpriced run: no per-craft line", rowLines(rows)[4], "  Reagent | Need,Have,Buy,Cost")
     rows = list(nil, { expanded = { [BOOTS_KEY] = true }, inventory = { [131] = 4 } })
     T.eq("without more options: straight to the reagents", rowLines(rows)[3], "  Reagent | Need,Have,Buy,Cost")
     T.eq("stock in the reagent table", rowLines(rows)[4], "  MatDark Boots | 10,4,6,6s")
@@ -2240,14 +2245,15 @@ T.section("shopping list", function()
     T.eq("second", t[4], "Leather | 20,0,20,60s")
     T.eq("third, partly owned", t[5], "Silk | 30,12,18,36s")
     T.eq("the cheapest priced one", t[6], "Thread | 10,0,10,1s")
-    T.eq("a reagent without a price is last of those to buy", t[7], "Dust | 10,0,10,?")
-    T.eq("then what the character makes", t[8], "Bolt | 20,0,-,")
-    T.eq("with what it is made from beneath", t[9], "Cloth | 60,,,")
-    T.eq("then what is already owned, under its title", t[10] .. " / " .. t[11], "You already have / Dye | 10,25," .. TICK .. ",-")
-    T.eq("then the Learn frame, its total at its head", t[12], "== Learn | 89s")
-    T.eq("a recipe to learn: its name and price", t[13], "Belt | ,,,4s")
-    T.eq("by name", t[14], "Hat | ,,,85s")
-    T.eq("nothing else", #t, 14)
+    T.eq("then what the character makes", t[7], "Bolt | 20,0,-,")
+    T.eq("with what it is made from beneath", t[8], "Cloth | 60,,,")
+    T.eq("then what is already owned, under its title", t[9] .. " / " .. t[10], "You already have / Dye | 10,25," .. TICK .. ",-")
+    T.eq("a reagent without an auction price: a frame of its own, no total", t[11], "== Get yourself (no auction price)")
+    T.eq("in it, its Cost cell empty", t[12], "Dust | 10,0,10,")
+    T.eq("then the Learn frame, its total at its head", t[13], "== Learn | 89s")
+    T.eq("a recipe to learn: its name and price", t[14], "Belt | ,,,4s")
+    T.eq("by name", t[15], "Hat | ,,,85s")
+    T.eq("nothing else", #t, 15)
     -- Where a recipe comes from and the step it is for, under it.
     local _, note = named(Views.Shopping(view, ctx), "Belt")
     T.eq("a recipe's note: where from, and its step", note.text .. " " .. table.concat(note.badges, ","), "trainer, for step 3")
@@ -2267,37 +2273,38 @@ T.section("shopping list", function()
     T.eq("the recipe rows add up to the recipes total", fees, copper(group(rows, "Learn").right))
 
     -- Colours: nothing red; Have is green when it covers Need; owned rows dimmed.
-    local silk, dye, dust, bolt = rows[5], rows[11], rows[7], rows[8]
+    local silk, dye, dust, bolt = rows[5], rows[10], rows[12], rows[7]
     T.check("the Buy number is white", silk.colColors[3][1] == 1 and silk.colColors[3][2] == 1 and silk.colColors[3][3] == 1)
     T.check("Have is white while it does not cover Need", silk.colColors[2][1] == 1)
     T.check("Have is green when it does", dye.colColors[2][1] < 1 and dye.colColors[2][2] == 1)
     T.eq("a fully owned row is dimmed", dye.alpha, 0.55)
     T.check("rows to buy are not", silk.alpha == nil or silk.alpha == 1)
     T.check("a missing price is orange", dust.colColors[4][1] == 1 and dust.colColors[4][2] == 0.5)
-    T.eq("the child row is indented", rows[9].indent, 14)
+    T.eq("the child row is indented", rows[8].indent, 14)
 
     -- The craft / buy button and "Hide what I have" belong to More options.
     T.check("more options off: no craft / buy button", bolt.button == nil)
     rows = shopping({ hideOwned = true })
     T.check("more options off: hide-owned does not act (its checkbox is hidden)",
-        texts(rows)[10] == "You already have" and texts(rows)[11] == "Dye | 10,25," .. TICK .. ",-")
+        texts(rows)[9] == "You already have" and texts(rows)[10] == "Dye | 10,25," .. TICK .. ",-")
     rows = shopping({ advanced = true })
     t = texts(rows)
-    T.eq("more options on: the button, on a reagent the character can make", t[8], "Bolt | 20,0,-, [I craft it]")
-    T.check("and on no other row", rows[3].button == nil and rows[11].button == nil)
-    rows[8].button.onClick("LeftButton")
+    T.eq("more options on: the button, on a reagent the character can make", t[7], "Bolt | 20,0,-, [I craft it]")
+    T.check("and on no other row", rows[3].button == nil and rows[10].button == nil and rows[12].button == nil)
+    rows[7].button.onClick("LeftButton")
     T.check("its click switches the choice", chosen[#chosen][1] == BOLT and chosen[#chosen][2] == "buy")
     rows = shopping({ advanced = true, hideOwned = true })
     t = texts(rows)
-    T.eq("more options on, hide-owned: owned rows and their title go", t[10], "== Learn | 89s")
-    T.eq("crafted rows stay", t[8], "Bolt | 20,0,-, [I craft it]")
+    T.eq("more options on, hide-owned: owned rows and their title go", t[9], "== Get yourself (no auction price)")
+    T.eq("and the Learn frame follows", t[11], "== Learn | 89s")
+    T.eq("crafted rows stay", t[7], "Bolt | 20,0,-, [I craft it]")
     T.eq("the total stays", t[1], "== Buy | 1g 57s")
 
     -- A recipe row opens the recipe; its tooltip says how to learn it.
     rows = shopping()
-    rows[14].onClick()
+    rows[15].onClick()
     T.eq("a click on a recipe row opens the recipe", shown[#shown], "Hat")
-    T.eq("recipe row tooltip", rows[14].tooltip[2].text, "Listed on the auction house.")
+    T.eq("recipe row tooltip", rows[15].tooltip[2].text, "Listed on the auction house.")
     _, note = named(Views.Shopping(view, ctx), "Hat")
     note.onClick()
     T.eq("so does a click on its note", shown[#shown], "Hat")
@@ -2306,10 +2313,10 @@ T.section("shopping list", function()
     -- the amounts stay, because the receipt has to add up from these rows.
     rows = shopping({ profile = "VANILLA" })
     t = texts(rows)
-    T.eq("VANILLA: recipe and price only", t[13], "Belt | ,,,4s")
-    T.eq("VANILLA: second", t[14], "Hat | ,,,85s")
-    T.eq("VANILLA: the total is unchanged", t[12], "== Learn | 89s")
-    T.eq("VANILLA: the tooltip names no source", rows[14].tooltip[2].text,
+    T.eq("VANILLA: recipe and price only", t[14], "Belt | ,,,4s")
+    T.eq("VANILLA: second", t[15], "Hat | ,,,85s")
+    T.eq("VANILLA: the total is unchanged", t[13], "== Learn | 89s")
+    T.eq("VANILLA: the tooltip names no source", rows[15].tooltip[2].text,
         "Learn the recipe. The recipe details show what is known about it.")
     _, note = named(Views.Shopping(shopView(shopPath(), { inventory = stock, profile = "VANILLA" }), ctx), "Hat")
     T.eq("VANILLA: the note names only the step", note.text .. " " .. table.concat(note.badges, ","), "for step 2")
@@ -3064,6 +3071,179 @@ T.section("no-price gap", function()
     T.eq("panel: Use calls onUseAlternative with the gap", calls[#calls], "use:Smoked Summer Bass:gap:245-250")
     chili.button.onClick()
     T.eq("panel: Use on the green", calls[#calls], "use:Spiced Chili:gap:245-250")
+end)
+
+-- A recipe chosen with Use though a reagent has no auction price (the owner
+-- fishes his Raw Summer Bass): the window says that reagent is his to get
+-- and that the amounts leave it out.
+T.section("not counted", function()
+    local Text = LazyProf.GuideText
+    local HSB = recipe(70, "Hot Smoked Bass", 240, 260, 270, 280, { reagents = {
+        { itemId = 13756, count = 1, name = "Raw Summer Bass" }, { itemId = 2692, count = 1, name = "Hot Spices" } } })
+    local function bassPath(prices, extra)
+        return makePath({ currentSkill = 245, actualSkill = 245, targetSkill = 250, complete = true, gaps = {},
+            steps = { step(HSB, 245, 250, 20, 0, extra) }, totalCost = 0, prices = prices })
+    end
+    local view = shopView(bassPath({ [2692] = 33 }))
+
+    -- Receipt and cost boxes.
+    local foot
+    for _, line in ipairs(Views.Receipt(view)) do
+        if line.key == "notcounted" then foot = line end
+    end
+    T.eq("receipt: the footnote", foot and foot.note, "Not counted: 20 Raw Summer Bass (no auction price)")
+    T.eq("receipt: orange", foot and foot.color and foot.color[1], 1)
+    local problems = 0
+    for _, line in ipairs(Views.Receipt(view)) do
+        if line.key == "problem" then problems = problems + 1 end
+    end
+    T.eq("receipt: no second line about the same reagent", problems, 0)
+    local withLine = shopView(bassPath({ [2692] = 33 }), { priceLines = {
+        { text = "1 reagent has no auction price.", problem = true, kind = "unpriced" } } })
+    for _, line in ipairs(Views.Receipt(withLine)) do
+        T.check("receipt: the price summary's unpriced line is not the problem", line.key ~= "problem", line.note)
+    end
+    local boxes = Views.CostBoxes(view)
+    local inBoxes = false
+    for _, f in ipairs(boxes.footnotes) do
+        if f.text == "Not counted: 20 Raw Summer Bass (no auction price)" then inBoxes = true end
+    end
+    T.check("cost boxes: carried as a footnote", inBoxes)
+    local three = shopView(bassPath({ [2692] = 33 }))
+    three.account.missing.rows = {
+        { itemId = 1, name = "A", toBuy = 20, need = 20, have = 0, unpriced = true },
+        { itemId = 2, name = "B", toBuy = 5, need = 5, have = 0, unpriced = true },
+        { itemId = 3, name = "C", toBuy = 1, need = 1, have = 0, unpriced = true },
+    }
+    local threeFoot
+    for _, line in ipairs(Views.Receipt(three)) do
+        if line.key == "notcounted" then threeFoot = line.note end
+    end
+    T.eq("receipt: three rows", threeFoot, "Not counted: 20 A, 5 B and 1 more (no auction price)")
+    -- A part to buy of a reagent the list makes, without a price: the old
+    -- line, and no "not counted" line (the player does not get it himself).
+    local made = shopView(bassPath({ [2692] = 33 }))
+    made.account.missing.rows = { { itemId = 1, name = "Bolt", toBuy = 5, need = 5, have = 0, unpriced = true, crafted = true } }
+    local madeKeys, madeProblem = {}, nil
+    for _, line in ipairs(Views.Receipt(made)) do
+        madeKeys[#madeKeys + 1] = line.key
+        if line.key == "problem" then madeProblem = line.note end
+    end
+    T.eq("receipt: a made reagent's part: keys", table.concat(madeKeys, ","), "spend,problem")
+    T.eq("receipt: a made reagent's part: the old line", madeProblem, "1 reagent on the list has no price - the amounts leave it out.")
+
+    -- Shopping.
+    local rows = Views.Shopping(view, {})
+    local getHead, buyHead, bassInBuy, bassInGet, cards = nil, nil, false, false, {}
+    for _, r in ipairs(rows) do
+        if r.card and cards[#cards] ~= r.card then cards[#cards + 1] = r.card end
+        if r.kind == "group" and r.card == "getself" then getHead = r end
+        if r.kind == "group" and r.card == "buy" then buyHead = r end
+        if r.item and r.item.itemId == 13756 then
+            if r.card == "buy" then bassInBuy = true end
+            if r.card == "getself" then
+                bassInGet = true
+                T.eq("shopping: its cost cell is empty", r.cols[4], "")
+            end
+        end
+    end
+    T.eq("shopping: the get yourself head", getHead and getHead.text, "Get yourself (no auction price)")
+    T.eq("shopping: no total on it", getHead and getHead.right, nil)
+    T.check("shopping: bass not in Buy", not bassInBuy)
+    T.check("shopping: bass under Get yourself", bassInGet)
+    T.eq("shopping: Buy's total is the priced rows'", buyHead and buyHead.right, Text.Money(view.missing.buyTotal))
+    T.eq("shopping: Buy's total is the spices", view.missing.buyTotal, 20 * 33)
+    T.eq("shopping: frame order", table.concat(cards, ","), "buy,getself")
+    local note
+    for i, r in ipairs(rows) do
+        if r.item and r.item.itemId == 13756 then note = rows[i + 1] end
+    end
+    T.check("shopping: the bass keeps its note", note and note.note == true and note.card == "getself")
+
+    -- The step.
+    local prows = Views.Path(view, {})
+    local line, tag
+    for _, r in ipairs(prows) do
+        if r.card == "step:1" and r.kind == "line" and r.text == "Raw Summer Bass: no auction price - get it yourself" then
+            line = r
+        end
+        if r.kind == "chips" then
+            for _, chip in ipairs(r.chips) do
+                if chip.itemId == 13756 then tag = chip.tag end
+            end
+        end
+    end
+    T.check("step: a line for the bass", line ~= nil)
+    T.check("step: it wraps, in orange", line and line.wrap == true and line.color and line.color[1] == 1)
+    T.eq("step: the bass chip", tag, "get 20")
+    local opened = shopView(bassPath({ [2692] = 33 }), { expanded = { [Views.RowKey(view.stages[1])] = 1 } })
+    local inOpened = false
+    for _, r in ipairs(Views.Path(opened, { onShowRecipe = function() end, onOtherRecipes = function() end })) do
+        if r.text == "Raw Summer Bass: no auction price - get it yourself" then inOpened = true end
+    end
+    T.check("step: the line stays when the step is open", inOpened)
+    local tip = {}
+    for _, r in ipairs(prows) do
+        if r.kind == "step" then for _, l in ipairs(r.tooltip) do tip[#tip + 1] = l.text end end
+    end
+    T.check("step: tooltip says the cost leaves it out",
+        table.concat(tip, "|"):find("A reagent has no auction price - get it yourself. The cost leaves it out.", 1, true) ~= nil)
+
+    -- Before you craft.
+    T.eq("next step", Views.NextStep(view).text, "Before you craft: buy 1 reagent, then get 20 Raw Summer Bass yourself.")
+    local several = shopView(bassPath({ [2692] = 33 }))
+    several.missing.rows = {
+        { itemId = 1, name = "A", toBuy = 20, need = 20, have = 0, unpriced = true },
+        { itemId = 2, name = "B", toBuy = 5, need = 5, have = 0, unpriced = true },
+        { itemId = 3, name = "C", toBuy = 1, need = 1, have = 0, unpriced = true },
+    }
+    T.eq("next step: several", Views.NextStep(several).text, "Before you craft: get 3 reagents yourself.")
+
+    -- The price arrives.
+    local priced = shopView(bassPath({ [2692] = 33, [13756] = 9 }))
+    for _, l in ipairs(Views.Receipt(priced)) do
+        T.check("not counted: the footnote goes when the price arrives", l.key ~= "notcounted")
+    end
+    local inBuy = false
+    for _, r in ipairs(Views.Shopping(priced, {})) do
+        T.check("priced: no get yourself frame", r.card ~= "getself")
+        if r.item and r.item.itemId == 13756 and r.card == "buy" then inBuy = true end
+    end
+    T.check("priced: bass in Buy", inBuy)
+
+    -- Craft-step Other recipes: an unpriced alternative says why.
+    local SPICE = recipe(71, "Spiced Thing", 240, 260, 270, 280, { reagents = { { itemId = 2692, count = 1, name = "Hot Spices" } } })
+    local altPath = makePath({ currentSkill = 245, actualSkill = 245, targetSkill = 250, complete = true, gaps = {},
+        steps = { step(SPICE, 245, 250, 20, 0, { alternatives = {
+            { recipe = HSB, score = math.huge, color = "orange", expectedSkillups = 1, craftCost = 0 } } }) },
+        totalCost = 0, prices = { [2692] = 33 } })
+    local altView = shopView(altPath)
+    local stage = altView.stages[1]
+    T.eq("stages: the alternative's unpriced names", table.concat(stage.alternatives[1].unpricedNames or {}, ","), "Raw Summer Bass")
+    local orows = Views.OtherRecipes(altView, stage, { onShowRecipe = function() end, onUseAlternative = function() end,
+        onResetPin = function() end })
+    local altRow
+    for _, r in ipairs(orows) do if r.alt then altRow = r end end
+    T.eq("other recipes: sub names the reagent", altRow and altRow.sub, "you know it, no auction price for Raw Summer Bass")
+    T.eq("other recipes: no right text", altRow and altRow.right, nil)
+    local tipText = {}
+    for _, l in ipairs(altRow and altRow.tooltip or {}) do tipText[#tipText + 1] = l.text end
+    T.check("other recipes: tooltip says which reagent", table.concat(tipText, "|"):find("No auction price for Raw Summer Bass", 1, true) ~= nil)
+    stage.alternatives[1].unpricedNames = {}
+    for _, r in ipairs(Views.OtherRecipes(altView, stage, {})) do
+        if r.alt then T.eq("other recipes: no names, the learn note alone", r.sub, "you know it") end
+    end
+
+    -- Guards for a "no price" gap without items.
+    T.eq("gap text: no items", Text.GapText({ from = 245, to = 250, reason = "no price", items = {} }), "No priced recipe for 245-250.")
+    local BASS = recipe(60, "Smoked Summer Bass", 225, 250, 262, 275,
+        { reagents = { { itemId = 13756, count = 1, name = "Raw Summer Bass" } } })
+    local gapView = shopView(makePath({ currentSkill = 245, actualSkill = 245, targetSkill = 250, steps = {}, totalCost = 0,
+        prices = {}, gaps = { { from = 245, to = 250, reason = "no price", items = {},
+            candidates = { { recipe = BASS, color = "orange", expectedSkillups = 1 } }, greens = {} } } }))
+    for _, r in ipairs(Views.OtherRecipes(gapView, gapView.stages[1], {})) do
+        if r.alt then T.eq("gap panel: no names, the learn note alone", r.sub, "you know it") end
+    end
 end)
 
 T.finish()

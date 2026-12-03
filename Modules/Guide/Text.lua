@@ -40,6 +40,9 @@ function Text.GapText(gap)
     if gap.reason == "no price" then
         local names = {}
         for _, item in ipairs(gap.items or {}) do names[#names + 1] = item.name or "?" end
+        if #names == 0 then
+            return string.format("No priced recipe for %d-%d.", math.floor(gap.from), math.floor(gap.to))
+        end
         return string.format("No priced recipe for %d-%d: %s.", math.floor(gap.from), math.floor(gap.to),
             Text.NoPriceFor(names))
     end

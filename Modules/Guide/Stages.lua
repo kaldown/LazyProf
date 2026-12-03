@@ -204,6 +204,8 @@ end
 -- cost over the stage's range, against what the stage costs the player. Both
 -- sides are net of what the crafts sell for (saleValues by recipe id) and both
 -- carry the margin when it is on, so like is compared with like.
+-- An alternative with a reagent that has no price (priced = false) names
+-- those reagents in unpricedNames.
 -- An alternative that cannot bring the skill to the stage's end has
 -- covers = false and coversTo, the skill it gets to, and no projected figures
 -- or differences: they would compare a part of the run with the whole.
@@ -230,6 +232,17 @@ local function Alternatives(stage, inventoryBefore, prices, stagePay, saleValues
                 covers = true,
                 unavailable = alt.recipe._isUnavailable and true or false,
             }
+            -- The reagents with no price to buy them, by name ("no auction
+            -- price for ..."). Owned stock is not asked about: `priced` does
+            -- not ask either, so the names are there exactly when it is false.
+            local SC = LazyProf.StrategyCore
+            if not priced and SC then
+                local names = {}
+                for _, item in ipairs(SC.UnpricedReagents(alt.recipe, {}, prices)) do
+                    names[#names + 1] = item.name or "?"
+                end
+                entry.unpricedNames = names
+            end
             local crafts, reached = CraftsOver(alt.recipe, stage.from, stage.to, racialBonus)
             if crafts then
                 crafts = WithMargin(crafts, margin)

@@ -1496,21 +1496,22 @@ T.section("shopping tab", function()
     T.eq("its badge drawn after the text", window.list.rows[7].badges[1].text.text, "1")
     T.eq("a vendor reagent", rows[8], "Thread | 96,12,84,84s")
     T.eq("the cheapest of those to buy", rows[9], "Bar | 5,0,5,5s")
-    T.eq("a reagent with no price is last of them", rows[10], "Dust | 4,0,4,?")
-    T.eq("then a crafted reagent: nothing to buy", rows[11], "Bolt | 55,0,-,")
-    T.eq("the step it is for", rows[12], "for step [2]")
-    T.eq("its sub-reagent indented beneath", rows[13], "Wool | 165,,,")
-    T.eq("then the owned reagents under their title", rows[14], "You already have")
-    T.eq("an owned reagent: a tick for its Buy", rows[15], "Dye | 12,12," .. addon.GuideViews.TICK .. ",-")
-    T.eq("then the Learn frame, its total at its head", rows[16], "Learn | 3s 50c")
-    T.eq("a recipe with its price", rows[17], "Cape | ,,,3s 50c")
-    T.eq("under it, where it comes from (no step of the path uses it)", rows[18], "vendor")
-    T.eq("nothing else", #rows, 18)
+    T.eq("then a crafted reagent: nothing to buy", rows[10], "Bolt | 55,0,-,")
+    T.eq("the step it is for", rows[11], "for step [2]")
+    T.eq("its sub-reagent indented beneath", rows[12], "Wool | 165,,,")
+    T.eq("then the owned reagents under their title", rows[13], "You already have")
+    T.eq("an owned reagent: a tick for its Buy", rows[14], "Dye | 12,12," .. addon.GuideViews.TICK .. ",-")
+    T.eq("a reagent with no auction price: a frame of its own", rows[15], "Get yourself (no auction price)")
+    T.eq("in it, the reagent, its Cost cell empty", rows[16], "Dust | 4,0,4,")
+    T.eq("then the Learn frame, its total at its head", rows[17], "Learn | 3s 50c")
+    T.eq("a recipe with its price", rows[18], "Cape | ,,,3s 50c")
+    T.eq("under it, where it comes from (no step of the path uses it)", rows[19], "vendor")
+    T.eq("nothing else", #rows, 19)
     T.eq("vendor mark", W.findRow(window, "Thread").mark.text, "vendor")
     -- Three frames, each its own card.
     local cards = {}
     for _, card in ipairs(window.list.cards) do cards[#cards + 1] = card.key .. ":" .. (card.last - card.first + 1) end
-    T.eq("three frames, every row of a group in its own", table.concat(cards, ","), "collect:3,buy:12,learn:3")
+    T.eq("four frames, every row of a group in its own", table.concat(cards, ","), "collect:3,buy:11,getself:2,learn:3")
     T.eq("the frames' heads", W.findGroup(window, "Collect first").desc.icon .. " " .. W.findGroup(window, "Buy").desc.icon
         .. " " .. W.findGroup(window, "Learn").desc.icon, addon.GuideViews.ICON_COLLECT .. " " .. addon.GuideViews.ICON_BUY
         .. " " .. addon.GuideViews.ICON_LEARN)
@@ -1524,7 +1525,7 @@ T.section("shopping tab", function()
         (cost[1]:match("| (reagents [^|]-) |")))
     T.eq("cost: recipes is Learn's total", "recipes " .. W.plain(W.findGroup(window, "Learn").right.text),
         (cost[1]:match("| (recipes [^|]-) |")))
-    T.eq("cost: a reagent without a price is said", cost[2], "1 reagent on the list has no price - the amounts leave it out.")
+    T.eq("cost: a reagent without a price is said", cost[2], "Not counted: 4 Dust (no auction price)")
 
     -- The craft / buy buttons and the hide-owned filter are advanced controls:
     -- without More options the filter does not act, and only a reagent with

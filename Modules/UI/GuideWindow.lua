@@ -1187,8 +1187,17 @@ end
 -- character): the notice says why, and the merchant panel has no path to
 -- shop for any more.
 function GuideWindow:ShowRequirementNotice(text)
-    self.shoppingPath = nil
+    self:DropShoppingPath()
     self:ShowNotice(text)
+end
+
+-- No path to shop for any more: an open merchant panel drops its rows now,
+-- not at its next refresh.
+function GuideWindow:DropShoppingPath()
+    self.shoppingPath = nil
+    if LazyProf.MerchantPanel and LazyProf.Client:IsMerchantOpen() then
+        LazyProf.MerchantPanel:Refresh()
+    end
 end
 
 -- There is no path for the open profession (and no notice): the live view
@@ -1270,7 +1279,7 @@ function GuideWindow:LoadPlanning(profKey, reason)
     local requirement = noticeKey and LazyProf.GuideText.RequirementNotice(noticeKey)
     if requirement then
         -- No plan for this character at all: nothing to shop for either.
-        self.shoppingPath = nil
+        self:DropShoppingPath()
     end
     self.planning = {
         profKey = profKey,

@@ -205,6 +205,20 @@ T.section("panel", function()
     env.closeMerchant()
 end)
 
+-- A requirement notice drops the path the merchant panel shops for: an open
+-- panel empties at once, not at its next refresh.
+T.section("requirement notice empties the panel", function()
+    local env = setup()
+    local panel = env.panel
+    env.window:Update(W.path())
+    env.openMerchant()
+    T.check("fixture: the panel shows the list", panel.frame ~= nil and panel.frame.shown and #panel.plan.entries > 0)
+    env.window:ShowRequirementNotice("LazyProf needs Auctionator or TSM for prices.")
+    T.eq("notice: nothing left to buy here", #panel.plan.entries + #panel.plan.skipped, 0)
+    T.check("notice: the panel goes", not panel.frame.shown)
+    env.closeMerchant()
+end)
+
 T.section("stops and combat", function()
     local env = setup()
     local panel, ui, m = env.panel, env.ui, env.merchant
