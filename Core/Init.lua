@@ -391,6 +391,14 @@ function LazyProf:RefreshShoppingList()
 end
 
 function LazyProf:Recalculate(reason)
+    -- The first full recalculation after login: a "no price" cached before
+    -- the auction addons had their data is asked again.
+    if not self.unpricedExpired then
+        self.unpricedExpired = true
+        if self.PriceManager and self.PriceManager.ExpireUnpriced then
+            self.PriceManager:ExpireUnpriced()
+        end
+    end
     -- A setting that decides which stock counts may just have changed: this
     -- frame's earlier scan must not answer for the new plan.
     if self.Inventory then

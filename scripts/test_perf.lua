@@ -605,7 +605,17 @@ section("R", function()
         RefreshPlanning = function() end,
     }
     LP.ShowNoDataNotice = function() noData = noData + 1 end
+    local savedPM, expired = LP.PriceManager, 0
+    LP.PriceManager = { ExpireUnpriced = function() expired = expired + 1 end }
+    LP.unpricedExpired = nil
     LP.Recalculate = realRecalculate
+    LP:Recalculate("test")
+    check("R the first full recalculation expires cached no-prices", expired == 1, expired)
+    LP:Recalculate("test")
+    check("R only once", expired == 1, expired)
+    LP.PriceManager = savedPM
+    shown, hidden = {}, 0
+    LP.Pathfinder.currentPath = { steps = {} }
     LP:Recalculate("test")
     check("R the Self-Found notice is passed on", shown[1] == "LazyProf plans with auction house prices, so it does not plan for Self-Found characters.",
         shown[1])

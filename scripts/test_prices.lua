@@ -226,6 +226,20 @@ section("provenance", function()
     now = 1000
 end)
 
+-- A "none" cached before the auction addons had their data (at login) is
+-- expired once, at the first full recalculation: the next lookup asks the
+-- sources again. Prices stay cached.
+section("expire no-price entries", function()
+    local p = "expire no-price: "
+    local addon = loadPricing()
+    local pm = addon.PriceManager
+    pm.cache[1] = { price = nil, source = "none", timestamp = now }
+    pm.cache[2] = { price = 50, source = "TSM", timestamp = now }
+    pm:ExpireUnpriced()
+    check(p .. "the no-price entry expires", pm.cache[1].timestamp == 0)
+    check(p .. "a price stays", pm.cache[2].timestamp == now)
+end)
+
 section("no price yet", function()
     local p = "no price: "
     local addon = loadPricing({ uncached = { [7777] = true } })

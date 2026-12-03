@@ -206,6 +206,17 @@ function PriceManager:OnAuctionHouseVisited()
     end
 end
 
+-- Expire every cached "no price" entry (prices stay): the next lookup asks
+-- the sources again. Called once, at the first full recalculation after
+-- login, so a "none" cached before TSM or Auctionator had their data ready
+-- does not hold for the whole cache time. (Neither addon gives a ready
+-- signal LazyProf could wait for.)
+function PriceManager:ExpireUnpriced()
+    for _, info in pairs(self.cache) do
+        if info.source == "none" then info.timestamp = 0 end
+    end
+end
+
 local function IsStale(info)
     return info.source == "Auctionator" and info.ageDays ~= nil
         and info.ageDays >= Constants.PRICE_STALE_DAYS
