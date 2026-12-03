@@ -304,6 +304,48 @@ section("fresh scan", function()
     price, source = addon.RecipeAvailability:GetAHPrice(5000)
     check(p .. "recipe item: without the age call TSM first", price == 1000 and source == "TSM",
         tostring(price) .. " " .. tostring(source))
+
+    -- Without TSM the last fallback is Auctionator, and only a recent price
+    -- counts: a pattern seen weeks ago is not buyable now.
+    local ageDays
+    addon = loadPricing({ tsm = false })
+    auctionatorAges[5000] = 2
+    price, source, ageDays = addon.RecipeAvailability:GetAHPrice(5000)
+    check(p .. "recipe item, no TSM: a 2-day-old Auctionator price counts, with its age",
+        price == 800 and source == "Auctionator" and ageDays == 2,
+        tostring(price) .. " " .. tostring(source) .. " " .. tostring(ageDays))
+    auctionatorAges[5000] = 3
+    price, source = addon.RecipeAvailability:GetAHPrice(5000)
+    check(p .. "recipe item, no TSM: a 3-day-old Auctionator price does not", price == nil and source == nil,
+        tostring(price) .. " " .. tostring(source))
+    resetAuctionator()
+    addon = loadPricing({ tsm = false, age = false })
+    price, source = addon.RecipeAvailability:GetAHPrice(5000)
+    check(p .. "recipe item, no TSM: without the age call nothing (age unknown)", price == nil and source == nil,
+        tostring(price) .. " " .. tostring(source))
+    addon = loadPricing()
+    price, source, ageDays = addon.RecipeAvailability:GetAHPrice(5000)
+    check(p .. "recipe item: TSM unchanged", price == 1000 and source == "TSM" and ageDays == nil,
+        tostring(price) .. " " .. tostring(source) .. " " .. tostring(ageDays))
+    addon.PriceManager:OnAuctionHouseVisited()
+    price, source, ageDays = addon.RecipeAvailability:GetAHPrice(5000)
+    check(p .. "recipe item: a fresh Auctionator price carries its age", price == 800 and ageDays == 0,
+        tostring(price) .. " " .. tostring(ageDays))
+
+    -- The source info of an auction-bought recipe carries the age.
+    addon = loadPricing({ tsm = false })
+    addon.Inventory = { ScanAll = function() return {}, {} end }
+    addon.db.profile.selfFoundMode = nil
+    auctionatorAges[5000] = 2
+    local okAv, info = pcall(function()
+        local _, si = addon.RecipeAvailability:IsRecipeAvailableUncached({ id = 1, learned = false,
+            source = { type = "drop", itemId = 5000 } })
+        return si
+    end)
+    resetAuctionator()
+    check(p .. "recipe source info of type ah has ageDays",
+        okAv and info and info.type == "ah" and info.ageDays == 2 and info.source == "Auctionator",
+        okAv and info and (tostring(info.type) .. " " .. tostring(info.ageDays)) or tostring(info))
 end)
 
 section("auction house visit", function()
@@ -544,6 +586,43 @@ section("diagnostic", function()
     ok, err = pcall(pm.RunDiagnostic, pm, lines)
     text = table.concat(lines, "\n")
     check(p .. "no path: says so", ok and text:find("no path yet", 1, true) ~= nil, text)
+    check(p .. "no notice: planning on", text:find("requirement: tsm=true auctionator=true planning=on", 1, true) ~= nil, text)
+
+    -- Why the planner refused, printed before "no path yet".
+    addon.Pathfinder = { lastNotice = "noData" }
+    lines = {}
+    ok, err = pcall(pm.RunDiagnostic, pm, lines)
+    text = table.concat(lines, "\n")
+    local reqAt = text:find("requirement: tsm=true auctionator=true planning=off (noData)", 1, true)
+    local noPathAt = text:find("path: no path yet", 1, true)
+    check(p .. "requirement line before the no-path line", ok and reqAt and noPathAt and reqAt < noPathAt, text)
+    local noteAt = text:find("note: ", 1, true)
+    check(p .. "requirement line after the note", noteAt and reqAt and noteAt < reqAt, text)
+
+    -- Stretches the plan does not cover, with what blocks them and the
+    -- recipes that could cover them.
+    local gapped = pathWith(2589, 2592)
+    gapped.gaps = {
+        { from = 245, to = 250, reason = "no price", items = { { itemId = 13756, name = "Raw Summer Bass" } },
+          candidates = { { recipe = { id = 18242, name = "Hot Smoked Bass" } } } },
+        { from = 1, to = 10, reason = "no recipe" },
+    }
+    gapped.steps[2].recipe = { id = 3001, name = "Pattern Recipe", learned = false, reagents = gapped.steps[2].recipe.reagents,
+        _sourceInfo = { type = "ah", price = 42015, source = "Auctionator", ageDays = 2 } }
+    gapped.steps[3] = { recipe = gapped.steps[2].recipe }
+    addon.Pathfinder = { currentPath = gapped }
+    lines = {}
+    ok, err = pcall(pm.RunDiagnostic, pm, lines)
+    text = table.concat(lines, "\n")
+    check(p .. "gaps: no Lua error", ok, err)
+    local found = {}
+    for _, line in ipairs(lines) do found[line] = (found[line] or 0) + 1 end
+    check(p .. "gap line with items and candidates",
+        found["gap 245-250 no price: 13756 Raw Summer Bass | candidates: 18242 Hot Smoked Bass"] == 1, text)
+    check(p .. "gap line without items", found["gap 1-10 no recipe"] == 1, text)
+    check(p .. "auction-bought recipe line, once per recipe",
+        found["recipe 3001 Pattern Recipe: 4g 20s 15c Auctionator, seen 2 days ago"] == 1, text)
+    check(p .. "a trainer recipe gets no recipe line", text:find("\nrecipe 1 ", 1, true) == nil, text)
 
     addon = loadPricing({ tsm = false, auctionator = false })
     addon.Pathfinder = { currentPath = pathWith(2589, 2592, 2320, 4306, 2996, 7777) }

@@ -1646,6 +1646,27 @@ T.section("requirement", function()
     path, key = build()
     T.check("addon, no auction data: no path, the key", path == nil and key == "noData", tostring(key))
 
+    -- A calculation that returns early (no open profession, unknown
+    -- profession) forgets the reason a calculation before it gave.
+    T.eq("the refusal is remembered", PF.lastNotice, "noData")
+    local savedProfessions = LazyProf.Professions
+    LazyProf.Professions = { GetActive = function() return nil end, Get = function() return nil end }
+    PF:Calculate("test")
+    T.eq("an early return from Calculate leaves no notice", PF.lastNotice, nil)
+    PF.lastNotice = "noData"
+    PF:CalculateForProfession("nothing")
+    T.eq("an early return from CalculateForProfession leaves no notice", PF.lastNotice, nil)
+    LazyProf.Professions = savedProfessions
+
+    -- A reagent without an item id is skipped, not an error.
+    do
+        local list = recipes()
+        list[1].reagents[#list[1].reagents + 1] = { count = 1, name = "Nameless" }
+        local ok, result = pcall(PF.Requirement, PF, list, 100, 120, 0)
+        T.check("a reagent without an item id: no error", ok, tostring(result))
+        T.eq("and the answer is unchanged", result, "noData")
+    end
+
     -- One reagent with a TSM price among unpriced ones is enough.
     sources = { [THREAD] = "none", [LEATHER] = "TSM" }
     T.eq("one TSM-priced reagent: plan", PF:Requirement(recipes(), 100, 120, 0), nil)

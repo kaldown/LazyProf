@@ -356,8 +356,16 @@ function PriceManager:RunDiagnostic(lines)
             .. " Auctionator ages are days since it last saw the item.")
     end)
 
+    -- What the planner needs: an auction addon and its data. planning=off
+    -- names the notice the window shows instead of a path.
+    section("requirement", function()
+        local notice = LazyProf.Pathfinder and LazyProf.Pathfinder.lastNotice
+        add("requirement: tsm=" .. tostring(available("tsm")) .. " auctionator=" .. tostring(available("auctionator"))
+            .. " planning=" .. (notice and ("off (" .. tostring(notice) .. ")") or "on"))
+    end)
+
     local path = LazyProf.Pathfinder and LazyProf.Pathfinder.currentPath
-    if not path or not path.steps or #path.steps == 0 then
+    if not path or not path.steps or (#path.steps == 0 and #(path.gaps or {}) == 0) then
         add("path: no path yet - open a profession window first")
         return
     end
@@ -406,6 +414,42 @@ function PriceManager:RunDiagnostic(lines)
             end
             add("sale values: mode=" .. tostring(sale.mode) .. " counted=" .. tostring(counted)
                 .. " ranked=" .. tostring(ranked) .. " loading=" .. tostring(loading))
+        end
+    end)
+
+    -- Stretches the plan does not cover: why, which reagents have no price,
+    -- and the recipes that could cover the stretch.
+    section("gaps", function()
+        for _, gap in ipairs(path.gaps or {}) do
+            local line = string.format("gap %d-%d %s", math.floor(gap.from or 0), math.floor(gap.to or 0),
+                tostring(gap.reason or "no recipe"))
+            local items = {}
+            for _, item in ipairs(gap.items or {}) do
+                items[#items + 1] = tostring(item.itemId) .. " " .. tostring(item.name or ("item:" .. tostring(item.itemId)))
+            end
+            if #items > 0 then line = line .. ": " .. table.concat(items, ", ") end
+            local candidates = {}
+            for _, candidate in ipairs(gap.candidates or {}) do
+                local recipe = candidate.recipe or {}
+                candidates[#candidates + 1] = tostring(recipe.id) .. " " .. tostring(recipe.name or "?")
+            end
+            if #candidates > 0 then line = line .. " | candidates: " .. table.concat(candidates, ", ") end
+            add(line)
+        end
+    end)
+
+    -- Recipes the plan buys at the auction house: the price and how old it is.
+    section("auction recipes", function()
+        local seen = {}
+        for _, step in ipairs(path.steps) do
+            local recipe = step.recipe
+            local info = recipe and recipe._sourceInfo
+            if info and info.type == "ah" and not seen[recipe.id] then
+                seen[recipe.id] = true
+                add("recipe " .. tostring(recipe.id) .. " " .. tostring(recipe.name or "?") .. ": "
+                    .. (info.price and Utils.FormatMoney(math.floor(info.price + 0.5)) or "-") .. " "
+                    .. PriceManager.DescribeSource({ source = info.source, ageDays = info.ageDays }))
+            end
         end
     end)
 

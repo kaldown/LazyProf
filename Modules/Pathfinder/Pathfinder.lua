@@ -86,7 +86,7 @@ function Pathfinder:Requirement(recipes, startSkill, targetSkill, racialBonus)
         if InRange(recipe, startSkill, targetSkill, racialBonus) then
             for _, reagent in ipairs(recipe.reagents or {}) do
                 local itemId = reagent.itemId
-                if not seen[itemId] then
+                if itemId ~= nil and not seen[itemId] then
                     seen[itemId] = true
                     local info = pm:PeekPriceInfo(itemId)
                     local source = info and info.source
@@ -569,6 +569,8 @@ end
 -- Calculate the path for the open profession, from the character's real skill.
 -- reason: optional string describing what triggered this calculation
 function Pathfinder:Calculate(reason)
+    -- A calculation that returns early must not leave an older refusal.
+    self.lastNotice = nil
     -- Get active profession
     local profData = LazyProf.Professions:GetActive()
     if not profData then
@@ -605,6 +607,7 @@ end
 -- opts: { planFromOne = bool, reason = string }
 -- Returns the path, or nil and a notice key (see Requirement).
 function Pathfinder:CalculateForProfession(profKey, opts)
+    self.lastNotice = nil
     opts = opts or {}
     local profData = LazyProf.Professions:Get(profKey)
     if not profData then
