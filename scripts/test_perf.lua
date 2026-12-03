@@ -597,8 +597,10 @@ section("R", function()
         Calculate = function() return nil, "selfFound" end,
     }
     LP.Client = { IsOpen = function() return true end, GetLine = function() return "cooking", 100 end }
+    local dropped = 0
     LP.GuideWindow = {
         ShowRequirementNotice = function(_, text) shown[#shown + 1] = text end,
+        DropShoppingPath = function() dropped = dropped + 1 end,
         HideLive = function() hidden = hidden + 1 end,
         RefreshPlanning = function() end,
     }
@@ -619,6 +621,7 @@ section("R", function()
     LP.Client.IsOpen = function() return false end
     LP:Recalculate("test")
     check("R window closed: nothing shown", #shown == 1, #shown)
+    check("R window closed: the merchant's path is dropped all the same", dropped == 1, dropped)
     LP.Pathfinder, LP.Client, LP.GuideWindow, LP.ArrowManager = savedPF, savedClient, savedWindow, savedArrow
     LP.Inventory, LP.ShowNoDataNotice = savedInventory, savedNoData
 end)

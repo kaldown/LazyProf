@@ -420,6 +420,10 @@ function LazyProf:Recalculate(reason)
         if text then
             if self.GuideWindow and self.Client:IsOpen() then
                 self.GuideWindow:ShowRequirementNotice(text)
+            elseif self.GuideWindow and self.GuideWindow.DropShoppingPath then
+                -- Window closed: nothing to show, but an open merchant
+                -- panel has no path to shop for any more.
+                self.GuideWindow:DropShoppingPath()
             end
         else
             self:ShowNoDataNotice()
