@@ -48,7 +48,7 @@ The addon is built around one loop: open a profession, see the cheapest path fro
 1. **Load**: Registry loads profession data from CraftLib
 2. **Detect**: Registry detects which profession window is open (through the client adapter, which also gives the skill and the learned recipes)
 3. **Scan**: Inventory Scanner collects items from the bags and, with Syndicator, from bank, mail, AH listings, alts and guild bank
-4. **Price**: PriceManager prices every reagent (vendor price first, then TSM / Auctionator, then the vendor sell value as an estimate) and records where each price came from
+4. **Price**: PriceManager prices every reagent (vendor price first, then TSM / Auctionator; a reagent neither prices has no price) and records where each price came from
 5. **Sale value**: SaleValue works out what one craft of each usable recipe sells for (to a vendor by default)
 6. **Check**: Availability module filters recipes by obtainability
 7. **Calculate**: the strategy scores all candidates per skill level, respecting pins and racial bonuses. Under Cheapest the planner builds up to four candidate routes (market prices only; ranked with sale value; with the owned stock; the route kept last, carried on) and keeps the one the player pays least for; a plan already followed is kept over small differences, never above the market route

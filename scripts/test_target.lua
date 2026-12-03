@@ -227,6 +227,13 @@ T.section("settings migration", function()
     T.eq("migrate: a stored fastest goes back to cheapest", sv2.profiles.A.strategy, "cheapest")
     T.eq("migrate: cheapest stays", sv2.profiles.B.strategy, "cheapest")
     T.eq("migrate: a profile without one stays without", sv2.profiles.C.strategy, nil)
+    local sv3 = { profiles = { Off = { useVendorSellFallback = false }, On = { useVendorSellFallback = true } } }
+    migrate(sv3)
+    T.eq("migrate: the retired sell-value estimate setting is dropped (off)", sv3.profiles.Off.useVendorSellFallback, nil)
+    T.eq("migrate: the retired sell-value estimate setting is dropped (on)", sv3.profiles.On.useVendorSellFallback, nil)
+    T.eq("settings: no sell-value estimate toggle", LazyProf.options.args.pricing
+        and LazyProf.options.args.pricing.args.useVendorSellFallback, nil)
+    T.eq("defaults: no sell-value estimate", LazyProf.defaults.profile.useVendorSellFallback, nil)
     T.eq("settings: no strategy select", LazyProf.options.args.general.args.strategy, nil)
     T.eq("settings: no strategy warning", LazyProf.options.args.general.args.strategyWarning, nil)
     T.check("no saved data: no error", pcall(migrate, nil) and pcall(migrate, {}))

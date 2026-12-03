@@ -2,7 +2,8 @@
 --
 -- Modules/Pricing: where each reagent price comes from. PriceManager records
 -- the source of every price (vendor, TSM and which TSM value, Auctionator and
--- how many days ago it last saw the item, vendor sell estimate, no price yet),
+-- how many days ago it last saw the item, or no price at all - never a
+-- stand-in such as the vendor sell value or a placeholder copper),
 -- summarizes a path's reagents (auction prices too old, reagents still without
 -- a price) and dumps everything for /lp diag prices.
 --
@@ -95,7 +96,6 @@ local function loadPricing(opts)
         profile = {
             priceSourcePriority = opts.priority or { "tsm", "auctionator", "scanner" },
             tsmPriceSource = "DBRecent",
-            useVendorSellFallback = opts.sellFallback ~= false,
         },
         char = {},
     }
@@ -109,7 +109,7 @@ local function loadPricing(opts)
     }
     assert(loadfile("Core/Constants.lua"))("LazyProf", addon)
     assert(loadfile("Core/Utils.lua"))("LazyProf", addon)
-    for _, f in ipairs({ "TSM", "Auctionator", "Vendor", "VendorSell" }) do
+    for _, f in ipairs({ "TSM", "Auctionator", "Vendor" }) do
         assert(loadfile("Modules/Pricing/Providers/" .. f .. ".lua"))("LazyProf", addon)
     end
     assert(loadfile("Modules/Pricing/PriceManager.lua"))("LazyProf", addon)
@@ -164,8 +164,7 @@ section("market price", function()
     local real = addon.PriceManager.IsRealSource
     check(p .. "a vendor buy price is a real price", real({ source = "Vendor" }) == true)
     check(p .. "so are TSM and Auctionator prices", real({ source = "TSM" }) == true and real({ source = "Auctionator" }) == true)
-    check(p .. "the sell estimate is not", real({ source = "VendorSell" }) == false)
-    check(p .. "nor the floor or no price", real({ source = "floor" }) == false and real({ source = "none" }) == false)
+    check(p .. "no stand-in source counts as real", real({ source = "none" }) == false)
     check(p .. "nor nothing", real(nil) == false)
 end)
 
@@ -195,14 +194,18 @@ section("provenance", function()
     check(p .. "Auctionator price carries its age in days", info.price == 300
         and info.source == "Auctionator" and info.ageDays == 5, tostring(info.ageDays))
 
-    info = pm:GetPriceInfo(2996)
-    check(p .. "no market price: vendor sell estimate", info.price == 40 and info.source == "VendorSell")
-
+    info = pm:GetPriceInfo(2589)
     check(p .. "read time recorded", info.timestamp == now)
     now = now + 10
-    check(p .. "cached within the TTL", pm:GetPriceInfo(2996).timestamp == 1000)
+    check(p .. "cached within the TTL", pm:GetPriceInfo(2589).timestamp == 1000)
     now = now + 400
-    check(p .. "re-read after the TTL", pm:GetPriceInfo(2996).timestamp == now)
+    check(p .. "re-read after the TTL", pm:GetPriceInfo(2589).timestamp == now)
+
+    info = pm:GetPriceInfo(2996)
+    check(p .. "no market price: no price, not the sell value", info.price == nil and info.source == "none",
+        tostring(info.price) .. " " .. tostring(info.source))
+    check(p .. "no price is not cached", pm.cache[2996] == nil)
+    now = 1000
 end)
 
 section("no price yet", function()
@@ -210,18 +213,17 @@ section("no price yet", function()
     local addon = loadPricing({ uncached = { [7777] = true } })
     local pm = addon.PriceManager
     local info = pm:GetPriceInfo(7777)
-    check(p .. "floor price, not cached", info.source == "floor" and info.price == addon.Constants.MIN_REAGENT_PRICE
-        and pm.cache[7777] == nil)
-    check(p .. "item data not loaded: still loading", info.detail == "loading", tostring(info.detail))
-    check(p .. "remembered for refinement", pm.flooredItems[7777] == true)
+    check(p .. "uncached item: no price, not the floor", info.price == nil and info.source == "none",
+        tostring(info.price) .. " " .. tostring(info.source))
+    check(p .. "not cached", pm.cache[7777] == nil)
+    check(p .. "no list of floored items", pm.flooredItems == nil)
 
     info = pm:GetPriceInfo(8888)
-    check(p .. "loaded item without a sell value: unsellable", info.source == "floor"
-        and info.detail == "unsellable", tostring(info.detail))
-
-    addon = loadPricing({ sellFallback = false, uncached = { [7777] = true } })
-    info = addon.PriceManager:GetPriceInfo(7777)
-    check(p .. "without the sell fallback: none", info.source == "none" and info.price == nil)
+    check(p .. "loaded item without a sell value: no price", info.price == nil and info.source == "none")
+    pm:GetPriceInfo(2589)
+    pm:GetPriceInfo(2996)
+    check(p .. "still no list of floored items", pm.flooredItems == nil)
+    check(p .. "no setting for a sell-value estimate", addon.db.profile.useVendorSellFallback == nil)
 end)
 
 section("auctionator without the age call", function()
@@ -315,7 +317,7 @@ section("auction house visit", function()
     pm:OnAuctionHouseVisited()
     check(p .. "cached prices kept for readers of the last calculation", pm.cache[2589]
         and pm.cache[2589].price == 120, pm.cache[2589] and pm.cache[2589].price)
-    check(p .. "items waiting for item data stay tracked", pm.flooredItems[7777] == true)
+    check(p .. "no floored items to track", pm.flooredItems == nil)
     check(p .. "nothing printed", printed == 0, printed)
     tsmValues.DBRecent["i:2589"] = 999
     local info = pm:GetPriceInfo(2589)
@@ -336,18 +338,12 @@ section("describe", function()
     check(p .. "Auctionator 1 day", D({ source = "Auctionator", ageDays = 1 }) == "Auctionator, seen 1 day ago")
     check(p .. "Auctionator 4 days", D({ source = "Auctionator", ageDays = 4 }) == "Auctionator, seen 4 days ago")
     check(p .. "Auctionator undated", D({ source = "Auctionator" }) == "Auctionator")
-    check(p .. "estimate", D({ source = "VendorSell" }) == "estimate from the vendor sell value")
-    check(p .. "floor, loading", D({ source = "floor", detail = "loading" }) == "no price yet (item data still loading)")
-    check(p .. "floor, unsellable",
-        D({ source = "floor", detail = "unsellable" }) == "no price (no auction price, no vendor sell value)")
-    check(p .. "none", D({ source = "none" }) == "no price (no auction price, vendor sell estimate off)")
+    check(p .. "none", D({ source = "none" }) == "no price (no auction price)", D({ source = "none" }))
 
     local L = addon.PriceManager.PriceLine
     check(p .. "price line", L({ price = 120, source = "TSM", detail = "DBRecent" }) == "Price: 1s 20c each, TSM DBRecent",
         L({ price = 120, source = "TSM", detail = "DBRecent" }))
-    check(p .. "price line without a real price",
-        L({ price = 1, source = "floor", detail = "loading" }) == "Price: no price yet (item data still loading)")
-    check(p .. "price line, none", L({ source = "none" }) == "Price: no price (no auction price, vendor sell estimate off)")
+    check(p .. "price line, none", L({ source = "none" }) == "Price: no price (no auction price)", L({ source = "none" }))
 end)
 
 -- ===========================================================================
@@ -372,8 +368,9 @@ section("summary", function()
     check(p .. "unique reagent ids", #ids == 7, #ids)
     local s = pm:PathSummary(path)
     check(p .. "counts", s.total == 7 and s.tsm == 2 and s.vendor == 1 and s.auctionator == 1
-        and s.estimate == 1 and s.loading == 1 and s.unpriced == 1,
-        string.format("%d %d %d %d %d %d %d", s.total, s.tsm, s.vendor, s.auctionator, s.estimate, s.loading, s.unpriced))
+        and s.unpriced == 3,
+        string.format("%d %d %d %d %d", s.total, s.tsm, s.vendor, s.auctionator, s.unpriced))
+    check(p .. "no estimate or loading counts", s.estimate == nil and s.loading == nil)
     check(p .. "5-day-old Auctionator price is stale", s.stale == 1 and s.oldestAuctionatorDays == 5)
 
     -- Reports read the prices the calculation used, even past the cache TTL.
@@ -396,10 +393,6 @@ section("summary", function()
     resetAuctionator()
 
     check(p .. "empty path", pm:PathSummary({ steps = {} }).total == 0 and pm:PathSummary(nil).total == 0)
-
-    addon = loadPricing({ sellFallback = false, uncached = { [7777] = true } })
-    s = addon.PriceManager:PathSummary(pathWith(2589, 7777))
-    check(p .. "sell estimate off: no price counts as unpriced", s.unpriced == 1 and s.loading == 0)
 end)
 
 section("warnings", function()
@@ -411,32 +404,40 @@ section("warnings", function()
         for _, l in ipairs(W(s)) do out[#out + 1] = l.text end
         return table.concat(out, " | ")
     end
-    local clean = { total = 5, tsm = 3, auctionator = 1, vendor = 1, estimate = 0, loading = 0, unpriced = 0, stale = 0 }
+    local clean = { total = 5, tsm = 3, auctionator = 1, vendor = 1, unpriced = 0, stale = 0 }
     local t = texts(clean)
     check(p .. "breakdown line", t == "Prices: TSM 3, Auctionator 1, vendor 1", t)
+    check(p .. "breakdown line kind", W(clean)[1].kind == "breakdown" and #W(clean) == 1)
 
-    local estimateOnly = { total = 4, tsm = 0, auctionator = 0, vendor = 0, estimate = 4, loading = 0, unpriced = 0,
-                           stale = 0 }
-    t = texts(estimateOnly)
-    check(p .. "estimates only: noted, no diagnostic hint",
-        t == "Prices: estimate 4 | 4 reagents have no auction price - cost uses the vendor sell value.", t)
+    -- Reagents without a vendor or auction price: no price, a problem.
+    local unpriced = { total = 3, tsm = 1, auctionator = 0, vendor = 0, unpriced = 2, stale = 0 }
+    local lines = W(unpriced)
+    check(p .. "unpriced: three lines", #lines == 3, #lines)
+    check(p .. "unpriced: breakdown", lines[1] and lines[1].text == "Prices: TSM 1, none 2"
+        and lines[1].kind == "breakdown", lines[1] and lines[1].text)
+    check(p .. "unpriced: the problem line", lines[2] and lines[2].text
+        == "2 reagents have no auction price - scan the auction house."
+        and lines[2].kind == "unpriced" and lines[2].problem == true, lines[2] and lines[2].text)
+    check(p .. "unpriced: the diagnostic hint", lines[3] and lines[3].kind == "hint"
+        and lines[3].text == "/lp diag prices lists every price and its source.", lines[3] and lines[3].text)
+    t = texts({ total = 1, tsm = 0, auctionator = 0, vendor = 0, unpriced = 1, stale = 0 })
+    check(p .. "one reagent", t:find("1 reagent has no auction price - scan the auction house.", 1, true) ~= nil, t)
 
-    local bad = { total = 11, tsm = 3, auctionator = 2, vendor = 1, estimate = 2, loading = 1, unpriced = 2, stale = 2,
+    local bad = { total = 10, tsm = 3, auctionator = 2, vendor = 1, unpriced = 2, stale = 2,
                   oldestAuctionatorDays = 6 }
     t = texts(bad)
-    check(p .. "breakdown counts both kinds of none", t:find("estimate 2, none 3", 1, true) ~= nil, t)
-    check(p .. "no price yet", t:find("1 reagent has no price yet - it updates by itself", 1, true) ~= nil, t)
-    check(p .. "no price at all", t:find("2 reagents have no price at all - scan the auction house (needs TSM or Auctionator).", 1, true) ~= nil, t)
+    check(p .. "breakdown counts none", t:find("vendor 1, none 2", 1, true) ~= nil, t)
+    check(p .. "no estimate or loading lines", t:find("estimate", 1, true) == nil and t:find("loading", 1, true) == nil
+        and t:find("vendor sell value", 1, true) == nil, t)
     check(p .. "stale auction prices", t:find("Auctionator prices up to 6 days old - rescan the auction house", 1, true) ~= nil, t)
-    check(p .. "estimates", t:find("2 reagents have no auction price - cost uses the vendor sell value", 1, true) ~= nil, t)
     check(p .. "points at the diagnostic", t:find("/lp diag prices", 1, true) ~= nil, t)
     check(p .. "plain ASCII", not t:find("[\128-\255]"))
-    check(p .. "nothing for no reagents", #W({ total = 0, tsm = 0, auctionator = 0, vendor = 0, estimate = 0,
-        loading = 0, unpriced = 0, stale = 0 }) == 0)
+    check(p .. "nothing for no reagents", #W({ total = 0, tsm = 0, auctionator = 0, vendor = 0,
+        unpriced = 0, stale = 0 }) == 0)
 
     -- The lines that say something is wrong are marked, so the window can
-    -- pick the first of them (the breakdown, the estimate note and the
-    -- diagnostic hint are not problems).
+    -- pick the first of them (the breakdown and the diagnostic hint are not
+    -- problems). Every line says what it is.
     local function problems(s)
         local out = {}
         for _, l in ipairs(W(s)) do
@@ -446,17 +447,18 @@ section("warnings", function()
     end
     t = problems(bad)
     check(p .. "problem lines are marked, in order",
-        t == "1 reagent has no | 2 reagents have no | Auctionator prices up", t)
-    local marked = 0
+        t == "2 reagents have no | Auctionator prices up", t)
+    local marked, kinds = 0, {}
     for _, l in ipairs(W(bad)) do
+        kinds[#kinds + 1] = tostring(l.kind)
         if l.problem then
             marked = marked + 1
             check(p .. "a marked line is orange", l.r == 1 and l.g == 0.5 and l.b == 0, l.text)
         end
     end
-    check(p .. "three problem lines of six", marked == 3 and #W(bad) == 6, marked)
+    check(p .. "two problem lines of four", marked == 2 and #W(bad) == 4, marked)
+    check(p .. "kinds in order", table.concat(kinds, ",") == "breakdown,unpriced,stale,hint", table.concat(kinds, ","))
     check(p .. "no problem when all prices are real", problems(clean) == "")
-    check(p .. "an estimate is not a problem", problems(estimateOnly) == "")
 end)
 
 -- ===========================================================================
@@ -475,7 +477,10 @@ section("diagnostic", function()
     check(p .. "providers line", text:find("tsm=true auctionator=true auctionatorAge=true", 1, true) ~= nil, text)
     check(p .. "TSM sync note", text:find("TSM does not tell other addons when its data was synced", 1, true) ~= nil)
     check(p .. "summary line",
-        text:find("reagents=6 tsm=2 auctionator=1 vendor=1 estimate=1 loading=1 noPrice=0 stale=1", 1, true) ~= nil, text)
+        text:find("summary: reagents=6 tsm=2 auctionator=1 vendor=1 noPrice=2 stale=1 oldestAuctionatorDays=5", 1, true) ~= nil, text)
+    check(p .. "no sell-fallback setting in the sources line", text:find("sellFallback=", 1, true) == nil, text)
+    check(p .. "no estimate or loading counts", text:find("estimate=", 1, true) == nil
+        and text:find("summary:[^\n]*loading=") == nil, text)
     check(p .. "item line names item, price and source",
         text:find("2589 Linen Cloth: 1s 20c TSM DBRecent", 1, true) ~= nil, text)
     check(p .. "item line shows every source's value",

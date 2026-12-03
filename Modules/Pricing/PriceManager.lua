@@ -41,14 +41,13 @@ end
 
 -- Price of an item and where it came from:
 --   price     copper, or nil when nothing prices the item
---   source    "Vendor" | "TSM" | "Auctionator" | "VendorSell" | "floor" | "none"
---             ("floor": the 1-copper stand-in; "none": no price, sell estimate off)
+--   source    "Vendor" | "TSM" | "Auctionator" | "none"
+--             ("none": no vendor and no auction price; the item has no price -
+--             never a stand-in such as its vendor sell value)
 --   detail    TSM: the price source key that answered (DBRecent, DBMarket, ...);
 --             Vendor: who knows the merchant price - the addon that recorded
 --             it, "seen" (LazyProf saw it at a merchant) or "list" (the
---             shipped vendor-reagent list);
---             floor: "loading" (item data not in the client yet) or
---             "unsellable" (item data loaded, no vendor sell value)
+--             shipped vendor-reagent list)
 --   ageDays   Auctionator: days since it last saw a price for the item
 --   timestamp when LazyProf read it (time())
 function PriceManager:GetPriceInfo(itemId)
@@ -97,38 +96,14 @@ function PriceManager:GetPriceInfo(itemId)
         return record(first.provider, first.price, first.detail, first.ageDays)
     end
 
-    -- Last-resort floor: vendor SELL value (always available offline, no AH).
-    -- Without this, any reagent that no market source can price (e.g. gathered
-    -- leather/ore/herbs with no AH) returns nil, which makes the Cheapest
-    -- strategy score every recipe as math.huge and pick arbitrarily. The sell
-    -- value scales with material quantity and tier, so it ranks fewer/cheaper
-    -- materials correctly. Disable with useVendorSellFallback = false to keep
-    -- strict market-only behavior.
-    if LazyProf.db.profile.useVendorSellFallback ~= false then
-        local sellProvider = LazyProf.PriceProviders and LazyProf.PriceProviders.vendorsell
-        if sellProvider then
-            local price = sellProvider:GetPrice(itemId)
-            if price and price > 0 then
-                return record(sellProvider, price)
-            end
-        end
-
-        -- Item not cached yet (GetItemInfo pending) or non-sellable. Return the
-        -- absolute floor WITHOUT caching, and remember it so the addon can
-        -- refine the value once GET_ITEM_INFO_RECEIVED delivers the real price.
-        self.flooredItems = self.flooredItems or {}
-        self.flooredItems[itemId] = true
-        local loaded = LazyProf.Client:GetItemInfo(itemId) ~= nil
-        return { price = Constants.MIN_REAGENT_PRICE, source = "floor",
-                 detail = loaded and "unsellable" or "loading", timestamp = time() }
-    end
-
+    -- No vendor and no auction price: the item has no price. Not cached, so
+    -- the next lookup asks the sources again.
     return { price = nil, source = "none", timestamp = time() }
 end
 
 -- What the auction addons say an item goes for, or nil: market sources only
 -- (a fresh price first, else the first in the configured order). Never a
--- vendor buy price, the sell-value estimate or the floor, and nil for an item
+-- vendor buy price, and nil for an item
 -- a vendor sells (nobody pays more at auction than the vendor asks). Used for
 -- what a crafted item sells for. Kept as long as the reagent prices are, in a
 -- cache of its own. Second return: the price's age in days when its source
@@ -158,8 +133,8 @@ function PriceManager:MarketPrice(itemId)
     return found, foundAge
 end
 
--- A price somebody really charges: a vendor's or an auction addon's. The
--- sell-value estimate and the floor are stand-ins, not prices.
+-- A price somebody really charges: a vendor's or an auction addon's. These
+-- are the only sources GetPriceInfo gives; "none" (no price) is not one.
 function PriceManager.IsRealSource(info)
     local source = info and info.source
     return source == "Vendor" or source == "TSM" or source == "Auctionator"
@@ -190,7 +165,6 @@ end
 function PriceManager:ClearCache()
     self.cache = {}
     self.marketCache = {}
-    self.flooredItems = {}
     LazyProf:Print("Price cache cleared.")
 end
 
@@ -210,7 +184,7 @@ end
 -- now win (IsFreshAge), and every cached price is expired so the next lookup
 -- re-reads the sources. Entries stay in the cache until then: the shopping
 -- list, Planning and the price reports read the prices of the last
--- calculation from it. Items waiting for item data stay tracked.
+-- calculation from it.
 function PriceManager:OnAuctionHouseVisited()
     self.auctionHouseVisited = true
     for _, info in pairs(self.cache) do
@@ -233,7 +207,7 @@ local function DaysText(days)
 end
 
 -- One price's source as text for tooltips: "TSM DBRecent",
--- "Auctionator, seen 2 days ago", "estimate from the vendor sell value", ...
+-- "Auctionator, seen 2 days ago", "no price (no auction price)", ...
 function PriceManager.DescribeSource(info)
     local source = info and info.source
     if source == "TSM" then
@@ -246,30 +220,17 @@ function PriceManager.DescribeSource(info)
         if info.detail == "list" then return "vendor price (known vendor item)" end
         if info.detail then return "vendor price (recorded by " .. info.detail .. ")" end
         return "vendor price"
-    elseif source == "VendorSell" then
-        return "estimate from the vendor sell value"
-    elseif source == "floor" then
-        if info.detail == "unsellable" then
-            return "no price (no auction price, no vendor sell value)"
-        end
-        return "no price yet (item data still loading)"
     end
-    return "no price (no auction price, vendor sell estimate off)"
+    return "no price (no auction price)"
 end
 
 -- Shopping-list tooltip line for one item's price.
 function PriceManager.PriceLine(info)
     local each = ""
-    if info and info.price and info.source ~= "floor" then
+    if info and info.price then
         each = Utils.FormatMoney(info.price) .. " each, "
     end
     return "Price: " .. each .. PriceManager.DescribeSource(info)
-end
-
--- A reagent that will not get a price by itself (no auction price and no
--- sell value, or the sell estimate is off), as opposed to one still loading.
-local function IsUnpriced(info)
-    return info.source == "none" or (info.source == "floor" and info.detail == "unsellable")
 end
 
 -- Every distinct reagent item id of the path's steps, in first-seen order.
@@ -287,13 +248,11 @@ function PriceManager:PathReagentIds(path)
 end
 
 -- Counts the path's reagent prices by source: total, tsm, auctionator,
--- vendor, estimate (vendor sell value), loading (no price yet, item data
--- still loading), unpriced (no price and none coming: see IsUnpriced),
--- stale (Auctionator prices PRICE_STALE_DAYS or more old) and
--- oldestAuctionatorDays. Reads the prices the calculation used.
+-- vendor, unpriced (no vendor and no auction price), stale (Auctionator
+-- prices PRICE_STALE_DAYS or more old) and oldestAuctionatorDays. Reads the
+-- prices the calculation used.
 function PriceManager:PathSummary(path)
-    local s = { total = 0, tsm = 0, auctionator = 0, vendor = 0, estimate = 0, loading = 0, unpriced = 0,
-                stale = 0 }
+    local s = { total = 0, tsm = 0, auctionator = 0, vendor = 0, unpriced = 0, stale = 0 }
     for _, itemId in ipairs(self:PathReagentIds(path)) do
         local info = self:PeekPriceInfo(itemId)
         s.total = s.total + 1
@@ -307,12 +266,8 @@ function PriceManager:PathSummary(path)
             if IsStale(info) then s.stale = s.stale + 1 end
         elseif info.source == "Vendor" then
             s.vendor = s.vendor + 1
-        elseif info.source == "VendorSell" then
-            s.estimate = s.estimate + 1
-        elseif IsUnpriced(info) then
+        elseif info.source == "none" then
             s.unpriced = s.unpriced + 1
-        else
-            s.loading = s.loading + 1
         end
     end
     return s
@@ -322,12 +277,11 @@ local function Reagents(n, singular, plural)
     return tostring(n) .. " " .. (n == 1 and singular or plural)
 end
 
--- Tooltip lines for a path summary: { text, r, g, b } each. A breakdown of
--- where the prices came from, then a line for each problem (prices still
--- loading, reagents with no price at all, Auctionator prices too old), each
--- marked `problem = true`, then a note about reagents priced by the sell
--- estimate. The /lp diag prices hint is added only for problems the player
--- can act on.
+-- Tooltip lines for a path summary: { text, r, g, b, kind } each. A
+-- breakdown of where the prices came from (kind "breakdown"), then a line for
+-- each problem - reagents with no vendor or auction price ("unpriced"),
+-- Auctionator prices too old ("stale") - each marked `problem = true`, then
+-- the /lp diag prices hint ("hint") when there is a problem.
 function PriceManager.SummaryLines(s)
     local lines = {}
     if not s or s.total == 0 then return lines end
@@ -336,33 +290,25 @@ function PriceManager.SummaryLines(s)
     if s.tsm > 0 then parts[#parts + 1] = "TSM " .. tostring(s.tsm) end
     if s.auctionator > 0 then parts[#parts + 1] = "Auctionator " .. tostring(s.auctionator) end
     if s.vendor > 0 then parts[#parts + 1] = "vendor " .. tostring(s.vendor) end
-    if s.estimate > 0 then parts[#parts + 1] = "estimate " .. tostring(s.estimate) end
-    local none = s.loading + s.unpriced
-    if none > 0 then parts[#parts + 1] = "none " .. tostring(none) end
-    lines[#lines + 1] = { text = "Prices: " .. table.concat(parts, ", "), r = 0.6, g = 0.6, b = 0.6 }
+    if s.unpriced > 0 then parts[#parts + 1] = "none " .. tostring(s.unpriced) end
+    lines[#lines + 1] = { text = "Prices: " .. table.concat(parts, ", "), r = 0.6, g = 0.6, b = 0.6,
+                          kind = "breakdown" }
 
     local problem = false
-    if s.loading > 0 then
-        problem = true
-        lines[#lines + 1] = { text = Reagents(s.loading, "reagent has", "reagents have")
-            .. " no price yet - it updates by itself; /reload if it stays.", r = 1, g = 0.5, b = 0, problem = true }
-    end
     if s.unpriced > 0 then
         problem = true
         lines[#lines + 1] = { text = Reagents(s.unpriced, "reagent has", "reagents have")
-            .. " no price at all - scan the auction house (needs TSM or Auctionator).", r = 1, g = 0.5, b = 0, problem = true }
+            .. " no auction price - scan the auction house.", r = 1, g = 0.5, b = 0, problem = true,
+            kind = "unpriced" }
     end
     if s.stale > 0 then
         problem = true
         lines[#lines + 1] = { text = "Auctionator prices up to " .. tostring(s.oldestAuctionatorDays)
-            .. " days old - rescan the auction house.", r = 1, g = 0.5, b = 0, problem = true }
-    end
-    if s.estimate > 0 then
-        lines[#lines + 1] = { text = Reagents(s.estimate, "reagent has", "reagents have")
-            .. " no auction price - cost uses the vendor sell value.", r = 0.7, g = 0.7, b = 0.7 }
+            .. " days old - rescan the auction house.", r = 1, g = 0.5, b = 0, problem = true, kind = "stale" }
     end
     if problem then
-        lines[#lines + 1] = { text = "/lp diag prices lists every price and its source.", r = 0.5, g = 0.5, b = 0.5 }
+        lines[#lines + 1] = { text = "/lp diag prices lists every price and its source.", r = 0.5, g = 0.5, b = 0.5,
+                              kind = "hint" }
     end
     return lines
 end
@@ -405,7 +351,6 @@ function PriceManager:RunDiagnostic(lines)
             .. " auctionatorAge=" .. tostring(ageCall) .. " vendor=" .. tostring(available("vendor"))
             .. " order=" .. table.concat(profile.priceSourcePriority or {}, ",")
             .. " tsmSource=" .. tostring(profile.tsmPriceSource)
-            .. " sellFallback=" .. tostring(profile.useVendorSellFallback ~= false)
             .. " staleAfterDays=" .. tostring(Constants.PRICE_STALE_DAYS))
         add("note: TSM does not tell other addons when its data was synced; the TSM desktop app shows its last sync."
             .. " Auctionator ages are days since it last saw the item.")
@@ -421,7 +366,6 @@ function PriceManager:RunDiagnostic(lines)
         local s = self:PathSummary(path)
         add("summary: reagents=" .. tostring(s.total) .. " tsm=" .. tostring(s.tsm)
             .. " auctionator=" .. tostring(s.auctionator) .. " vendor=" .. tostring(s.vendor)
-            .. " estimate=" .. tostring(s.estimate) .. " loading=" .. tostring(s.loading)
             .. " noPrice=" .. tostring(s.unpriced) .. " stale=" .. tostring(s.stale)
             .. " oldestAuctionatorDays=" .. tostring(s.oldestAuctionatorDays))
     end)

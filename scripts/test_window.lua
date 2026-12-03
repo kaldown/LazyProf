@@ -907,7 +907,7 @@ T.section("more options", function()
     -- The price line lives in the strip only.
     T.eq("price line", window.prices.text, "Prices: TSM 2")
     T.check("price line: part of the strip", window.pricesBtn.parent == window.optionsFrame)
-    env.priceSummary = { total = 2, stale = 1, unpriced = 0, loading = 0 }
+    env.priceSummary = { total = 2, stale = 1, unpriced = 0 }
     env.priceLines = { { text = "Prices: Auctionator 2", r = 0.6, g = 0.6, b = 0.6 },
         { text = "Auctionator prices up to 5 days old", r = 1, g = 0.5, b = 0, problem = true } }
     window:Update(W.path())

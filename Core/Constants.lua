@@ -17,14 +17,7 @@ LazyProf.Constants = {
         AUCTIONATOR = "auctionator",
         SCANNER = "scanner",
         VENDOR = "vendor",
-        VENDOR_SELL = "vendorsell",
     },
-
-    -- Minimum reagent price (copper) used as a last-resort floor when neither a
-    -- market source nor a vendor SELL price is known. Guarantees every reagent
-    -- has a non-zero price so cost-per-skillup scoring never degenerates to
-    -- math.huge (which makes recipe selection arbitrary when no AH data exists).
-    MIN_REAGENT_PRICE = 1,
 
     -- Lowest skill-up chance at which a green recipe may bridge a skill range
     -- where no orange/yellow recipe can be chosen (green recipes excluded by

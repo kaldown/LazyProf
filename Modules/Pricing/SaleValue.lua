@@ -73,7 +73,7 @@ local function StillWaiting(self, itemId, start)
 end
 
 -- The lookups used in game: the vendor sell price is the 11th item-info
--- return (as Providers/VendorSell.lua reads it); asking for an item the
+-- return; asking for an item the
 -- client has not cached also requests it.
 local function ClientDeps(self)
     return {

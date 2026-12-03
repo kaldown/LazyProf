@@ -106,22 +106,14 @@ function LazyProf:OnAuctionHouseClosed()
     end
 end
 
--- When a reagent we could only price with the absolute floor (because its
--- GetItemInfo data had not arrived yet) finishes caching, drop the floor and
--- recalculate so the path reflects the real vendor sell value.
--- The same goes for a crafted item whose sale value was waiting for its data;
--- there a failed load counts too, because the "still loading" note has to go.
+-- When a crafted item whose sale value was waiting for its data arrives,
+-- recalculate; a failed load counts too, because the "still loading" note has
+-- to go.
 -- A crafted item the Crafts tab shows a question mark for (its icon) only
 -- needs the window redrawn (ScheduleIconRedraw).
 function LazyProf:OnItemInfoReceived(event, itemId, success)
     local changed = false
     if self.SaleValue and self.SaleValue:OnItemInfo(itemId, success) then
-        changed = true
-    end
-    local pm = self.PriceManager
-    if success and pm and pm.flooredItems and pm.flooredItems[itemId] then
-        pm.flooredItems[itemId] = nil
-        pm.cache[itemId] = nil
         changed = true
     end
     if changed then
@@ -619,8 +611,8 @@ function LazyProf:RunLearnedDiagnostic(topic)
 end
 
 -- /lp diag prices: every reagent price of the current path, where it came from
--- (vendor, TSM and which TSM value, Auctionator and its age in days, vendor
--- sell estimate, none yet) and what each source says. Read-only.
+-- (vendor, TSM and which TSM value, Auctionator and its age in days, or no
+-- price) and what each source says. Read-only.
 function LazyProf:RunPriceDiagnostic()
     local out = {}
     self.PriceManager:RunDiagnostic(out)
