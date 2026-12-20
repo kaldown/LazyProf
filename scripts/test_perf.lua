@@ -185,6 +185,11 @@ section("C", function()
     LP:OnItemInfoReceived("e", 999, true)
     check("C unrelated item with sale values present -> no schedule", schedCount == 2, schedCount)
     check("C no list of floored items is created", LP.PriceManager.flooredItems == nil)
+    -- A profit item request is not a leveling wait: the sale module does not
+    -- know the item, so nothing is planned again.
+    LP.SaleValue = { OnItemInfo = function() return false end }
+    LP:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 8212, true)
+    check("items: a profit item request plans nothing again", schedCount == 2, schedCount)
     LP.SaleValue = nil
 
     LP.ScheduleItemInfoRecalc = saved

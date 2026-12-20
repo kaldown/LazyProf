@@ -90,6 +90,7 @@ Modules\Guide\Views.lua
 Modules\Shopping\PurchaseQueue.lua
 Modules\Profit\Book.lua
 Modules\Profit\Prices.lua
+Modules\Profit\Items.lua
 
 # Modules - UI
 Modules\UI\Widgets\PanelShell.lua
