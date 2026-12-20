@@ -88,6 +88,7 @@ Modules\Guide\Stages.lua
 Modules\Guide\TrainerMemory.lua
 Modules\Guide\Views.lua
 Modules\Shopping\PurchaseQueue.lua
+Modules\Profit\Book.lua
 
 # Modules - UI
 Modules\UI\Widgets\PanelShell.lua

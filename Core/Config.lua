@@ -5,6 +5,8 @@ local Constants = LazyProf.Constants
 -- Default saved variables
 LazyProf.defaults = {
     profile = {
+        -- Craft for profit: a craft must leave at least minLeave copper; sell to vendor | auction
+        profit = { minLeave = 1000, mode = "vendor" },
         -- Pathfinding
         strategy = Constants.STRATEGY.CHEAPEST,
         materialResolution = Constants.MATERIAL_RESOLUTION.COST_COMPARE,
@@ -68,6 +70,10 @@ LazyProf.defaults = {
         -- profile (Modules/Guide/TrainerMemory.lua)
         trainers = {},
         trainerFees = {},
+        -- Recipe book of each profession as the client described it
+        -- (Modules/Profit/Book.lua) and the owner's own price per item
+        profitBooks = {},
+        profitItems = {},
     },
     char = {
         -- Per-character price cache

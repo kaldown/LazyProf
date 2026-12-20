@@ -1,0 +1,92 @@
+-- Modules/Profit/Book.lua
+-- The recipe book of each profession, kept account-wide so the profit view
+-- works with the profession window closed.
+--
+--   ProfitBook:Capture(profKey)   saved, how: reads the game when the window shows
+--                                 profKey and the saved book is missing or out of
+--                                 date (another build or recipe count)
+--   ProfitBook:Learned(profKey)   { [recipeId] = true }
+--   ProfitBook:Last()             the profession read last by this character
+--   ProfitBook:All()              { [profKey] = saved }
+--   ProfitBook:ReagentSet()       { [itemId] = true } over every saved book
+--
+-- Saved shape: db.global.profitBooks[profKey] =
+--   { build, count, savedAt, recipes = { [id] = recipe without `learned` } }.
+-- The planner's own map db.char.learnedRecipes is only read, never written.
+local ADDON_NAME, LazyProf = ...
+
+local ProfitBook = {}
+LazyProf.ProfitBook = ProfitBook
+
+local function Books()
+    local global = LazyProf.db and LazyProf.db.global
+    if not global then return {} end
+    global.profitBooks = global.profitBooks or {}
+    return global.profitBooks
+end
+
+local function ShowsProfession(profKey)
+    local Client = LazyProf.Client
+    return Client and Client.GetLine and Client:GetLine() == profKey
+end
+
+function ProfitBook:Capture(profKey)
+    local Client = LazyProf.Client
+    local books = Books()
+    local saved = books[profKey]
+    if not Client or not Client.RecipeCount then return saved, nil end
+    local count = Client:RecipeCount()
+    if not count or not ShowsProfession(profKey) then return saved, nil end
+
+    local build = Client:BuildString()
+    if saved and saved.build == build and saved.count == count then
+        LazyProf.CharStore:Get().profitLast = profKey
+        return saved, { saved = true, savedAt = saved.savedAt }
+    end
+
+    -- A list that is not the player's own (linked, guild) gives no book.
+    local book = Client:RecipeBook()
+    if not book then return saved, nil end
+
+    local recipes = {}
+    for id, recipe in pairs(book.recipes) do
+        local copy = {}
+        for k, v in pairs(recipe) do
+            if k ~= "learned" then copy[k] = v end
+        end
+        recipes[id] = copy
+    end
+    saved = { build = build, count = book.count or count, savedAt = Client:Now(), recipes = recipes }
+    books[profKey] = saved
+    LazyProf.CharStore:Get().profitLast = profKey
+    return saved, { read = true, ms = book.ms }
+end
+
+function ProfitBook:Learned(profKey)
+    local Client = LazyProf.Client
+    if Client and Client.KnownRecipeIds and ShowsProfession(profKey) then
+        return Client:KnownRecipeIds(profKey)
+    end
+    local map = LazyProf.db and LazyProf.db.char and LazyProf.db.char.learnedRecipes
+    return (map and map[profKey]) or {}
+end
+
+function ProfitBook:Last()
+    return LazyProf.CharStore:Get().profitLast
+end
+
+function ProfitBook:All()
+    return Books()
+end
+
+function ProfitBook:ReagentSet()
+    local set = {}
+    for _, saved in pairs(Books()) do
+        for _, recipe in pairs(saved.recipes or {}) do
+            for _, reagent in ipairs(recipe.reagents or {}) do
+                set[reagent.itemId] = true
+            end
+        end
+    end
+    return set
+end
