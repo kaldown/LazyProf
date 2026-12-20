@@ -1,0 +1,311 @@
+-- Modules/Profit/Engine.lua
+-- The profit engine: what a craft sells for, whether each reagent is made or
+-- bought, and what a batch of crafts costs today. Pure: it reads no game
+-- function and nothing of the addon; everything arrives in `ctx`.
+--
+--   E.Frac(n, d), E.Add(a, b), E.Mul(a, b), E.Lcm(a, b)   exact fractions { n, d }
+--   E.Sale(R, ctx) -> { S, vendorS, note, disagree, loading }
+--   E.Tree(R, ctx) -> { leaves, made, missing }
+--   E.Cost(tree)   -> { batch, F_b, M_b } (nil while something is missing)
+--
+-- ctx = { mode = "vendor" | "auction", minLeave, cutPercent, staleDays,
+--         recipes = { [id] = R }, judge = { id, ... },
+--         price(itemId) -> PriceInfo, market(itemId) -> PriceInfo,
+--         facts(itemId) -> { sell, bind } | nil (loading), bound(facts) -> bool,
+--         stock = { [itemId] = n }, crafts = n | nil }
+--
+-- Money: every figure is whole copper for a batch (the smallest number of
+-- crafts for which every made reagent comes in whole crafts). Units are exact
+-- fractions; a float is used only to compare making against buying.
+--
+-- Make or buy: a reagent is made when a learned recipe without cooldown and
+-- without an odd read makes it (qmin >= 1), it lies at most MAX_DEPTH below the
+-- judged recipe, it is not already being made further up, every reagent of
+-- that maker can be costed, and making costs less per unit than buying (or the
+-- reagent has no usable buy price). Several makers: the lowest cost per unit.
+local ADDON_NAME, LazyProf = ...
+
+local E = {}
+LazyProf.ProfitEngine = E
+
+E.MAX_DEPTH = 3
+
+-- Order in which a missing reason is reported (the most basic first).
+local MISSING_ORDER = { odd = 1, loading = 2, noPrice = 3, bound = 4, old = 5 }
+
+---------------------------------------------------------------------------
+-- Fractions
+---------------------------------------------------------------------------
+local function Gcd(a, b)
+    a, b = math.abs(a), math.abs(b)
+    while b ~= 0 do a, b = b, a % b end
+    return a
+end
+E.Gcd = Gcd
+
+function E.Lcm(a, b)
+    if a == 0 or b == 0 then return 0 end
+    return math.abs(a / Gcd(a, b) * b)
+end
+
+function E.Frac(n, d)
+    d = d or 1
+    if d < 0 then n, d = -n, -d end
+    local g = Gcd(n, d)
+    if g == 0 then return { n = 0, d = 1 } end
+    return { n = n / g, d = d / g }
+end
+local Frac = E.Frac
+
+function E.Add(a, b)
+    return Frac(a.n * b.d + b.n * a.d, a.d * b.d)
+end
+
+function E.Mul(a, b)
+    return Frac(a.n * b.n, a.d * b.d)
+end
+
+local function Value(f) return f.n / f.d end
+local ZERO = function() return Frac(0, 1) end
+
+---------------------------------------------------------------------------
+-- Sale
+---------------------------------------------------------------------------
+local function Qmin(R)
+    return (type(R.qmin) == "number" and R.qmin >= 1) and R.qmin or 1
+end
+
+local function TooOld(info, ctx)
+    if not info then return false end
+    if info.tooOld then return true end
+    local stale = ctx.staleDays
+    return stale ~= nil and info.ageDays ~= nil and info.ageDays >= stale
+end
+
+function E.Sale(R, ctx)
+    local result = { disagree = false }
+    local facts = ctx.facts(R.output)
+    if not facts then
+        result.loading = R.output
+        return result
+    end
+    local qmin = Qmin(R)
+    local vendorS = (facts.sell or 0) * qmin
+    result.vendorS, result.S = vendorS, vendorS
+    if ctx.mode ~= "auction" then return result end
+
+    if ctx.bound(facts) then
+        result.note = "bound"
+        return result
+    end
+    local info = ctx.market(R.output)
+    if not (info and info.kind == "market" and info.price) then
+        result.note = "no auction price"
+        return result
+    end
+    result.disagree = info.disagree and true or false
+    if TooOld(info, ctx) then
+        result.note = "too old"
+        return result
+    end
+    local auctionS = math.floor(info.price * (100 - ctx.cutPercent) / 100) * qmin
+    if auctionS <= vendorS then
+        result.note = "below vendor"
+        return result
+    end
+    result.S = auctionS
+    return result
+end
+
+---------------------------------------------------------------------------
+-- Make or buy
+---------------------------------------------------------------------------
+-- Makers per crafted item, sorted by recipe id; built once per recipe table.
+local makerCache = setmetatable({}, { __mode = "k" })
+
+local function Makers(ctx, itemId)
+    local index = makerCache[ctx.recipes]
+    if not index then
+        index = {}
+        for _, R in pairs(ctx.recipes) do
+            if R.output then
+                index[R.output] = index[R.output] or {}
+                table.insert(index[R.output], R)
+            end
+        end
+        for _, list in pairs(index) do
+            table.sort(list, function(a, b) return a.id < b.id end)
+        end
+        makerCache[ctx.recipes] = index
+    end
+    return index[itemId]
+end
+
+local function CanMake(R)
+    return R.learned and not R.cooldown and not R.odd and type(R.qmin) == "number" and R.qmin >= 1
+end
+
+-- An option says how one unit of an item is had:
+--   { how = "buy", kind = "fixed"|"market", price, info, fixed, market, unit }
+--   { how = "bound", price = sell, info, fixed, market, unit }
+--   { how = "make", maker, parts = { { option, count } }, fixed, market, unit }
+--   { how = "missing", missing = { kind, itemId, days }, info }
+-- `fixed` and `market` are the fixed and market cost of one unit (fractions);
+-- `unit` is their sum as a float (for the comparison only).
+local Option
+
+local function MakeOption(ctx, maker, depth, path)
+    local fixed, market, parts = ZERO(), ZERO(), {}
+    local inner = setmetatable({ [maker.output] = true }, { __index = path })
+    for _, reagent in ipairs(maker.reagents or {}) do
+        local child = Option(ctx, reagent.itemId, depth + 1, inner)
+        if child.how == "missing" then return nil end
+        local count = Frac(reagent.count, 1)
+        fixed = E.Add(fixed, E.Mul(count, child.fixed))
+        market = E.Add(market, E.Mul(count, child.market))
+        parts[#parts + 1] = { option = child, count = reagent.count }
+    end
+    if #parts == 0 then return nil end
+    local per = Frac(1, maker.qmin)
+    fixed, market = E.Mul(fixed, per), E.Mul(market, per)
+    return { how = "make", maker = maker, parts = parts, fixed = fixed, market = market,
+             unit = Value(fixed) + Value(market) }
+end
+
+Option = function(ctx, itemId, depth, path)
+    local facts = ctx.facts(itemId)
+    if not facts then
+        return { how = "missing", missing = { kind = "loading", itemId = itemId } }
+    end
+
+    local buy
+    local info = ctx.price(itemId)
+    local bound = ctx.bound(facts)
+    if not bound and info and info.price and (info.kind == "fixed" or (info.kind == "market" and not TooOld(info, ctx))) then
+        local p = Frac(info.price, 1)
+        buy = { how = "buy", kind = info.kind, price = info.price, info = info,
+                fixed = info.kind == "fixed" and p or ZERO(), market = info.kind == "market" and p or ZERO(),
+                unit = info.price }
+    end
+
+    local best
+    if depth <= E.MAX_DEPTH and not path[itemId] then
+        for _, maker in ipairs(Makers(ctx, itemId) or {}) do
+            if CanMake(maker) then
+                local made = MakeOption(ctx, maker, depth, path)
+                if made and (not best or made.unit < best.unit) then best = made end
+            end
+        end
+    end
+
+    if best and (not buy or best.unit < buy.unit) then return best end
+    if buy then return buy end
+    if bound then
+        local sell = Frac(facts.sell or 0, 1)
+        return { how = "bound", price = facts.sell or 0, info = info, fixed = sell, market = ZERO(),
+                 unit = facts.sell or 0 }
+    end
+    if info and info.kind == "market" and info.price then
+        return { how = "missing", info = info, kind = "market", price = info.price,
+                 missing = { kind = "old", itemId = itemId, days = info.ageDays } }
+    end
+    return { how = "missing", info = info, missing = { kind = "noPrice", itemId = itemId } }
+end
+
+---------------------------------------------------------------------------
+-- The tree of one judged recipe
+---------------------------------------------------------------------------
+local function NoteMissing(tree, missing)
+    local current = tree.missing
+    if not current or MISSING_ORDER[missing.kind] < MISSING_ORDER[current.kind] then
+        tree.missing = missing
+    end
+end
+
+local function AddLeaf(tree, byItem, itemId, units, kind, price, info)
+    local leaf = byItem[itemId]
+    if leaf then
+        leaf.units = E.Add(leaf.units, units)
+        return
+    end
+    leaf = { itemId = itemId, units = units, kind = kind, price = price, info = info }
+    byItem[itemId] = leaf
+    tree.leaves[#tree.leaves + 1] = leaf
+end
+
+local function AddMade(tree, byMaker, itemId, option, units)
+    local key = itemId .. ":" .. option.maker.id
+    local made = byMaker[key]
+    local crafts = E.Mul(units, Frac(1, option.maker.qmin))
+    if made then
+        made.units = E.Add(made.units, units)
+        made.crafts = E.Add(made.crafts, crafts)
+        return
+    end
+    made = { itemId = itemId, maker = option.maker, units = units, crafts = crafts,
+             fixedPart = option.fixed, marketPart = option.market }
+    byMaker[key] = made
+    tree.made[#tree.made + 1] = made
+end
+
+local function Walk(tree, state, itemId, option, units)
+    if option.how == "make" then
+        AddMade(tree, state.made, itemId, option, units)
+        local crafts = E.Mul(units, Frac(1, option.maker.qmin))
+        for i, part in ipairs(option.parts) do
+            local reagent = option.maker.reagents[i]
+            Walk(tree, state, reagent.itemId, part.option, E.Mul(crafts, Frac(part.count, 1)))
+        end
+    elseif option.how == "buy" then
+        AddLeaf(tree, state.leaves, itemId, units, option.kind, option.price, option.info)
+    elseif option.how == "bound" then
+        AddLeaf(tree, state.leaves, itemId, units, "bound", option.price, option.info)
+    else
+        NoteMissing(tree, option.missing)
+        if option.kind then
+            AddLeaf(tree, state.leaves, itemId, units, option.kind, option.price, option.info)
+        end
+    end
+end
+
+function E.Tree(R, ctx)
+    local tree = { leaves = {}, made = {} }
+    if R.odd then NoteMissing(tree, { kind = "odd", odd = R.odd }) end
+    local state = { leaves = {}, made = {} }
+    local path = { [R.output or false] = true }
+    for _, reagent in ipairs(R.reagents or {}) do
+        local option = Option(ctx, reagent.itemId, 1, path)
+        Walk(tree, state, reagent.itemId, option, Frac(reagent.count, 1))
+    end
+    return tree
+end
+
+---------------------------------------------------------------------------
+-- Cost of a batch
+---------------------------------------------------------------------------
+-- The smallest number of crafts for which every made reagent comes in whole
+-- crafts (and every leaf in whole units).
+local function Batch(tree)
+    local batch = 1
+    for _, made in ipairs(tree.made) do batch = E.Lcm(batch, made.crafts.d) end
+    for _, leaf in ipairs(tree.leaves) do batch = E.Lcm(batch, leaf.units.d) end
+    return batch
+end
+E.Batch = Batch
+
+-- Units of a leaf in a batch (an integer).
+local function BatchUnits(units, batch)
+    return units.n * batch / units.d
+end
+E.BatchUnits = BatchUnits
+
+function E.Cost(tree)
+    if tree.missing then return nil end
+    local batch = Batch(tree)
+    local F_b, M_b = 0, 0
+    for _, leaf in ipairs(tree.leaves) do
+        local cost = BatchUnits(leaf.units, batch) * leaf.price
+        if leaf.kind == "market" then M_b = M_b + cost else F_b = F_b + cost end
+    end
+    return { batch = batch, F_b = F_b, M_b = M_b }
+end
