@@ -29,6 +29,9 @@ local FORBIDDEN = {
     -- Spells the character knows and item tooltips (the adapter's KnowsSpell /
     -- ItemTooltipText)
     "C_SpellBook", "IsPlayerSpell", "IsSpellKnown", "C_TooltipInfo",
+    -- A recipe's base cooldown and item data loading (the adapter's
+    -- RecipeBook / ItemFacts)
+    "GetSpellBaseCooldown", "C_Item.IsItemDataCachedByID", "C_Item.RequestLoadItemDataByID",
 }
 
 local EXEMPT_DIRS = { "Core/Client/", "Modules/UI/Widgets/" }

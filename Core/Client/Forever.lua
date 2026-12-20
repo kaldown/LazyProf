@@ -194,6 +194,156 @@ function Client:GetItemInfo(itemId)
     return C_Item.GetItemInfo(itemId)
 end
 
+-- The item reagents of a recipe schematic, in slot order:
+-- { { itemId, count }, ... }, plus "not an item" when a reagent slot holds no
+-- item (a currency slot, or no itemID on its first reagent). Only basic
+-- slots the craft requires count; optional, finishing and modifying slots do
+-- not (CraftingReagentSlotSchematic:
+-- Blizzard_APIDocumentationGenerated/TradeSkillUITypesDocumentation.lua:243-259;
+-- `required` is never nil there, so only an explicit false leaves a slot out).
+-- The recipe book and the /lp diag forever reagent check both read slots here.
+local function ReagentSlots(schematic)
+    local list, odd = {}, nil
+    local slotTypes = Enum.TradeskillSlotDataType
+    local currency = slotTypes and slotTypes.Currency
+    for _, slot in ipairs(schematic.reagentSlotSchematics or {}) do
+        if slot.reagentType == Enum.CraftingReagentType.Basic and slot.required ~= false then
+            local first = slot.reagents and slot.reagents[1]
+            if (currency ~= nil and slot.dataSlotType == currency) or not (first and first.itemID) then
+                odd = "not an item"
+            else
+                list[#list + 1] = { itemId = first.itemID, count = slot.quantityRequired }
+            end
+        end
+    end
+    return list, odd
+end
+
+-- Whether a recipe has a cooldown, and which call said so: the recipe's
+-- cooldown now or its charges (C_TradeSkillUI.GetRecipeCooldown, read as
+-- Blizzard does in Professions.IsRecipeOnCooldown,
+-- Blizzard_ProfessionsTemplates/Blizzard_Professions.lua:1570-1580; in the
+-- client dump, Ketho GlobalAPI.lua:4373, not in the API docs), else the
+-- spell's base cooldown in milliseconds (GetSpellBaseCooldown, GlobalAPI.lua:5894).
+-- GetRecipeCooldown answers only while the recipe is cooling down; the base
+-- cooldown also covers a recipe that is ready now.
+-- Verify in game: GetSpellBaseCooldown of a transmute or Mooncloth is above 0.
+local function RecipeCooldown(recipeId, recipeCall, spellCall)
+    if recipeCall then
+        local ok, cooldown, _, _, maxCharges = pcall(recipeCall, recipeId)
+        if ok then
+            if type(cooldown) == "number" and cooldown > 0 then return "recipe" end
+            if type(maxCharges) == "number" and maxCharges > 0 then return "charges" end
+        end
+    end
+    if spellCall then
+        local ok, base = pcall(spellCall, recipeId)
+        if ok and type(base) == "number" and base > 0 then return "spell" end
+    end
+    return nil
+end
+
+-- Names of the tools and places a recipe needs (an anvil, a forge, a
+-- campfire): C_TradeSkillUI.GetRecipeRequirements gives { name, met, type }
+-- records (TradeSkillUIDocumentation.lua:738-751,
+-- TradeSkillUITypesDocumentation.lua:271-279). nil when it needs none.
+local function RecipeNeeds(recipeId)
+    local call = C_TradeSkillUI.GetRecipeRequirements
+    if not call then return nil end
+    local ok, requirements = pcall(call, recipeId)
+    if not (ok and type(requirements) == "table") then return nil end
+    local names = {}
+    for _, req in ipairs(requirements) do
+        if req.name then names[#names + 1] = req.name end
+    end
+    return #names > 0 and names or nil
+end
+
+-- One recipe of the book from its schematic (GetRecipeSchematic,
+-- TradeSkillUIDocumentation.lua:753-767; CraftingRecipeSchematic,
+-- TradeSkillUITypesDocumentation.lua:283-298). `odd` names the first thing
+-- that keeps the recipe from being judged.
+local function BookRecipe(recipeId, recipeCall, spellCall)
+    local info = C_TradeSkillUI.GetRecipeInfo(recipeId)
+    local entry = { id = recipeId, name = info and info.name, learned = (info and info.learned) and true or false,
+                    reagents = {} }
+    local ok, schematic = pcall(C_TradeSkillUI.GetRecipeSchematic, recipeId, false)
+    if ok and schematic then
+        entry.name = entry.name or schematic.name
+        entry.output = schematic.outputItemID
+        entry.qmin, entry.qmax = schematic.quantityMin, schematic.quantityMax
+        local reagents, slotOdd = ReagentSlots(schematic)
+        entry.reagents = reagents
+        if not entry.output then
+            entry.odd = "no item"
+        elseif type(entry.qmin) ~= "number" or entry.qmin < 1 then
+            entry.odd = "no count"
+        elseif slotOdd then
+            entry.odd = slotOdd
+        elseif #reagents == 0 then
+            -- A craft without reagents would be shown as costing nothing.
+            entry.odd = "no reagents"
+        end
+    else
+        entry.odd = "no schematic"
+    end
+    entry.cooldownBy = RecipeCooldown(recipeId, recipeCall, spellCall)
+    entry.cooldown = entry.cooldownBy ~= nil
+    entry.needs = RecipeNeeds(recipeId)
+    return entry
+end
+
+-- Every recipe of the open profession, learned or not, as the client itself
+-- describes it: { key, count, ms, cooldownCalls = { recipe, spell },
+-- recipes = { [recipeId] = BookRecipe } }. nil when the window is closed,
+-- shows no registered profession of the player's own, or lists no recipe.
+-- The ids are GetAllRecipeIDs (see KnownRecipeIds).
+function Client:RecipeBook()
+    if not self:IsOpen() then return nil end
+    local key = self:GetLine()
+    if not key then return nil end
+    local ids = C_TradeSkillUI.GetAllRecipeIDs()
+    if not ids or #ids == 0 then return nil end
+
+    local clock = _G.debugprofilestop
+    local started = clock and clock()
+    local recipeCall = C_TradeSkillUI.GetRecipeCooldown
+    local spellCall = _G.GetSpellBaseCooldown
+    local book = { key = key, count = #ids, recipes = {},
+                   cooldownCalls = { recipe = recipeCall ~= nil, spell = spellCall ~= nil } }
+    for _, recipeId in ipairs(ids) do
+        book.recipes[recipeId] = BookRecipe(recipeId, recipeCall, spellCall)
+    end
+    if started then book.ms = clock() - started end
+    return book
+end
+
+-- How many recipes the open profession lists (learned or not); nil closed.
+function Client:RecipeCount()
+    if not self:IsOpen() then return nil end
+    return #(C_TradeSkillUI.GetAllRecipeIDs() or {})
+end
+
+-- An item's vendor sell value in copper (11th return of C_Item.GetItemInfo)
+-- and bind type (14th; Enum.ItemBind) once the client has its data
+-- (ItemDocumentation.lua:626-655). nil while it is not cached; the data is
+-- then asked for, so a later call reads it.
+function Client:ItemFacts(itemId)
+    if not C_Item.IsItemDataCachedByID(itemId) then
+        C_Item.RequestLoadItemDataByID(itemId)
+        return nil
+    end
+    local sell, _, _, bind = select(11, C_Item.GetItemInfo(itemId))
+    if sell == nil then return nil end
+    return { sell = sell, bind = bind }
+end
+
+-- The client's version and build, as "1.60.1.71037".
+function Client:BuildString()
+    local version, build = GetBuildInfo()
+    return tostring(version) .. "." .. tostring(build)
+end
+
 -- Rows are found among the ScrollBox's live frames on every call; there is
 -- no cache to drop.
 function Client:InvalidateRowCache()
@@ -786,17 +936,12 @@ local function ReagentKey(pairsList)
     return table.concat(pairsList, ",")
 end
 
--- Basic reagent slots of a client recipe schematic (the client's reagent
--- list: Blizzard_APIDocumentationGenerated/TradeSkillUITypesDocumentation.lua
--- CraftingRecipeSchematic / CraftingReagentSlotSchematic). Slots without an
--- item (currency) are left out.
+-- Item reagents of a client recipe schematic, read the way the recipe book
+-- reads them (ReagentSlots). Slots without an item (currency) are left out.
 local function ClientReagents(schematic)
     local list = {}
-    for _, slot in ipairs(schematic.reagentSlotSchematics or {}) do
-        local first = slot.reagents and slot.reagents[1]
-        if slot.reagentType == Enum.CraftingReagentType.Basic and first and first.itemID then
-            list[#list + 1] = tostring(first.itemID) .. "x" .. tostring(slot.quantityRequired)
-        end
+    for _, r in ipairs((ReagentSlots(schematic))) do
+        list[#list + 1] = tostring(r.itemId) .. "x" .. tostring(r.count)
     end
     return ReagentKey(list)
 end

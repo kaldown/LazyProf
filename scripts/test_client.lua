@@ -319,6 +319,25 @@ section("classic", function()
     check(p .. "GetItemInfo returns every value", select("#", Client:GetItemInfo(2589)) == 11)
     check(p .. "GetItemInfo 11th return is the sell price", select(11, Client:GetItemInfo(2589)) == 13)
     check(p .. "GetItemInfo uncached -> nil", Client:GetItemInfo(1) == nil)
+
+    -- The recipe book is read on WoW Forever only; item facts and the build
+    -- string are read here too.
+    check(p .. "RecipeBook -> nil", Client:RecipeBook() == nil)
+    check(p .. "RecipeCount -> nil", Client:RecipeCount() == nil)
+    local savedItemInfo = _G.GetItemInfo
+    _G.GetItemInfo = function(itemId)
+        if itemId ~= 8212 then return nil end
+        return "Wild Leather Leggings", "link", 2, 45, 40, "Armor", "Leather", 1, "INVTYPE_LEGS", 1, 11585,
+            4, 2, 2
+    end
+    local facts = Client:ItemFacts(8212)
+    check(p .. "ItemFacts -> sell (11th) and bind (14th)", facts and facts.sell == 11585 and facts.bind == 2)
+    check(p .. "ItemFacts uncached -> nil", Client:ItemFacts(1) == nil)
+    _G.GetItemInfo = savedItemInfo
+    local savedBuild = _G.GetBuildInfo
+    _G.GetBuildInfo = function() return "1.15.8", "65000", "Dec 1 2026", 11508 end
+    check(p .. "BuildString", Client:BuildString() == "1.15.8.65000", Client:BuildString())
+    _G.GetBuildInfo = savedBuild
 end)
 
 -- ===========================================================================

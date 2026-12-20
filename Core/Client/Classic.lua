@@ -145,6 +145,30 @@ function Client:GetItemInfo(itemId)
     return GetItemInfo(itemId)
 end
 
+-- The recipe book is read on WoW Forever only (the craft-for-profit report
+-- runs there alone); these exist so both adapters expose the same methods.
+function Client:RecipeBook()
+    return nil
+end
+
+function Client:RecipeCount()
+    return nil
+end
+
+-- An item's vendor sell value in copper (11th return of GetItemInfo) and bind
+-- type (14th); nil while the client has no data for it.
+function Client:ItemFacts(itemId)
+    local sell, _, _, bind = select(11, GetItemInfo(itemId))
+    if sell == nil then return nil end
+    return { sell = sell, bind = bind }
+end
+
+-- The client's version and build, as "1.15.8.65000".
+function Client:BuildString()
+    local version, build = GetBuildInfo()
+    return tostring(version) .. "." .. tostring(build)
+end
+
 -- Recipe-name -> trade-skill index cache (scrolling asks for the same recipe
 -- many times); dropped whenever the window's list changes.
 local rowIndexCache = {}

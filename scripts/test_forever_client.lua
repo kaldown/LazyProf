@@ -55,6 +55,7 @@ end
 -- ===========================================================================
 _G.Enum = { TradeskillRelativeDifficulty = { Optimal = 0, Medium = 1, Easy = 2, Trivial = 3 },
             CraftingReagentType = { Modifying = 0, Basic = 1, Finishing = 2, Automatic = 3 },
+            TradeskillSlotDataType = { Reagent = 1, ModifiedReagent = 2, Currency = 3 },
             -- Containers: carried bags 0-5, the character bank's tabs 6-14, the account bank's 15-23.
             BagIndex = { Accountbanktab = -3, Characterbanktab = -2, Keyring = -1, Backpack = 0,
                          Bag_1 = 1, Bag_2 = 2, Bag_3 = 3, Bag_4 = 4, ReagentBag = 5,
@@ -205,7 +206,8 @@ local SURFACE = { "IsOpen", "AnchorFrame", "PanelOffsetX", "GetLine", "NoDataPro
                   "FreeBagSlots", "Money", "RunMerchantDiagnostic",
                   "StartTrainer", "TrainerInfo", "TrainerServices", "RunTrainerDiagnostic",
                   "BagContents", "IsSelfFoundCharacter", "Now", "RunStockDiagnostic",
-                  "KnowsSpell", "ItemTooltipText", "ColorblindMode" }
+                  "KnowsSpell", "ItemTooltipText", "ColorblindMode",
+                  "RecipeBook", "RecipeCount", "ItemFacts", "BuildString" }
 
 -- Names of the functions an adapter installs.
 local function methodNames(client)
@@ -1074,6 +1076,164 @@ section("diagnostic check", function()
         text:find("check: skipped", 1, true) ~= nil and text:find("check difficulty", 1, true) == nil, text)
     _G.CraftLib = nil
     resetProfessionInfo()
+end)
+
+-- ===========================================================================
+-- Recipe book: every recipe of the open profession with its reagents, item
+-- counts, cooldown and tools; item facts; the build string
+-- ===========================================================================
+section("recipe book", function()
+    local p = "book: "
+    resetProfessionInfo()
+    externalView = nil
+    _G.ProfessionsFrame = makeProfessionsFrame()
+    local addon = loadAdapter(16001, 18, 18)
+    local Client = addon.Client
+    local Basic, Finishing = Enum.CraftingReagentType.Basic, Enum.CraftingReagentType.Finishing
+    local function slot(itemId, count, extra)
+        local s = { reagentType = Basic, required = true, quantityRequired = count, dataSlotType = 1,
+                    reagents = { { itemID = itemId } } }
+        for k, v in pairs(extra or {}) do s[k] = v end
+        return s
+    end
+    local schematics = {
+        [10572] = { outputItemID = 8212, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {
+            slot(4304, 16), slot(8172, 2), slot(8153, 2),
+            slot(7000, 1, { reagentType = Finishing, required = false }) } },
+        [10482] = { outputItemID = 8172, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {
+            slot(8171, 1), slot(8150, 1) } },
+        [18560] = { outputItemID = 14342, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {
+            slot(14256, 2) } },
+        [9001] = { outputItemID = 9101, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {
+            slot(2589, 1), { reagentType = Basic, required = true, quantityRequired = 5, dataSlotType = 3,
+                             reagents = { { currencyID = 1792 } } } } },
+        [9002] = { outputItemID = nil, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = { slot(2589, 1) } },
+        [9003] = { outputItemID = 9103, quantityMin = 2, quantityMax = 4, reagentSlotSchematics = { slot(2589, 1) } },
+        [9005] = { outputItemID = 9105, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = { slot(2589, 1) } },
+        [9006] = { outputItemID = 9106, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {
+            slot(2589, 1, { required = false }) } },
+    }
+    local ids = { 10572, 10482, 18560, 9001, 9002, 9003, 9004, 9005, 9006 }
+    local infos = {}
+    for _, id in ipairs(ids) do infos[id] = { recipeID = id, name = "Recipe " .. id, learned = id ~= 10482 } end
+    local cooldowns = { [18560] = { 345600, true, 0, 0 } }
+    local baseCooldowns = {}
+    local savedIds, savedInfo = C_TradeSkillUI.GetAllRecipeIDs, C_TradeSkillUI.GetRecipeInfo
+    C_TradeSkillUI.GetAllRecipeIDs = function() return ids end
+    C_TradeSkillUI.GetRecipeInfo = function(id) return infos[id] end
+    C_TradeSkillUI.GetRecipeSchematic = function(id, isRecraft)
+        assert(isRecraft == false, "isRecraft")
+        if id == 9004 then error("no schematic") end
+        return schematics[id]
+    end
+    C_TradeSkillUI.GetRecipeCooldown = function(id)
+        local cd = cooldowns[id]
+        if cd then return unpack(cd) end
+        return nil, false, 0, 0
+    end
+    C_TradeSkillUI.GetRecipeRequirements = function(id)
+        if id == 9005 then return { { name = "Anvil", met = false, type = 1 } } end
+        return {}
+    end
+    _G.GetSpellBaseCooldown = function(id) return baseCooldowns[id] or 0, 0 end
+    local clock = 0
+    _G.debugprofilestop = function() clock = clock + 2.5; return clock end
+
+    local book = Client:RecipeBook()
+    check(p .. "a book with the window open", type(book) == "table")
+    book = book or { recipes = {} }
+    local r = book.recipes
+    check(p .. "profession key", book.key == "alchemy", book.key)
+    check(p .. "every listed recipe", book.count == #ids, book.count)
+    check(p .. "every listed recipe has an entry", r[9004] ~= nil and r[9006] ~= nil)
+    check(p .. "time of the read from debugprofilestop", book.ms == 2.5, book.ms)
+    check(p .. "which cooldown calls exist", book.cooldownCalls and book.cooldownCalls.recipe == true
+        and book.cooldownCalls.spell == true)
+    check(p .. "learned flag", r[10572] and r[10572].learned == true and r[10482] and r[10482].learned == false)
+    check(p .. "id and name", r[10572] and r[10572].id == 10572 and r[10572].name == "Recipe 10572")
+    check(p .. "output", r[10572] and r[10572].output == 8212)
+    local rg = r[10572] and r[10572].reagents or {}
+    check(p .. "reagents in slot order", rg[1] and rg[1].itemId == 4304 and rg[1].count == 16
+        and rg[2] and rg[2].itemId == 8172 and rg[2].count == 2 and rg[3] and rg[3].itemId == 8153 and rg[3].count == 2)
+    check(p .. "optional slots ignored", #rg == 3, #rg)
+    check(p .. "a plain recipe is not odd and has no cooldown or needs",
+        r[10572] and r[10572].odd == nil and r[10572].cooldown == false and r[10572].cooldownBy == nil
+        and r[10572].needs == nil and r[10572].qmin == 1 and r[10572].qmax == 1)
+    check(p .. "unlearned recipe has its reagents", r[10482] and r[10482].reagents[1].itemId == 8171
+        and r[10482].reagents[2].itemId == 8150)
+    check(p .. "cooldown from GetRecipeCooldown", r[18560] and r[18560].cooldown == true
+        and r[18560].cooldownBy == "recipe")
+    check(p .. "currency slot -> not an item", r[9001] and r[9001].odd == "not an item", r[9001] and r[9001].odd)
+    check(p .. "no output item -> no item", r[9002] and r[9002].odd == "no item", r[9002] and r[9002].odd)
+    check(p .. "a craft that makes 2 to 4", r[9003] and r[9003].qmin == 2 and r[9003].qmax == 4 and r[9003].odd == nil)
+    check(p .. "failing schematic -> no schematic", r[9004] and r[9004].odd == "no schematic",
+        r[9004] and r[9004].odd)
+    check(p .. "tool requirement names", r[9005] and r[9005].needs and r[9005].needs[1] == "Anvil"
+        and #r[9005].needs == 1)
+    check(p .. "no required basic slot -> no reagents", r[9006] and r[9006].odd == "no reagents",
+        r[9006] and r[9006].odd)
+
+    -- No recipe cooldown now: the spell's base cooldown says it has one.
+    cooldowns[18560] = { 0, false, 0, 0 }
+    baseCooldowns[18560] = 345600000
+    book = Client:RecipeBook()
+    check(p .. "cooldown from GetSpellBaseCooldown", book and book.recipes[18560].cooldown == true
+        and book.recipes[18560].cooldownBy == "spell")
+    -- Charges count as a cooldown.
+    baseCooldowns[18560] = nil
+    cooldowns[18560] = { nil, false, 2, 2 }
+    book = Client:RecipeBook()
+    check(p .. "cooldown from charges", book and book.recipes[18560].cooldownBy == "charges")
+    -- Neither call: no cooldown read, and the book says so.
+    local savedCd, savedBase = C_TradeSkillUI.GetRecipeCooldown, _G.GetSpellBaseCooldown
+    C_TradeSkillUI.GetRecipeCooldown, _G.GetSpellBaseCooldown = nil, nil
+    book = Client:RecipeBook()
+    check(p .. "no cooldown calls -> recorded, no cooldown", book and book.cooldownCalls.recipe == false
+        and book.cooldownCalls.spell == false and book.recipes[18560].cooldown == false)
+    C_TradeSkillUI.GetRecipeCooldown, _G.GetSpellBaseCooldown = savedCd, savedBase
+
+    check(p .. "RecipeCount with the window open", Client:RecipeCount() == #ids, Client:RecipeCount())
+
+    -- No book: someone else's list, no recipe ids, the window closed.
+    externalView = "linked"
+    check(p .. "nil for a list that is not the player's", Client:RecipeBook() == nil)
+    externalView = nil
+    C_TradeSkillUI.GetAllRecipeIDs = function() return {} end
+    check(p .. "nil without recipe ids", Client:RecipeBook() == nil)
+    C_TradeSkillUI.GetAllRecipeIDs = function() return ids end
+    local closedClient = Client
+    _G.ProfessionsFrame.visible = false
+    check(p .. "nil with the window closed", closedClient:RecipeBook() == nil and closedClient:RecipeCount() == nil)
+    _G.ProfessionsFrame.visible = true
+
+    -- Item facts: vendor sell value (11th) and bind type (14th), once cached.
+    local loads, cached = {}, { [8212] = true }
+    _G.C_Item.IsItemDataCachedByID = function(id) return cached[id] == true end
+    _G.C_Item.RequestLoadItemDataByID = function(id) loads[#loads + 1] = id end
+    local savedItemInfo = _G.C_Item.GetItemInfo
+    _G.C_Item.GetItemInfo = function(id)
+        if id ~= 8212 then return nil end
+        return "Wild Leather Leggings", "link", 2, 45, 40, "Armor", "Leather", 1, "INVTYPE_LEGS", 1, 11585,
+            4, 2, 2
+    end
+    local facts = Client:ItemFacts(8212)
+    check(p .. "item facts: sell and bind", facts and facts.sell == 11585 and facts.bind == 2,
+        facts and (tostring(facts.sell) .. "/" .. tostring(facts.bind)))
+    check(p .. "item facts: a cached item asks for nothing", #loads == 0)
+    check(p .. "item facts: not cached -> nil", Client:ItemFacts(4304) == nil)
+    check(p .. "item facts: not cached -> the data is requested once", #loads == 1 and loads[1] == 4304)
+    _G.C_Item.GetItemInfo = savedItemInfo
+    _G.C_Item.IsItemDataCachedByID, _G.C_Item.RequestLoadItemDataByID = nil, nil
+
+    local savedBuild = _G.GetBuildInfo
+    _G.GetBuildInfo = function() return "1.60.1", "71037", "Dec 1 2026", 16001 end
+    check(p .. "build string", Client:BuildString() == "1.60.1.71037", Client:BuildString())
+    _G.GetBuildInfo = savedBuild
+
+    C_TradeSkillUI.GetAllRecipeIDs, C_TradeSkillUI.GetRecipeInfo = savedIds, savedInfo
+    C_TradeSkillUI.GetRecipeSchematic, C_TradeSkillUI.GetRecipeCooldown = nil, nil
+    C_TradeSkillUI.GetRecipeRequirements = nil
+    _G.GetSpellBaseCooldown, _G.debugprofilestop = nil, nil
 end)
 
 print(string.format("\n%d/%d checks passed", total - failures, total))
