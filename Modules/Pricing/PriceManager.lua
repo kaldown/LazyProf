@@ -13,8 +13,16 @@ PriceManager.cache = {}
 PriceManager.marketCache = {}
 
 -- Two auction sources whose prices for one item differ by more than this
--- factor are flagged in /lp diag prices.
-local DISAGREE_RATIO = 1.5
+-- factor are flagged in /lp diag prices (and in the profit view).
+PriceManager.DISAGREE_RATIO = 1.5
+local DISAGREE_RATIO = PriceManager.DISAGREE_RATIO
+
+-- True when two prices differ by more than DISAGREE_RATIO; false when either
+-- is missing.
+function PriceManager.Disagree(a, b)
+    if not (a and b) then return false end
+    return math.max(a, b) > DISAGREE_RATIO * math.min(a, b)
+end
 
 -- Initialize providers based on config priority
 function PriceManager:Initialize()
@@ -497,8 +505,7 @@ function PriceManager:RunDiagnostic(lines)
                 .. (info.price and Utils.FormatMoney(info.price) or "-") .. " " .. PriceManager.DescribeSource(info)
                 .. " | tsm=" .. tsmText .. " auctionator=" .. aucText .. " vendor=" .. vendorText
                 .. " sell=" .. ((sell and sell > 0) and Utils.FormatMoney(sell) or "-")
-            if tsmPrice and aucPrice
-                    and math.max(tsmPrice, aucPrice) > DISAGREE_RATIO * math.min(tsmPrice, aucPrice) then
+            if PriceManager.Disagree(tsmPrice, aucPrice) then
                 line = line .. " DISAGREE"
             end
             if vendorPrice and math.max(tsmPrice or 0, aucPrice or 0) > DISAGREE_RATIO * vendorPrice then

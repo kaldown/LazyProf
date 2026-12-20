@@ -24,6 +24,7 @@ local function NewCharacter()
     return {
         professions = {},     -- [profKey] = { target, pins, route (the route kept last, Pathfinder:RouteRanges) }
         craftChoices = {},    -- [itemId] = "craft" | "buy" (absent: automatic)
+        vendorPrices = {},    -- [itemId] = copper per item this character pays at a merchant (VendorMemory)
     }
 end
 
@@ -46,6 +47,7 @@ function CharStore:Get()
     -- Saved tables written by an older build may miss a field.
     record.professions = record.professions or {}
     record.craftChoices = record.craftChoices or {}
+    record.vendorPrices = record.vendorPrices or {}
     return record
 end
 

@@ -572,6 +572,8 @@ section("diagnostic", function()
     check(p .. "sources that disagree are flagged",
         text:find("2592 Wool Cloth:[^\n]*DISAGREE") ~= nil, text)
     check(p .. "agreeing sources are not flagged", text:find("2589 Linen Cloth:[^\n]*DISAGREE") == nil, text)
+    check("disagree rule", pm.DISAGREE_RATIO == 1.5 and pm.Disagree(100, 151) and not pm.Disagree(100, 150)
+        and not pm.Disagree(nil, 5) and not pm.Disagree(5, nil))
     do
         tsmValues.vendorbuy["i:3001"], tsmValues.DBRecent["i:3001"] = 10, 16
         tsmValues.vendorbuy["i:3002"], tsmValues.DBRecent["i:3002"] = 10, 15

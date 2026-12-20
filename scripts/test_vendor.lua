@@ -15,17 +15,18 @@ local LazyProf = harness.loadLazyProf({
     "Core/Constants.lua",
     "Core/Utils.lua",
     "Core/Config.lua",
+    "Core/CharStore.lua",
     "Modules/Shopping/VendorMemory.lua",
     "Modules/Pricing/Providers/Vendor.lua",
     "Modules/Pricing/PriceManager.lua",
 })
-local Memory, Vendor, PM = LazyProf.VendorMemory, LazyProf.PriceProviders.vendor, LazyProf.PriceManager
+local Memory, Vendor, PM, CharStore = LazyProf.VendorMemory, LazyProf.PriceProviders.vendor, LazyProf.PriceManager, LazyProf.CharStore
 LazyProf.db.global = { characters = {} }
 LazyProf.db.profile.priceSourcePriority = {}
 LazyProf.Client = { GetItemInfo = function() return nil end }
 PM:Initialize()
 
-local THREAD, DYE, SALT, INK, SWORD, VIAL = 1, 2, 3, 4, 5, 6
+local THREAD, DYE, SALT, INK, SWORD, VIAL, SALT2 = 1, 2, 3, 4, 5, 6, 7
 LazyProf.Professions = { GetAllReagentIds = function() return { THREAD, DYE, SALT, INK, VIAL } end }
 
 local function item(itemId, price, extra)
@@ -77,6 +78,39 @@ T.section("memory", function()
     LazyProf.db.global = saved
 end)
 
+T.section("this character's record", function()
+    local function mine() return CharStore:Get().vendorPrices or {} end
+    Memory:Record({
+        item(THREAD, 120),
+        item(DYE, 350),
+        item(SALT, 500, { stock = 3 }),              -- limited stock
+        item(INK, 0, { extendedCost = true }),       -- not sold for gold
+        item(SWORD, 5000),                           -- not a reagent
+        item(VIAL, 101, { bundle = 5 }),             -- sold five at a time
+    })
+    T.eq("merchant record: bundle rounded up", mine()[VIAL], 21)
+    T.eq("merchant record: account memory unchanged", Memory:Get(VIAL), 20)
+    T.eq("merchant record: a plain price", mine()[THREAD], 120)
+    T.check("merchant record: limited stock not recorded", mine()[SALT] == nil)
+    T.check("merchant record: not for gold not recorded", mine()[INK] == nil)
+    T.check("merchant record: no reagent not recorded", mine()[SWORD] == nil)
+
+    T.check("merchant record: nothing for a reagent only in a profit book while that module is absent",
+        #Memory:Record({ item(SALT2, 300) }) == 0 and mine()[SALT2] == nil)
+    LazyProf.ProfitBook = { ReagentSet = function() return { [SALT2] = true } end }
+    local changed = Memory:Record({ item(SALT2, 300) })
+    LazyProf.ProfitBook = nil
+    T.eq("merchant record: a reagent of a saved profit book is recorded per character", mine()[SALT2], 300)
+    T.check("merchant record: ... but not account-wide", Memory:Get(SALT2) == nil and #changed == 0)
+
+    local savedGuid = _G.UnitGUID
+    _G.UnitGUID = function(unit) return unit == "player" and "Player-1-OTHER002" or nil end
+    T.check("merchant record: another character does not see it",
+        mine()[VIAL] == nil and mine()[THREAD] == nil and mine()[SALT2] == nil)
+    _G.UnitGUID = savedGuid
+    T.eq("merchant record: the first character still has it", mine()[VIAL], 21)
+end)
+
 T.section("provider order", function()
     T.check("the vendor provider is always available", Vendor:IsAvailable() == true)
     local price, detail = Vendor:GetPrice(THREAD)
@@ -117,5 +151,23 @@ T.section("provider order", function()
     _G.CraftLib = nil
 end)
 
+T.section("sources", function()
+    LazyProf.db.global.vendorPrices[THREAD] = 120
+    _G.CraftLib = { GetVendorBuyPrice = function(_, itemId) return itemId == THREAD and 90 or nil end }
+    _G.Auctionator = { API = { v1 = { GetVendorPriceByItemID = function(_, itemId) return itemId == THREAD and 110 or nil end } } }
+    _G.TSM_API = { GetCustomPriceValue = function(source, key) return (source == "vendorbuy" and key == "i:1") and 105 or nil end }
+    PM.cache = {}
+    local price, detail = Vendor:GetPrice(THREAD)
+    T.check("vendor: GetPrice unchanged", price == 120 and detail == "seen", tostring(price) .. " " .. tostring(detail))
+    local s = Vendor:Sources(THREAD)
+    T.check("vendor: Sources gives all four",
+        s.seen == 120 and s.TSM == 105 and s.Auctionator == 110 and s.list == 90,
+        tostring(s.seen) .. " " .. tostring(s.TSM) .. " " .. tostring(s.Auctionator) .. " " .. tostring(s.list))
+    local none = Vendor:Sources(SWORD)
+    T.check("vendor: Sources of an unknown item is empty", next(none) == nil)
+    _G.TSM_API, _G.Auctionator, _G.CraftLib = nil, nil, nil
+    s = Vendor:Sources(THREAD)
+    T.check("vendor: Sources without the addons", s.seen == 120 and s.TSM == nil and s.Auctionator == nil and s.list == nil)
+end)
 
 T.finish()

@@ -1,0 +1,233 @@
+-- scripts/test_profit_prices.lua
+--
+-- Prices of the profit view: a fixed price (a vendor's) first, this
+-- character's own merchant record before any other; else today's auction
+-- price in a fixed order of readers. Never an average.
+--
+-- Run from the addon root:  lua5.1 scripts/test_profit_prices.lua
+
+package.path = "./?.lua;" .. package.path
+local harness = require("scripts.lib.harness")
+local T = require("scripts.lib.check").new()
+
+harness.stubWow({ interface = 16001, camelot = true })
+_G.time = function() return 1000 end
+local LazyProf = harness.loadLazyProf({
+    "Core/Constants.lua",
+    "Core/Utils.lua",
+    "Core/Config.lua",
+    "Core/CharStore.lua",
+    "Modules/Shopping/VendorMemory.lua",
+    "Modules/Pricing/Providers/TSM.lua",
+    "Modules/Pricing/Providers/Auctionator.lua",
+    "Modules/Pricing/Providers/Vendor.lua",
+    "Modules/Pricing/PriceManager.lua",
+    "Modules/Profit/Prices.lua",
+})
+local Prices = LazyProf.ProfitPrices
+LazyProf.db.global = { characters = {}, vendorPrices = {} }
+LazyProf.db.profile.priceSourcePriority = {}
+LazyProf.Client = { GetItemInfo = function() return nil end }
+
+local ME, OTHER = "Player-1-TEST0001", "Player-1-OTHER002"
+
+-- Stubbed sources, all keyed by item id; reset before every case.
+local tsm, aucPrice, aucAge, aucVendor, list
+local aucHasAge = true
+
+local function install()
+    _G.TSM_API = { GetCustomPriceValue = function(source, itemString)
+        local id = tonumber(itemString:match("^i:(%d+)$"))
+        return tsm[source] and tsm[source][id] or nil
+    end }
+    local v1 = {
+        GetAuctionPriceByItemID = function(_, id) return aucPrice[id] end,
+        GetVendorPriceByItemID = function(_, id) return aucVendor[id] end,
+    }
+    if aucHasAge then v1.GetAuctionAgeByItemID = function(_, id) return aucAge[id] end end
+    _G.Auctionator = { API = { v1 = v1 } }
+    _G.CraftLib = { GetVendorBuyPrice = function(_, id) return list[id] end }
+end
+
+local function reset()
+    tsm = { vendorbuy = {}, DBMinBuyout = {}, DBMarket = {}, DBRegionMarketAvg = {}, DBRecent = {} }
+    aucPrice, aucAge, aucVendor, list = {}, {}, {}, {}
+    aucHasAge = true
+    LazyProf.db.global = { characters = {}, vendorPrices = {} }
+    install()
+    Prices:BeginRun()
+end
+
+local function record(guid, itemId, price)
+    local chars = LazyProf.db.global.characters
+    chars[guid] = chars[guid] or { professions = {}, craftChoices = {} }
+    chars[guid].vendorPrices = chars[guid].vendorPrices or {}
+    chars[guid].vendorPrices[itemId] = price
+end
+
+local function show(info)
+    return tostring(info.kind) .. " " .. tostring(info.price) .. " [" .. tostring(info.source) .. "] age="
+        .. tostring(info.ageDays) .. " tooOld=" .. tostring(info.tooOld) .. " disagree=" .. tostring(info.disagree)
+end
+
+local ITEM = 100
+
+T.section("fixed", function()
+    reset()
+    record(ME, ITEM, 80)
+    list[ITEM] = 100
+    local info = Prices:Lookup(ITEM)
+    T.check("fixed: your merchant record first",
+        info.kind == "fixed" and info.price == 80 and info.source == "your merchant" and info.tooOld == false
+            and info.disagree == false, show(info))
+
+    reset()
+    LazyProf.db.global.vendorPrices[ITEM] = 80
+    list[ITEM] = 100
+    tsm.vendorbuy[ITEM] = 90
+    info = Prices:Lookup(ITEM)
+    T.check("fixed: else the highest vendor source",
+        info.kind == "fixed" and info.price == 100 and info.source == "vendor (list)", show(info))
+
+    reset()
+    record(OTHER, ITEM, 50)
+    list[ITEM] = 100
+    info = Prices:Lookup(ITEM)
+    T.check("fixed: another character's record is not used",
+        info.kind == "fixed" and info.price == 100 and info.source == "vendor (list)", show(info))
+
+    reset()
+    list[ITEM] = 100
+    aucPrice[ITEM], aucAge[ITEM] = 60, 0
+    info = Prices:Lookup(ITEM)
+    T.check("fixed: a vendor price wins over a cheaper auction price",
+        info.kind == "fixed" and info.price == 100, show(info))
+end)
+
+T.section("market", function()
+    reset()
+    aucPrice[ITEM], aucAge[ITEM] = 70, 0
+    tsm.DBMinBuyout[ITEM] = 75
+    local info = Prices:Lookup(ITEM)
+    T.check("market: Auctionator of today",
+        info.kind == "market" and info.price == 70 and info.source == "Auctionator, today" and info.ageDays == 0
+            and info.tooOld == false, show(info))
+
+    reset()
+    aucPrice[ITEM], aucAge[ITEM] = 70, 1
+    tsm.DBMinBuyout[ITEM] = 75
+    info = Prices:Lookup(ITEM)
+    T.check("market: then TSM DBMinBuyout, age not known",
+        info.kind == "market" and info.price == 75 and info.source == "TSM, age not known" and info.ageDays == nil
+            and info.tooOld == false, show(info))
+
+    reset()
+    aucPrice[ITEM], aucAge[ITEM] = 70, 1
+    info = Prices:Lookup(ITEM)
+    T.check("market: then an older Auctionator price with its age",
+        info.kind == "market" and info.price == 70 and info.source == "Auctionator, 1 days old" and info.ageDays == 1,
+        show(info))
+
+    reset()
+    aucPrice[ITEM], aucAge[ITEM] = 70, 2
+    info = Prices:Lookup(ITEM)
+    T.check("market: 2 days old shows its age, not too old",
+        info.source == "Auctionator, 2 days old" and info.ageDays == 2 and info.tooOld == false, show(info))
+
+    reset()
+    aucPrice[ITEM], aucAge[ITEM] = 70, 3
+    info = Prices:Lookup(ITEM)
+    T.check("market: 3 days old is too old",
+        info.kind == "market" and info.ageDays == 3 and info.tooOld == true, show(info))
+
+    reset()
+    tsm.DBMarket[ITEM] = 90
+    tsm.DBRegionMarketAvg[ITEM] = 95
+    tsm.DBRecent[ITEM] = 85
+    info = Prices:Lookup(ITEM)
+    T.check("market: TSM DBMarket alone is no price",
+        info.kind == "none" and info.price == nil and info.tooOld == false, show(info))
+
+    reset()
+    aucHasAge = false
+    install()
+    aucPrice[ITEM] = 70
+    tsm.DBMinBuyout[ITEM] = 75
+    info = Prices:Lookup(ITEM)
+    T.check("market: Auctionator without an age comes after TSM",
+        info.price == 75 and info.source == "TSM, age not known", show(info))
+    tsm.DBMinBuyout[ITEM] = nil
+    Prices:BeginRun()
+    info = Prices:Lookup(ITEM)
+    T.check("market: Auctionator without an age counts as too old",
+        info.kind == "market" and info.price == 70 and info.source == "Auctionator, age not known"
+            and info.ageDays == nil and info.tooOld == true, show(info))
+
+    reset()
+    aucPrice[ITEM] = 70   -- the age call answers nil
+    info = Prices:Lookup(ITEM)
+    T.check("market: an age call that answers nil is too old too",
+        info.source == "Auctionator, age not known" and info.tooOld == true, show(info))
+
+    reset()
+    aucPrice[ITEM], aucAge[ITEM] = 100, 0
+    tsm.DBMinBuyout[ITEM] = 200
+    info = Prices:Lookup(ITEM)
+    T.check("market: sources disagree", info.price == 100 and info.disagree == true, show(info))
+    reset()
+    aucPrice[ITEM], aucAge[ITEM] = 100, 0
+    tsm.DBMinBuyout[ITEM] = 150
+    info = Prices:Lookup(ITEM)
+    T.check("market: sources within 1.5x agree", info.price == 100 and info.disagree == false, show(info))
+end)
+
+T.section("market of a crafted item", function()
+    reset()
+    list[ITEM] = 100
+    aucPrice[ITEM], aucAge[ITEM] = 60, 0
+    local info = Prices:Market(ITEM)
+    T.check("Market: auction readers only, a vendor price is not asked",
+        info.kind == "market" and info.price == 60 and info.source == "Auctionator, today", show(info))
+    reset()
+    record(ME, ITEM, 80)
+    info = Prices:Market(ITEM)
+    T.check("Market: nothing at auction is no price", info.kind == "none" and info.price == nil, show(info))
+end)
+
+T.section("market order", function()
+    reset()
+    aucPrice[ITEM], aucAge[ITEM] = 70, 0
+    Prices.READERS.test = function(itemId) return itemId == ITEM and 33 or nil, nil, "test reader" end
+    table.insert(Prices.MARKET_ORDER, 1, "test")
+    local info = Prices:Lookup(ITEM)
+    table.remove(Prices.MARKET_ORDER, 1)
+    Prices.READERS.test = nil
+    T.check("market order: a reader put first answers first",
+        info.kind == "market" and info.price == 33 and info.source == "test reader", show(info))
+    T.eq("market order: restored", table.concat(Prices.MARKET_ORDER, ","), "auctionatorToday,tsmMinBuyout,auctionatorOlder")
+end)
+
+T.section("memo", function()
+    reset()
+    aucPrice[ITEM], aucAge[ITEM] = 70, 0
+    T.eq("memo: first read", Prices:Lookup(ITEM).price, 70)
+    aucPrice[ITEM] = 65
+    T.eq("memo: kept within a run", Prices:Lookup(ITEM).price, 70)
+    Prices:BeginRun()
+    T.eq("memo: BeginRun forgets", Prices:Lookup(ITEM).price, 65)
+end)
+
+T.section("sources", function()
+    reset()
+    local s = Prices:Sources()
+    T.check("sources: both installed", s.auctionator == true and s.tsm == true)
+    _G.TSM_API, _G.Auctionator = nil, nil
+    s = Prices:Sources()
+    T.check("sources: none installed", s.auctionator == false and s.tsm == false)
+    Prices:BeginRun()
+    local info = Prices:Lookup(ITEM)
+    T.check("sources: no addon, no price", info.kind == "none", show(info))
+    _G.CraftLib = nil
+end)
+
+T.finish()

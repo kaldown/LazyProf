@@ -11,6 +11,12 @@
 -- Not remembered: limited-stock items (the price is real but the supply is
 -- not), items priced in something other than gold, and items that are not a
 -- reagent of any profession of this client.
+--
+-- Beside that account-wide memory, the same prices are kept for this
+-- character alone (CharStore:Get().vendorPrices): what this character pays,
+-- its own reputation discount included. The profit view reads only that one.
+-- Its unit price of a bundle is rounded up (a cost is never shown low), and
+-- it also takes the reagents of the saved profit books (ProfitBook:ReagentSet).
 local ADDON_NAME, LazyProf = ...
 
 local VendorMemory = {}
@@ -46,11 +52,24 @@ function VendorMemory:Record(items)
     local store = Store()
     if not store then return changed end
     local reagents = Reagents()
+    local book = LazyProf.ProfitBook
+    local bookReagents = (book and book.ReagentSet) and book:ReagentSet() or {}
+    local charStore = LazyProf.CharStore
+    local mine = nil
+    if charStore then
+        local char = charStore:Get()
+        char.vendorPrices = char.vendorPrices or {}
+        mine = char.vendorPrices
+    end
     for _, item in ipairs(items or {}) do
         local unlimited = type(item.stock) == "number" and item.stock < 0
         local forGold = not item.extendedCost and type(item.price) == "number" and item.price > 0
+        local bundle = (item.bundle and item.bundle > 0) and item.bundle or 1
+        if mine and item.itemId and unlimited and forGold
+                and (reagents[item.itemId] or bookReagents[item.itemId]) then
+            mine[item.itemId] = math.floor((item.price + bundle - 1) / bundle)
+        end
         if item.itemId and reagents[item.itemId] and unlimited and forGold then
-            local bundle = (item.bundle and item.bundle > 0) and item.bundle or 1
             local unitPrice = math.max(1, math.floor(item.price / bundle + 0.5))
             if store[item.itemId] ~= unitPrice then
                 store[item.itemId] = unitPrice

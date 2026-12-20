@@ -54,4 +54,13 @@ LazyProf.PriceProviders.tsm = {
 
         return price, usedSource
     end,
+
+    -- The current minimum buyout only (what can be bought now), or nil. No
+    -- fallback: an average is not a price anybody charges today.
+    MinBuyout = function(self, itemId)
+        if not self:IsAvailable() then return nil end
+        local price = TSM_API.GetCustomPriceValue("DBMinBuyout", "i:" .. itemId)
+        if not price or price <= 0 then return nil end
+        return price
+    end,
 }
