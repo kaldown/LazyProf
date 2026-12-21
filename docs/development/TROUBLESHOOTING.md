@@ -257,22 +257,31 @@ wrong. WoW Forever only: on another client the command prints one line and does 
 | (none) | Sell to a vendor; a craft must leave at least 10s. |
 | `auction` / `vendor` | Where the crafted item is sold. An auction sale is potential: nothing says how many will sell. |
 | `x20` | Also count need, have and to buy for 20 crafts (1 to 10000). |
-| `20s`, `1g50s`, `0`, `150` | What a craft must leave at least; a plain number is copper. |
+| `20s`, `1g50s`, `1g 50s`, `0`, `150` | What a craft must leave at least; a plain number is copper. Give one amount: a second one that does not go on with the first in a smaller coin (`20s 30s`, `150 20s`) is not understood. |
 
 Open the profession window once and run the command: LazyProf saves the list of recipes the game
 gives. After that the command also works with the window closed, for the profession this
 character read last. Run it with each profession open once, so that reagents made by another of
 your professions are known. Prices come from Auctionator or TSM: scan the auction house first.
 
+Two things only a visit settles:
+
+- A price marked `vendor (TSM)` or `vendor (Auctionator)` was recorded by that addon and may be
+  another character's, with a reputation discount yours does not get. Open that merchant once with
+  this character: the price then says `your merchant`.
+- After dropping a profession and learning it again, open its window once. Until then the recipes
+  you knew before still count as learned.
+
 **The top lines**
 
 | Line | Meaning |
 |------|---------|
 | `diag profit: <profession> sell to=vendor a craft must leave at least 10s` | What was judged and how; `crafts=N` at the end when `x<N>` was given. |
-| `book: build .. recipes=N learned=N read in N ms` | The recipe list was read from the game just now. `saved book of <date>` instead: the saved one was used. It is read again with the window open after a game update, or when the number of recipes changed. A list saved under another game version is never used: with the window closed the command then prints one line asking you to open it. |
+| `book: build .. recipes=N learned=N read in N ms` | The recipe list was read from the game just now. `saved book of <date>` instead: the saved one was used. It is read again with the window open after a game update, after an addon update that changed what is read, or when the number of recipes changed. A list read by another game or addon version is never used: with the window closed the command then prints one line asking you to open it. |
 | `books saved: ..` | The professions with a saved recipe list. A reagent is made only through a recipe of these that this character has learned, in a profession it still has. |
-| `  not used, read under another game version: ..` | These lists were saved before a game update, so no reagent is made through them. Open each profession and run the command again. |
+| `  not used, read by another game or addon version: ..` | These lists were saved before an update of the game or of LazyProf, so no reagent is made through them. Open each profession and run the command again. |
 | `no learned recipe known: ..` | LazyProf does not know what this character has learned, so there are no groups. Open the profession window and run the command again. |
+| `cooldowns not known: ..` | The game has neither of the two calls that tell a recipe's cooldown (or the saved list does not say). A recipe with a cooldown then looks like any other, also as the maker of a reagent. |
 | `prices: Auctionator=.. TSM=..; auction prices of today from Auctionator: A of the B reagents of these recipes that have an auction price` | Which price addons are there, and how many of the prices are of today. TSM does not say how old its prices are, so they are never counted as today's. `no price addon found`: nothing sold only at auction can be judged. |
 | `items or names loading: N` | The game had not sent the data or the name of N items yet (an item without a name shows as `item 4304`). Run the command again in a moment. |
 | `stock: bags only` | Bank or alts are asked for in the options, but only the bags count without Syndicator. |
@@ -286,7 +295,7 @@ your professions are known. Prices come from Auctionator or TSM: scan the auctio
 |-------|---------|
 | `== Earns today (N) ==` | A craft leaves at least the amount asked for. The one that leaves most comes first. |
 | `== Earns when prices fall (N) ==` | It would leave that amount if the auction prices were lower. The nearest comes first. |
-| `== Cannot be judged (N) ==` | One reason per recipe and no figures: no price, an Auctionator price that is too old (3 days or more, or of unknown age; a TSM price has no known age, is used and says so), an item that cannot be bought and that you have too little of, data still loading, something that is not an item, or nobody buys the result. |
+| `== Cannot be judged (N) ==` | One reason per recipe and no figures: no price, an Auctionator price that is too old (3 days or more, or of unknown age; a TSM price has no known age, is used and says so), an item that cannot be bought and that you have too little of, data still loading, something that is not an item, a reagent you choose yourself, or nobody buys the result. |
 | `== Never leaves 10s (N) ==` | What the merchant and unbuyable reagents cost leaves no room, whatever the auction house asks. |
 
 With `auction`, the first two titles add `auction sales are potential`, and in each group a recipe
@@ -298,10 +307,12 @@ whose sale price two sources disagree on comes last.
 |------|---------|
 | `<recipe>: costs C sells for S leaves A to B room +16%` | One craft. `B` is what is left at the prices listed under it, `A` what is left when every auction reagent costs its "buying all" figure. `room`: how much all auction prices together may rise; with a minus, how much they must fall. Reagents you own count at the same price, not as free. |
 | `.. every reagent has a fixed price, nothing to pay at most` | All reagents come from merchants or cannot be bought. |
-| `(if it does not sell: a vendor pays V, leaves L)` | With `auction`: the sure outcome, which can be a loss. `(sold to a vendor: ..)` says why the vendor's price was counted instead of the auction price. |
+| `sells for S (Auctionator, 2 days old)` | With `auction`: where the auction price of the crafted item comes from and how old it is. S is that price after the cut. No source is named when the vendor's price counts. |
+| `(if it does not sell: a vendor pays V, leaves A to B, and the auction deposit is lost)` | With `auction`: the sure outcome, which can be a loss: `A` when every auction reagent costs its "buying all" figure, `B` at the prices listed. One amount when there are no such figures. The deposit is not in them: its size is not known here. `(sold to a vendor: ..)` says why the vendor's price was counted instead of the auction price. |
 | `  16 x <reagent> at 3s 50c (Auctionator, today) market \| pay at most .. \| have N` | Units a craft needs, the price used, where it comes from and how old it is, the three figures explained below, and how many you own. `fixed` instead of `market`: a merchant's price, with no figures. `sources disagree`: Auctionator and TSM are far apart. |
+| `.., sources disagree on <reagents>: at the dearer price it leaves L` | At the end of the recipe's first line: for these reagents the higher of the two prices is above the one used. `L` is what a craft leaves when all of them cost the higher one. The groups and the order do not count it: check these reagents at the auction house before you buy. |
 | `  2 x <reagent> cannot be bought, counted at the .. a vendor pays for it` | A bound reagent. Only what you own can be used. |
-| `  makes 2 x <reagent> with <recipe>; or buy it for at most ..` | Making it is cheaper than buying it, or it has no price that counts. The reagents listed are those of making it. |
+| `  makes 2 x <reagent> with <recipe>; or buy it for at most ..` | Making it is cheaper than buying it, or it has no price that counts. The reagents listed are those of making it. No "or buy it" when it is made at two costs, or bought in another place of the same recipe. |
 | `  above pay at most: ..` | In "Earns when prices fall": the reagents that cost more than their "buying all" figure. |
 | `  stock: enough for N crafts` | What you own covers N crafts with nothing to buy. |
 | `  holds for N crafts only: ..` | A reagent that cannot be bought runs out after N crafts. |
@@ -328,7 +339,7 @@ profession, learned or not:
 | Line | Meaning |
 |------|---------|
 | `recipes with an output item` / `making several a craft` / `with a range` | Recipes that make an item, that make at least 2 a craft, and whose number varies. |
-| `with a cooldown: N (calls: ..)` | Recipes with a cooldown, and whether the client had each of the two calls that tell (`?`: not noted when the book was read). |
+| `with a cooldown: N (calls: ..)` | Recipes with a cooldown, and whether the client had each of the two calls that tell (`?`: not noted when the book was read). The line under it names them, each with what told: `spell` (the spell's base cooldown), `recipe` (it was cooling down) or `charges`. A cooldown seen once stays noted: with the window open the recipes you know are asked again on every run. |
 | `with a non-item reagent` | Recipes that need something that is not an item, such as a currency. |
 | `Cured Thick Hide (10482) in the book` / `Wild Leather Leggings (10572): ..` | Two Leatherworking recipes to compare with the profession window. |
 | `bound reagents met: <item id>=<bind type>, ..` | Reagents of the judged recipes that cannot be bought, with the bind type the client reports. |
