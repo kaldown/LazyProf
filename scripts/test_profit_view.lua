@@ -506,7 +506,7 @@ local function Today(p) return PInfo("market", p, "Auctionator, today", 0) end
 local function Vendor(p) return PInfo("fixed", p, "vendor (list)", nil) end
 local NAMES = { [4304] = "Thick Leather", [8172] = "Cured Thick Hide", [8153] = "Wildvine", [8171] = "Thick Hide",
     [8150] = "Deeprock Salt", [9101] = "Fixed Thread", [9102] = "Auction Dye", [9103] = "Bound Rune",
-    [9104] = "Sold Dye", [9401] = "Soul Shard", [9701] = "Deep Dye", [9702] = "Deep Leather",
+    [9104] = "Sold Dye", [9401] = "Glim Shard", [9701] = "Deep Dye", [9702] = "Deep Leather",
     [9703] = "Item A", [9704] = "Item B", [9705] = "Item C" }
 local function NameOf(id) return NAMES[id] or ("item " .. id) end
 local function Rec(id, name, output, reagents, extra)
@@ -960,7 +960,7 @@ T.section("a bound reagent the stock does not cover", function()
         local boundIds = { [9401] = true, [9103] = true }
         local s = JudgedState({ 9520 }, { bound = boundIds, stock = { [9401] = 2, [4304] = 0 } })
         local rows = V.Rows(s, {}, UI({ open = 9520, crafts = { [9520] = 10 } }))
-        T.check("the only line", Find(rows, "line", "only 2 crafts: Soul Shard cannot be bought (you have 2)") ~= nil)
+        T.check("the only line", Find(rows, "line", "only 2 crafts: Glim Shard cannot be bought (you have 2)") ~= nil)
         T.check("no chips", (function() for _, r in ipairs(rows) do if r.kind == "chips" then return false end end return true end)())
         T.check("no crafts leave, no spend", FindText(rows, "crafts leave") == nil and Spend(rows) == nil)
         T.check("the Crafts box stays", Find(rows, "line", "Crafts") ~= nil)
@@ -974,13 +974,36 @@ T.section("a bound reagent the stock does not cover", function()
 
         local none = JudgedState({ 9520 }, { bound = boundIds, stock = { [9401] = 0 } })
         rows = V.Rows(none, {}, UI({ open = 9520, folds = { unjudged = true } }))
-        T.check("no stock: only 0 crafts", Find(rows, "line", "only 0 crafts: Soul Shard cannot be bought (you have 0)") ~= nil)
+        T.check("no stock: only 0 crafts", Find(rows, "line", "only 0 crafts: Glim Shard cannot be bought (you have 0)") ~= nil)
 
         local two = JudgedState({ 9521 }, { bound = boundIds, stock = { [9401] = 2, [9103] = 6 } })
         rows = V.Rows(two, {}, UI({ open = 9521, crafts = { [9521] = 5 } }))
-        T.check("two bound reagents, fewest first",
-            Find(rows, "line", "only 2 crafts: Soul Shard cannot be bought (you have 2), nor Bound Rune (you have 6)") ~= nil,
-            (FindText(rows, "only ") or {}).text)
+        T.eq("two bound reagents short, in reagent order", (FindText(rows, "only ") or {}).text,
+            "only 2 crafts: Glim Shard cannot be bought (you have 2), nor Bound Rune (you have 6)")
+
+        local plenty = JudgedState({ 9521 }, { bound = boundIds, stock = { [9401] = 2, [9103] = 100 } })
+        rows = V.Rows(plenty, {}, UI({ open = 9521, crafts = { [9521] = 3 } }))
+        T.eq("only the reagent that falls short is named", (FindText(rows, "only ") or {}).text,
+            "only 2 crafts: Glim Shard cannot be bought (you have 2)")
+
+        -- short at or under the crafts the stock covers: the engine can say so where one
+        -- maker serves two places; not built here with real recipes, so the totals are
+        -- hand-made for this one call
+        local realTotals = E.RowTotals
+        E.RowTotals = function(row, n, stock)
+            local t = realTotals(row, n, stock)
+            t.short = { 9401 }
+            return t
+        end
+        local ok, err = pcall(function()
+            rows = V.Rows(s, {}, UI({ open = 9520, crafts = { [9520] = 2 } }))
+        end)
+        E.RowTotals = realTotals
+        if not ok then error(err) end
+        T.check("short without a number of crafts",
+            Find(rows, "line", "Glim Shard cannot be bought and your stock is short (you have 2)") ~= nil)
+        T.check("no number of crafts said", FindText(rows, "only ") == nil)
+        T.check("nothing added up", Spend(rows) == nil and FindText(rows, "crafts leave") == nil)
     end)
 end)
 

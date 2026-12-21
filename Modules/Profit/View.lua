@@ -72,7 +72,9 @@
 --       a ticked chip per item its owned units cover, a "then make" line per maker
 --       with crafts, and "N crafts leave X" | "" with "You spend now X" at the right;
 --       when n is above what the stock of a bound reagent covers, only the orange
---       "only N crafts: <reagent> cannot be bought (you have H)"; a row unjudged for
+--       "only N crafts: <reagent> cannot be bought (you have H)", naming the bound
+--       reagents that fall short at n in reagent order; short at or under N: "<reagent>
+--       cannot be bought and your stock is short (you have H)"; a row unjudged for
 --       such a reagent says it with 0), "Never above", the sell-instead and the
 --       dearer-price lines. A row whose data is loading says so without the
 --       report's "run the command again".
@@ -479,31 +481,25 @@ local function EntryRows(out, entry, ctx)
     end
 end
 
--- "only N crafts: A cannot be bought (you have H), nor B (you have H2)": the bound
--- reagents the stock covers fewest crafts of first.
-local function OnlyLine(card, crafts, bound, names)
-    table.sort(bound, function(a, b)
-        if a.covers ~= b.covers then return a.covers < b.covers end
-        return a.itemId < b.itemId
-    end)
+-- The bound reagents that fall short, as the engine names them (in reagent order:
+-- it gives no count of crafts per reagent), each with the stock held. crafts = N:
+-- "only N crafts: A cannot be bought (you have H), nor B (you have H2)"; crafts =
+-- nil: "A cannot be bought and your stock is short (you have H), nor ...".
+local function OnlyLine(card, crafts, short, stock, names)
     local parts = {}
-    for i, b in ipairs(bound) do
-        parts[i] = names(b.itemId) .. (i == 1 and " cannot be bought" or "") .. " (you have " .. b.have .. ")"
-    end
-    return Grey(card, "only " .. crafts .. (crafts == 1 and " craft: " or " crafts: ") ..
-        table.concat(parts, ", nor "), ORANGE)
-end
-
--- The bound reagents of a row with the crafts each one's stock covers.
-local function BoundItems(row)
-    local list = {}
-    for _, item in ipairs(row.items or {}) do
-        if item.kind == "bound" then
-            list[#list + 1] = { itemId = item.itemId, have = item.have,
-                covers = math.floor(item.have * item.units.d / item.units.n) }
+    for i, itemId in ipairs(short) do
+        local have = " (you have " .. ((stock or {})[itemId] or 0) .. ")"
+        if i > 1 then
+            parts[i] = names(itemId) .. have
+        elseif crafts then
+            parts[i] = names(itemId) .. " cannot be bought" .. have
+        else
+            parts[i] = names(itemId) .. " cannot be bought and your stock is short" .. have
         end
     end
-    return list
+    local text = table.concat(parts, ", nor ")
+    if crafts then text = "only " .. crafts .. (crafts == 1 and " craft: " or " crafts: ") .. text end
+    return Grey(card, text, ORANGE)
 end
 
 -- The first make place of each item in the layout, and the items in the order
@@ -536,7 +532,18 @@ local function CraftsRows(out, row, n, stock, ctx)
 
     local bound = row.boundCrafts
     if (bound and n > bound.crafts) or #totals.short > 0 then
-        out[#out + 1] = OnlyLine(card, bound and bound.crafts or 0, BoundItems(row), ctx.names)
+        local E = LazyProf.ProfitEngine
+        if bound and n > bound.crafts then
+            -- the short ones at n; at a number that is not a whole batch possibly none:
+            -- then those at the first whole batch past what the stock covers
+            local short = totals.short
+            if #short == 0 then short = E.RowTotals(row, bound.crafts + (row.batch or 1), stock or {}).short end
+            out[#out + 1] = OnlyLine(card, bound.crafts, short, stock, ctx.names)
+        else
+            -- short at or under the crafts the engine says the stock covers (one maker
+            -- serving two places): no number of crafts is said
+            out[#out + 1] = OnlyLine(card, nil, totals.short, stock, ctx.names)
+        end
         return
     end
 
@@ -592,7 +599,7 @@ local function OpenCard(out, row, state, mode, Z, ui, names)
 
     if row.group == "unjudged" and row.reason and row.reason.kind == "bound" then
         local itemId = row.reason.itemId
-        out[#out + 1] = OnlyLine(card, 0, { { itemId = itemId, have = (state.stock or {})[itemId] or 0, covers = 0 } },
+        out[#out + 1] = OnlyLine(card, 0, { itemId }, state.stock,
             names)
     elseif row.tree then
         CraftsRows(out, row, (ui.crafts or {})[row.recipe.id] or 1, state.stock,
