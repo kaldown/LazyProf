@@ -19,7 +19,8 @@
 --         stock = { [itemId] = n }, crafts = n | nil }
 --
 -- Money: every figure is whole copper for a batch (the smallest number of
--- crafts for which every made reagent comes in whole crafts). Units are exact
+-- crafts for which every made reagent comes in whole crafts at every place of the
+-- tree it is used). Units are exact
 -- fractions; a float is used only to compare making against buying. A price
 -- with a fraction of a copper is rounded up before it counts.
 --
@@ -49,10 +50,10 @@
 -- crafts, owned units first).
 --   stockCrafts  crafts the stock is enough for, with nothing to buy.
 --   totals       with ctx.crafts: need, have and to buy for that many crafts, and
---                what leaves the purse now. Fewer crafts than a batch can cost more
---                each than `C` says: a made reagent comes in whole crafts. Where one
---                maker serves two depths of a tree, what is to buy (`spendNow`) can
---                exceed `C` times the crafts even for whole batches.
+--                what leaves the purse now. Crafts that are not whole batches can
+--                cost more each than `C` says: a made reagent comes in whole crafts.
+--                With nothing owned, whole batches need exactly the units the figures
+--                count: the bought ones to buy, a bound one short.
 --   boundCrafts  a recipe with a reagent that cannot be bought holds for this many
 --                crafts only, in whole batches (the cost is true for those alone);
 --                with too little of it for one batch it is not judged.
@@ -302,6 +303,8 @@ end
 -- in another), so its parts are the average over all its units. An average is no
 -- price to buy some of the units at: such an item is noted in tree.mixed, and so is
 -- one that is made in one place and bought (or bound) in another (E.Tree).
+-- `crafts` is the maker's crafts summed over its places; `places` holds the crafts
+-- of each place on its own (each comes in whole crafts: see Batch).
 local function AddMade(tree, state, itemId, option, units)
     local byMaker, first = state.made, state.cost[itemId]
     if not first then
@@ -317,9 +320,10 @@ local function AddMade(tree, state, itemId, option, units)
         made.marketPart = Average(made.marketPart, made.units, option.market, units)
         made.units = E.Add(made.units, units)
         made.crafts = E.Add(made.crafts, crafts)
+        made.places[#made.places + 1] = crafts
         return
     end
-    made = { itemId = itemId, maker = option.maker, units = units, crafts = crafts,
+    made = { itemId = itemId, maker = option.maker, units = units, crafts = crafts, places = { crafts },
              fixedPart = option.fixed, marketPart = option.market }
     byMaker[key] = made
     tree.made[#tree.made + 1] = made
@@ -365,10 +369,14 @@ end
 -- Cost of a batch
 ---------------------------------------------------------------------------
 -- The smallest number of crafts for which every made reagent comes in whole
--- crafts (and every leaf in whole units).
+-- crafts at every place it is used (and every leaf in whole units). E.Need crafts
+-- each place on its own, so a maker's crafts summed over its places are not enough:
+-- two half crafts are one craft summed, but two crafts bought.
 local function Batch(tree)
     local batch = 1
-    for _, made in ipairs(tree.made) do batch = E.Lcm(batch, made.crafts.d) end
+    for _, made in ipairs(tree.made) do
+        for _, crafts in ipairs(made.places) do batch = E.Lcm(batch, crafts.d) end
+    end
     for _, leaf in ipairs(tree.leaves) do batch = E.Lcm(batch, leaf.units.d) end
     return batch
 end

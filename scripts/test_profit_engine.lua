@@ -1169,4 +1169,80 @@ T.section("stock: random checks", function()
     T.check("totals: a whole batch costs what the figures say", wrongBatch == nil, "case " .. tostring(wrongBatch))
 end)
 
+T.section("batch: a maker at two places", function()
+    -- What the units bought for `crafts` of J cost, with nothing owned.
+    local function Spend(J, tree, crafts, prices)
+        local sum = 0
+        for itemId, item in pairs(E.Need(J, tree, crafts, {}).items) do
+            if prices[itemId] then sum = sum + item.buy * prices[itemId] end
+        end
+        return sum
+    end
+
+    -- R (sells for 50s) needs 1 A and 1 X; A <- 1 B, B <- 1 X, so that X sits three
+    -- levels down, where its P can no longer be made and is bought (10s). X is made
+    -- two at a time from 2 P; P is made from 1 Q (1s). Directly needed, X's P is made.
+    -- A craft costs 11s: half a craft of X with bought P (10s) and half a craft with
+    -- made P (1s). Summed, X comes in one whole craft a craft of R, so the batch used
+    -- to be 1 (11s), while one craft of R really buys the two P of a whole craft of X
+    -- three levels down (20s), and three crafts 42s against 33s. Each place of X
+    -- comes in whole crafts only every second craft of R: the batch is 2.
+    local R = Recipe(1, 100, 1, { { 101, 1 }, { 103, 1 } })
+    local recipes = { [1] = R, [2] = Recipe(2, 101, 1, { { 102, 1 } }), [3] = Recipe(3, 102, 1, { { 103, 1 } }),
+                      [4] = Recipe(4, 103, 2, { { 104, 2 } }), [5] = Recipe(5, 104, 1, { { 105, 1 } }) }
+    local PRICES = { [104] = 1000, [105] = 100 }
+    local opts = { recipes = recipes, prices = { [104] = market(1000), [105] = market(100) },
+                   facts = { [100] = { sell = 5000, bind = 0 } } }
+    local row = JudgeOne(R, opts)
+    local tree = E.Tree(R, Ctx(opts))
+    local x = Made(tree, 103)
+    T.check("two places: each place of X is half a craft", x ~= nil and FracIs(x.crafts, 1, 1)
+        and x.places ~= nil and #x.places == 2 and FracIs(x.places[1], 1, 2) and FracIs(x.places[2], 1, 2))
+    T.check("two places: the batch is 2", row.group == "earns" and row.batch == 2 and row.F_b == 0
+        and row.M_b == 2200 and row.C == 1100 and row.leaves == 3900 and row.tags.batch == 2,
+        tostring(row.batch) .. " " .. tostring(row.M_b) .. " " .. tostring(row.C))
+    T.check("two places: the figures of a batch of two", Item(row, 104).payAll == 4545
+        and Item(row, 105).payAll == 454 and row.leavesAtPay == 1)
+    T.eq("two places: a whole batch buys what the figures say", Spend(R, tree, 2, PRICES), row.F_b + row.M_b)
+    T.eq("two places: two batches buy twice that", Spend(R, tree, 4, PRICES), 2 * (row.F_b + row.M_b))
+    T.check("two places: a craft that is not a whole batch still costs more", Spend(R, tree, 1, PRICES) == 2000
+        and Spend(R, tree, 3, PRICES) == 4200)
+
+    -- Random trees of the same shape: J needs X directly (and maybe through C at two
+    -- levels down) and through A <- B three levels down, where X's part P is bought.
+    math.randomseed(20261223)
+    local random = math.random
+    local wrongOne, wrongMore, wider = nil, nil, 0
+    for case = 1, 400 do
+        local J = Recipe(1, 1, 1, { { 101, random(1, 3) }, { 103, random(1, 4) } })
+        if random(1, 2) == 1 then table.insert(J.reagents, { itemId = 106, count = random(1, 3) }) end
+        if random(1, 3) == 1 then table.insert(J.reagents, { itemId = 107, count = random(1, 2) }) end
+        local MX = Recipe(4, 103, random(2, 5), { { 104, random(1, 3) } })
+        if random(1, 2) == 1 then table.insert(MX.reagents, { itemId = 107, count = random(1, 2) }) end
+        local list = { [1] = J, [4] = MX,
+            [2] = Recipe(2, 101, random(1, 3), { { 102, random(1, 3) } }),
+            [3] = Recipe(3, 102, random(1, 3), { { 103, random(1, 3) } }),
+            [5] = Recipe(5, 104, random(1, 3), { { 105, random(1, 2) } }),
+            [6] = Recipe(6, 106, random(1, 3), { { 103, random(1, 3) } }) }
+        local prices = { [104] = random(500, 1000), [105] = random(1, 50), [107] = random(1, 100) }
+        local ctx = Ctx({ recipes = list, prices = { [104] = market(prices[104]), [105] = market(prices[105]),
+                                                     [107] = fixed(prices[107]) } })
+        local tree = E.Tree(J, ctx)
+        local cost = E.Cost(tree)
+        -- the batch of the crafts summed over places, as it was worked out before
+        local summed = 1
+        for _, made in ipairs(tree.made) do summed = E.Lcm(summed, made.crafts.d) end
+        for _, leaf in ipairs(tree.leaves) do summed = E.Lcm(summed, leaf.units.d) end
+        if cost.batch > summed then wider = wider + 1 end
+        if Spend(J, tree, cost.batch, prices) ~= cost.F_b + cost.M_b then wrongOne = wrongOne or case end
+        for k = 2, 3 do
+            if Spend(J, tree, k * cost.batch, prices) ~= k * (cost.F_b + cost.M_b) then wrongMore = wrongMore or case end
+        end
+    end
+    T.check("two places, random: a whole batch buys what the figures say", wrongOne == nil and wider > 20,
+        "case " .. tostring(wrongOne) .. ", wider in " .. wider)
+    T.check("two places, random: two and three batches buy two and three times that", wrongMore == nil,
+        "case " .. tostring(wrongMore))
+end)
+
 T.finish()
