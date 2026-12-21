@@ -67,18 +67,8 @@ local function Names(head, ids)
     return table.concat(list, ", ")
 end
 
-local function AgeText(info)
-    local days = info.ageDays
-    if days == nil then return "age not known" end
-    if days == 0 then return "today" end
-    return days == 1 and "1 day old" or (days .. " days old")
-end
-
-local function SourceText(info)
-    if not info then return nil end
-    local source = info.source or "?"
-    if info.kind == "market" then return source .. ", " .. AgeText(info) end
-    return source
+local function Crafts(n)
+    return n .. (n == 1 and " craft" or " crafts")
 end
 
 local REASONS = {
@@ -145,12 +135,18 @@ local function HeadLines(result, head, out)
         out[#out + 1] = "stock: bags only - install Syndicator to count the bank and alts"
     end
     out[#out + 1] = "pay at most: from today's prices; the figures of one recipe belong together"
+    out[#out + 1] = "  buying all: holds when every auction reagent is bought at or under its figure; " ..
+        "if only this one is missing: the rest at today's prices; " ..
+        "never above, buying all: past it the craft loses money"
+    out[#out + 1] = "  leaves A to B: A when every reagent costs its buying-all figure, B at today's prices; " ..
+        "room: how much all prices together may rise (or must fall, with a minus)"
+    out[#out + 1] = "  owned reagents count at today's price, not as free"
 
     local counts = {}
     for _, step in ipairs(LEAVE_STEPS) do
         counts[#counts + 1] = Money(step) .. " " .. (result.counts[step] or 0)
     end
-    out[#out + 1] = "leave at least today: " .. table.concat(counts, ", ")
+    out[#out + 1] = "recipes that leave at least, today: " .. table.concat(counts, ", ")
 
     if head.mode == "auction" then
         out[#out + 1] = "sell to auction: potential - counts the lowest listed price less the cut and says " ..
@@ -162,6 +158,13 @@ end
 ---------------------------------------------------------------------------
 -- Rows
 ---------------------------------------------------------------------------
+local SALE_NOTES = {
+    bound = "this item cannot be sold at auction",
+    ["no auction price"] = "no auction price",
+    ["too old"] = "the auction price is too old",
+    ["below vendor"] = "pays at least as much as the auction house",
+}
+
 local function RowLine(row, head)
     local name = row.recipe.name
     local line = name .. ": costs " .. Money(row.C) .. " sells for " .. Money(row.S)
@@ -180,18 +183,24 @@ local function RowLine(row, head)
             line = line .. " (if it does not sell: a vendor pays " .. Money(vendorS) ..
                 ", leaves " .. Money(vendorS - row.C) .. ")"
         else
-            line = line .. " (sold to a vendor: " .. row.saleNote .. ")"
+            line = line .. " (sold to a vendor: " ..
+                (SALE_NOTES[row.saleNote] or row.saleNote) .. ")"
         end
     end
+    if row.tags.disagree then line = line .. ", sources disagree on the sale price" end
     return line
 end
 
 local function ItemLine(item, head)
-    local line = "  " .. Units(item.units) .. " x " .. head.names(item.itemId) .. " today " .. Money(item.price)
-    local source = SourceText(item.info)
-    if source then line = line .. " (" .. source .. ")" end
-    if item.info and item.info.disagree then line = line .. " sources disagree" end
+    local line = "  " .. Units(item.units) .. " x " .. head.names(item.itemId)
+    if item.kind == "bound" then
+        return line .. " cannot be bought, counted at the " .. Money(item.price) ..
+            " a vendor pays for it | have " .. item.have
+    end
+    line = line .. " today " .. Money(item.price)
+    if item.info and item.info.source then line = line .. " (" .. item.info.source .. ")" end
     line = line .. " " .. item.kind
+    if item.info and item.info.disagree then line = line .. ", sources disagree" end
     if item.kind == "market" then
         line = line .. " | pay at most buying all " .. Fig(item.payAll) ..
             " | if only this one is missing " .. Fig(item.paySingle) ..
@@ -202,7 +211,7 @@ end
 
 local function TotalsLines(row, head, out)
     local totals = row.totals
-    local head_ = "  for " .. totals.crafts .. " crafts: "
+    local head_ = "  for " .. Crafts(totals.crafts) .. ": "
     for _, item in ipairs(row.items) do
         local t = totals.items[item.itemId]
         if t then
@@ -215,7 +224,7 @@ local function TotalsLines(row, head, out)
         local t, m = totals.items[made.itemId], totals.makes[made.itemId]
         if t and m and m.crafts > 0 then
             out[#out + 1] = head_ .. head.names(made.itemId) .. " need " .. t.need .. " have " .. t.have ..
-                " to make " .. m.crafts .. " crafts of " .. made.maker.name
+                " to make " .. Crafts(m.crafts) .. " of " .. made.maker.name
         end
     end
 
@@ -236,14 +245,14 @@ local function TotalsLines(row, head, out)
     local why = {}
     local bound = row.boundCrafts
     if bound and totals.crafts > bound.crafts then
-        why[#why + 1] = "what you hold lasts for " .. bound.crafts .. " crafts"
+        why[#why + 1] = "what you hold lasts for " .. Crafts(bound.crafts)
     end
     local batch = row.tags.batch
     if batch and totals.crafts % batch ~= 0 then
         why[#why + 1] = "a made reagent comes in whole crafts, so the cost of a craft holds for multiples of " .. batch
     end
     if #why > 0 then
-        out[#out + 1] = "  the figures of a craft do not hold for " .. totals.crafts .. " crafts: " ..
+        out[#out + 1] = "  the figures of a craft do not hold for " .. Crafts(totals.crafts) .. ": " ..
             table.concat(why, "; ")
     end
 end
@@ -253,7 +262,6 @@ local function TagsLine(row, head)
     if tags.cooldown then list[#list + 1] = "cooldown" end
     if tags.range then list[#list + 1] = "makes " .. tags.range[1] .. "-" .. tags.range[2] end
     if tags.batch then list[#list + 1] = "figures hold for crafts in multiples of " .. tags.batch end
-    if tags.disagree then list[#list + 1] = "sources disagree on the sale price" end
     if tags.needs and #tags.needs > 0 then list[#list + 1] = "needs: " .. table.concat(tags.needs, ", ") end
     if #list == 0 then return nil end
     return "  tags: " .. table.concat(list, ", ")
@@ -281,16 +289,16 @@ local function JudgedRow(row, head, out)
         out[#out + 1] = "  above pay at most: " .. Names(head, row.above)
     end
     if (row.stockCrafts or 0) > 0 then
-        out[#out + 1] = "  stock: enough for " .. row.stockCrafts .. " crafts"
+        out[#out + 1] = "  stock: enough for " .. Crafts(row.stockCrafts)
     end
     if row.boundCrafts then
-        out[#out + 1] = "  holds for " .. row.boundCrafts.crafts .. " crafts only: " ..
+        out[#out + 1] = "  holds for " .. Crafts(row.boundCrafts.crafts) .. " only: " ..
             Names(head, row.boundCrafts.items) .. " cannot be bought, only what you have counts"
     end
     if row.totals then TotalsLines(row, head, out) end
     if row.sellInstead and OwnsMarketLeaf(row) then
-        out[#out + 1] = "  your reagents sell for more at auction: about " .. Money(row.sellInstead.reagents) ..
-            " a craft after the cut, if they sell (the crafted item brings " .. Money(row.sellInstead.craft) .. ")"
+        out[#out + 1] = "  reagents worth more than the craft: the auction reagents of one craft would sell for about " ..
+            Money(row.sellInstead.reagents) .. " after the cut, if they sell (the crafted item brings " .. Money(row.sellInstead.craft) .. ")"
     end
     local tags = TagsLine(row, head)
     if tags then out[#out + 1] = tags end
@@ -308,7 +316,7 @@ local function Title(group, count, head)
     end
     local t = TITLES[group]
     local name = t[1]
-    if t[2] and head.mode == "auction" then name = name .. ", potential" end
+    if t[2] and head.mode == "auction" then name = name .. ", auction sales are potential" end
     return "== " .. name .. " (" .. count .. ") =="
 end
 
