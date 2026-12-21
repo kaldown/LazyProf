@@ -49,7 +49,8 @@
 --                what leaves the purse now. Fewer crafts than a batch can cost more
 --                each than `C` says: a made reagent comes in whole crafts.
 --   boundCrafts  a recipe with a reagent that cannot be bought holds for this many
---                crafts only; with too little of it for one craft it is not judged.
+--                crafts only, in whole batches (the cost is true for those alone);
+--                with too little of it for one batch it is not judged.
 --
 -- Groups: `earns` (leaves Z today), `falls` (would at lower market prices),
 -- `never` (the fixed part alone is too dear), `unjudged` (one reason; no cost,
@@ -432,21 +433,24 @@ function E.Need(R, tree, crafts, stock)
     return need
 end
 
--- The largest number of crafts for which holds(need); what holds for a number of
--- crafts holds for every smaller one.
-local function MostCrafts(R, tree, stock, holds)
-    local function Holds(crafts) return holds(E.Need(R, tree, crafts, stock)) end
+-- The largest multiple of `step` crafts for which holds(need), up to the cap. A
+-- larger number nearly always needs more of everything; where one maker serves two
+-- places of a tree a smaller number can fail and a larger one hold. The search can
+-- then stop too low, never too high: the number it returns was itself checked.
+local function MostCrafts(R, tree, stock, step, holds)
+    local function Holds(steps) return holds(E.Need(R, tree, steps * step, stock)) end
+    local cap = math.max(1, math.floor(E.MAX_STOCK_CRAFTS / step))
     local low, high = 0, 1
     while Holds(high) do
         low = high
-        if low == E.MAX_STOCK_CRAFTS then return low end
-        high = math.min(high * 2, E.MAX_STOCK_CRAFTS)
+        if low == cap then return low * step end
+        high = math.min(high * 2, cap)
     end
     while high - low > 1 do
         local middle = math.floor((low + high) / 2)
         if Holds(middle) then low = middle else high = middle end
     end
-    return low
+    return low * step
 end
 
 local function NothingShort(need) return #need.short == 0 end
@@ -459,7 +463,7 @@ local function NothingToGet(need)
 end
 
 function E.StockCrafts(R, tree, stock)
-    return MostCrafts(R, tree, stock, NothingToGet)
+    return MostCrafts(R, tree, stock, 1, NothingToGet)
 end
 
 -- Need for a number of crafts, with what is still to buy at today's prices.
@@ -473,14 +477,15 @@ local function Totals(R, tree, crafts, stock)
     return { crafts = crafts, items = need.items, makes = need.makes, short = need.short, spendNow = spendNow }
 end
 
--- For how many crafts the bound reagents in stock last; nil without any.
+-- For how many crafts, in whole batches, the bound reagents in stock last; nil
+-- for a recipe without any.
 local function BoundCrafts(R, tree, stock)
     local items = {}
     for _, leaf in ipairs(tree.leaves) do
         if leaf.kind == "bound" then items[#items + 1] = leaf.itemId end
     end
     if #items == 0 then return nil end
-    return { crafts = MostCrafts(R, tree, stock, NothingShort), items = items }
+    return { crafts = MostCrafts(R, tree, stock, Batch(tree), NothingShort), items = items }
 end
 
 ---------------------------------------------------------------------------
@@ -503,9 +508,10 @@ local function NoSaleReason(R, ctx, sale)
     return { kind = "noVendor", itemId = R.output }
 end
 
--- The first bound reagent the stock does not cover for one craft.
+-- The first bound reagent the stock does not cover for one batch: fewer crafts can
+-- cost more each than the figures say, and more of it cannot be had.
 local function ShortBound(R, tree, ctx)
-    local itemId = E.Need(R, tree, 1, ctx.stock).short[1]
+    local itemId = E.Need(R, tree, Batch(tree), ctx.stock).short[1]
     return itemId and { kind = "bound", itemId = itemId }
 end
 

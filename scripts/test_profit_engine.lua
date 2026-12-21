@@ -749,12 +749,12 @@ T.section("or buy it: a reagent made at two costs", function()
     -- the ten 4 needed directly are made from a 6 at 100: 1900 for eleven 4.
     local chain = {}
     for item = 2, 5 do chain[item] = Recipe(item, item, 1, { { item + 1, 1 } }) end
-    local function MadeOf(reagents, extra)
+    local function MadeOf(reagents, prices)
         local judged = Recipe(20, 1, 1, reagents)
         local recipes = { [20] = judged }
         for id, R in pairs(chain) do recipes[id] = R end
-        for id, R in pairs(extra or {}) do recipes[id] = R end
-        return JudgeOne(judged, { recipes = recipes, minLeave = 100, prices = { [5] = market(900), [6] = market(100) },
+        return JudgeOne(judged, { recipes = recipes, minLeave = 100,
+                                  prices = prices or { [5] = market(900), [6] = market(100) },
                                   facts = { [1] = { sell = 2000, bind = 0 } } })
     end
     for name, reagents in pairs({ ["short way last"] = { { 2, 1 }, { 4, 10 } },
@@ -764,6 +764,11 @@ T.section("or buy it: a reagent made at two costs", function()
         T.check("two costs, " .. name .. ': no "or buy it" figure', row.group == "earns" and m4 ~= nil
             and m4.orBuy == nil and Made(row, 2).orBuy == 900, m4 and m4.orBuy)
     end
+
+    -- both ways at a vendor's prices: only the fixed parts differ
+    local fixedOnly = MadeOf({ { 2, 1 }, { 4, 5 }, { 7, 1 } }, { [5] = fixed(900), [6] = fixed(100), [7] = market(10) })
+    T.check('two costs that differ in the fixed part: no "or buy it" figure', fixedOnly.group == "earns"
+        and Made(fixedOnly, 4).orBuy == nil and Made(fixedOnly, 2).orBuy == 900, Made(fixedOnly, 4).orBuy)
 
     -- needed directly and for another reagent, made from the same 100 both times
     local same = MadeOf({ { 5, 2 }, { 4, 3 } })
@@ -935,9 +940,46 @@ T.section("stock: bound reagents", function()
     end
     T.check("bound: one craft needs a whole craft of the maker", ReasonIs(Quarter({ [50] = 1 }), "bound", 50)
         and Quarter({ [50] = 2 }).boundCrafts.crafts == 4)
-    local made = Quarter({ [60] = 3 })
-    T.check("bound: owned units of what it goes into count", made.group == "earns" and made.boundCrafts.crafts == 3
-        and made.stockCrafts == 3, ReasonText(made))
+    -- the figures hold for four crafts at a time: three 60 are not enough
+    local three, seven = Quarter({ [60] = 3 }), Quarter({ [60] = 3, [50] = 2 })
+    T.check("bound: owned units of what it goes into count", ReasonIs(three, "bound", 50) and three.leaves == nil
+        and three.stockCrafts == 3 and Quarter({ [60] = 4 }).boundCrafts.crafts == 4
+        and seven.group == "earns" and seven.boundCrafts.crafts == 4, ReasonText(three))
+
+    -- sells for 350; one R, made four at a time from an L at 400, and one bound 50:
+    -- a craft of four costs 101, but one craft alone costs 401
+    local RR = Recipe(5, 901, 4, { { 902, 1 } })
+    local function Alone(have, extra)
+        local A = Recipe(4, 101, 1, { { 901, 1 }, { 50, 1 }, extra })
+        return JudgeOne(A, { recipes = { [4] = A, [5] = RR }, prices = { [902] = market(400), [53] = market(1, 5) },
+            facts = { [101] = { sell = 350, bind = 0 }, [50] = { sell = 1, bind = 1 } }, stock = { [50] = have } })
+    end
+    for _, have in ipairs({ 1, 3 }) do
+        local row = Alone(have)
+        T.check("bound: " .. have .. " of a batch of four is not judged", ReasonIs(row, "bound", 50) and row.C == nil
+            and row.leaves == nil and row.batch == nil and row.boundCrafts == nil, ReasonText(row))
+    end
+    for _, have in ipairs({ 4, 7 }) do
+        local row = Alone(have)
+        T.check("bound: " .. have .. " cover one batch of four", row.group == "earns" and row.batch == 4
+            and row.leaves == 249 and row.boundCrafts.crafts == 4, ReasonText(row))
+    end
+    T.eq("bound: eight cover two batches", Alone(8).boundCrafts.crafts, 8)
+    T.check("bound: less than a batch comes before an old price", ReasonIs(Alone(3, { 53, 1 }), "bound", 50)
+        and ReasonIs(Alone(4, { 53, 1 }), "old", 53, 5))
+
+    -- short directly and again inside a made reagent
+    local P, MP = Recipe(6, 100, 1, { { 50, 1 }, { 61, 1 }, { 52, 1 } }), Recipe(7, 61, 1, { { 50, 1 } })
+    local ctx = Ctx({ recipes = { [6] = P, [7] = MP }, facts = { [50] = { sell = 1, bind = 1 }, [52] = { sell = 1, bind = 1 } } })
+    local need = E.Need(P, E.Tree(P, ctx), 1, {})
+    T.eq("totals: a bound reagent short in two places is listed once", table.concat(need.short, ","), "50,52")
+
+    -- the counting ends at a cap, for a bound reagent at the last whole batch below it
+    local plenty = { [50] = 1e9, [60] = 1e9 }
+    T.eq("stock: the count ends at the cap", Quarter(plenty).stockCrafts, 100000)
+    local MT = Recipe(8, 60, 3, { { 50, 1 } })
+    T.eq("bound: the count ends at the last batch below the cap", JudgeOne(Q, { recipes = { [2] = Q, [8] = MT },
+        facts = FACTS, stock = plenty }).boundCrafts.crafts, 99999)
 end)
 
 T.section("stock: rows without figures", function()
@@ -957,7 +999,7 @@ T.section("stock: random checks", function()
     math.randomseed(20261222)
     local random = math.random
     local wrongCount, wrongBound, wrongSpend, wrongBatch
-    local counted, bounds = 0, 0
+    local counted, bounds, shorts = 0, 0, 0
     for case = 1, 400 do
         -- 1 <- 11, 12, 13 (bound), 21, 22; 21 <- 11, 13, 22; 22 <- 11, 12
         local J = Recipe(1, 1, 1, { { 21, random(1, 5) }, { 11, random(1, 4) }, { 22, random(1, 6) }, { 12, 1 } })
@@ -989,9 +1031,13 @@ T.section("stock: random checks", function()
         local row = E.Judge(ctx).rows[1]
         if row.boundCrafts then
             bounds = bounds + 1
-            if not Whole(row.boundCrafts.crafts, true) or Whole(row.boundCrafts.crafts + 1, true) then
+            local n, batch = row.boundCrafts.crafts, row.batch
+            if n < batch or n % batch ~= 0 or not Whole(n, true) or Whole(n + batch, true) then
                 wrongBound = wrongBound or case
             end
+        elseif row.reason then
+            shorts = shorts + 1
+            if not ReasonIs(row, "bound", 13) or Whole(E.Batch(tree), true) then wrongBound = wrongBound or case end
         end
 
         -- without stock: never less than the figures say, and exactly that for a whole batch
@@ -1009,8 +1055,8 @@ T.section("stock: random checks", function()
     end
     T.check("stock: the count is the last one that holds", wrongCount == nil and counted > 100,
         tostring(wrongCount) .. " of " .. counted)
-    T.check("bound: the count is the last one with nothing short", wrongBound == nil and bounds > 50,
-        tostring(wrongBound) .. " of " .. bounds)
+    T.check("bound: the count is the last whole batch with nothing short", wrongBound == nil and bounds > 50
+        and shorts > 20, tostring(wrongBound) .. " of " .. bounds .. " and " .. shorts)
     T.check("totals: never less than the cost of the crafts", wrongSpend == nil, "case " .. tostring(wrongSpend))
     T.check("totals: a whole batch costs what the figures say", wrongBatch == nil, "case " .. tostring(wrongBatch))
 end)
