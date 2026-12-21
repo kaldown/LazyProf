@@ -119,7 +119,11 @@ T.section("earns row", function()
         Has(lines, "Wild Leather Leggings: costs 82s sells for 1g 15s 85c leaves 20s 3c to 33s 85c room +16%"))
     T.check("item line: pay at most buying all 4s 9c | if only this one is missing 4s 36c | never above, buying all, 4s 94c",
         Contains(lines, "pay at most buying all 4s 9c | if only this one is missing 4s 36c | never above, buying all, 4s 94c"))
-    T.check("item line: whole", Has(lines, "  16 x Thick Leather today 3s 50c (Auctionator, today) market | pay at most buying all 4s 9c | if only this one is missing 4s 36c | never above, buying all, 4s 94c | have 0"))
+    T.check("item line: whole", Has(lines, "  16 x Thick Leather at 3s 50c (Auctionator, today) market | pay at most buying all 4s 9c | if only this one is missing 4s 36c | never above, buying all, 4s 94c | have 0"))
+    local older = LeggingsRow()
+    older.items[1].info = { kind = "market", source = "Auctionator, 2 days old", ageDays = 2, disagree = false }
+    T.check("item line: an older price is not called today's", Contains(R.Lines(Result({ earns = { older } }), Head()),
+        "  16 x Thick Leather at 3s 50c (Auctionator, 2 days old) market"))
     T.check("earns row: title", Has(lines, "== Earns today (1) =="))
     T.check("wording: no limit", not Contains(lines, "limit"))
 
@@ -137,7 +141,7 @@ T.section("earns row", function()
 
     local noInfo = LeggingsRow()
     noInfo.items[1].info = nil
-    T.check("item line: no info", Contains(R.Lines(Result({ earns = { noInfo } }), Head()), "today 3s 50c market |"))
+    T.check("item line: no info", Contains(R.Lines(Result({ earns = { noInfo } }), Head()), "at 3s 50c market |"))
 
     local old = LeggingsRow()
     old.items[1].info.source = "Auctionator, 2 days old"
@@ -161,7 +165,7 @@ T.section("all fixed", function()
     T.check("all fixed: says so, no room",
         Has(lines, "Wild Leather Leggings: costs 82s sells for 1g 15s 85c leaves 33s 85c - every reagent has a fixed price, nothing to pay at most"))
     T.check("fixed and bound item lines have no pay-at-most figures",
-        Has(lines, "  2 x Salt today 1s (vendor (list)) fixed | have 0"))
+        Has(lines, "  2 x Salt at 1s (vendor (list)) fixed | have 0"))
     local gem = Item(500, 1, "bound", 300)
     gem.info = nil
     local b = LeggingsRow({ items = { gem } })
@@ -186,7 +190,7 @@ T.section("made items, units", function()
     local lines = R.Lines(Result({ earns = { row } }), Head())
     T.check("made: with orBuy", Has(lines, "  makes 2 x Cured Thick Hide with Cured Thick Hide; or buy it for at most 15s"))
     T.check("made: without orBuy", Has(lines, "  makes 1/4 x Thick Hide with Thick Hide maker"))
-    T.check("units: fraction", Contains(lines, "  1/4 x Thick Leather today"))
+    T.check("units: fraction", Contains(lines, "  1/4 x Thick Leather at 3s 50c"))
 end)
 
 T.section("stock", function()
@@ -355,7 +359,7 @@ T.section("end to end", function()
     T.check("end to end: the earns row",
         Has(lines, "Wild Leather Leggings: costs 82s sells for 1g 15s 85c leaves 20s 3c to 33s 85c room +16%"))
     T.check("end to end: the item line",
-        Has(lines, "  16 x Thick Leather today 3s 50c (Auctionator, today) market | pay at most buying all 4s 9c | if only this one is missing 4s 36c | never above, buying all, 4s 94c | have 0"))
+        Has(lines, "  16 x Thick Leather at 3s 50c (Auctionator, today) market | pay at most buying all 4s 9c | if only this one is missing 4s 36c | never above, buying all, 4s 94c | have 0"))
 
     ctx.crafts, ctx.stock = 3, { [4304] = 10 }
     local with = R.Lines(E.Judge(ctx), Head({ crafts = 3 }))

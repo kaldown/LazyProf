@@ -197,7 +197,7 @@ local function ItemLine(item, head)
         return line .. " cannot be bought, counted at the " .. Money(item.price) ..
             " a vendor pays for it | have " .. item.have
     end
-    line = line .. " today " .. Money(item.price)
+    line = line .. " at " .. Money(item.price)
     if item.info and item.info.source then line = line .. " (" .. item.info.source .. ")" end
     line = line .. " " .. item.kind
     if item.info and item.info.disagree then line = line .. ", sources disagree" end

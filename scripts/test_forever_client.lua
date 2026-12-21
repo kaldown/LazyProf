@@ -1112,8 +1112,15 @@ section("recipe book", function()
         [9005] = { outputItemID = 9105, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = { slot(2589, 1) } },
         [9006] = { outputItemID = 9106, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {
             slot(2589, 1, { required = false }) } },
+        [9007] = { outputItemID = 9107, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {
+            slot(2589, 1), slot(2592, 0) } },
+        [9008] = { outputItemID = 9108, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {
+            slot(2589, 1), { reagentType = Basic, required = true, dataSlotType = 1,
+                             reagents = { { itemID = 2592 } } } } },
+        [9009] = { outputItemID = 9109, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {
+            slot(2589, 1), slot(2592, 0, { required = false }) } },
     }
-    local ids = { 10572, 10482, 18560, 9001, 9002, 9003, 9004, 9005, 9006 }
+    local ids = { 10572, 10482, 18560, 9001, 9002, 9003, 9004, 9005, 9006, 9007, 9008, 9009 }
     local infos = {}
     for _, id in ipairs(ids) do infos[id] = { recipeID = id, name = "Recipe " .. id, learned = id ~= 10482 } end
     local cooldowns = { [18560] = { 345600, true, 0, 0 } }
@@ -1172,6 +1179,11 @@ section("recipe book", function()
         and #r[9005].needs == 1)
     check(p .. "no required basic slot -> no reagents", r[9006] and r[9006].odd == "no reagents",
         r[9006] and r[9006].odd)
+    check(p .. "a reagent with a count of 0 -> no count", r[9007] and r[9007].odd == "no count",
+        r[9007] and r[9007].odd)
+    check(p .. "a reagent without a count -> no count", r[9008] and r[9008].odd == "no count",
+        r[9008] and r[9008].odd)
+    check(p .. "an optional slot's count is not asked", r[9009] and r[9009].odd == nil, r[9009] and r[9009].odd)
 
     -- No recipe cooldown now: the spell's base cooldown says it has one.
     cooldowns[18560] = { 0, false, 0, 0 }

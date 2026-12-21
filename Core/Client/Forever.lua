@@ -196,7 +196,9 @@ end
 
 -- The item reagents of a recipe schematic, in slot order:
 -- { { itemId, count }, ... }, plus "not an item" when a reagent slot holds no
--- item (a currency slot, or no itemID on its first reagent). Only basic
+-- item (a currency slot, or no itemID on its first reagent), or "no count"
+-- when it does not say how many (a count of 0 would make the reagent free);
+-- the first of the two met. Only basic
 -- slots the craft requires count; optional, finishing and modifying slots do
 -- not (CraftingReagentSlotSchematic:
 -- Blizzard_APIDocumentationGenerated/TradeSkillUITypesDocumentation.lua:243-259;
@@ -210,9 +212,11 @@ local function ReagentSlots(schematic)
         if slot.reagentType == Enum.CraftingReagentType.Basic and slot.required ~= false then
             local first = slot.reagents and slot.reagents[1]
             if (currency ~= nil and slot.dataSlotType == currency) or not (first and first.itemID) then
-                odd = "not an item"
+                odd = odd or "not an item"
             else
-                list[#list + 1] = { itemId = first.itemID, count = slot.quantityRequired }
+                local count = slot.quantityRequired
+                if type(count) ~= "number" or count < 1 then odd = odd or "no count" end
+                list[#list + 1] = { itemId = first.itemID, count = count }
             end
         end
     end
