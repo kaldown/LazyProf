@@ -81,6 +81,19 @@
 --   E.CraftsLeave(row, n)  n * S - ceil(n * (F_b + M_b) / batch): what n crafts leave
 --                together, only for n of at least 2 that is a whole number of batches.
 --
+-- Both ways of getting a reagent (every row but an odd one; the figures above read none of it):
+--   choices      one option per reagent of the recipe, in reagent order (the option
+--                shapes are described above `Option`), of the tree the row was judged on.
+--   option.ways  { buy = option|nil, make = option|nil } on every option that buys or
+--                makes, at every depth: the way taken and the one not taken, each with
+--                its own cost; `make` is the best maker, `buy` is there only with a
+--                usable price. Both options hold the same `ways`, so an option leads
+--                back to itself: never walk one as plain nested data. The stock was not
+--                looked at for the way not taken: its maker may need a bound reagent the
+--                player has too few of.
+--   auction      { S, vendorS, note, info, disagree }: E.Sale at the auction house,
+--                whatever ctx.mode is; nil while the crafted item is loading.
+--
 -- Sources that disagree: `leavesDearer` is what a craft leaves with every reagent of
 -- `disputed` at the higher of its two prices (the same make-or-buy choices); nil when
 -- the prices used are not the lower ones. It moves no other figure, group or order.
@@ -184,6 +197,13 @@ function E.Sale(R, ctx)
     return result
 end
 
+-- The sale at the auction house, whatever the mode; nil while the item is loading.
+local function AuctionSale(R, ctx)
+    local sale = E.Sale(R, setmetatable({ mode = "auction" }, { __index = ctx }))
+    if sale.loading then return nil end
+    return { S = sale.S, vendorS = sale.vendorS, note = sale.note, info = sale.info, disagree = sale.disagree }
+end
+
 ---------------------------------------------------------------------------
 -- Make or buy
 ---------------------------------------------------------------------------
@@ -218,7 +238,8 @@ end
 --   { how = "make", maker, parts = { { option, count } }, fixed, market, unit }
 --   { how = "missing", missing = { kind, itemId, days }, info }
 -- `fixed` and `market` are the fixed and market cost of one unit (fractions);
--- `unit` is their sum as a float (for the comparison only).
+-- `unit` is their sum as a float (for the comparison only). An option that buys or
+-- makes also has `ways` = { buy, make }, itself among them (see the header).
 local Option
 
 -- The option of making an item with this maker; nil when a reagent cannot be
@@ -276,6 +297,10 @@ Option = function(ctx, itemId, depth, path)
             end
         end
     end
+
+    local ways = { buy = buy, make = best }
+    if buy then buy.ways = ways end
+    if best then best.ways = ways end
 
     if best and (not buy or best.unit < buy.unit) then return best end
     if buy then return buy end
@@ -701,6 +726,7 @@ local function JudgeRecipe(R, ctx)
     local sale = E.Sale(R, ctx)
     local tree, reason = TreeAndReason(R, ctx, sale)
     row.S, row.vendorS, row.saleNote, row.saleInfo = sale.S, sale.vendorS, sale.note, sale.info
+    row.auction, row.choices = AuctionSale(R, ctx), tree.choices
     row.tags.disagree = sale.disagree
     for i, leaf in ipairs(tree.leaves) do
         row.items[i] = { itemId = leaf.itemId, units = leaf.units, kind = leaf.kind, info = leaf.info,

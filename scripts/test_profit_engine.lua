@@ -911,13 +911,17 @@ local function MakesText(need, itemId)
     return make and (make.crafts .. " left " .. make.leftover) or "none"
 end
 -- Deep comparison; `skip` names fields left out at any level. The first path that differs, or nil.
-local function Differs(a, b, skip, path)
+-- `open` holds the tables being compared further up: an option leads back to itself through its ways.
+local function Differs(a, b, skip, path, open)
     if a == b then return nil end
     if type(a) ~= "table" or type(b) ~= "table" then return path or "?" end
+    open = open or {}
+    if open[a] == b then return nil end
+    open[a] = b
     for _, pair in ipairs({ { a, b }, { b, a } }) do
         for key in pairs(pair[1]) do
             if not skip[key] then
-                local found = Differs(pair[1][key], pair[2][key], skip, (path or "row") .. "." .. tostring(key))
+                local found = Differs(pair[1][key], pair[2][key], skip, (path or "row") .. "." .. tostring(key), open)
                 if found then return found end
             end
         end
@@ -1412,6 +1416,255 @@ T.section("layout and totals", function()
     T.check("crafts leave: a batch of two", yrow.batch == 2 and E.CraftsLeave(yrow, 3) == nil
         and E.CraftsLeave(yrow, 4) == 4 * 500 - math.ceil(4 * (yrow.F_b + yrow.M_b) / 2)
         and E.CraftsLeave(yrow, 4) == 1198, tostring(E.CraftsLeave(yrow, 4)))
+end)
+
+---------------------------------------------------------------------------
+-- Both ways of getting a reagent
+---------------------------------------------------------------------------
+T.section("both ways kept", function()
+    local MAKERS = { [10572] = LEGGINGS, [10482] = HIDE }
+    local function Leggings(hidePrice, extra)
+        local opts = { facts = LEGGINGS_FACTS, recipes = MAKERS,
+            prices = { [4304] = market(350), [8153] = market(50), [8172] = hidePrice,
+                       [8171] = market(900), [8150] = fixed(50) } }
+        for k, v in pairs(extra or {}) do opts[k] = v end
+        return JudgeOne(LEGGINGS, opts)
+    end
+
+    local made = Leggings(market(1250))
+    local hide = made.choices[2]
+    T.check("ways: made for less, the auction house price kept", hide.how == "make" and hide.ways.buy.how == "buy"
+        and hide.ways.buy.price == 1250 and hide.ways.make == hide and hide.ways.buy.ways == hide.ways)
+    local bought = Leggings(market(100))
+    hide = bought.choices[2]
+    T.check("ways: bought for less, the maker kept", hide.how == "buy" and hide.ways.make.how == "make"
+        and hide.ways.make.maker.id == 10482 and hide.ways.buy == hide and hide.ways.make.ways == hide.ways)
+    T.check("ways: the way not taken has its own cost", FracIs(hide.ways.make.fixed, 50, 1)
+        and FracIs(hide.ways.make.market, 900, 1))
+    T.check("ways: a reagent nobody makes is only bought", made.choices[1].ways.buy == made.choices[1]
+        and made.choices[1].ways.make == nil)
+    local onlyMade = Leggings(NONE).choices[2]
+    T.check("ways: a reagent without a price is only made", onlyMade.ways.make == onlyMade and onlyMade.ways.buy == nil)
+    local tooOld = Leggings(market(1250, 3)).choices[2]
+    T.check("ways: a price too old is no way to buy", tooOld.how == "make" and tooOld.ways.buy == nil)
+
+    -- At every depth, under the way taken and under the one not taken: 51 is made from
+    -- 52 (10 against 100) or bought, 50 made from 51 (10) or bought for `price`.
+    local J = Recipe(1, 100, 1, { { 50, 1 } })
+    local DEEP = { [1] = J, [2] = Recipe(2, 50, 1, { { 51, 1 } }), [3] = Recipe(3, 51, 1, { { 52, 1 } }),
+                   [4] = Recipe(4, 51, 1, { { 53, 1 } }) }
+    for _, case in ipairs({ { 500, "make" }, { 5, "buy" } }) do
+        local top = JudgeOne(J, { recipes = DEEP, facts = { [100] = { sell = 1000, bind = 0 } }, prices = {
+            [50] = market(case[1]), [51] = market(100), [52] = market(10), [53] = market(20) } }).choices[1]
+        local inner = top.ways.make.parts[1].option
+        T.check("ways: two levels down, the reagent " .. case[2], top.how == case[2] and inner.how == "make"
+            and inner.ways.make == inner and inner.ways.buy.price == 100
+            and inner.parts[1].option.ways.buy.price == 10)
+        T.check("ways: the best of two makers, the reagent " .. case[2], inner.ways.make.maker.id == 3)
+    end
+
+    -- the choices of rows without a cost
+    local missing = Leggings(market(1250), { prices = { [4304] = market(350), [8171] = market(900), [8150] = fixed(50) } })
+    T.check("choices: on a row with a missing price", missing.group == "unjudged" and missing.tree == nil
+        and #missing.choices == 3 and missing.choices[3].how == "missing" and missing.choices[3].ways == nil
+        and missing.choices[2].ways.make ~= nil)
+    T.check("choices: those of the tree the row was judged on", made.choices == made.tree.choices)
+    -- 50 is made with a bound 60 the player has none of, so the row is judged with 50 bought
+    local K = Recipe(1, 100, 1, { { 50, 1 } })
+    local barred = JudgeOne(K, { recipes = { [1] = K, [2] = Recipe(2, 50, 1, { { 60, 1 } }) },
+        prices = { [50] = market(300) }, facts = { [100] = { sell = 1000, bind = 0 }, [60] = { sell = 5, bind = 1 } } })
+    T.check("choices: of the second tree when a bound reagent is short", barred.group == "earns"
+        and barred.choices == barred.tree.choices and barred.choices[1].how == "buy"
+        and barred.choices[1].ways.make == nil)
+    local odd = JudgeOne(Recipe(6, 8212, 1, { { 4304, 1 } }, { odd = "no item" }),
+        { facts = LEGGINGS_FACTS, market = { [8212] = market(20000) } })
+    T.check("choices: an odd row has none, nor an auction sale", odd.choices == nil and odd.auction == nil)
+
+    -- the sale at the auction house, whatever the mode
+    local listed = { market = { [8212] = market(20000) } }
+    local row = Leggings(market(1250), listed)
+    T.check("auction sale: beside the vendor's", row.S == 11585 and row.saleInfo == nil and row.auction.S == 19000
+        and row.auction.vendorS == 11585 and row.auction.note == nil and row.auction.info.price == 20000
+        and row.auction.disagree == false, row.auction and row.auction.S)
+    T.check("auction sale: no price, the vendor's counts", made.auction.S == 11585
+        and made.auction.note == "no auction price" and made.saleNote == nil and made.auction.info == nil)
+    listed.mode = "auction"
+    local sold = Leggings(market(1250), listed)
+    T.check("auction sale: the row's own when selling there", sold.S == 19000 and sold.auction.S == 19000
+        and sold.auction.info == sold.saleInfo)
+    local dis = market(20000); dis.disagree = true
+    local disputed = Leggings(market(1250), { market = { [8212] = dis } })
+    T.check("auction sale: a disputed price marks it, not the row", disputed.auction.disagree == true
+        and disputed.tags.disagree == false)
+    local loading = Leggings(market(1250), { facts = { [8212] = false } })
+    T.check("auction sale: none while the item loads", loading.group == "unjudged" and loading.auction == nil
+        and loading.choices ~= nil)
+end)
+
+-- A row as text, a line a field, without the ways, the choices and the auction sale:
+-- a recipe as its id, a price as its kind and copper, a fraction as n/d.
+local function RowText(row)
+    local LEFT_OUT = { ways = true, choices = true, auction = true }
+    local function Text(value)
+        if type(value) ~= "table" then return tostring(value) end
+        if value.reagents then return "R" .. value.id end
+        if value.source then return value.kind .. ":" .. tostring(value.price) end
+        if value.n and value.d then return value.n .. "/" .. value.d end
+        local keys, out = {}, {}
+        for k in pairs(value) do if not LEFT_OUT[k] then keys[#keys + 1] = k end end
+        table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+        for _, k in ipairs(keys) do
+            out[#out + 1] = (type(k) == "number" and k <= #value and "" or k .. "=") .. Text(value[k])
+        end
+        return "{" .. table.concat(out, " ") .. "}"
+    end
+    local fields = {}
+    for k, v in pairs(row) do
+        if not LEFT_OUT[k] then fields[#fields + 1] = k .. "=" .. Text(v) end
+    end
+    table.sort(fields)
+    return table.concat(fields, "\n")
+end
+
+-- Whole rows, written down before the engine kept both ways: nothing else in them moved.
+T.section("both ways kept: every other field as it was", function()
+    local YARN = Recipe(1, 100, 1, { { 50, 1 } })
+    local BONE = Recipe(2, 100, 1, { { 60, 2 }, { 50, 1 } })
+    local SPIN = Recipe(3, 50, 2, { { 51, 1 } })
+    local SELLS = { [100] = { sell = 500, bind = 0 }, [60] = { sell = 25, bind = 1 } }
+    local WANT = {
+["made, stock and ten crafts"] = [[
+C=9998
+F_b=0
+M_b=9998
+S=11585
+S_b=11585
+Z_b=1000
+batch=1
+group=earns
+items={{have=100 info=market:499 itemId=4304 kind=market never=578 payAll=528 paySingle=535 price=499 units=16/1} {have=0 info=market:691 itemId=8171 kind=market never=800 payAll=731 paySingle=984 price=691 units=2/1} {have=18 info=market:283 itemId=8150 kind=market never=327 payAll=299 paySingle=576 price=283 units=2/1} {have=0 info=market:33 itemId=8153 kind=market never=38 payAll=34 paySingle=326 price=33 units=2/1}}
+layout={{depth=1 how=buy info=market:499 item={have=100 info=market:499 itemId=4304 kind=market never=578 payAll=528 paySingle=535 price=499 units=16/1} itemId=4304 kind=market price=499 units=16/1} {depth=1 each=974 have=0 how=make itemId=8172 made={itemId=8172 maker=R10482 orBuy=1031 units=2/1} maker=R10482 parts={{depth=2 how=buy info=market:691 item={have=0 info=market:691 itemId=8171 kind=market never=800 payAll=731 paySingle=984 price=691 units=2/1} itemId=8171 kind=market price=691 units=2/1} {depth=2 how=buy info=market:283 item={have=18 info=market:283 itemId=8150 kind=market never=327 payAll=299 paySingle=576 price=283 units=2/1} itemId=8150 kind=market price=283 units=2/1}} units=2/1} {depth=1 how=buy info=market:33 item={have=0 info=market:33 itemId=8153 kind=market never=38 payAll=34 paySingle=326 price=33 units=2/1} itemId=8153 kind=market price=33 units=2/1}}
+leaves=1587
+leavesAtPay=1009
+made={{itemId=8172 maker=R10482 orBuy=1031 units=2/1}}
+recipe=R10572
+room=1.0587117423485
+stockCrafts=0
+tags={cooldown=false disagree=false}
+totals={crafts=10 items={4304={buy=60 have=100 need=160} 8150={buy=2 have=18 need=20} 8153={buy=20 have=0 need=20} 8171={buy=20 have=0 need=20} 8172={buy=0 have=0 need=20}} makes={8172={crafts=20 leftover=0}} short={} spendNow=44986}
+tree={leaves={{info=market:499 itemId=4304 kind=market price=499 units=16/1} {info=market:691 itemId=8171 kind=market price=691 units=2/1} {info=market:283 itemId=8150 kind=market price=283 units=2/1} {info=market:33 itemId=8153 kind=market price=33 units=2/1}} made={{crafts=2/1 fixedPart=0/1 itemId=8172 maker=R10482 marketPart=974/1 places={2/1} units=2/1}} mixed={}}
+vendorS=11585]],
+["falls, all bought"] = [[
+C=8200
+F_b=0
+M_b=8200
+S=11585
+S_b=11585
+Z_b=5000
+above={4304 8172 8153}
+batch=1
+group=falls
+items={{have=0 info=market:350 itemId=4304 kind=market never=494 payAll=281 paySingle=249 price=350 units=16/1} {have=0 info=market:1250 itemId=8172 kind=market never=1766 payAll=1003 paySingle=442 price=1250 units=2/1} {have=0 info=market:50 itemId=8153 kind=market never=70 payAll=40 paySingle=-758 price=50 units=2/1}}
+layout={{depth=1 how=buy info=market:350 item={have=0 info=market:350 itemId=4304 kind=market never=494 payAll=281 paySingle=249 price=350 units=16/1} itemId=4304 kind=market price=350 units=16/1} {depth=1 how=buy info=market:1250 item={have=0 info=market:1250 itemId=8172 kind=market never=1766 payAll=1003 paySingle=442 price=1250 units=2/1} itemId=8172 kind=market price=1250 units=2/1} {depth=1 how=buy info=market:50 item={have=0 info=market:50 itemId=8153 kind=market never=70 payAll=40 paySingle=-758 price=50 units=2/1} itemId=8153 kind=market price=50 units=2/1}}
+leaves=3385
+leavesAtPay=5003
+made={}
+recipe=R10572
+room=0.8030487804878
+stockCrafts=0
+tags={cooldown=false disagree=false}
+tree={leaves={{info=market:350 itemId=4304 kind=market price=350 units=16/1} {info=market:1250 itemId=8172 kind=market price=1250 units=2/1} {info=market:50 itemId=8153 kind=market price=50 units=2/1}} made={} mixed={}}
+vendorS=11585]],
+["a batch of two, sold at auction"] = [[
+C=201
+F_b=0
+M_b=401
+S=760
+S_b=1520
+Z_b=0
+batch=2
+group=earns
+items={{have=0 info=market:401 itemId=51 kind=market never=1520 payAll=1520 paySingle=1520 price=401 units=1/2}}
+layout={{depth=1 each=201 have=0 how=make itemId=50 made={itemId=50 maker=R3 orBuy=760 units=1/1} maker=R3 parts={{depth=2 how=buy info=market:401 item={have=0 info=market:401 itemId=51 kind=market never=1520 payAll=1520 paySingle=1520 price=401 units=1/2} itemId=51 kind=market price=401 units=1/2}} units=1/1}}
+leaves=559
+leavesAtPay=0
+made={{itemId=50 maker=R3 orBuy=760 units=1/1}}
+recipe=R1
+room=3.7905236907731
+saleInfo=market:800
+stockCrafts=0
+tags={batch=2 cooldown=false disagree=false}
+tree={leaves={{info=market:401 itemId=51 kind=market price=401 units=1/2}} made={{crafts=1/2 fixedPart=0/1 itemId=50 maker=R3 marketPart=401/2 places={1/2} units=1/1}} mixed={}}
+vendorS=500]],
+["a bound reagent owned"] = [[
+C=80
+F_b=80
+M_b=0
+S=500
+S_b=500
+Z_b=0
+batch=1
+boundCrafts={crafts=2 items={60}}
+group=earns
+items={{have=5 info=none:nil itemId=60 kind=bound price=25 units=2/1} {have=0 info=fixed:30 itemId=50 kind=fixed price=30 units=1/1}}
+layout={{depth=1 how=bound info=none:nil item={have=5 info=none:nil itemId=60 kind=bound price=25 units=2/1} itemId=60 kind=bound price=25 units=2/1} {depth=1 how=buy info=fixed:30 item={have=0 info=fixed:30 itemId=50 kind=fixed price=30 units=1/1} itemId=50 kind=fixed price=30 units=1/1}}
+leaves=420
+made={}
+recipe=R2
+stockCrafts=0
+tags={cooldown=false disagree=false}
+tree={leaves={{info=none:nil itemId=60 kind=bound price=25 units=2/1} {info=fixed:30 itemId=50 kind=fixed price=30 units=1/1}} made={} mixed={}}
+vendorS=500]],
+["a price missing"] = [[
+S=500
+group=unjudged
+items={{have=5 info=none:nil itemId=60 kind=bound price=25 units=2/1}}
+layout={{depth=1 how=bound info=none:nil item={have=5 info=none:nil itemId=60 kind=bound price=25 units=2/1} itemId=60 kind=bound price=25 units=2/1} {depth=1 how=missing info=none:nil itemId=50 units=1/1}}
+made={}
+reason={itemId=50 kind=noPrice}
+recipe=R2
+stockCrafts=0
+tags={cooldown=false disagree=false}
+vendorS=500]],
+["never"] = [[
+C=900
+F_b=900
+M_b=0
+S=500
+S_b=500
+Z_b=0
+batch=1
+group=never
+items={{have=0 info=fixed:900 itemId=50 kind=fixed price=900 units=1/1}}
+layout={{depth=1 how=buy info=fixed:900 item={have=0 info=fixed:900 itemId=50 kind=fixed price=900 units=1/1} itemId=50 kind=fixed price=900 units=1/1}}
+leaves=-400
+made={}
+recipe=R1
+stockCrafts=0
+tags={cooldown=false disagree=false}
+tree={leaves={{info=fixed:900 itemId=50 kind=fixed price=900 units=1/1}} made={} mixed={}}
+vendorS=500]],
+["odd"] = [[
+group=unjudged
+items={}
+made={}
+reason={kind=odd odd=no item}
+recipe=R6
+stockCrafts=0
+tags={cooldown=false disagree=false}]],
+    }
+    local rows = {
+        ["made, stock and ten crafts"] = PasteLeggings({ [4304] = 100, [8150] = 18 }, 10, 1000),
+        ["falls, all bought"] = JudgeOne(LEGGINGS, { prices = LEGGINGS_PRICES, facts = LEGGINGS_FACTS, minLeave = 5000 }),
+        ["a batch of two, sold at auction"] = JudgeOne(YARN, { mode = "auction", facts = SELLS,
+            recipes = { [1] = YARN, [3] = SPIN }, prices = { [50] = market(300), [51] = market(401) },
+            market = { [100] = market(800) } }),
+        ["a bound reagent owned"] = JudgeOne(BONE, { facts = SELLS, prices = { [50] = fixed(30) }, stock = { [60] = 5 } }),
+        ["a price missing"] = JudgeOne(BONE, { facts = SELLS, stock = { [60] = 5 } }),
+        ["never"] = JudgeOne(YARN, { facts = SELLS, prices = { [50] = fixed(900) } }),
+        ["odd"] = JudgeOne(Recipe(6, 100, 1, { { 51, 1 } }, { odd = "no item" }), { facts = SELLS }),
+    }
+    for name, want in pairs(WANT) do T.eq("as it was: " .. name, RowText(rows[name]), want) end
 end)
 
 T.finish()
