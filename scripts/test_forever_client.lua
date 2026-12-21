@@ -207,7 +207,7 @@ local SURFACE = { "IsOpen", "AnchorFrame", "PanelOffsetX", "GetLine", "NoDataPro
                   "StartTrainer", "TrainerInfo", "TrainerServices", "RunTrainerDiagnostic",
                   "BagContents", "IsSelfFoundCharacter", "Now", "RunStockDiagnostic",
                   "KnowsSpell", "ItemTooltipText", "ColorblindMode",
-                  "RecipeBook", "RecipeCount", "ItemFacts", "BuildString" }
+                  "RecipeBook", "RecipeCount", "RecipeCooldown", "ItemFacts", "BuildString" }
 
 -- Names of the functions an adapter installs.
 local function methodNames(client)
@@ -1090,6 +1090,7 @@ section("recipe book", function()
     local addon = loadAdapter(16001, 18, 18)
     local Client = addon.Client
     local Basic, Finishing = Enum.CraftingReagentType.Basic, Enum.CraftingReagentType.Finishing
+    local Modifying = Enum.CraftingReagentType.Modifying
     local function slot(itemId, count, extra)
         local s = { reagentType = Basic, required = true, quantityRequired = count, dataSlotType = 1,
                     reagents = { { itemID = itemId } } }
@@ -1119,8 +1120,19 @@ section("recipe book", function()
                              reagents = { { itemID = 2592 } } } } },
         [9009] = { outputItemID = 9109, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {
             slot(2589, 1), slot(2592, 0, { required = false }) } },
+        -- Slots the player fills with a reagent of their choice: required, then not.
+        [9010] = { outputItemID = 9110, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {
+            slot(7777, 5, { reagentType = Modifying }), slot(2589, 1) } },
+        [9011] = { outputItemID = 9111, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {
+            slot(7777, 5, { reagentType = Modifying, required = false }), slot(2589, 1) } },
+        [9012] = { outputItemID = 9112, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {
+            slot(7777, 5, { reagentType = Finishing }) } },
+        -- The recipe does not say how many it makes.
+        [9013] = { outputItemID = 9113, quantityMin = 0, quantityMax = 0, reagentSlotSchematics = { slot(2589, 1) } },
+        [9014] = { outputItemID = 9114, reagentSlotSchematics = { slot(2589, 1) } },
     }
-    local ids = { 10572, 10482, 18560, 9001, 9002, 9003, 9004, 9005, 9006, 9007, 9008, 9009 }
+    local ids = { 10572, 10482, 18560, 9001, 9002, 9003, 9004, 9005, 9006, 9007, 9008, 9009,
+                  9010, 9011, 9012, 9013, 9014 }
     local infos = {}
     for _, id in ipairs(ids) do infos[id] = { recipeID = id, name = "Recipe " .. id, learned = id ~= 10482 } end
     local cooldowns = { [18560] = { 345600, true, 0, 0 } }
@@ -1184,6 +1196,13 @@ section("recipe book", function()
     check(p .. "a reagent without a count -> no count", r[9008] and r[9008].odd == "no count",
         r[9008] and r[9008].odd)
     check(p .. "an optional slot's count is not asked", r[9009] and r[9009].odd == nil, r[9009] and r[9009].odd)
+    check(p .. "a required slot of another type -> a reagent to choose", r[9010] and r[9010].odd == "a reagent to choose"
+        and r[9012] and r[9012].odd == "a reagent to choose", r[9010] and r[9010].odd)
+    check(p .. "an optional slot of another type is ignored", r[9011] and r[9011].odd == nil and #r[9011].reagents == 1,
+        r[9011] and r[9011].odd)
+    check(p .. "a recipe that makes 0 items -> no count", r[9013] and r[9013].odd == "no count", r[9013] and r[9013].odd)
+    check(p .. "a recipe without an item count -> no count", r[9014] and r[9014].odd == "no count",
+        r[9014] and r[9014].odd)
 
     -- No recipe cooldown now: the spell's base cooldown says it has one.
     cooldowns[18560] = { 0, false, 0, 0 }
@@ -1191,6 +1210,8 @@ section("recipe book", function()
     book = Client:RecipeBook()
     check(p .. "cooldown from GetSpellBaseCooldown", book and book.recipes[18560].cooldown == true
         and book.recipes[18560].cooldownBy == "spell")
+    check(p .. "one recipe's cooldown asked alone", Client:RecipeCooldown(18560) == "spell"
+        and Client:RecipeCooldown(10572) == nil)
     -- Charges count as a cooldown.
     baseCooldowns[18560] = nil
     cooldowns[18560] = { nil, false, 2, 2 }
@@ -1202,6 +1223,7 @@ section("recipe book", function()
     book = Client:RecipeBook()
     check(p .. "no cooldown calls -> recorded, no cooldown", book and book.cooldownCalls.recipe == false
         and book.cooldownCalls.spell == false and book.recipes[18560].cooldown == false)
+    check(p .. "no cooldown calls -> none told for one recipe", Client:RecipeCooldown(18560) == nil)
     C_TradeSkillUI.GetRecipeCooldown, _G.GetSpellBaseCooldown = savedCd, savedBase
 
     check(p .. "RecipeCount with the window open", Client:RecipeCount() == #ids, Client:RecipeCount())
@@ -1234,6 +1256,10 @@ section("recipe book", function()
     check(p .. "item facts: a cached item asks for nothing", #loads == 0)
     check(p .. "item facts: not cached -> nil", Client:ItemFacts(4304) == nil)
     check(p .. "item facts: not cached -> the data is requested once", #loads == 1 and loads[1] == 4304)
+    -- Data that does not say the sell value: not known is not "sells to no vendor".
+    cached[4305] = true
+    _G.C_Item.GetItemInfo = function() return "Bolt", "link", 1, 1, 1, "Trade Goods", "Cloth", 20, "", 1, nil, 7, 5, 0 end
+    check(p .. "item facts: no sell value in the data -> nil", Client:ItemFacts(4305) == nil)
     _G.C_Item.GetItemInfo = savedItemInfo
     _G.C_Item.IsItemDataCachedByID, _G.C_Item.RequestLoadItemDataByID = nil, nil
 

@@ -197,10 +197,12 @@ end
 -- The item reagents of a recipe schematic, in slot order:
 -- { { itemId, count }, ... }, plus "not an item" when a reagent slot holds no
 -- item (a currency slot, or no itemID on its first reagent), or "no count"
--- when it does not say how many (a count of 0 would make the reagent free);
--- the first of the two met. Only basic
--- slots the craft requires count; optional, finishing and modifying slots do
--- not (CraftingReagentSlotSchematic:
+-- when it does not say how many (a count of 0 would make the reagent free), or
+-- "a reagent to choose" when the craft requires a slot that is not basic: the
+-- player picks what goes in, so its cost is not known (Blizzard has the case as
+-- ProfessionsUtil.IsReagentSlotModifyingRequired,
+-- Blizzard_FrameXMLUtil/ProfessionsUtil.lua:136). The first of them met. Slots the
+-- craft does not require do not count (CraftingReagentSlotSchematic:
 -- Blizzard_APIDocumentationGenerated/TradeSkillUITypesDocumentation.lua:243-259;
 -- `required` is never nil there, so only an explicit false leaves a slot out).
 -- The recipe book and the /lp diag forever reagent check both read slots here.
@@ -209,7 +211,11 @@ local function ReagentSlots(schematic)
     local slotTypes = Enum.TradeskillSlotDataType
     local currency = slotTypes and slotTypes.Currency
     for _, slot in ipairs(schematic.reagentSlotSchematics or {}) do
-        if slot.reagentType == Enum.CraftingReagentType.Basic and slot.required ~= false then
+        if slot.required == false then
+            -- optional: the craft works without it
+        elseif slot.reagentType ~= Enum.CraftingReagentType.Basic then
+            odd = odd or "a reagent to choose"
+        else
             local first = slot.reagents and slot.reagents[1]
             if (currency ~= nil and slot.dataSlotType == currency) or not (first and first.itemID) then
                 odd = odd or "not an item"
@@ -232,7 +238,7 @@ end
 -- GetRecipeCooldown answers only while the recipe is cooling down; the base
 -- cooldown also covers a recipe that is ready now.
 -- Verify in game: GetSpellBaseCooldown of a transmute or Mooncloth is above 0.
-local function RecipeCooldown(recipeId, recipeCall, spellCall)
+local function ReadCooldown(recipeId, recipeCall, spellCall)
     if recipeCall then
         local ok, cooldown, _, _, maxCharges = pcall(recipeCall, recipeId)
         if ok then
@@ -291,7 +297,7 @@ local function BookRecipe(recipeId, recipeCall, spellCall)
     else
         entry.odd = "no schematic"
     end
-    entry.cooldownBy = RecipeCooldown(recipeId, recipeCall, spellCall)
+    entry.cooldownBy = ReadCooldown(recipeId, recipeCall, spellCall)
     entry.cooldown = entry.cooldownBy ~= nil
     entry.needs = RecipeNeeds(recipeId)
     return entry
@@ -326,6 +332,12 @@ end
 function Client:RecipeCount()
     if not self:IsOpen() then return nil end
     return #(C_TradeSkillUI.GetAllRecipeIDs() or {})
+end
+
+-- Which call tells of a cooldown of this recipe now ("recipe", "charges" or
+-- "spell"); nil when none does, which is no proof that it has none.
+function Client:RecipeCooldown(recipeId)
+    return ReadCooldown(recipeId, C_TradeSkillUI.GetRecipeCooldown, _G.GetSpellBaseCooldown)
 end
 
 -- An item's vendor sell value in copper (11th return of C_Item.GetItemInfo)

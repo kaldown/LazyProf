@@ -324,6 +324,7 @@ section("classic", function()
     -- string are read here too.
     check(p .. "RecipeBook -> nil", Client:RecipeBook() == nil)
     check(p .. "RecipeCount -> nil", Client:RecipeCount() == nil)
+    check(p .. "RecipeCooldown -> nil", Client:RecipeCooldown(18560) == nil)
     local savedItemInfo = _G.GetItemInfo
     _G.GetItemInfo = function(itemId)
         if itemId ~= 8212 then return nil end

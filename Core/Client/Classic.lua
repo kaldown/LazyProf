@@ -155,6 +155,10 @@ function Client:RecipeCount()
     return nil
 end
 
+function Client:RecipeCooldown(recipeId)
+    return nil
+end
+
 -- An item's vendor sell value in copper (11th return of GetItemInfo) and bind
 -- type (14th); nil while the client has no data for it.
 function Client:ItemFacts(itemId)
