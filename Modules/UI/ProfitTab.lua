@@ -1,6 +1,5 @@
 -- Modules/UI/ProfitTab.lua
--- The Profit tab of the LazyProf window (WoW Forever, the option
--- profile.profit.view): its head and the clicks of its list. Thin: every
+-- The Profit tab of the LazyProf window (WoW Forever, always there): its head and the clicks of its list. Thin: every
 -- figure and every text of the list comes from the profit view
 -- (Modules/Profit/View.lua, LazyProf.ProfitView) over the state
 -- Profit:TabState gives; this file places controls and passes clicks on.

@@ -7,9 +7,9 @@ All notable changes to LazyProf will be documented in this file.
 ### Added
 
 - `/lp diag profit` (WoW Forever): which of your learned recipes earn when the reagents are bought and the result is sold to a vendor or at the auction house, with the most worth paying per reagent.
-- A Profit tab (WoW Forever, option "Profit view" under "Craft for profit", off by default): the recipes you know, sorted by what a craft leaves or by its return, with what a craft costs, what it leaves and the most to pay per reagent. Sell to a vendor (sure) or at auction (if it sells), and set the amount a craft must leave.
+- A Profit tab (WoW Forever, always there for a profession you have): the recipes you know, sorted by what a craft leaves or by its return, with what a craft costs, what it leaves and the most to pay per reagent. Sell to a vendor (sure) or at auction (if it sells), and set the amount a craft must leave.
 - A price of your own for a reagent: click its Today figure and type an amount. It is kept per auction house and counts only for buying.
-- At a profession's skill cap, with the Profit view on, the window shows Profit and Shopping and no Crafts tab.
+- At a profession's skill cap the window shows Profit and Shopping and no Crafts tab.
 
 ## [0.14.0] - 2026-12-03
 

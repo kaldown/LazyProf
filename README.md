@@ -78,7 +78,7 @@ An Auctionator price from a scan you made this session (since login or /reload) 
 5. **Minimap button** (addon compartment on WoW Forever) - Plan any profession without opening it
    - Left-click: Open profession browser
    - Right-click: Open settings
-6. **Craft for profit (WoW Forever)** - With "Profit view" on, a Profit tab lists the recipes you know, sorted by what a craft leaves or by its return, with what a craft costs and the most to pay per reagent. At a profession's skill cap it replaces the Crafts tab
+6. **Craft for profit (WoW Forever)** - The Profit tab lists the recipes you know, sorted by what a craft leaves or by its return, with what a craft costs and the most to pay per reagent. At a profession's skill cap it replaces the Crafts tab
 7. **At a vendor** - If the vendor sells reagents on your list, the LazyProf panel next to the merchant window buys them
 
 The merchant panel uses the shopping list of the path you last looked at in this play session, so open the profession (or the LazyProf window) once before shopping.
@@ -103,7 +103,6 @@ Access via `/lp` or the Interface Options panel:
 - **Include alt characters** - Count materials on all your characters as owned (on by default; requires Syndicator)
 - **Include guild bank** - Count guild bank materials as owned (off by default; requires Syndicator)
 - **Include recipes bought with currency** - Suggest recipes sold for a currency (such as Merchant's Favor) even before you learn them (off by default)
-- **Profit view** - Adds the Profit tab (WoW Forever only, off by default; under "Craft for profit")
 - **Reset panel positions** - Move the window and panels back to their default place and size (also `/lp resetpanels`)
 
 Without Syndicator the three stock options are greyed out and only the bags of the character you play are counted; with bank or alts switched on, the Shopping tab says so in its first line.

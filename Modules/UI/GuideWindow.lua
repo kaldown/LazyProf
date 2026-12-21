@@ -44,8 +44,7 @@
 -- built as plain data by Modules/Guide/Views.lua from the stages of the path
 -- (Modules/Guide/Stages.lua) and drawn by Widgets/RowList.lua. Position,
 -- closed state and combat hide/restore belong to Widgets/PanelShell.lua.
--- The Profit tab (WoW Forever, the option profile.profit.view, a profession
--- the character has): below the profession's cap the tabs are Crafts,
+-- The Profit tab (WoW Forever, always; a profession the character has): below the profession's cap the tabs are Crafts,
 -- Shopping, Profit; at the cap Profit, Shopping (leveling is over). The cap is
 -- read from the character's skill against the profession's last milestone,
 -- never from the path (a notice has none). The leveling top - target row,
@@ -399,12 +398,11 @@ local function SkillAndCap(mode, profKey)
 end
 
 local function ProfitOn()
-    local profit = LazyProf.db.profile.profit
-    return (profit and profit.view and LazyProf.ClientFamily == "forever") and true or false
+    return LazyProf.ClientFamily == "forever"
 end
 
--- The profession the Profit tab is about, or nil when there is none: the
--- option on, WoW Forever, and a profession the character has. Docked: the
+-- The profession the Profit tab is about, or nil when there is none: WoW
+-- Forever and a profession the character has. Docked: the
 -- open profession window's line (there also while the planner shows only a
 -- notice) - but while the path shown is still another profession's (the
 -- window switched professions, the new path is on its way) the strip stays
@@ -441,18 +439,12 @@ function GuideWindow:AtCap(profKey)
 end
 
 -- Planning a profession the character has, at its cap, on WoW Forever: there
--- the Profit option decides whether a saved "Plan from skill 1" is used.
+-- "Plan from skill 1" is not offered and a saved what-if is not used (it
+-- stays saved; below the cap it is used again).
 local function PlanningAtCap(profKey)
     if LazyProf.ClientFamily ~= "forever" then return false end
     if (LazyProf.Client:ProfessionRank(profKey) or 0) <= 0 then return false end
     return AtCapIn("planning", profKey)
-end
-
--- With the Profit view on, "Plan from skill 1" is not offered at the cap and
--- a saved what-if is not used there (it stays saved; switching the option
--- off brings it back).
-local function PlanningAtProfitCap(profKey)
-    return ProfitOn() and PlanningAtCap(profKey)
 end
 
 -- The tab keys the strip shows, left to right.
@@ -1426,7 +1418,7 @@ end
 function GuideWindow:LoadPlanning(profKey, reason)
     local planFromOne = LazyProf.CharStore:Get().planFromOne
     local fromOne = planFromOne and planFromOne[profKey] or false
-    if fromOne and PlanningAtProfitCap(profKey) then fromOne = false end
+    if fromOne and PlanningAtCap(profKey) then fromOne = false end
     local path, noticeKey = LazyProf.Pathfinder:CalculateForProfession(profKey, {
         planFromOne = fromOne,
         reason = reason,
@@ -1847,20 +1839,6 @@ function GuideWindow:OnSliderReleased(value)
         self:ShowTarget(target)
         self.targetInput:SetValue(self.slider:GetValue())
     end
-end
-
--- The Profit view switched on or off in the options: the strip and the tab
--- are drawn again. A planning view is planned again only when the option
--- changes its path: a "Plan from skill 1" saved for a profession the
--- character has at its cap (PlanningAtProfitCap).
-function GuideWindow:OnProfitOption()
-    local planning = self.planning
-    local saved = LazyProf.CharStore:Get().planFromOne
-    if planning and saved and saved[planning.profKey] and PlanningAtCap(planning.profKey) then
-        self:LoadPlanning(planning.profKey, "profit view changed")
-        if self.mode == "planning" then return end
-    end
-    self:Refresh()
 end
 
 -- "More options" / "Fewer options": remembered in the settings.

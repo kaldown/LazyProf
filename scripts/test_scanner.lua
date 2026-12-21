@@ -459,26 +459,14 @@ end)
 T.section("profit settings", function()
     fresh()
     local d = LazyProf.defaults.profile.profit
-    T.check("defaults: minLeave, mode, view, sort", d.minLeave == 1000 and d.mode == "vendor" and d.view == false and d.sort == "leaves")
+    T.check("defaults: minLeave, mode, sort, no view switch", d.minLeave == 1000 and d.mode == "vendor" and d.view == nil and d.sort == "leaves")
     T.check("defaults: no maxCost key (nil means none)", d.maxCost == nil and rawget(d, "maxCost") == nil)
     T.check("defaults: own prices are account data, cleared by ResetDB", type(LazyProf.defaults.global.profitYourPrices) == "table")
-    local group = LazyProf.options.args.profit
-    T.check("options: a Craft for profit group at 2.5", group and group.order == 2.5 and group.args.profitView and group.args.profitView.type == "toggle")
-    LazyProf.ClientFamily = "classic"
-    T.check("options: hidden on Classic", group.hidden() == true)
-    LazyProf.ClientFamily = "forever"
-    T.check("options: shown on Forever", group.hidden() == false)
-    local view = group.args.profitView
-    LazyProf.db.profile.profit = { minLeave = 700, mode = "auction", view = false }
-    local called = 0
-    LazyProf.GuideWindow = { OnProfitOption = function() called = called + 1 end }
-    view.set(nil, true)
-    T.check("the toggle saves and tells the window", LazyProf.db.profile.profit.view == true and view.get() == true and called == 1
-        and LazyProf.db.profile.profit.minLeave == 700 and LazyProf.db.profile.profit.mode == "auction")
-    LazyProf.GuideWindow = {}
-    view.set(nil, false)
-    T.check("without the hook the toggle still saves", LazyProf.db.profile.profit.view == false)
-    LazyProf.GuideWindow = nil
+    T.eq("options: no Profit view switch (the tab is always there on Forever)", LazyProf.options.args.profit, nil)
+    local sv = { profiles = { A = { profit = { view = true, minLeave = 700 } }, B = { profit = { view = false } }, C = {} } }
+    LazyProf.MigrateSettings(sv)
+    T.check("migrate: a saved switch is dropped, the rest kept", sv.profiles.A.profit.view == nil
+        and sv.profiles.A.profit.minLeave == 700 and sv.profiles.B.profit.view == nil and sv.profiles.C.profit == nil)
     for _, t in ipairs({ LazyProf.RESET_MESSAGE, LazyProf.options.args.debug.args.resetDB.confirmText, LazyProf.options.args.debug.args.resetDB.desc }) do
         T.check("a reset text names own prices and read lists", t:find("your own auction prices", 1, true) ~= nil
             and t:find("the recipe lists read for the Profit tab", 1, true) ~= nil, t)
@@ -514,7 +502,7 @@ T.section("profit settings against the real saved-settings library", function()
     local db = _G.LibStub("AceDB-3.0"):New("LazyProfDB", LazyProf.defaults, true)
     local p = db.profile.profit
     T.check("a saved profile keeps minLeave and mode", p.minLeave == 2500 and p.mode == "auction", p.minLeave)
-    T.check("and gains view and sort, with no maxCost", p.view == false and p.sort == "leaves" and p.maxCost == nil)
+    T.check("and gains sort, with no view and no maxCost", p.view == nil and p.sort == "leaves" and p.maxCost == nil)
     T.check("the saved account data is there before the reset",
         db.global.profitYourPrices.a and db.global.profitBooks.leatherworking)
     LazyProf.db = db

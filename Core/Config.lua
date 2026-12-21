@@ -6,9 +6,9 @@ local Constants = LazyProf.Constants
 LazyProf.defaults = {
     profile = {
         -- Craft for profit: a craft must leave at least minLeave copper; sell to vendor | auction
-        -- view: the Profit tab is on; sort: leaves | return | unsold; maxCost: copper or
-        -- none (no key: the saved-settings library cannot hold nil as a default)
-        profit = { minLeave = 1000, mode = "vendor", view = false, sort = "leaves" },
+        -- sort: leaves | return | unsold; maxCost: copper or none (no key: the
+        -- saved-settings library cannot hold nil as a default)
+        profit = { minLeave = 1000, mode = "vendor", sort = "leaves" },
         -- Pathfinding
         strategy = Constants.STRATEGY.CHEAPEST,
         materialResolution = Constants.MATERIAL_RESOLUTION.COST_COMPARE,
@@ -381,27 +381,6 @@ LazyProf.options = {
                 },
             },
         },
-        profit = {
-            name = "Craft for profit",
-            type = "group",
-            order = 2.5,
-            hidden = function() return LazyProf.ClientFamily ~= "forever" end,
-            args = {
-                profitView = {
-                    name = "Profit view",
-                    desc = "Adds a Profit tab: the recipes you know, sorted by what a craft leaves.",
-                    type = "toggle",
-                    order = 1,
-                    width = "full",
-                    get = function() return LazyProf.db.profile.profit.view == true end,
-                    set = function(_, v)
-                        LazyProf.db.profile.profit.view = v and true or false
-                        local window = LazyProf.GuideWindow
-                        if window and window.OnProfitOption then window:OnProfitOption() end
-                    end,
-                },
-            },
-        },
         pricing = {
             name = "Pricing",
             type = "group",
@@ -604,6 +583,8 @@ LazyProf.options = {
 --     are dropped: bank and alt stock come from the Syndicator addon.
 --   "Estimate from vendor sell value" (useVendorSellFallback) is dropped: a
 --     reagent without a vendor or auction price has no price.
+--   The "Profit view" switch (profit.view) is dropped: on WoW Forever the
+--     Profit tab is always there.
 function LazyProf.MigrateSettings(sv)
     if type(sv) ~= "table" then return end
     if type(sv.global) == "table" then
@@ -632,6 +613,7 @@ function LazyProf.MigrateSettings(sv)
             profile.showMissingMaterials = nil
             profile.calculateFromCurrentSkill = nil
             profile.useVendorSellFallback = nil
+            if type(profile.profit) == "table" then profile.profit.view = nil end
             if type(profile.panelPositions) == "table" then
                 profile.panelPositions.milestone = nil
                 profile.panelPositions.shoppingList = nil

@@ -208,7 +208,7 @@ T.section("the walk shoots every view of the live window", function()
     T.check("the run is kept in the saved table", type(run) == "table")
     T.eq("scenes shot, in order", names(run),
         "as-found,crafts,crafts-open-1,crafts-open-2,crafts-hover,recipe-details,other-recipes,"
-        .. "shopping,shopping-hover,crafts-more,shopping-more")
+        .. "shopping,shopping-hover,crafts-more,shopping-more,profit,profit-return,profit-auction")
     T.eq("one screenshot per scene", env.shots, #run.shots)
     T.eq("every screenshot answered ok", run.shots[3].result, "ok")
     T.eq("the clock of a screenshot is kept", run.shots[1].clock, "113026_181500")
@@ -264,7 +264,7 @@ T.section("the other recipes' scene is skipped when there is nothing to show", f
     text = report(run)
     T.check("without the panel: skipped, no error", text:find("\nother-recipes: skipped\n", 1, true) ~= nil, text)
     T.eq("without the panel: the other scenes", names(run),
-        "as-found,crafts,crafts-open-1,crafts-open-2,crafts-hover,recipe-details,shopping,crafts-more,shopping-more")
+        "as-found,crafts,crafts-open-1,crafts-open-2,crafts-hover,recipe-details,shopping,crafts-more,shopping-more,profit,profit-return,profit-auction")
 end)
 
 T.section("a list that scrolls is also shot at its end", function()
@@ -395,7 +395,7 @@ T.section("a failed or unanswered screenshot is recorded and the walk goes on", 
     T.eq("the failed one", run.shots[2].result, "failed")
     T.eq("the unanswered one", run.shots[3].result, "no answer")
     T.eq("the next one is fine", run.shots[4].result, "ok")
-    T.eq("all scenes were tried", #run.shots, 9)
+    T.eq("all scenes were tried (the Profit tab is always there on Forever)", #run.shots, 12)
 end)
 
 T.section("combat: no start, and a walk under way stops and tidies up", function()
@@ -421,7 +421,7 @@ T.section("combat: no start, and a walk under way stops and tidies up", function
     env.ui.runTimers()
     T.eq("one screenshot per round of timers, not two", env.shots - before, 1)
     T.check("the new walk ends", drive(env))
-    T.eq("with every scene once", #_G.LPShotsDB.run.shots, 9)
+    T.eq("with every scene once", #_G.LPShotsDB.run.shots, 12)
 end)
 
 T.section("a second start while walking is refused", function()
@@ -580,8 +580,8 @@ T.section("callbacks: start, status and done", function()
     })
     drive(env)
     T.check("onStart ran", seen.start)
-    T.check("onStatus ran per scene", seen.status >= 9, seen.status)
-    T.check("onDone has the count", tostring(seen.done):find("9 screenshots", 1, true) ~= nil, seen.done)
+    T.check("onStatus ran per scene", seen.status >= 12, seen.status)
+    T.check("onDone has the count", tostring(seen.done):find("12 screenshots", 1, true) ~= nil, seen.done)
 end)
 
 -- The panel -----------------------------------------------------------------------
@@ -655,7 +655,7 @@ T.section("the panel: two numbered buttons, and it says which one is next", func
     T.check("it says step 2", tostring(panel.step:GetText()):find("Step 2 of 2: press 2 now", 1, true) ~= nil, panel.step:GetText())
     T.check("button 2 is the marked one", panel.next == panel.reloadButton)
     T.check("the mark is shown", panel.mark:IsShown())
-    T.check("the status has the count", tostring(panel.status:GetText()):find("9 screenshots", 1, true) ~= nil,
+    T.check("the status has the count", tostring(panel.status:GetText()):find("12 screenshots", 1, true) ~= nil,
         panel.status:GetText())
     T.eq("a sound says it is done", env.ui.sounds[#env.ui.sounds], 8960)
     T.check("so does a line on the screen", tostring(env.screenMessage):find("press 2", 1, true) ~= nil, env.screenMessage)
@@ -664,7 +664,7 @@ T.section("the panel: two numbered buttons, and it says which one is next", func
     env.ui.runTimers()
     local run = _G.LPShotsDB.run
     T.eq("a last screenshot of the panel", run.shots[#run.shots].name, "probe-panel")
-    T.eq("ten screenshots asked for", env.shots, 10)
+    T.eq("thirteen screenshots asked for", env.shots, 13)
     env.ui.event("SCREENSHOT_SUCCEEDED")
     T.eq("it is answered like the others", run.shots[#run.shots].result, "ok")
     -- Closing the profession before pressing 2: the step is still there after.
@@ -749,7 +749,7 @@ local function profitEnv(atCap, noHouse, noWindow)
     local env = setup({ profit = true })
     local addon = env.addon
     addon.Client.GetLine = function() return "tailoring", atCap and 300 or 150, 300 end
-    addon.db.profile.profit = { view = true, minLeave = 1000, mode = "vendor", sort = "leaves" }
+    addon.db.profile.profit = { minLeave = 1000, mode = "vendor", sort = "leaves" }
     env.yours = {}
     addon.ProfitBook = {
         Capture = function() return { savedAt = 1, count = 5, recipes = {} }, { ms = 1 } end,
@@ -909,18 +909,6 @@ T.section("without an auction-house key the price box scene is skipped", functio
     T.check("the walk ends", drive(env))
     T.check("skipped", report(_G.LPShotsDB.run):find("\nprofit-price-box: skipped\n", 1, true) ~= nil)
     T.check("the other Profit scenes were shot", names(_G.LPShotsDB.run):find("profit-auction", 1, true) ~= nil)
-end)
-
-T.section("with the option off the report has no Profit line at all", function()
-    local env = profitEnv(false)
-    env.addon.db.profile.profit.view = false
-    env.window:Render()
-    env.walk:Start({})
-    T.check("the walk ends", drive(env))
-    local run = _G.LPShotsDB.run
-    T.eq("the old list of scenes", names(run),
-        "as-found,crafts,crafts-open-1,crafts-open-2,crafts-hover,recipe-details,shopping,crafts-more,shopping-more")
-    T.check("no line mentions Profit", report(run):lower():find("profit", 1, true) == nil, report(run))
 end)
 
 -- Run until the screenshot of scene `name` is asked for (not answered yet).

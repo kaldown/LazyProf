@@ -1,6 +1,6 @@
 -- scripts/test_profit_tab.lua
 --
--- The Profit tab in the window (WoW Forever, option profile.profit.view): its
+-- The Profit tab in the window (WoW Forever, always there): its
 -- head (status, Sell to, the amount a craft must leave, the order, the cost
 -- amount, the auction notice), the list drawn from the profit view, and what
 -- each click changes. The real window on the fake UI; the real Profit:TabState
@@ -54,7 +54,7 @@ local function load(opts)
     local addon = env.addon
     env.line = "tailoring"
     env.addon.Client.GetLine = function() return env.line, 300, 300 end
-    addon.db.profile.profit = { view = opts.view ~= false, minLeave = 1000, mode = "vendor", sort = "leaves" }
+    addon.db.profile.profit = { minLeave = 1000, mode = "vendor", sort = "leaves" }
     env.house = opts.house == nil and "EU-PvP-Alliance" or (opts.house or nil)
     env.judges, env.tabStates, env.yours = 0, 0, {}
 
@@ -494,7 +494,7 @@ T.section("no profession: nothing of an old judgement stays", function()
     local env = load()
     local window = env.window
     T.check("a state at first", window.profitState ~= nil)
-    env.addon.db.profile.profit.view = false
+    env.line = nil   -- no profession window line any more
     window:ProfitRows()
     T.eq("state cleared", window.profitState, nil)
     T.eq("prefs cleared", window.profitPrefs, nil)
@@ -561,12 +561,8 @@ T.section("combat hides it with the window", function()
     T.check("back", window.frame.shown and window.profitHead:IsVisible())
 end)
 
-T.section("the option off and Classic: nothing of it", function()
-    local env = load({ view = false })
-    T.eq("no Profit tab", env.window.tab, "path")
-    T.eq("no head built", env.window.profitHead, nil)
-    T.eq("nothing judged", env.judges, 0)
-    env = load({ family = "classic" })
+T.section("Classic: nothing of it", function()
+    local env = load({ family = "classic" })
     T.eq("Classic: no Profit tab", env.window.tab, "path")
     T.eq("Classic: no head built", env.window.profitHead, nil)
     T.eq("Classic: nothing judged", env.judges, 0)
@@ -736,11 +732,11 @@ T.section("events at the cap, the Profit tab shown", function()
     T.eq("a recalculation judges again", env.judges, 1)
     env.addon.Profit:Invalidate()
     env.judges = 0
-    window:OnProfitOption()
-    T.eq("the option: a redraw (judged when the cache is gone)", env.judges, 1)
+    window:Refresh()
+    T.eq("a redraw judges when the cache is gone", env.judges, 1)
     env.judges = 0
-    window:OnProfitOption()
-    T.eq("the option again: the cache answers", env.judges, 0)
+    window:Refresh()
+    T.eq("a redraw again: the cache answers", env.judges, 0)
 end)
 
 T.section("events below the cap", function()
@@ -799,8 +795,8 @@ T.section("the Profit tab not shown at the cap: nothing judges", function()
     T.eq("no planner call but the auction house's recalculation", env.planner, 1)
 end)
 
-T.section("the option off: every event as today", function()
-    local env = withEvents(load({ view = false }))
+T.section("Classic: every event as today", function()
+    local env = withEvents(load({ family = "classic" }))
     env.addon:OnBagUpdate("BAG_UPDATE", 0)
     env.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 4304, true)
     env.addon:ProfitInputChanged("vendor price")

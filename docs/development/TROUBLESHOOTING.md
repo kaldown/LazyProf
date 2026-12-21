@@ -351,11 +351,10 @@ profession, learned or not:
 craft costs and leaves, and the most to pay per reagent. WoW Forever only. The figures are the
 ones `/lp diag profit` prints for the same moment: if the two disagree, paste both.
 
-**Switch it on:** LazyProf options, "Craft for profit", "Profit view" (off by default).
-
-**Where it shows:** below the profession's skill cap the window has three tabs: Crafts, Shopping
-and Profit. At the cap the tabs are Profit and Shopping, with no Crafts tab: the window shows the tab you
-chose last, and Profit where that was Crafts. Switch the option off and the window is as it was.
+**Where it shows:** always, for a profession the character has; there is no setting for it. Below
+the profession's skill cap the window has three tabs: Crafts, Shopping and Profit. At the cap the
+tabs are Profit and Shopping, with no Crafts tab: the window shows the tab you chose last, and
+Profit where that was Crafts.
 
 **The head**
 
@@ -406,7 +405,6 @@ uses it, including when it is used at two places of one recipe.
 
 ### The Profit tab is missing
 
-- "Profit view" is off: LazyProf options, "Craft for profit".
 - The client is not WoW Forever: the tab is not built there.
 - The tab shows a line asking you to open the profession once: no list of its recipes is saved
   yet. Open the profession window once.

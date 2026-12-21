@@ -206,16 +206,22 @@ for _, family in ipairs({ "forever", "classic" }) do
         -- Two tabs; the path list first
         T.eq(p .. "three tabs", #window.TABS, 3)
         T.eq(p .. "a tab button per tab", #window.tabs.buttons, 3)
-        -- As today without the Profit option: two buttons shown, the third
-        -- hidden, the two with the anchors the tab widget gave them.
+        -- Classic: two buttons shown, the third hidden, the two with the
+        -- anchors the tab widget gave them. WoW Forever: the Profit tab too,
+        -- always (below the cap after Shopping).
         local tb = window.tabs.buttons
-        T.check(p .. "Crafts and Shopping shown, Profit hidden", tb[1].shown and tb[2].shown and not tb[3].shown)
+        if family == "forever" then
+            T.check(p .. "Crafts, Shopping and Profit shown", tb[1].shown and tb[2].shown and tb[3].shown)
+        else
+            T.check(p .. "Crafts and Shopping shown, Profit hidden", tb[1].shown and tb[2].shown and not tb[3].shown)
+        end
         local a1 = tb[1].points
         T.check(p .. "Crafts anchored to the window as before", #a1 == 1 and a1[1][1] == "TOPLEFT"
             and a1[1][2] == window.frame and a1[1][3] == "BOTTOMLEFT" and a1[1][4] == 11 and a1[1][5] == 2)
         local a2 = tb[2].points
         if family == "forever" then
-            T.eq(p .. "Shopping: left to the client's tab helper as before", #a2, 0)
+            T.check(p .. "Shopping after Crafts, Profit after Shopping", #a2 == 1 and a2[1][2] == tb[1]
+                and tb[3].points[1][2] == tb[2])
         else
             T.check(p .. "Shopping after Crafts as before", #a2 == 1 and a2[1][1] == "LEFT" and a2[1][2] == tb[1]
                 and a2[1][3] == "RIGHT" and a2[1][4] == -16 and a2[1][5] == 0)
@@ -2487,7 +2493,7 @@ T.section("requirement: the live notice drops the merchant path", function()
     T.check("live: the merchant path is dropped", window:MerchantRows() == nil)
 end)
 
--- The Profit tab (option profile.profit.view, WoW Forever only): below the
+-- The Profit tab (WoW Forever only, always there): below the
 -- cap Crafts, Shopping, Profit; at the cap Profit, Shopping. "At the cap" is
 -- read from the character's skill, never from the path.
 -- The labels of the tab buttons shown, left to right: the one anchored to the
@@ -2517,20 +2523,20 @@ local function profitEnv(family, skill, cap)
     local env = W.load(family)
     env.skill, env.lineCap = skill, cap or 300
     env.addon.Client.GetLine = function() return "tailoring", env.skill, env.lineCap end
-    env.addon.db.profile.profit = { view = true, minLeave = 1000, mode = "vendor" }
+    env.addon.db.profile.profit = { minLeave = 1000, mode = "vendor" }
     return env
 end
 
-T.section("profit tab: option off - two tabs as today", function()
+T.section("profit tab: on WoW Forever without any setting", function()
     local env = W.load("forever")
     local window = env.window
     window:Update(W.path())
-    T.eq("two tabs shown", tabStrip(window), "Crafts,Shopping")
-    T.eq("tab 2 keeps today's anchors (none set by the window)", #window.tabs.buttons[2].points, 0)
-    T.eq("shown tabs", table.concat(window:ShownTabs(), ","), "path,shopping")
-    T.eq("no profit profession", window:ProfitProfession(), nil)
+    T.eq("three tabs shown", tabStrip(window), "Crafts,Shopping,Profit")
+    T.eq("shown tabs", table.concat(window:ShownTabs(), ","), "path,shopping,profit")
+    T.check("a profit profession", window:ProfitProfession() ~= nil)
+    T.eq("no Profit view setting", env.addon.db.profile.profit and env.addon.db.profile.profit.view, nil)
     window:SelectTab("profit")
-    T.eq("profit is not a tab without the option: Crafts", window.tab, "path")
+    T.eq("a click on Profit: Profit", window.tab, "profit")
 end)
 
 T.section("profit tab: Classic - as today", function()
@@ -2572,15 +2578,6 @@ T.section("profit tab: below the cap", function()
     window:Update(W.path({ steps = {}, gaps = {}, totalCost = 0, actualSkill = 280, currentSkill = 280, targetSkill = 280 }))
     T.eq("target reached at 280: Crafts kept", window.tab, "path")
     T.eq("three tabs still", tabStrip(window), "Crafts,Shopping,Profit")
-    -- The option switched off: the Profit tab goes, Crafts is chosen.
-    env.ui.fire(window.tabs.buttons[3], "OnClick")
-    env.addon.db.profile.profit.view = false
-    window:OnProfitOption()
-    T.eq("option off: two tabs", tabStrip(window), "Crafts,Shopping")
-    T.eq("option off: Profit becomes Crafts", window.tab, "path")
-    env.addon.db.profile.profit.view = true
-    window:OnProfitOption()
-    T.eq("option on again: three tabs", tabStrip(window), "Crafts,Shopping,Profit")
 end)
 
 T.section("profit tab: at the cap", function()
@@ -2639,11 +2636,15 @@ for _, saved in ipairs({ "path", "shopping", "profit" }) do
     end)
 end
 
-T.section("profit tab: lastTab profit below the cap, option off", function()
+T.section("profit tab: lastTab profit below the cap", function()
     local env = W.load("forever")
     env.addon.CharStore:Get().lastTab = "profit"
     env.window:Update(W.path())
-    T.eq("opens on Crafts", env.window.tab, "path")
+    T.eq("opens on Profit", env.window.tab, "profit")
+    env = W.load("classic")
+    env.addon.CharStore:Get().lastTab = "profit"
+    env.window:Update(W.path())
+    T.eq("Classic: opens on Crafts", env.window.tab, "path")
 end)
 
 T.section("profit tab: a skill-up to the cap", function()
@@ -2668,12 +2669,7 @@ T.section("profit tab: a saved Plan from skill 1 at the cap", function()
     T.eq("option on at the cap: planned without the what-if", env.planCalls[#env.planCalls].opts.planFromOne, false)
     T.eq("no what-if path", window.path.planFromOne, nil)
     T.eq("the saved value stays", addon.CharStore:Get().planFromOne.tailoring, true)
-    addon.db.profile.profit.view = false
-    window:OnProfitOption()
-    T.eq("option off: the what-if as today", env.planCalls[#env.planCalls].opts.planFromOne, true)
-    T.eq("the what-if path shown", window.path.planFromOne, true)
-    -- Below the cap the saved what-if is used with the option on.
-    addon.db.profile.profit.view = true
+    -- Below the cap the saved what-if is used.
     env.playerSkill = 143
     window:OpenPlanning("tailoring")
     T.eq("below the cap: the what-if", env.planCalls[#env.planCalls].opts.planFromOne, true)
@@ -2745,10 +2741,6 @@ T.section("profit tab: Profit chosen below the cap", function()
     T.eq("a click on Profit at the cap keeps the choice Profit", window.chosenTab, "profit")
     openAlchemy(env, window)
     T.eq("the leveling one on Profit too", window.tab, "profit")
-    env.addon.db.profile.profit.view = false
-    window:OnProfitOption()
-    T.eq("option off: Crafts shown", window.tab, "path")
-    T.eq("option off: the saved Profit stays", env.addon.CharStore:Get().lastTab, "profit")
 end)
 
 T.section("profit tab: the strip follows the path shown until the new one arrives", function()
@@ -2776,39 +2768,14 @@ T.section("profit tab: no Plan from skill 1 in planning at the cap", function()
         return W.path({ planning = true, professionKey = key, hasProfession = true, steps = {}, gaps = {},
             totalCost = 0, nothingLeft = true, actualSkill = 300, currentSkill = 300 })
     end
-    env.addon.db.profile.profit.view = false
+    env.playerSkill = 143
     window:OpenPlanning("tailoring")
-    T.check("option off: the what-if is offered (the check below can fail)", window.optionsFrame.shown
+    T.check("below the cap: the what-if is offered (the check below can fail)", window.optionsFrame.shown
         and window.fromOneBox.frame:IsVisible())
-    env.addon.db.profile.profit.view = true
-    window:OnProfitOption()
-    T.check("option on at the cap: no options frame", not window.optionsFrame.shown)
-    T.check("and no Plan from skill 1", not window.fromOneBox.frame:IsVisible())
-end)
-
-T.section("profit tab: the option plans planning again only when it changes the path", function()
-    local env = profitEnv("forever", 143, 300)
-    local window, addon = env.window, env.addon
-    env.open = false
-    env.playerSkill, env.playerCap = 143, 300
-    window:OpenPlanning("tailoring")
-    local calls = #env.planCalls
-    addon.db.profile.profit.view = false
-    window:OnProfitOption()
-    T.eq("no saved what-if: no new plan", #env.planCalls, calls)
-    addon.CharStore:Get().planFromOne = { tailoring = true }
-    window:OpenPlanning("tailoring")
-    calls = #env.planCalls
-    addon.db.profile.profit.view = true
-    window:OnProfitOption()
-    T.eq("a saved what-if below the cap: no new plan", #env.planCalls, calls)
     env.playerSkill = 300
-    addon.db.profile.profit.view = false
     window:OpenPlanning("tailoring")
-    calls = #env.planCalls
-    addon.db.profile.profit.view = true
-    window:OnProfitOption()
-    T.eq("a saved what-if at the cap: one new plan", #env.planCalls, calls + 1)
+    T.check("at the cap: no options frame", not window.optionsFrame.shown)
+    T.check("and no Plan from skill 1", not window.fromOneBox.frame:IsVisible())
 end)
 
 T.section("profit tab: planning", function()
