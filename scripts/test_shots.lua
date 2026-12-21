@@ -960,6 +960,17 @@ T.section("a walk stopped right after a scene that changed Sort by or Sell to pu
     T.check("no judgement of the other mode is kept", env.addon.Profit:TabState("tailoring").head.mode == "vendor")
 end)
 
+T.section("a reload or a logout in the middle of a walk puts the settings back before they are saved", function()
+    local env = profitEnv(true)
+    env.walk:Start({})
+    T.check("fixture: stopped at the auction scene", driveTo(env, "profit-auction"))
+    T.eq("fixture: the mode was changed", env.addon.db.profile.profit.mode, "auction")
+    env.ui.event("PLAYER_LOGOUT")
+    T.check("the walk stopped", not env.walk.running)
+    T.eq("Sell to is back", env.addon.db.profile.profit.mode, "vendor")
+    T.check("the report says why", report(_G.LPShotsDB.run):find("stopped: logout", 1, true) ~= nil)
+end)
+
 T.section("when a redraw fails the settings are back all the same", function()
     local env = profitEnv(true)
     env.window:SelectTab("path")

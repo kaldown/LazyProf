@@ -126,7 +126,7 @@ opened planning itself. It never presses Use, Reset, a craft / buy choice, Buy o
 size, nor on the Profit tab the amounts or any price of the player's own. It does change, and put
 back, the Profit tab's open row, folds, "Sell to" and "Sort by" (through the tab's own controls),
 and opens a price box with nothing typed; a price half typed before the walk is lost (the box is
-closed). At its end, or when combat stops it, the tab the player chose, the open step, More options and the scroll
+closed). At its end, or when combat, a reload or a logout stops it, the tab the player chose, the open step, More options and the scroll
 offsets are as they were; the Other recipes panel is closed, or shown on the step it showed;
 recipe details is closed when the walk opened it, or shown on the recipe it showed (its colours
 then at the profession's skill). It does not start in combat.

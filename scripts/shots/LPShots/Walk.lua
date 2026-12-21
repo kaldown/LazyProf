@@ -989,9 +989,12 @@ local events = CreateFrame("Frame")
 events:RegisterEvent("SCREENSHOT_SUCCEEDED")
 events:RegisterEvent("SCREENSHOT_FAILED")
 events:RegisterEvent("PLAYER_REGEN_DISABLED")
+events:RegisterEvent("PLAYER_LOGOUT")   -- (a reload too: before the settings are saved)
 events:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_REGEN_DISABLED" then
         if Walk.running then Finish(Walk, "combat") end
+    elseif event == "PLAYER_LOGOUT" then
+        if Walk.running then Finish(Walk, "logout") end
     elseif Walk.waiting then
         ShotAnswered(Walk, event == "SCREENSHOT_SUCCEEDED" and "ok" or "failed")
     end
