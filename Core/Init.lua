@@ -150,6 +150,7 @@ function LazyProf:SlashCommand(input)
     elseif cmd == "diag" then
         if self.ClientFamily == "forever" then
             self:Print("Diagnostics: /lp diag forever - dumps client facts and adapter results to a copyable window.")
+            self:Print("Diagnostics: /lp diag profit [auction] [x<N>] [<amount>] - your learned recipes judged for profit, with the most to pay per reagent.")
         else
             self:Print("Diagnostics: /lp diag learned - dumps learned-recipe detection state to a copyable window.")
         end
@@ -162,6 +163,8 @@ function LazyProf:SlashCommand(input)
         self:RunStockDiagnostic()
     elseif cmd == "diag spec" then
         self:RunSpecDiagnostic()
+    elseif cmd == "diag profit" or cmd:sub(1, 12) == "diag profit " then
+        self.Profit:RunDiagnostic(cmd:sub(13))
     elseif cmd == "diag prices" then
         self:RunPriceDiagnostic()
     elseif cmd == "diag merchant" then

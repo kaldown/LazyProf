@@ -11,7 +11,8 @@
 --   ProfitBook:ReagentSet()       { [itemId] = true } over every saved book
 --
 -- Saved shape: db.global.profitBooks[profKey] =
---   { build, count, savedAt, recipes = { [id] = recipe without `learned` } }.
+--   { build, count, savedAt, recipes = { [id] = recipe without `learned` },
+--     cooldownCalls = { recipe, spell } (which calls the client had at that read) }.
 -- The planner's own map db.char.learnedRecipes is only read, never written.
 local ADDON_NAME, LazyProf = ...
 
@@ -27,7 +28,10 @@ end
 
 local function ShowsProfession(profKey)
     local Client = LazyProf.Client
-    return Client and Client.GetLine and Client:GetLine() == profKey
+    if not (Client and Client.GetLine) then return false end
+    -- A closed window lists nothing, whatever the client still names.
+    if Client.IsOpen and not Client:IsOpen() then return false end
+    return Client:GetLine() == profKey
 end
 
 function ProfitBook:Capture(profKey)
@@ -56,7 +60,8 @@ function ProfitBook:Capture(profKey)
         end
         recipes[id] = copy
     end
-    saved = { build = build, count = book.count or count, savedAt = Client:Now(), recipes = recipes }
+    saved = { build = build, count = book.count or count, savedAt = Client:Now(), recipes = recipes,
+              cooldownCalls = book.cooldownCalls }
     books[profKey] = saved
     LazyProf.CharStore:Get().profitLast = profKey
     return saved, { read = true, ms = book.ms }

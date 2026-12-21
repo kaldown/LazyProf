@@ -1,0 +1,395 @@
+-- scripts/test_profit.lua
+--
+-- /lp diag profit from the command to the text: the real recipe book, prices,
+-- items, engine and report on the owner's leggings. Fakes: the client adapter,
+-- the price addons, the stock scan and the output window.
+--
+-- Run from the addon root:  lua5.1 scripts/test_profit.lua
+
+package.path = "./?.lua;" .. package.path
+local harness = require("scripts.lib.harness")
+local T = require("scripts.lib.check").new()
+
+local ME, OTHER = "Player-1-TEST0001", "Player-1-OTHER002"
+local LEATHER, HIDE, WILDVINE, RAW_HIDE, SALT, LEGGINGS = 4304, 8172, 8153, 8171, 8150, 8212
+local NAMES = { [LEATHER] = "Thick Leather", [HIDE] = "Cured Thick Hide", [WILDVINE] = "Wildvine",
+                [RAW_HIDE] = "Thick Hide", [SALT] = "Salt", [LEGGINGS] = "Wild Leather Leggings" }
+
+local function DeepCopy(v)
+    if type(v) ~= "table" then return v end
+    local copy = {}
+    for k, x in pairs(v) do copy[k] = DeepCopy(x) end
+    return copy
+end
+
+local function Dump(v)
+    if type(v) ~= "table" then return type(v) .. ":" .. tostring(v) end
+    local keys = {}
+    for k in pairs(v) do keys[#keys + 1] = k end
+    table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+    local out = {}
+    for i, k in ipairs(keys) do out[i] = tostring(k) .. "=" .. Dump(v[k]) end
+    return "{" .. table.concat(out, ",") .. "}"
+end
+
+local function Recipe(id, name, output, reagents, extra)
+    local r = { id = id, name = name, learned = true, output = output, qmin = 1, qmax = 1, reagents = {} }
+    for i, pair in ipairs(reagents) do r.reagents[i] = { itemId = pair[1], count = pair[2] } end
+    for k, v in pairs(extra or {}) do r[k] = v end
+    return r
+end
+
+-- A fresh addon with the profession window open on Leatherworking: the leggings
+-- learned, Cured Thick Hide listed and not learned, at the owner's prices.
+local function Setup()
+    harness.stubWow({ interface = 16001, camelot = true })
+    _G.time = function() return 1000 end
+    _G.date = function(format, stamp) return format == "%Y-%m-%d %H:%M" and "day " .. tostring(stamp) or "?" end
+    local addon = harness.loadLazyProf({
+        "Core/Constants.lua", "Core/Utils.lua", "Core/Config.lua", "Core/CharStore.lua",
+        "Modules/Shopping/VendorMemory.lua",
+        "Modules/Pricing/Providers/TSM.lua", "Modules/Pricing/Providers/Auctionator.lua",
+        "Modules/Pricing/Providers/Vendor.lua", "Modules/Pricing/PriceManager.lua",
+        "Modules/Profit/Book.lua", "Modules/Profit/Prices.lua", "Modules/Profit/Items.lua",
+        "Modules/Profit/Engine.lua", "Modules/Profit/Report.lua", "Modules/Profit/Profit.lua",
+    })
+    addon.ClientFamily = "forever"
+    addon.db.global = { characters = {}, vendorPrices = {} }
+
+    local env = { addon = addon, printed = {}, stock = {}, meta = nil, open = true, line = "leatherworking" }
+    env.auction = { [LEATHER] = 350, [HIDE] = 1250, [WILDVINE] = 50 }
+    env.age = {}
+    env.facts = { [LEGGINGS] = { sell = 11585, bind = 2 } }
+    env.requests = {}
+    env.window = {
+        leatherworking = {
+            [10572] = Recipe(10572, "Wild Leather Leggings", LEGGINGS, { { LEATHER, 16 }, { HIDE, 2 }, { WILDVINE, 2 } }),
+            [10482] = Recipe(10482, "Cured Thick Hide", HIDE, { { RAW_HIDE, 1 }, { SALT, 1 } }, { learned = false }),
+        },
+    }
+    local function Listed() return env.open and env.window[env.line] or nil end
+    local function Count(t) local n = 0; for _ in pairs(t) do n = n + 1 end; return n end
+    addon.Client = {
+        IsOpen = function() return env.open end,
+        -- As the game may do: still names the profession shown last when closed.
+        GetLine = function() return env.line, 250, 300 end,
+        RecipeCount = function() return Listed() and Count(Listed()) or nil end,
+        RecipeBook = function()
+            if not Listed() then return nil end
+            return { key = env.line, count = Count(Listed()), ms = 12.4, recipes = DeepCopy(Listed()),
+                     cooldownCalls = { recipe = true, spell = false } }
+        end,
+        KnownRecipeIds = function()
+            local known = {}
+            for id, r in pairs(Listed() or {}) do if r.learned then known[id] = true end end
+            return known
+        end,
+        BuildString = function() return "1.60.1.71139" end,
+        Now = function() return 5000 end,
+        GetItemInfo = function(_, id) return NAMES[id] end,
+        ItemFacts = function(_, id)
+            env.requests[id] = (env.requests[id] or 0) + 1
+            local f = env.facts[id]
+            if f == false then return nil end
+            return f or { sell = 0, bind = 0 }
+        end,
+    }
+    _G.Auctionator = { API = { v1 = {
+        GetAuctionPriceByItemID = function(_, id) return env.auction[id] end,
+        GetAuctionAgeByItemID = function(_, id) return env.auction[id] and (env.age[id] or 0) end,
+        GetVendorPriceByItemID = function() return nil end,
+    } } }
+    _G.CraftLib = nil
+    addon.Inventory = { ScanAll = function() return env.stock, {}, env.meta end }
+    addon.Print = function(_, msg) env.printed[#env.printed + 1] = msg end
+    addon.ShowDiagnosticOutput = function(_, text) env.text = text end
+    function env.run(args)
+        env.text, env.printed = nil, {}
+        addon.Profit:RunDiagnostic(args or "")
+        env.lines = {}
+        for line in ((env.text or "") .. "\n"):gmatch("(.-)\n") do env.lines[#env.lines + 1] = line end
+        return env.text
+    end
+    function env.has(line)
+        for _, l in ipairs(env.lines) do if l == line then return true end end
+        return false
+    end
+    -- The planner's own saved map of known recipes (its window was open once).
+    function env.known(profKey, ids)
+        local map = {}
+        for _, id in ipairs(ids) do map[id] = true end
+        addon.db.char.learnedRecipes[profKey] = map
+    end
+    return env
+end
+
+local USAGE = ". Use: /lp diag profit [auction] [x<N>] [<amount> such as 20s or 1g50s]"
+local LEGGINGS_20S = "Wild Leather Leggings: costs 82s sells for 1g 15s 85c leaves 20s 3c to 33s 85c room +16%"
+
+T.section("args", function()
+    local env = Setup()
+    local Parse = env.addon.Profit.ParseArgs
+    local function shows(name, input, mode, minLeave, crafts)
+        local o, err = Parse(input)
+        T.check(name, o and o.mode == mode and o.minLeave == minLeave and o.crafts == crafts, o and Dump(o) or err)
+    end
+    shows("args: defaults from the profile", "", "vendor", 1000, nil)
+    shows("args: auction x5 20s", "auction x5 20s", "auction", 2000, 5)
+    shows("args: any order, extra spaces", "  1g50s   x10000  vendor ", "vendor", 15000, 10000)
+    shows("args: 1g50s", "1g50s", "vendor", 15000, nil)
+    shows("args: 2g3s4c", "2g3s4c", "vendor", 20304, nil)
+    shows("args: 0", "0", "vendor", 0, nil)
+    shows("args: 150 is copper", "150", "vendor", 150, nil)
+    env.addon.db.profile.profit = { minLeave = 700, mode = "auction" }
+    shows("args: the profile's own values", "", "auction", 700, nil)
+    shows("args: vendor over the profile", "vendor", "vendor", 700, nil)
+    for _, word in ipairs({ "bank", "x0", "x10001", "x", "20s1g", "s", "1.5g", "-5", "20x" }) do
+        local o, err = Parse("auction " .. word)
+        T.check("args: not understood: " .. word,
+            o == nil and err == "diag profit: did not understand '" .. word .. "'" .. USAGE, err)
+    end
+end)
+
+T.section("run, window open", function()
+    local env = Setup()
+    env.run("20s")
+    local want = {
+        "diag profit: leatherworking sell to=vendor a craft must leave at least 20s",
+        "book: build 1.60.1.71139 recipes=2 learned=1 read in 12 ms",
+        "books saved: leatherworking - reagents are made only through learned recipes of these; open a profession and run the command to add its book",
+        "prices: Auctionator=yes TSM=no; auction prices of today from Auctionator: 3 of the 3 reagents of these recipes that have an auction price",
+        "pay at most: from today's prices; the figures of one recipe belong together",
+        "  buying all: holds when every auction reagent is bought at or under its figure; if only this one is missing: the rest at today's prices; never above, buying all: past it the craft loses money",
+        "  leaves A to B: A when every reagent costs its buying-all figure, B at today's prices; room: how much all prices together may rise (or must fall, with a minus)",
+        "  owned reagents count at today's price, not as free",
+        "recipes that leave at least, today: 0c 1, 5s 1, 10s 1, 20s 1, 50s 0",
+        "== Earns today (1) ==",
+        LEGGINGS_20S,
+        "  16 x Thick Leather at 3s 50c (Auctionator, today) market | pay at most buying all 4s 9c | if only this one is missing 4s 36c | never above, buying all, 4s 94c | have 0",
+        "  2 x Cured Thick Hide at 12s 50c (Auctionator, today) market | pay at most buying all 14s 61c | if only this one is missing 19s 42c | never above, buying all, 17s 66c | have 0",
+        "  2 x Wildvine at 50c (Auctionator, today) market | pay at most buying all 58c | if only this one is missing 7s 42c | never above, buying all, 70c | have 0",
+        "== Earns when prices fall (0) ==",
+        "== Cannot be judged (0) ==",
+        "== Never leaves 20s (0) ==",
+        "== Book facts (to confirm in game) ==",
+        "recipes with an output item: 2",
+        "making several a craft: 0",
+        "with a range: 0",
+        "with a cooldown: 0 (calls: GetRecipeCooldown=yes GetSpellBaseCooldown=no)",
+        "with a non-item reagent: 0",
+        "Cured Thick Hide (10482) in the book: yes",
+        "Wild Leather Leggings (10572): output=8212 count=1-1 reagents=16 x 4304, 2 x 8172, 2 x 8153 cooldown=no learned=yes",
+        "bound reagents met: none",
+    }
+    T.eq("run: number of lines", #env.lines, #want)
+    for i, line in ipairs(want) do T.eq("run: line " .. i, env.lines[i], line) end
+    T.check("run: one line says the output is ready", #env.printed == 1
+        and env.printed[1] == "diag profit: output ready - copy it from the window that opened.", env.printed[1])
+    T.check("run: plain ASCII, never the word limit",
+        env.text and not env.text:find("[\128-\255]") and not env.text:lower():find("limit", 1, true))
+    if arg and arg[1] == "show" then print(env.text) end
+
+    env.run("")
+    T.eq("run: the profile's 10s without arguments", env.lines[1],
+        "diag profit: leatherworking sell to=vendor a craft must leave at least 10s")
+    T.eq("run: a book read before says when", env.lines[2],
+        "book: build 1.60.1.71139 recipes=2 learned=1 saved book of day 5000")
+    env.run("bank")
+    T.check("run: a word not understood opens no window", env.text == nil and #env.printed == 1
+        and env.printed[1] == "diag profit: did not understand 'bank'" .. USAGE, env.printed[1])
+end)
+
+T.section("run, window closed", function()
+    local env = Setup()
+    env.open = false
+    env.run("")
+    T.check("run: nothing read yet says so", env.text == nil and #env.printed == 1
+        and env.printed[1] == "diag profit: open a profession window once, then run it again.", env.printed[1])
+
+    env.open = true
+    env.run("20s")
+    env.known("leatherworking", { 10572 })
+    env.open = false
+    env.run("20s")
+    T.eq("run: window closed uses the profession read last", env.lines[1],
+        "diag profit: leatherworking sell to=vendor a craft must leave at least 20s")
+    T.eq("run: window closed names the saved book", env.lines[2],
+        "book: build 1.60.1.71139 recipes=2 learned=1 saved book of day 5000")
+    T.check("run: window closed gives the same row", env.has(LEGGINGS_20S))
+    T.check("run: window closed keeps which cooldown calls there were",
+        env.has("with a cooldown: 0 (calls: GetRecipeCooldown=yes GetSpellBaseCooldown=no)"))
+
+    env.addon.db.global.profitBooks.leatherworking.cooldownCalls = nil
+    env.run("20s")
+    T.check("run: a book that did not note the cooldown calls says ?",
+        env.has("with a cooldown: 0 (calls: GetRecipeCooldown=? GetSpellBaseCooldown=?)"))
+
+    -- A linked or guild list: no key, so it is treated as a closed window.
+    env.open, env.line = true, nil
+    env.run("20s")
+    T.eq("run: someone else's list uses the profession read last", env.lines[1],
+        "diag profit: leatherworking sell to=vendor a craft must leave at least 20s")
+    T.check("run: and judges what this character knows", env.has(LEGGINGS_20S))
+end)
+
+T.section("run, not Forever", function()
+    local env = Setup()
+    env.addon.ClientFamily = "classic"
+    env.run("auction")
+    T.check("run: not Forever prints one line", env.text == nil and #env.printed == 1
+        and env.printed[1] == "diag profit: this report is for WoW Forever.", env.printed[1])
+    T.check("run: and reads nothing", env.addon.db.global.profitBooks == nil and next(env.requests) == nil)
+end)
+
+T.section("loading", function()
+    local env = Setup()
+    env.facts[WILDVINE] = false
+    env.run("20s")
+    T.check("run: items loading are counted in the head",
+        env.has("items loading: 1 - run the command again in a moment"), env.text)
+    T.check("run: the recipe waits, without a figure", env.has(
+        "Wild Leather Leggings: cannot be judged - data for Wildvine still loading: run the command again")
+        and not env.text:find("sells for", 1, true))
+    T.eq("run: a loading item is asked for once a run", env.requests[WILDVINE], 1)
+    env.facts[WILDVINE] = nil
+    env.run("20s")
+    T.check("run: judged once the data is there", env.has(LEGGINGS_20S)
+        and not env.text:find("items loading", 1, true))
+end)
+
+T.section("what this character cannot use", function()
+    -- Making the hide would cost 3s: used only by a character who learned it.
+    local env = Setup()
+    env.auction[RAW_HIDE], env.auction[SALT] = 200, 100
+    env.run("20s")
+    T.check("maker: a recipe not learned makes no reagent", env.has(LEGGINGS_20S)
+        and not env.text:find("makes 2 x Cured", 1, true), env.text)
+    T.check("maker: a recipe not learned is not judged", not env.text:find("\nCured Thick Hide:", 1, true))
+    env.window.leatherworking[10482].learned = true
+    env.run("20s")
+    T.check("maker: once learned it is used", env.has("  makes 2 x Cured Thick Hide with Cured Thick Hide; or buy it for at most 4s 56c")
+        and env.text:find("Wild Leather Leggings: costs 63s ", 1, true) ~= nil, env.text)
+
+    -- The recipe stands in the book of another profession, read by another character.
+    env = Setup()
+    env.auction[RAW_HIDE], env.auction[SALT] = 200, 100
+    env.addon.db.global.profitBooks = { tailoring = { build = "1.60.1.71139", count = 1, savedAt = 1, recipes = {
+        [10482] = Recipe(10482, "Cured Thick Hide", HIDE, { { RAW_HIDE, 1 }, { SALT, 1 } }, { learned = false }) } } }
+    env.addon.db.global.profitBooks.tailoring.recipes[10482].learned = nil
+    env.window.leatherworking[10482] = nil
+    env.run("20s")
+    T.check("other profession: a recipe this character does not know makes no reagent", env.has(LEGGINGS_20S)
+        and not env.text:find("  makes ", 1, true), env.text)
+    T.check("other profession: its book is named", env.has("books saved: leatherworking, tailoring - reagents are made only "
+        .. "through learned recipes of these; open a profession and run the command to add its book"))
+    env.known("tailoring", { 10482 })
+    env.run("20s")
+    T.check("other profession: once known it is used",
+        env.text:find("  makes 2 x Cured Thick Hide with Cured Thick Hide", 1, true) ~= nil, env.text)
+
+    -- Salt was seen at a merchant by another character only.
+    env = Setup()
+    env.window.leatherworking[10572].reagents[3] = { itemId = SALT, count = 2 }
+    env.addon.db.global.vendorPrices[SALT] = 50
+    env.addon.db.global.characters[OTHER] = { professions = {}, craftChoices = {}, vendorPrices = { [SALT] = 50 } }
+    env.run("20s")
+    T.check("merchant: another character's record is no price", env.has("Wild Leather Leggings: cannot be judged - "
+        .. "no price for Salt: scan the auction house, or open the merchant that sells it")
+        and not env.text:find("sells for", 1, true), env.text)
+    env.addon.db.global.characters[ME].vendorPrices[SALT] = 50
+    env.run("20s")
+    T.check("merchant: this character's own is", env.has("  2 x Salt at 50c (your merchant) fixed | have 0"), env.text)
+end)
+
+T.section("ages, bound reagents, stock", function()
+    local env = Setup()
+    env.age[LEATHER] = 2
+    env.facts[WILDVINE] = { sell = 40, bind = 1 }
+    env.stock = { [WILDVINE] = 6, [LEATHER] = 16 }
+    env.meta = { bagsOnly = true }
+    env.run("20s x4")
+    T.check("ages: only prices of today are counted as such", env.has("prices: Auctionator=yes TSM=no; auction prices of today "
+        .. "from Auctionator: 2 of the 3 reagents of these recipes that have an auction price"), env.lines[4])
+    T.check("ages: an older price shows its age",
+        env.text:find("  16 x Thick Leather at 3s 50c (Auctionator, 2 days old) market", 1, true) ~= nil)
+    T.check("bound: met and listed", env.has("bound reagents met: 8153=1"))
+    T.check("bound: the row says how far the stock goes",
+        env.has("  holds for 3 crafts only: Wildvine cannot be bought, only what you have counts"), env.text)
+    T.check("stock: bags only is said", env.has("stock: bags only - install Syndicator to count the bank and alts"))
+    T.check("crafts: totals of the number asked for",
+        env.has("  for 4 crafts: Thick Leather need 64 have 16 to buy 48"), env.text)
+
+    -- A recipe that cannot be judged asks for no item data of its reagents.
+    env = Setup()
+    env.window.leatherworking[7] = Recipe(7, "Odd", 700, { { 701, 0 } }, { odd = "no count" })
+    env.run("20s")
+    T.check("odd: listed with its reason", env.has("Odd: cannot be judged - needs something that is not an item, "
+        .. "or gives no item count (no count)"), env.text)
+    T.check("odd: its reagents' data is not asked for", env.requests[701] == nil)
+    env.window.leatherworking[7] = nil
+    env.window.leatherworking[10572].odd = "no count"
+    env.window.leatherworking[10572].reagents[3].count = nil
+    env.run("20s")
+    T.check("odd: a reagent without a count still gives a report", env.text and env.text:find("2 x 8172, ? x 8153", 1, true) ~= nil,
+        env.text)
+end)
+
+T.section("auction", function()
+    local env = Setup()
+    env.auction[LEGGINGS] = 15000
+    env.run("auction 20s")
+    T.check("auction: 5% cut, and what the vendor would leave", env.text:find(
+        "Wild Leather Leggings: costs 82s sells for 1g 42s 50c", 1, true) ~= nil
+        and env.text:find("(if it does not sell: a vendor pays 1g 15s 85c, leaves 33s 85c)", 1, true) ~= nil, env.text)
+end)
+
+T.section("nothing is written", function()
+    local env = Setup()
+    env.run("")
+    env.known("leatherworking", { 10572 })
+    local db = env.addon.db
+    local book, profile, char = Dump(db.global.profitBooks), Dump(db.profile), Dump(db.char)
+    env.run("auction x3 20s")
+    T.eq("args are not saved: the profile is unchanged", Dump(db.profile), profile)
+    T.eq("run: the saved book is unchanged", Dump(db.global.profitBooks), book)
+    T.eq("run: the character's data is unchanged", Dump(db.char), char)
+    T.check("run: learned is not in the saved book", db.global.profitBooks.leatherworking.recipes[10572].learned == nil)
+    env.open = false
+    env.run("5s")
+    T.check("run: nor with the window closed", Dump(db.global.profitBooks) == book and Dump(db.profile) == profile
+        and Dump(db.char) == char)
+end)
+
+T.section("slash", function()
+    local env = Setup()
+    local addon = env.addon
+    _G.LibStub = function() return { NewAddon = function(_, a) return a end } end
+    assert(loadfile("Core/Init.lua"))("LazyProf", addon)
+    addon.Print = function(_, msg) env.printed[#env.printed + 1] = msg end
+    addon.ShowDiagnosticOutput = function(_, text) env.text = text end
+    addon:SlashCommand("diag profit 20s")
+    T.check("slash: /lp diag profit 20s shows the report", env.text and env.text:find("\n" .. LEGGINGS_20S .. "\n", 1, true) ~= nil)
+
+    local got = {}
+    addon.Profit.RunDiagnostic = function(_, args) got[#got + 1] = args end
+    addon:SlashCommand("diag profit auction x2")
+    addon:SlashCommand("diag profit")
+    addon:SlashCommand("Diag Profit AUCTION")
+    T.eq("slash: /lp diag profit auction x2 reaches the report", got[1], "auction x2")
+    T.eq("slash: without arguments", got[2], "")
+    T.eq("slash: capitals", got[3], "auction")
+
+    local HELP = "Diagnostics: /lp diag profit [auction] [x<N>] [<amount>] - your learned recipes judged for profit, "
+        .. "with the most to pay per reagent."
+    local function listed()
+        env.printed = {}
+        addon:SlashCommand("diag")
+        for _, line in ipairs(env.printed) do if line == HELP then return true end end
+        return false
+    end
+    T.check("slash: the diag help names the command on Forever", listed())
+    addon.ClientFamily = "classic"
+    T.check("slash: and on no other client", not listed())
+end)
+
+T.finish()

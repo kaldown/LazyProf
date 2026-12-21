@@ -93,7 +93,7 @@ T.section("head", function()
     T.eq("head: line 2 read", lines[2], "book: build 71037 recipes=434 learned=74 read in 12 ms")
     local saved = R.Lines(Result(), Head({ book = { build = "71037", count = 434, learned = 74, savedAt = "2026-12-20" } }))
     T.eq("head: line 2 saved", saved[2], "book: build 71037 recipes=434 learned=74 saved book of 2026-12-20")
-    T.eq("head: line 3", lines[3], "prices: Auctionator=yes TSM=no Auctionator prices of today: 3 of 4 reagents")
+    T.eq("head: line 3", lines[3], "prices: Auctionator=yes TSM=no; auction prices of today from Auctionator: 3 of the 4 reagents of these recipes that have an auction price")
     T.eq("head: pay at most line", lines[4], "pay at most: from today's prices; the figures of one recipe belong together")
     T.eq("head: legend 1", lines[5], "  buying all: holds when every auction reagent is bought at or under its figure; if only this one is missing: the rest at today's prices; never above, buying all: past it the craft loses money")
     T.eq("head: legend 2", lines[6], "  leaves A to B: A when every reagent costs its buying-all figure, B at today's prices; room: how much all prices together may rise (or must fall, with a minus)")
@@ -318,6 +318,13 @@ T.section("book facts", function()
         and Has(lines, "Cured Thick Hide (10482) in the book: yes")
         and Has(lines, "Wild Leather Leggings (10572): output=8212 count=1-1 reagents=16 x 4304, 2 x 8172 cooldown=no learned=yes")
         and Has(lines, "bound reagents met: 500=1"))
+    local unknown = Head()
+    unknown.cooldownCalls = nil
+    unknown.facts.row10572.reagents[2].count = nil
+    local l3 = R.Lines(Result(), unknown)
+    T.check("book facts: cooldown calls nobody noted are ?, not no",
+        Has(l3, "with a cooldown: 3 (calls: GetRecipeCooldown=? GetSpellBaseCooldown=?)"))
+    T.check("book facts: a reagent without a count is ?", Contains(l3, "reagents=16 x 4304, ? x 8172"))
     local f = Head(); f.facts.row10572 = nil; f.facts.boundMet = {}; f.facts.has10482 = false
     local l2 = R.Lines(Result(), f)
     T.check("book facts: absent", Has(l2, "Wild Leather Leggings (10572): not in the book") and Has(l2, "bound reagents met: none")

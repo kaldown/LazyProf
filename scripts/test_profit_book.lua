@@ -23,7 +23,7 @@ g.profitBooks = nil
 local calls, build, count, line, now, known = 0, "1.60.1.71037", 3, "leatherworking", 1000, { [10572] = true }
 local nilBook = false
 local function bookFor(key)
-    return { key = key, count = count, ms = 4, recipes = {
+    return { key = key, count = count, ms = 4, cooldownCalls = { recipe = true, spell = false }, recipes = {
         [10572] = { id = 10572, name = "Wild Leather Leggings", learned = true, output = 15, qmin = 1, qmax = 1,
                     reagents = { { itemId = 8170, count = 16 }, { itemId = 8172, count = 2 } } },
         [10573] = { id = 10573, name = "Other", learned = false, output = 16, qmin = 1, qmax = 1,
@@ -51,6 +51,8 @@ T.section("capture", function()
         and saved.recipes[10572].name == "Wild Leather Leggings" and how and how.read == true
         and g.profitBooks.leatherworking == saved)
     T.eq("capture: one game read so far", calls, 1)
+    T.check("capture: which cooldown calls the read had is saved", saved and saved.cooldownCalls
+        and saved.cooldownCalls.recipe == true and saved.cooldownCalls.spell == false)
 
     local again, how2 = Book:Capture("leatherworking")
     T.check("capture: same build and count read nothing", calls == 1 and again == saved
@@ -84,6 +86,12 @@ T.section("learned", function()
     line = "tailoring"
     local l = Book:Learned("leatherworking")
     T.check("learned: from the planner's saved map with the window closed", l == planner.leatherworking and l[111])
+    line = "leatherworking"
+    LazyProf.Client.IsOpen = function() return false end
+    T.check("learned: a closed window is not asked, even when it still names the profession",
+        Book:Learned("leatherworking") == planner.leatherworking)
+    LazyProf.Client.IsOpen = nil
+    line = "tailoring"
     T.check("learned: nothing known gives an empty set", next(Book:Learned("alchemy")) == nil)
     line = "leatherworking"
     Book:Capture("leatherworking")

@@ -1,0 +1,235 @@
+-- Modules/Profit/Profit.lua
+-- /lp diag profit (WoW Forever): puts the saved recipe books, today's prices,
+-- the item facts and the owned stock into the profit engine and shows its
+-- report as text in the copyable window.
+--
+--   Profit.ParseArgs(s)            { mode, minLeave, crafts } | nil, what to say
+--   Profit:RunDiagnostic(args)     the command
+--
+-- The arguments hold for one run. A run changes no setting and nothing of the
+-- planner's; it saves only what the profit view keeps for itself: the recipe
+-- book of the open profession (ProfitBook) and item facts (ProfitItems).
+local ADDON_NAME, LazyProf = ...
+
+local Profit = {}
+LazyProf.Profit = Profit
+
+local MAX_CRAFTS = 10000
+
+-- Spells the owner checks in game (the "Book facts" of the report).
+local THICK_HIDE_RECIPE, LEGGINGS_RECIPE = 10482, 10572
+
+-- One word as copper: "150" (copper), "20s", "1g50s"; nil for anything else.
+local function Amount(word)
+    if word:find("^%d+$") then return tonumber(word) end
+    local copper, rest = 0, word
+    for _, coin in ipairs({ { "g", 10000 }, { "s", 100 }, { "c", 1 } }) do
+        local number, after = rest:match("^(%d+)" .. coin[1] .. "(.*)$")
+        if number then copper, rest = copper + tonumber(number) * coin[2], after end
+    end
+    if rest ~= "" or word == "" then return nil end
+    return copper
+end
+
+function Profit.ParseArgs(s)
+    local defaults = LazyProf.db.profile.profit
+    local opts = { mode = defaults.mode, minLeave = defaults.minLeave }
+    for word in (s or ""):gmatch("%S+") do
+        local crafts = tonumber(word:match("^x(%d+)$"))
+        local amount = Amount(word)
+        if word == "auction" or word == "vendor" then
+            opts.mode = word
+        elseif crafts and crafts >= 1 and crafts <= MAX_CRAFTS then
+            opts.crafts = crafts
+        elseif amount then
+            opts.minLeave = amount
+        else
+            return nil, "diag profit: did not understand '" .. word ..
+                "'. Use: /lp diag profit [auction] [x<N>] [<amount> such as 20s or 1g50s]"
+        end
+    end
+    return opts
+end
+
+-- The profession to report on, its saved book and how it was come by. With the
+-- window closed, or on a list that is not the player's own (then the client
+-- names no profession), it is the profession this character read last.
+local function ShownBook()
+    local Client, Book = LazyProf.Client, LazyProf.ProfitBook
+    local profKey = Client:IsOpen() and Client:GetLine() or nil
+    if profKey then return profKey, Book:Capture(profKey) end
+    profKey = Book:Last()
+    return profKey, profKey and Book:All()[profKey], nil
+end
+
+-- Every saved recipe with this character's own `learned`. New tables on every
+-- run: the engine keeps its index of makers per table, and the saved book must
+-- not learn who knows what.
+local function AllRecipes()
+    local recipes = {}
+    for profKey, book in pairs(LazyProf.ProfitBook:All()) do
+        local learned = LazyProf.ProfitBook:Learned(profKey)
+        for id, saved in pairs(book.recipes) do
+            local recipe = {}
+            for k, v in pairs(saved) do recipe[k] = v end
+            recipe.learned = learned[id] and true or false
+            recipes[id] = recipe
+        end
+    end
+    return recipes
+end
+
+-- The learned recipes of a book, by id.
+local function LearnedIds(book, recipes)
+    local ids = {}
+    for id in pairs(book.recipes) do
+        if recipes[id].learned then ids[#ids + 1] = id end
+    end
+    table.sort(ids)
+    return ids
+end
+
+-- Facts of an item, asked once a run: the answer cannot change halfway.
+local function FactsReader()
+    local met = {}   -- [itemId] = facts, or false while its data is loading
+    return function(itemId)
+        if met[itemId] == nil then met[itemId] = LazyProf.ProfitItems:Facts(itemId) or false end
+        return met[itemId] or nil
+    end, met
+end
+
+-- The reagents of the judged recipes, each once, by id.
+local function ReagentIds(judge, recipes)
+    local seen, ids = {}, {}
+    for _, id in ipairs(judge) do
+        for _, reagent in ipairs(recipes[id].reagents) do
+            if not seen[reagent.itemId] then
+                seen[reagent.itemId] = true
+                ids[#ids + 1] = reagent.itemId
+            end
+        end
+    end
+    table.sort(ids)
+    return ids
+end
+
+-- How many of the items have an auction price, and how many of those are
+-- Auctionator's of today (no other source tells the age).
+local function CountPrices(itemIds)
+    local today, market = 0, 0
+    for _, itemId in ipairs(itemIds) do
+        local info = LazyProf.ProfitPrices:Market(itemId)
+        if info.kind == "market" then
+            market = market + 1
+            if info.ageDays == 0 then today = today + 1 end
+        end
+    end
+    return today, market
+end
+
+local function BookFacts(book, recipes, reagentIds, met)
+    local facts = { withOutput = 0, several = 0, range = 0, cooldown = 0, notItem = 0, boundMet = {},
+                    has10482 = book.recipes[THICK_HIDE_RECIPE] ~= nil,
+                    row10572 = book.recipes[LEGGINGS_RECIPE] and recipes[LEGGINGS_RECIPE] }
+    local function Count(field, holds)
+        if holds then facts[field] = facts[field] + 1 end
+    end
+    for _, recipe in pairs(book.recipes) do
+        local qmin, qmax = recipe.qmin or 0, recipe.qmax or 0
+        Count("withOutput", recipe.output)
+        Count("several", qmin > 1)
+        Count("range", qmin > 0 and qmax > qmin)
+        Count("cooldown", recipe.cooldown)
+        Count("notItem", recipe.odd == "not an item")
+    end
+    for _, itemId in ipairs(reagentIds) do
+        local item = met[itemId]
+        if item and LazyProf.ProfitItems.Bound(item) then
+            facts.boundMet[#facts.boundMet + 1] = { itemId = itemId, bind = item.bind }
+        end
+    end
+    return facts
+end
+
+local function SavedBooks()
+    local keys = {}
+    for profKey in pairs(LazyProf.ProfitBook:All()) do keys[#keys + 1] = profKey end
+    table.sort(keys)
+    return keys
+end
+
+local function ItemName(itemId)
+    local name = LazyProf.Client:GetItemInfo(itemId)
+    return name or ("item " .. itemId)
+end
+
+-- The report as lines of text.
+local function Report(profKey, book, how, opts)
+    local Prices, Items, Constants = LazyProf.ProfitPrices, LazyProf.ProfitItems, LazyProf.Constants
+    Prices:BeginRun()
+    Items:BeginRun()
+
+    local recipes = AllRecipes()
+    local judge = LearnedIds(book, recipes)
+    local facts, met = FactsReader()
+    local stock, _, stockMeta = LazyProf.Inventory:ScanAll()
+    local result = LazyProf.ProfitEngine.Judge({
+        mode = opts.mode,
+        minLeave = opts.minLeave,
+        crafts = opts.crafts,
+        cutPercent = math.floor(Constants.AUCTION_CUT * 100 + 0.5),
+        staleDays = Constants.PRICE_STALE_DAYS,
+        recipes = recipes,
+        judge = judge,
+        price = function(itemId) return Prices:Lookup(itemId) end,
+        market = function(itemId) return Prices:Market(itemId) end,
+        facts = facts,
+        bound = Items.Bound,
+        stock = stock,
+    })
+
+    local reagentIds = ReagentIds(judge, recipes)
+    local today, market = CountPrices(reagentIds)
+    return LazyProf.ProfitReport.Lines(result, {
+        profession = profKey,
+        mode = opts.mode,
+        minLeave = opts.minLeave,
+        crafts = opts.crafts,
+        book = {
+            build = book.build,
+            count = book.count,
+            learned = #judge,
+            ms = how and how.ms and math.floor(how.ms + 0.5),
+            savedAt = book.savedAt and date("%Y-%m-%d %H:%M", book.savedAt) or "an unknown date",
+        },
+        books = SavedBooks(),
+        sources = Prices:Sources(),
+        todayCount = today,
+        marketCount = market,
+        bagsOnly = (stockMeta or {}).bagsOnly,
+        loading = Items:LoadingCount(),
+        cooldownCalls = book.cooldownCalls,
+        names = ItemName,
+        facts = BookFacts(book, recipes, reagentIds, met),
+    })
+end
+
+function Profit:RunDiagnostic(args)
+    if LazyProf.ClientFamily ~= "forever" then
+        LazyProf:Print("diag profit: this report is for WoW Forever.")
+        return
+    end
+    local opts, problem = Profit.ParseArgs(args)
+    if not opts then
+        LazyProf:Print(problem)
+        return
+    end
+    local profKey, book, how = ShownBook()
+    if not book then
+        LazyProf:Print("diag profit: open a profession window once, then run it again.")
+        return
+    end
+    local lines = Report(profKey, book, how, opts)
+    LazyProf:Print("diag profit: output ready - copy it from the window that opened.")
+    LazyProf:ShowDiagnosticOutput(table.concat(lines, "\n"))
+end

@@ -44,6 +44,9 @@ local Money = R.Money
 
 local function YesNo(v) return v and "yes" or "no" end
 
+-- "?" for what nobody noted.
+local function YesNoUnknown(v) return v == nil and "?" or YesNo(v) end
+
 -- A pay-at-most figure; nothing to pay when it is not above 0.
 local function Fig(v)
     if v == nil or v <= 0 then return "-" end
@@ -125,8 +128,8 @@ local function HeadLines(result, head, out)
         out[#out + 1] = "prices: no price addon found - install Auctionator or TSM"
     else
         out[#out + 1] = "prices: Auctionator=" .. YesNo(head.sources.auctionator) .. " TSM=" ..
-            YesNo(head.sources.tsm) .. " Auctionator prices of today: " .. head.todayCount ..
-            " of " .. head.marketCount .. " reagents"
+            YesNo(head.sources.tsm) .. "; auction prices of today from Auctionator: " .. head.todayCount ..
+            " of the " .. head.marketCount .. " reagents of these recipes that have an auction price"
     end
     if (head.loading or 0) > 0 then
         out[#out + 1] = "items loading: " .. head.loading .. " - run the command again in a moment"
@@ -328,13 +331,13 @@ local function FactsLines(head, out)
     out[#out + 1] = "with a range: " .. f.range
     local calls = head.cooldownCalls or {}
     out[#out + 1] = "with a cooldown: " .. f.cooldown .. " (calls: GetRecipeCooldown=" ..
-        YesNo(calls.recipe) .. " " .. SPELL_CALL .. "=" .. YesNo(calls.spell) .. ")"
+        YesNoUnknown(calls.recipe) .. " " .. SPELL_CALL .. "=" .. YesNoUnknown(calls.spell) .. ")"
     out[#out + 1] = "with a non-item reagent: " .. f.notItem
     out[#out + 1] = "Cured Thick Hide (10482) in the book: " .. YesNo(f.has10482)
     local r = f.row10572
     if r then
         local reagents = {}
-        for i, reagent in ipairs(r.reagents or {}) do reagents[i] = reagent.count .. " x " .. reagent.itemId end
+        for i, reagent in ipairs(r.reagents or {}) do reagents[i] = (reagent.count or "?") .. " x " .. reagent.itemId end
         out[#out + 1] = "Wild Leather Leggings (10572): output=" .. tostring(r.output) ..
             " count=" .. tostring(r.qmin) .. "-" .. tostring(r.qmax) ..
             " reagents=" .. table.concat(reagents, ", ") ..
