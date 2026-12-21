@@ -1,12 +1,14 @@
 -- Modules/Profit/Engine.lua
 -- The profit engine: what a craft sells for, whether each reagent is made or
--- bought, and what a batch of crafts costs today. Pure: it reads no game
--- function and nothing of the addon; everything arrives in `ctx`.
+-- bought, what a batch of crafts costs today, and the highest price worth
+-- paying for each reagent. Pure: it reads no game function and nothing of the
+-- addon; everything arrives in `ctx`.
 --
 --   E.Frac(n, d), E.Add(a, b), E.Mul(a, b), E.Lcm(a, b)   exact fractions { n, d }
 --   E.Sale(R, ctx) -> { S, vendorS, note, disagree, loading }
 --   E.Tree(R, ctx) -> { leaves, made, missing }
 --   E.Cost(tree)   -> { batch, F_b, M_b } (nil while something is missing)
+--   E.Judge(ctx)   -> { rows, groups = { earns, falls, unjudged, never }, counts }
 --
 -- ctx = { mode = "vendor" | "auction", minLeave, cutPercent, staleDays,
 --         recipes = { [id] = R }, judge = { id, ... },
@@ -26,6 +28,19 @@
 -- reagent has no usable buy price). Several makers: the lowest cost per unit.
 -- A reagent without a usable buy price whose maker only waits for an item still
 -- loading is reported as loading, with that item.
+--
+-- Pay at most: a craft must leave at least Z = ctx.minLeave. What a batch sells
+-- for less Z and the fixed part is what its market reagents may cost together.
+--   payAll      buying all: that sum shared out by today's prices. The figures of
+--               one recipe belong together; at or under them the craft leaves Z.
+--   paySingle   only this one missing: every other reagent at today's price.
+--   never       the buying-all figure at Z = 0.
+--   orBuy       a made reagent bought instead of made, beside the payAll figures.
+-- They are rounded down, costs are rounded up.
+--
+-- Groups: `earns` (leaves Z today), `falls` (would at lower market prices),
+-- `never` (the fixed part alone is too dear), `unjudged` (one reason; no cost,
+-- no figures: such a row never shows a profit).
 local ADDON_NAME, LazyProf = ...
 
 local E = {}
@@ -335,4 +350,177 @@ function E.Cost(tree)
         if leaf.kind == "market" then M_b = M_b + cost else F_b = F_b + cost end
     end
     return { batch = batch, F_b = F_b, M_b = M_b }
+end
+
+---------------------------------------------------------------------------
+-- Judging: pay at most, groups, reasons
+---------------------------------------------------------------------------
+-- "Leaves at least" steps of the counts (copper).
+E.LEAVE_STEPS = { 0, 500, 1000, 2000, 5000 }
+
+local GROUP_ORDER = { "earns", "falls", "unjudged", "never" }
+
+-- Why a recipe that sells for nothing cannot be judged. An auction price that
+-- is absent or too old may be the reason; else nobody pays for the item.
+local function NoSaleReason(R, ctx, sale)
+    if sale.note == "no auction price" then
+        return { kind = "noPrice", itemId = R.output }
+    end
+    if sale.note == "too old" then
+        return { kind = "old", itemId = R.output, days = ctx.market(R.output).ageDays }
+    end
+    return { kind = "noVendor", itemId = R.output }
+end
+
+-- The first bound reagent the stock does not cover for one craft.
+local function ShortBound(tree, ctx)
+    for _, leaf in ipairs(tree.leaves) do
+        if leaf.kind == "bound" and (ctx.stock[leaf.itemId] or 0) < math.ceil(Value(leaf.units)) then
+            return { kind = "bound", itemId = leaf.itemId }
+        end
+    end
+end
+
+-- The one reason a recipe cannot be judged (the most basic first), or nil.
+local function Reason(R, ctx, sale, tree)
+    local missing = tree.missing
+    if sale.loading then return { kind = "loading", itemId = sale.loading } end
+    if missing and missing.kind == "loading" then return missing end
+    if sale.S <= 0 then return NoSaleReason(R, ctx, sale) end
+    if missing and missing.kind == "noPrice" then return missing end
+    return ShortBound(tree, ctx) or missing
+end
+
+-- The figures of a recipe whose market reagents have room to pay for.
+local function PayAtMost(row, tree, ctx)
+    local batch, F_b, M_b = row.batch, row.F_b, row.M_b
+    local budget = row.S_b - row.Z_b - F_b
+    row.room = budget / M_b
+    local atPay = F_b
+    for _, item in ipairs(row.items) do
+        if item.kind == "market" then
+            local n = BatchUnits(item.units, batch)
+            item.payAll = math.floor(budget * item.price / M_b)
+            item.never = math.floor((row.S_b - F_b) * item.price / M_b)
+            item.paySingle = math.floor((budget - (M_b - n * item.price)) / n)
+            atPay = atPay + n * item.payAll
+        end
+    end
+    row.leavesAtPay = row.S - math.ceil(atPay / batch)
+    for i, made in ipairs(tree.made) do
+        if not ctx.bound(ctx.facts(made.itemId)) then
+            local most = E.Add(made.fixedPart, E.Mul(Frac(budget, M_b), made.marketPart))
+            row.made[i].orBuy = math.floor(Value(most))
+        end
+    end
+end
+
+local function JudgeRecipe(R, ctx)
+    local row = { recipe = R, items = {}, made = {} }
+    row.tags = {
+        cooldown = R.cooldown and true or false,
+        range = R.qmin and R.qmax and R.qmax > R.qmin and { R.qmin, R.qmax } or nil,
+        needs = R.needs,
+        disagree = false,
+    }
+    -- An odd recipe may lack its output or a reagent: nothing of it is worked out.
+    if R.odd then
+        row.group, row.reason = "unjudged", { kind = "odd", odd = R.odd }
+        return row
+    end
+
+    local sale, tree = E.Sale(R, ctx), E.Tree(R, ctx)
+    row.S, row.vendorS, row.saleNote = sale.S, sale.vendorS, sale.note
+    row.tags.disagree = sale.disagree
+    for i, leaf in ipairs(tree.leaves) do
+        row.items[i] = { itemId = leaf.itemId, units = leaf.units, kind = leaf.kind, info = leaf.info,
+                         price = leaf.price, have = ctx.stock[leaf.itemId] or 0 }
+    end
+    for i, made in ipairs(tree.made) do
+        row.made[i] = { itemId = made.itemId, maker = made.maker, units = made.units }
+    end
+
+    row.reason = Reason(R, ctx, sale, tree)
+    if row.reason then
+        row.group = "unjudged"
+        return row
+    end
+
+    local Z, cost = ctx.minLeave, E.Cost(tree)
+    local batch, F_b, M_b = cost.batch, cost.F_b, cost.M_b
+    row.batch, row.F_b, row.M_b = batch, F_b, M_b
+    row.S_b, row.Z_b = batch * row.S, batch * Z
+    row.C = math.ceil((F_b + M_b) / batch)
+    row.leaves = row.S - row.C
+    if batch > 1 then row.tags.batch = batch end
+
+    local kept = 100 - ctx.cutPercent
+    if M_b * kept > row.S_b * 100 then
+        row.sellInstead = { reagents = math.floor(M_b * kept / (100 * batch)), craft = row.S }
+    end
+
+    if row.leaves >= Z then
+        row.group = "earns"
+    elseif M_b == 0 or row.S_b - row.Z_b - F_b <= 0 then
+        row.group = "never"
+        return row
+    else
+        row.group = "falls"
+    end
+    if M_b > 0 then PayAtMost(row, tree, ctx) end
+
+    if row.group == "falls" then
+        row.above = {}
+        for _, item in ipairs(row.items) do
+            if item.payAll and item.price > item.payAll then row.above[#row.above + 1] = item.itemId end
+        end
+    end
+    return row
+end
+
+-- Rows of one group: a sale price two sources disagree on goes last, then the
+-- higher `field` first (without one: by name), then by recipe id.
+local function SortRows(rows, field)
+    table.sort(rows, function(a, b)
+        if a.tags.disagree ~= b.tags.disagree then return b.tags.disagree end
+        if field then
+            if a[field] ~= b[field] then return a[field] > b[field] end
+        else
+            local nameA, nameB = a.recipe.name or "", b.recipe.name or ""
+            if nameA ~= nameB then return nameA < nameB end
+        end
+        return a.recipe.id < b.recipe.id
+    end)
+end
+
+-- Every recipe of ctx.judge as a row. `rows` holds the groups one after another;
+-- `counts[n]` is how many judged recipes leave at least n copper a craft today.
+function E.Judge(ctx)
+    local groups = { earns = {}, falls = {}, unjudged = {}, never = {} }
+    local counts = {}
+    for _, step in ipairs(E.LEAVE_STEPS) do counts[step] = 0 end
+
+    for _, id in ipairs(ctx.judge) do
+        local R = ctx.recipes[id]
+        if R then
+            local row = JudgeRecipe(R, ctx)
+            table.insert(groups[row.group], row)
+            if row.group ~= "unjudged" then
+                for _, step in ipairs(E.LEAVE_STEPS) do
+                    if row.leaves >= step then counts[step] = counts[step] + 1 end
+                end
+            end
+        end
+    end
+
+    SortRows(groups.earns, "leaves")
+    SortRows(groups.falls, "room")
+    SortRows(groups.unjudged)
+    SortRows(groups.never)
+
+    local rows = {}
+    for _, name in ipairs(GROUP_ORDER) do
+        for _, row in ipairs(groups[name]) do rows[#rows + 1] = row end
+    end
+    return { rows = rows, groups = groups, counts = counts }
 end

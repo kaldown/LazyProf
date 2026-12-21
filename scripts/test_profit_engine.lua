@@ -1,8 +1,9 @@
 -- scripts/test_profit_engine.lua
 --
 -- The profit engine: what a craft sells for, whether a reagent is made or
--- bought, and what a batch of crafts costs. The engine is pure: it is loaded
--- here with an empty addon table and no game stubs at all.
+-- bought, what a batch of crafts costs, the highest price worth paying per
+-- reagent and the group of each recipe. The engine is pure: it is loaded here
+-- with an empty addon table and no game stubs at all.
 --
 -- Run from the addon root:  lua5.1 scripts/test_profit_engine.lua
 
@@ -35,7 +36,7 @@ local function Ctx(opts)
         cutPercent = 5,
         staleDays = 3,
         recipes = opts.recipes or {},
-        judge = {},
+        judge = opts.judge or {},
         price = function(id) return prices[id] or NONE end,
         market = function(id) return markets[id] or NONE end,
         facts = function(id)
@@ -44,7 +45,7 @@ local function Ctx(opts)
             return f or { sell = 0, bind = 0 }
         end,
         bound = function(f) return f ~= nil and BOUND[f.bind] == true end,
-        stock = {},
+        stock = opts.stock or {},
     }
 end
 
@@ -254,9 +255,9 @@ T.section("depth and circles", function()
 
     -- One reagent made in two ways: below 2 <- 3 the depth ends at 4, so its 5 is
     -- bought at 900; the ten 4 needed directly get theirs made from 6 at 100.
-    local function TwoWays(reagents)
+    local function TwoWays(reagents, price6)
         local judged = Recipe(20, 1, 1, reagents)
-        return E.Tree(judged, Ctx({ prices = { [5] = market(900), [6] = market(100) },
+        return E.Tree(judged, Ctx({ prices = { [5] = market(900), [6] = price6 or market(100) },
             recipes = { [20] = judged, [2] = B, [3] = C, [4] = D, [5] = Er } }))
     end
     for name, two in pairs({ ["short way last"] = TwoWays({ { 2, 1 }, { 4, 10 } }),
@@ -267,6 +268,15 @@ T.section("depth and circles", function()
             and FracIs(m4.units, 11, 1) and FracIs(m4.crafts, 11, 1) and FracIs(m4.marketPart, 1900, 11)
             and FracIs(m4.fixedPart, 0, 1) and E.Cost(two).M_b == 1900,
             m4 and (m4.marketPart.n .. "/" .. m4.marketPart.d))
+    end
+    -- the same with 6 at a vendor's fixed price: the fixed part is averaged too
+    for name, two in pairs({ ["short way last"] = TwoWays({ { 2, 1 }, { 4, 10 } }, fixed(100)),
+                             ["short way first"] = TwoWays({ { 4, 10 }, { 2, 1 } }, fixed(100)) }) do
+        local m4 = Made(two, 4)
+        T.check("made two ways, " .. name .. ": the fixed part is averaged as well",
+            FracIs(m4.fixedPart, 1000, 11) and FracIs(m4.marketPart, 900, 11)
+            and E.Cost(two).F_b == 1000 and E.Cost(two).M_b == 900,
+            m4.fixedPart.n .. "/" .. m4.fixedPart.d)
     end
 end)
 
@@ -353,6 +363,384 @@ T.section("bound and missing", function()
     local count = 0
     for _, l in ipairs(t7.leaves) do if l.itemId == 60 then count = count + 1 end end
     T.check("merge: one leaf per item", count == 1 and FracIs(l60.units, 3, 1) and E.Cost(t7).M_b == 30)
+end)
+
+---------------------------------------------------------------------------
+-- Judging: pay at most, groups, reasons
+---------------------------------------------------------------------------
+-- Judge one recipe; opts as for Ctx.
+local function JudgeOne(R, opts)
+    opts.recipes = opts.recipes or { [R.id] = R }
+    opts.judge = { R.id }
+    local result = E.Judge(Ctx(opts))
+    return result.rows[1], result
+end
+local function Item(row, itemId)
+    for _, item in ipairs(row.items) do if item.itemId == itemId then return item end end
+end
+-- "a / b / c" of one figure over the row's items
+local function Figures(row, field)
+    local out = {}
+    for i, item in ipairs(row.items) do out[i] = tostring(item[field]) end
+    return table.concat(out, " / ")
+end
+local function ReasonIs(row, kind, itemId, days)
+    return row.group == "unjudged" and row.reason ~= nil and row.reason.kind == kind
+        and row.reason.itemId == itemId and row.reason.days == days
+end
+local function ReasonText(row)
+    local r = row.reason or {}
+    return row.group .. " " .. tostring(r.kind) .. " " .. tostring(r.itemId) .. " " .. tostring(r.days)
+end
+local function Names(rows)
+    local out = {}
+    for i, row in ipairs(rows) do out[i] = row.recipe.name end
+    return table.concat(out, ",")
+end
+
+local LEGGINGS_PRICES = { [4304] = market(350), [8172] = market(1250), [8153] = market(50) }
+local LEGGINGS_FACTS = { [8212] = { sell = 11585, bind = 0 } }
+
+T.section("pay at most: leggings", function()
+    local row, result = JudgeOne(LEGGINGS, { prices = LEGGINGS_PRICES, facts = LEGGINGS_FACTS, minLeave = 2000,
+                                             stock = { [4304] = 40 } })
+    T.check("leggings: cost 8200, leaves 3385", row.group == "earns" and row.reason == nil and row.S == 11585
+        and row.vendorS == 11585 and row.C == 8200 and row.leaves == 3385, row.C)
+    T.check("leggings: the batch figures", row.batch == 1 and row.F_b == 0 and row.M_b == 8200
+        and row.S_b == 11585 and row.Z_b == 2000 and math.abs(row.room - 9585 / 8200) < 1e-12)
+    T.eq("leggings Z=2000: buying all 409 / 1461 / 58", Figures(row, "payAll"), "409 / 1461 / 58")
+    T.eq("leggings Z=2000: leaves at the pay-at-most prices 2003", row.leavesAtPay, 2003)
+    T.eq("leggings Z=2000: only this one 436 / 1942 / 742", Figures(row, "paySingle"), "436 / 1942 / 742")
+    T.eq("leggings Z=2000: never above 494 / 1766 / 70", Figures(row, "never"), "494 / 1766 / 70")
+    T.eq("leggings: owned units beside the figures", Figures(row, "have"), "40 / 0 / 0")
+    T.check("leggings: an item carries its units, kind, price and source", FracIs(row.items[1].units, 16, 1)
+        and row.items[1].kind == "market" and row.items[1].price == 350 and row.items[1].info == LEGGINGS_PRICES[4304])
+    T.check("leggings: the row stands in its group", result.groups.earns[1] == row and #result.groups.falls == 0
+        and #result.groups.unjudged == 0 and #result.groups.never == 0 and row.above == nil)
+
+    local zero = JudgeOne(LEGGINGS, { prices = LEGGINGS_PRICES, facts = LEGGINGS_FACTS, minLeave = 0 })
+    T.eq("leggings Z=0: buying all 494 / 1766 / 70", Figures(zero, "payAll"), "494 / 1766 / 70")
+    T.eq("leggings Z=0: never above is the same", Figures(zero, "never"), "494 / 1766 / 70")
+end)
+
+T.section("pay at most: made hide", function()
+    local function Hide(facts8172)
+        return JudgeOne(LEGGINGS, { minLeave = 2000,
+            prices = { [4304] = market(350), [8172] = market(1250), [8153] = market(50),
+                       [8171] = market(900), [8150] = fixed(50) },
+            facts = { [8212] = { sell = 11585, bind = 0 }, [8172] = facts8172 },
+            recipes = { [10572] = LEGGINGS, [10482] = HIDE } })
+    end
+    local row = Hide()
+    T.check("made hide Z=2000: cost 7600, leaves 3985", row.C == 7600 and row.leaves == 3985, row.C)
+    T.eq("made hide Z=2000: buying all 442 / 1138 / 63", Figures(row, "payAll"), "442 / 1138 / nil / 63")
+    T.eq("made hide Z=2000: only this one 474 / 1892 / 1042", Figures(row, "paySingle"), "474 / 1892 / nil / 1042")
+    T.check("made hide: the vendor's salt has no figures", Item(row, 8150).kind == "fixed"
+        and Item(row, 8150).never == nil and Item(row, 8150).price == 50)
+    local made = row.made[1]
+    T.check("made hide Z=2000: or buy the hide for at most 1188", #row.made == 1 and made.itemId == 8172
+        and made.maker == HIDE and FracIs(made.units, 2, 1) and made.orBuy == 1188, made.orBuy)
+
+    local bound = Hide({ sell = 100, bind = 1 })
+    T.check('made bound reagent: no "or buy it" figure', bound.made[1].itemId == 8172 and bound.made[1].orBuy == nil
+        and Figures(bound, "payAll") == "442 / 1138 / nil / 63")
+end)
+
+T.section("pay at most: random checks", function()
+    math.randomseed(20261221)
+    local random = math.random
+    local wrongAll, wrongSingle, wrongMade, wrongGroup = nil, nil, nil, nil
+    local checked, singles, mades, several = 0, 0, 0, 0
+    for case = 1, 2000 do
+        local prices, reagents = {}, {}
+        for i = 1, random(1, 4) do
+            prices[100 + i] = market(random(1, 5000))
+            reagents[#reagents + 1] = { 100 + i, random(1, 20) }
+        end
+        for i = 1, random(0, 2) do
+            prices[200 + i] = fixed(random(1, 500))
+            reagents[#reagents + 1] = { 200 + i, random(1, 10) }
+        end
+        local recipes, maker = {}, nil
+        if random(1, 2) == 1 then
+            -- 300 has no buy price: made 1-5 at a time from 301, a vendor's 302
+            -- and the 101 the recipe also needs directly
+            prices[301], prices[302] = market(random(1, 5000)), fixed(random(1, 300))
+            maker = Recipe(2, 300, random(1, 5), { { 301, random(1, 6) }, { 302, random(1, 3) }, { 101, random(1, 3) } })
+            recipes[2] = maker
+            reagents[#reagents + 1] = { 300, random(1, 20) }
+        end
+        local J = Recipe(1, 900, 1, reagents)
+        recipes[1] = J
+        local S, Z = random(1, 200000), random(0, 20000)
+        local row = JudgeOne(J, { prices = prices, recipes = recipes, minLeave = Z,
+                                  facts = { [900] = { sell = S, bind = 0 } } })
+        local budget = (S - Z) * row.batch
+        if row.batch > 1 then several = several + 1 end
+
+        local function Units(item) return item.units.n * row.batch / item.units.d end
+        -- cost of the batch with price(item) for each market item
+        local function Cost(price)
+            local sum = 0
+            for _, item in ipairs(row.items) do
+                sum = sum + Units(item) * (item.kind == "market" and price(item) or item.price)
+            end
+            return sum
+        end
+        local today = Cost(function(item) return item.price end)
+        if (row.group == "earns") ~= (today <= budget) then wrongGroup = wrongGroup or case end
+
+        if row.M_b > 0 and (row.group == "earns" or row.group == "falls") then
+            checked = checked + 1
+            local atMost = Cost(function(item) return item.payAll end)
+            local drawn = Cost(function(item) return random(0, item.payAll) end)
+            if atMost > budget or drawn > budget then wrongAll = wrongAll or case end
+            for _, target in ipairs(row.items) do
+                if target.kind == "market" and target.paySingle > 0 then
+                    singles = singles + 1
+                    local cost = Cost(function(item) return item == target and item.paySingle or item.price end)
+                    -- one copper more would break it: the figure is the highest
+                    if cost > budget or cost + Units(target) <= budget then wrongSingle = wrongSingle or case end
+                end
+            end
+            if maker then
+                -- the made reagent bought at "or buy it", the rest at the buying-all figures
+                mades = mades + 1
+                local made = row.made[1]
+                local crafts = made.units.n * row.batch / made.units.d
+                local cost = atMost + crafts * made.orBuy
+                for _, reagent in ipairs(maker.reagents) do
+                    local item = Item(row, reagent.itemId)
+                    cost = cost - crafts / maker.qmin * reagent.count * (item.payAll or item.price)
+                end
+                if cost > budget + 1e-6 then wrongMade = wrongMade or case end
+            end
+        end
+    end
+    local seen = checked .. " rows, " .. singles .. " single figures, " .. mades .. " made, " .. several .. " batches"
+    T.check("pay at most: random prices at or under the buying-all figures leave at least Z",
+        wrongAll == nil and checked > 500, "case " .. tostring(wrongAll) .. "; " .. seen)
+    T.check("pay at most: one reagent at its single figure leaves at least Z",
+        wrongSingle == nil and singles > 500, "case " .. tostring(wrongSingle) .. "; " .. seen)
+    T.check("pay at most: a made reagent bought at its figure leaves at least Z",
+        wrongMade == nil and mades > 200 and several > 200, "case " .. tostring(wrongMade) .. "; " .. seen)
+    T.check("groups: earns exactly when today's cost leaves Z", wrongGroup == nil, "case " .. tostring(wrongGroup))
+end)
+
+T.section("pay at most: two days", function()
+    -- Day 1: 10 A at 100 and 10 B at 100; day 2: B costs 300. S 4000, Z 1000.
+    local J = Recipe(1, 100, 1, { { 50, 10 }, { 51, 10 } })
+    local function Day(a, b)
+        return JudgeOne(J, { prices = { [50] = market(a), [51] = market(b) }, minLeave = 1000,
+                             facts = { [100] = { sell = 4000, bind = 0 } } })
+    end
+    local one, two = Day(100, 100), Day(100, 300)
+    T.eq("two days: day 1's figures", Figures(one, "payAll"), "150 / 150")
+    T.eq("two days: day 2's figures follow day 2's prices", Figures(two, "payAll"), "75 / 225")
+    local mixed = 4000 - 10 * Item(one, 50).payAll - 10 * Item(two, 51).payAll
+    T.check("pay at most: counter-case, two days of prices mixed", mixed == 250 and mixed < 1000, mixed)
+end)
+
+T.section("rounding", function()
+    -- 5 for 1s 1c is 20.2 each: 21. 3 x 333 at the market.
+    local J = Recipe(1, 100, 1, { { 50, 1 }, { 51, 3 } })
+    local row = JudgeOne(J, { prices = { [50] = fixed(101 / 5), [51] = market(333) }, minLeave = 100,
+                              facts = { [100] = { sell = 1500, bind = 0 } } })
+    local item = Item(row, 51)
+    T.check("rounding: costs up, pay at most down, a bundle that does not divide", row.C == 1020 and row.leaves == 480
+        and item.payAll == 459 and item.paySingle == 459 and item.never == 493 and row.leavesAtPay == 102,
+        row.C .. " " .. item.payAll .. " " .. item.never .. " " .. row.leavesAtPay)
+
+    -- 7 of a reagent made 3 at a time from one 100: 763 for a batch of 3 is 254.33 a craft
+    local J3 = Recipe(3, 910, 1, { { 911, 7 }, { 912, 1 } })
+    local M3 = Recipe(4, 911, 3, { { 913, 1 } })
+    local three = JudgeOne(J3, { prices = { [913] = market(100), [912] = fixed(21) },
+        recipes = { [3] = J3, [4] = M3 }, facts = { [910] = { sell = 500, bind = 0 } }, minLeave = 100 })
+    T.check("rounding: a batch of three, per craft rounded up", three.batch == 3 and three.S_b == 1500
+        and three.Z_b == 300 and three.C == 255 and three.leaves == 245 and three.tags.batch == 3
+        and Item(three, 913).payAll == 162 and Item(three, 913).paySingle == 162 and three.leavesAtPay == 101
+        and three.made[1].orBuy == 54, three.C .. " " .. Item(three, 913).payAll .. " " .. three.leavesAtPay)
+
+    -- a source price of 2.1 counts as 3 in every figure (2.1 would share out 23)
+    local J2 = Recipe(2, 100, 1, { { 50, 1 }, { 51, 1 } })
+    local up = JudgeOne(J2, { prices = { [50] = market(2.1), [51] = market(7) },
+                              facts = { [100] = { sell = 100, bind = 0 } } })
+    T.check("rounding: figures come from the rounded price", up.C == 10 and Figures(up, "payAll") == "30 / 70"
+        and Figures(up, "paySingle") == "93 / 97", Figures(up, "payAll"))
+end)
+
+T.section("all fixed", function()
+    local J = Recipe(1, 100, 1, { { 50, 2 } })
+    local M = Recipe(2, 50, 1, { { 51, 1 } })
+    local function Fixed(minLeave)
+        return JudgeOne(J, { prices = { [51] = fixed(400) }, minLeave = minLeave, recipes = { [1] = J, [2] = M },
+                             facts = { [100] = { sell = 1000, bind = 0 } } })
+    end
+    local row = Fixed(100)
+    T.check("all fixed: no pay-at-most figures", row.group == "earns" and row.leaves == 200 and row.M_b == 0
+        and row.room == nil and row.leavesAtPay == nil and row.items[1].payAll == nil
+        and row.items[1].paySingle == nil and row.items[1].never == nil and row.made[1].orBuy == nil)
+    T.eq("all fixed: leaving exactly Z earns", Fixed(200).group, "earns")
+    local never = Fixed(201)
+    T.check("all fixed: never when it leaves less", never.group == "never" and never.leaves == 200 and never.room == nil)
+end)
+
+T.section("groups", function()
+    local J = Recipe(1, 100, 1, { { 50, 1 } })
+    local SELLS = { [100] = { sell = 1000, bind = 0 } }
+    local falls = JudgeOne(J, { prices = { [50] = market(1200) }, facts = SELLS })
+    T.check("groups: falls when k is below 1", falls.group == "falls" and falls.leaves == -200 and falls.room < 1
+        and falls.items[1].payAll == 1000 and falls.above and #falls.above == 1 and falls.above[1] == 50, falls.group)
+    T.eq("groups: leaving exactly Z earns", JudgeOne(J, { prices = { [50] = market(800) }, facts = SELLS,
+        minLeave = 200 }).group, "earns")
+
+    local JF = Recipe(2, 100, 1, { { 50, 1 }, { 51, 1 } })
+    local function FixedPart(f)
+        return JudgeOne(JF, { prices = { [50] = market(10), [51] = fixed(f) }, facts = SELLS, minLeave = 200 })
+    end
+    local never = FixedPart(900)
+    T.check("groups: never when the fixed part alone leaves less than Z", never.group == "never"
+        and never.leaves == 90 and never.items[1].payAll == nil and never.items[1].paySingle == nil
+        and never.items[1].never == nil and never.leavesAtPay == nil and never.room == nil, never.group)
+    T.eq("groups: never when the fixed part leaves exactly Z", FixedPart(800).group, "never")
+    T.eq("groups: falls when the fixed part leaves a copper more", FixedPart(799).group, "falls")
+
+    local old = JudgeOne(J, { prices = { [50] = market(10, 3) }, facts = SELLS })
+    T.check("groups: a 3-day-old price is not judged", ReasonIs(old, "old", 50, 3) and old.C == nil
+        and old.leaves == nil and old.items[1].payAll == nil, ReasonText(old))
+    local none = JudgeOne(J, { facts = SELLS })
+    T.check("groups: no price for X", ReasonIs(none, "noPrice", 50) and none.C == nil, ReasonText(none))
+
+    local JB = Recipe(3, 100, 1, { { 50, 2 }, { 51, 1 } })
+    local function Bound(have, price51)
+        return JudgeOne(JB, { prices = { [51] = price51 or market(100) }, stock = { [50] = have },
+            facts = { [100] = { sell = 1000, bind = 0 }, [50] = { sell = 25, bind = 1 } } })
+    end
+    T.check("groups: bound reagent with no stock", ReasonIs(Bound(nil), "bound", 50) and Bound(nil).leaves == nil,
+        ReasonText(Bound(nil)))
+    T.check("groups: bound reagent with too little stock", ReasonIs(Bound(1), "bound", 50), ReasonText(Bound(1)))
+    local held = Bound(2)
+    T.check("groups: bound reagent with stock is judged", held.group == "earns" and held.C == 150
+        and held.items[1].kind == "bound" and held.items[1].payAll == nil and held.items[1].have == 2, held.group)
+    T.check("groups: a bound reagent comes before an old price", ReasonIs(Bound(1, market(100, 5)), "bound", 50)
+        and ReasonIs(Bound(2, market(100, 5)), "old", 51, 5))
+    -- a quarter of a bound item a craft still needs a whole one
+    local JQ = Recipe(4, 100, 1, { { 60, 1 } })
+    local MQ = Recipe(5, 60, 4, { { 50, 1 } })
+    local quarter = JudgeOne(JQ, { recipes = { [4] = JQ, [5] = MQ },
+        facts = { [100] = { sell = 1000, bind = 0 }, [50] = { sell = 25, bind = 1 } } })
+    T.check("groups: a part of a bound reagent needs a whole one", ReasonIs(quarter, "bound", 50), ReasonText(quarter))
+
+    local loading = JudgeOne(J, { prices = { [50] = market(10) }, facts = { [100] = false } })
+    T.check("groups: crafted item loading", ReasonIs(loading, "loading", 100) and loading.S == nil, ReasonText(loading))
+    local reagentLoading = JudgeOne(J, { prices = { [50] = market(10) },
+        facts = { [100] = { sell = 0, bind = 0 }, [50] = false } })
+    T.check("groups: a reagent loading comes before no vendor value", ReasonIs(reagentLoading, "loading", 50),
+        ReasonText(reagentLoading))
+
+    local odd = Recipe(6, nil, nil, { { 50, 1 } }, { odd = "no item" })
+    local oddRow = JudgeOne(odd, { prices = { [50] = market(10) } })
+    T.check("groups: odd recipe", ReasonIs(oddRow, "odd") and oddRow.reason.odd == "no item" and #oddRow.items == 0,
+        ReasonText(oddRow))
+    local both = JudgeOne(Recipe(7, 100, 1, { { 50, 1 } }, { odd = "not an item" }), { facts = { [100] = false } })
+    T.check("groups: one reason each", ReasonIs(both, "odd") and both.reason.odd == "not an item", ReasonText(both))
+
+    local noVendor = JudgeOne(J, { prices = { [50] = market(10) } })
+    T.check("groups: sells to no vendor", ReasonIs(noVendor, "noVendor", 100) and noVendor.leaves == nil,
+        ReasonText(noVendor))
+    local noVendorNoPrice = JudgeOne(J, {})
+    T.check("groups: no vendor value comes before a missing price", ReasonIs(noVendorNoPrice, "noVendor", 100))
+end)
+
+T.section("auction mode", function()
+    local J = Recipe(1, 100, 1, { { 50, 1 } })
+    local function Auction(info, sell, bind)
+        return JudgeOne(J, { mode = "auction", prices = { [50] = market(100) }, market = { [100] = info },
+                             facts = { [100] = { sell = sell or 0, bind = bind or 0 } } })
+    end
+    T.check("auction mode: a crafted item with no vendor value and no auction price",
+        ReasonIs(Auction(nil), "noPrice", 100), ReasonText(Auction(nil)))
+    T.check("auction mode: the same with a 3-day-old price", ReasonIs(Auction(market(900, 3)), "old", 100, 3),
+        ReasonText(Auction(market(900, 3))))
+    T.check("auction mode: the same when bound", ReasonIs(Auction(market(900), 0, 1), "noVendor", 100),
+        ReasonText(Auction(market(900), 0, 1)))
+    T.check("auction mode: a price the cut leaves nothing of", ReasonIs(Auction(market(1)), "noVendor", 100))
+    local sold = Auction(market(1000), 200)
+    T.check("auction mode: judged by the price after the cut", sold.group == "earns" and sold.S == 950
+        and sold.vendorS == 200 and sold.leaves == 850 and sold.saleNote == nil)
+    local vendor = Auction(market(900, 3), 200)
+    T.check("auction mode: an old price leaves the vendor's", vendor.group == "earns" and vendor.S == 200
+        and vendor.saleNote == "too old")
+end)
+
+T.section("sort", function()
+    -- one reagent each, at 1000; what the crafted item sells for decides
+    local function Many(list, mode, minLeave)
+        local recipes, prices, facts, markets, judge = {}, { [50] = market(1000), [51] = fixed(1000) }, {}, {}, {}
+        for i, entry in ipairs(list) do
+            local output = 100 + i
+            recipes[i] = Recipe(i, output, 1, { { entry.reagent or 50, 1 } }, { name = entry[1] })
+            facts[output] = { sell = mode == "auction" and 1 or entry[2], bind = 0 }
+            if mode == "auction" then
+                markets[output] = market(entry[2])
+                markets[output].disagree = entry.disagree or false
+            end
+            judge[i] = i
+        end
+        return E.Judge(Ctx({ mode = mode, recipes = recipes, prices = prices, facts = facts, market = markets,
+                             judge = judge, minLeave = minLeave }))
+    end
+    local r = Many({ { "low", 1500 }, { "high", 3000 }, { "far", 200 }, { "near", 900 }, { "tieB", 2000 },
+                     { "tieB", 2000 }, { "zeta", 5000, reagent = 52 }, { "alpha", 5000, reagent = 52 },
+                     { "yes", 500, reagent = 51 }, { "ade", 600, reagent = 51 } })
+    T.eq("sort: earns by leaves", Names(r.groups.earns), "high,tieB,tieB,low")
+    T.check("sort: ties by recipe id", r.groups.earns[2].recipe.id == 5 and r.groups.earns[3].recipe.id == 6)
+    T.eq("sort: falls by room", Names(r.groups.falls), "near,far")
+    T.eq("sort: not judged by name", Names(r.groups.unjudged), "alpha,zeta")
+    T.eq("sort: never by name", Names(r.groups.never), "ade,yes")
+    T.eq("rows: all groups in order", Names(r.rows), "high,tieB,tieB,low,near,far,alpha,zeta,ade,yes")
+
+    local a = Many({ { "stray", 9000, disagree = true }, { "sure", 2000 }, { "surer", 3000 },
+                     { "strayNear", 900, disagree = true }, { "far", 300 } }, "auction")
+    T.eq("sort: auction disagree last among those that earn", Names(a.groups.earns), "surer,sure,stray")
+    T.eq("sort: auction disagree last among those that fall", Names(a.groups.falls), "far,strayNear")
+    T.check("tags: a disagreeing sale price", a.groups.earns[3].tags.disagree == true
+        and a.groups.earns[1].tags.disagree == false)
+
+    -- leaves 600 / 500 / 499 / -100 / 6000 / 2000 / 1000 and one not judged
+    local c = Many({ { "a", 1600 }, { "b", 1500 }, { "c", 1499 }, { "d", 900 }, { "e", 7000 }, { "f", 3000 },
+                     { "g", 2000 }, { "h", 9000, reagent = 52 }, { "i", 1000, reagent = 51 } }, nil, 10000).counts
+    T.check("counts: by what a craft leaves today", c[0] == 7 and c[500] == 5 and c[1000] == 3 and c[2000] == 2
+        and c[5000] == 1, c[0] .. " " .. c[500] .. " " .. c[1000] .. " " .. c[2000] .. " " .. c[5000])
+end)
+
+T.section("tags", function()
+    local J = Recipe(1, 100, 1, { { 60, 1 } }, { qmax = 3, cooldown = true, needs = { "Anvil" } })
+    local M = Recipe(2, 60, 4, { { 50, 1 } })
+    local row = JudgeOne(J, { recipes = { [1] = J, [2] = M }, prices = { [50] = market(10) },
+                              facts = { [100] = { sell = 1000, bind = 0 } } })
+    T.check("tags: cooldown, range, batch, needs", row.tags.cooldown == true and row.tags.range[1] == 1
+        and row.tags.range[2] == 3 and row.tags.batch == 4 and row.tags.needs[1] == "Anvil")
+    local plain = JudgeOne(LEGGINGS, { prices = LEGGINGS_PRICES, facts = LEGGINGS_FACTS }).tags
+    T.check("tags: none on a plain recipe", plain.cooldown == false and plain.range == nil and plain.batch == nil
+        and plain.needs == nil and plain.disagree == false)
+end)
+
+T.section("sell instead", function()
+    local J = Recipe(1, 100, 1, { { 50, 1 } })
+    local function Row(price)
+        return JudgeOne(J, { prices = { [50] = market(price) }, facts = { [100] = { sell = 1000, bind = 0 } } })
+    end
+    local s = Row(1200).sellInstead
+    T.check("sell instead: reagents worth more at auction", s and s.reagents == 1140 and s.craft == 1000)
+    T.check("sell instead: not when the cut eats the difference", Row(1050).sellInstead == nil)
+
+    -- per craft, not per batch: 4 made at a time from one at 5000
+    local JB, MB = Recipe(2, 100, 1, { { 60, 1 } }), Recipe(3, 60, 4, { { 50, 1 } })
+    local b = JudgeOne(JB, { recipes = { [2] = JB, [3] = MB }, prices = { [50] = market(5000) },
+                             facts = { [100] = { sell = 1000, bind = 0 } } })
+    T.check("sell instead: both amounts are for one craft", b.batch == 4 and b.sellInstead
+        and b.sellInstead.reagents == 1187 and b.sellInstead.craft == 1000)
 end)
 
 T.finish()
