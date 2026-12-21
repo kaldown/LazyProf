@@ -46,6 +46,7 @@ local function Ctx(opts)
         end,
         bound = function(f) return f ~= nil and BOUND[f.bind] == true end,
         stock = opts.stock or {},
+        crafts = opts.crafts,
     }
 end
 
@@ -811,6 +812,207 @@ T.section("rules held by a figure", function()
 
     local both = JudgeOne(J, { facts = { [100] = { sell = 800, bind = 0 }, [50] = { sell = 25, bind = 1 } } })
     T.check("groups: a missing price comes before a bound reagent", ReasonIs(both, "noPrice", 51), ReasonText(both))
+end)
+
+---------------------------------------------------------------------------
+-- Stock and totals
+---------------------------------------------------------------------------
+-- "need / have / buy" of one item of a Need
+local function NeedText(need, itemId)
+    local item = need.items[itemId]
+    return item and (item.need .. " / " .. item.have .. " / " .. item.buy) or "none"
+end
+local function MakesText(need, itemId)
+    local make = need.makes[itemId]
+    return make and (make.crafts .. " left " .. make.leftover) or "none"
+end
+-- Deep comparison; `skip` names fields left out at any level. The first path that differs, or nil.
+local function Differs(a, b, skip, path)
+    if a == b then return nil end
+    if type(a) ~= "table" or type(b) ~= "table" then return path or "?" end
+    for _, pair in ipairs({ { a, b }, { b, a } }) do
+        for key in pairs(pair[1]) do
+            if not skip[key] then
+                local found = Differs(pair[1][key], pair[2][key], skip, (path or "row") .. "." .. tostring(key))
+                if found then return found end
+            end
+        end
+    end
+end
+
+T.section("stock: leggings", function()
+    local OWNED = { [4304] = 40, [8172] = 5, [8153] = 10 }
+    local function Leggings(stock, crafts)
+        return JudgeOne(LEGGINGS, { prices = LEGGINGS_PRICES, facts = LEGGINGS_FACTS, minLeave = 2000,
+                                    stock = stock, crafts = crafts })
+    end
+    local row, bare = Leggings(OWNED, 3), Leggings()
+    T.eq("stock: enough for 2 crafts", row.stockCrafts, 2)
+    T.check("stock: none means 0 crafts", bare.stockCrafts == 0 and bare.totals == nil and bare.boundCrafts == nil)
+    T.eq("stock: figures unchanged", Differs(row, bare, { have = true, stockCrafts = true, totals = true }), nil)
+
+    local t = row.totals
+    T.check("totals: x3 need / have / to buy", t.crafts == 3 and NeedText(t, 4304) == "48 / 40 / 8"
+        and NeedText(t, 8172) == "6 / 5 / 1" and NeedText(t, 8153) == "6 / 6 / 0" and #t.short == 0
+        and next(t.makes) == nil, NeedText(t, 4304) .. ", " .. NeedText(t, 8172) .. ", " .. NeedText(t, 8153))
+    T.eq("totals: spend now is what is still to buy", t.spendNow, 4050)
+    T.eq("totals: nothing to spend when all is owned", Leggings(OWNED, 2).totals.spendNow, 0)
+    T.check("stock: the owned units are not used up by judging", OWNED[4304] == 40 and OWNED[8172] == 5
+        and OWNED[8153] == 10)
+end)
+
+T.section("stock: made reagents", function()
+    local function Hides(stock, crafts)
+        return JudgeOne(LEGGINGS, { stock = stock, crafts = crafts, facts = LEGGINGS_FACTS,
+            prices = { [4304] = market(350), [8153] = market(50), [8171] = market(900), [8150] = fixed(50) },
+            recipes = { [10572] = LEGGINGS, [10482] = HIDE } })
+    end
+    local t = Hides({ [8172] = 1 }, 2).totals
+    T.check("totals: owned made reagents first", NeedText(t, 8172) == "4 / 1 / 0" and MakesText(t, 8172) == "3 left 0"
+        and NeedText(t, 8171) == "3 / 0 / 3" and NeedText(t, 8150) == "3 / 0 / 3"
+        and t.spendNow == 32 * 350 + 4 * 50 + 3 * 950, NeedText(t, 8172) .. ", " .. NeedText(t, 8171))
+    T.eq("stock: made reagents and what makes them count together",
+        Hides({ [4304] = 99, [8153] = 99, [8172] = 3, [8171] = 2, [8150] = 9 }).stockCrafts, 2)
+
+    -- T sells for 500 and takes one R; R is made four at a time from one L at 400
+    local TR, RR = Recipe(1, 900, 1, { { 901, 1 } }), Recipe(2, 901, 4, { { 902, 1 } })
+    local function Yield(crafts, stock)
+        return JudgeOne(TR, { prices = { [902] = market(400) }, facts = { [900] = { sell = 500, bind = 0 } },
+            recipes = { [1] = TR, [2] = RR }, crafts = crafts, stock = stock })
+    end
+    local one = Yield(1)
+    T.check("totals: one craft buys a whole L, 3 R left over", NeedText(one.totals, 902) == "1 / 0 / 1"
+        and MakesText(one.totals, 901) == "1 left 3" and one.totals.spendNow == 400, MakesText(one.totals, 901))
+    T.check("totals: one craft of a several-at-a-time reagent alone", one.leaves == 400 and one.batch == 4
+        and one.S - one.totals.spendNow == 100)
+    local five = Yield(5, { [901] = 2 }).totals
+    T.check("totals: five crafts, two R owned", NeedText(five, 901) == "5 / 2 / 0" and MakesText(five, 901) == "1 left 1"
+        and five.spendNow == 400, MakesText(five, 901))
+    local owned = Yield(2, { [901] = 2 })
+    T.check("totals: nothing is needed below an owned made reagent", owned.totals ~= nil
+        and NeedText(owned.totals, 902) == "none" and MakesText(owned.totals, 901) == "none"
+        and owned.totals.spendNow == 0 and owned.stockCrafts == 2)
+    T.eq("stock: one L is enough for four crafts", Yield(nil, { [902] = 1 }).stockCrafts, 4)
+
+    -- the same item directly and inside a made reagent: 60 once, and twice for each 61
+    local J, M = Recipe(3, 100, 1, { { 60, 1 }, { 61, 1 } }), Recipe(4, 61, 1, { { 60, 2 } })
+    local function Twice(stock, crafts)
+        return JudgeOne(J, { prices = { [60] = market(10) }, facts = { [100] = { sell = 500, bind = 0 } },
+            recipes = { [3] = J, [4] = M }, stock = stock, crafts = crafts })
+    end
+    local twice = Twice({ [60] = 4 }, 2)
+    T.check("totals: an owned unit counts once", NeedText(twice.totals, 60) == "6 / 4 / 2"
+        and twice.totals.spendNow == 20 and twice.stockCrafts == 1, NeedText(twice.totals, 60))
+
+    -- one R directly and one inside 903: two R are one craft of the maker, not two
+    local D, N = Recipe(5, 900, 1, { { 901, 1 }, { 903, 1 } }), Recipe(6, 903, 1, { { 901, 1 } })
+    local shared = JudgeOne(D, { prices = { [902] = market(400) }, facts = { [900] = { sell = 500, bind = 0 } },
+        recipes = { [2] = RR, [5] = D, [6] = N }, crafts = 1 }).totals
+    T.check("totals: what one craft of a maker leaves serves the next place", MakesText(shared, 901) == "1 left 2"
+        and NeedText(shared, 901) == "2 / 0 / 0" and shared.spendNow == 400, MakesText(shared, 901))
+end)
+
+T.section("stock: bound reagents", function()
+    local J = Recipe(1, 100, 1, { { 50, 2 }, { 51, 1 } })
+    local FACTS = { [100] = { sell = 1000, bind = 0 }, [50] = { sell = 25, bind = 1 } }
+    local function Bound(have, crafts)
+        return JudgeOne(J, { prices = { [51] = market(100) }, facts = FACTS, stock = { [50] = have }, crafts = crafts })
+    end
+    local t = Bound(2, 2).totals
+    T.check("totals: a bound reagent short cannot be bought", #t.short == 1 and t.short[1] == 50
+        and NeedText(t, 50) == "4 / 2 / 0" and t.spendNow == 200, NeedText(t, 50) .. ", " .. t.spendNow)
+    local five = Bound(5)
+    T.check("bound: judged for the crafts the stock covers", five.group == "earns" and five.boundCrafts.crafts == 2
+        and #five.boundCrafts.items == 1 and five.boundCrafts.items[1] == 50 and five.stockCrafts == 0)
+    local one = Bound(1, 3)
+    T.check("bound: with too little for one craft nothing is shown", ReasonIs(one, "bound", 50) and one.totals == nil
+        and one.boundCrafts == nil and one.leaves == nil and one.C == nil, ReasonText(one))
+
+    -- 60 is made four at a time from two bound 50
+    local Q, MQ = Recipe(2, 100, 1, { { 60, 1 } }), Recipe(3, 60, 4, { { 50, 2 } })
+    local function Quarter(stock)
+        return JudgeOne(Q, { recipes = { [2] = Q, [3] = MQ }, facts = FACTS, stock = stock })
+    end
+    T.check("bound: one craft needs a whole craft of the maker", ReasonIs(Quarter({ [50] = 1 }), "bound", 50)
+        and Quarter({ [50] = 2 }).boundCrafts.crafts == 4)
+    local made = Quarter({ [60] = 3 })
+    T.check("bound: owned units of what it goes into count", made.group == "earns" and made.boundCrafts.crafts == 3
+        and made.stockCrafts == 3, ReasonText(made))
+end)
+
+T.section("stock: rows without figures", function()
+    local J = Recipe(1, 100, 1, { { 50, 1 } })
+    local SELLS = { [100] = { sell = 1000, bind = 0 } }
+    local none = JudgeOne(J, { facts = SELLS, stock = { [50] = 3 }, crafts = 2 })
+    T.check("stock: a row not judged has no totals", ReasonIs(none, "noPrice", 50) and none.stockCrafts == 3
+        and none.totals == nil and none.boundCrafts == nil and none.C == nil and none.leaves == nil)
+    local odd = JudgeOne(Recipe(2, nil, nil, { { 50, 1 } }, { odd = "no item" }), { stock = { [50] = 3 }, crafts = 2 })
+    T.check("stock: an odd recipe holds for no craft", odd.stockCrafts == 0 and odd.totals == nil)
+    local never = JudgeOne(J, { prices = { [50] = fixed(2000) }, facts = SELLS, crafts = 2 })
+    T.check("totals: a recipe that never leaves enough is judged too", never.group == "never"
+        and never.totals.spendNow == 4000 and never.items[1].payAll == nil)
+end)
+
+T.section("stock: random checks", function()
+    math.randomseed(20261222)
+    local random = math.random
+    local wrongCount, wrongBound, wrongSpend, wrongBatch
+    local counted, bounds = 0, 0
+    for case = 1, 400 do
+        -- 1 <- 11, 12, 13 (bound), 21, 22; 21 <- 11, 13, 22; 22 <- 11, 12
+        local J = Recipe(1, 1, 1, { { 21, random(1, 5) }, { 11, random(1, 4) }, { 22, random(1, 6) }, { 12, 1 } })
+        if random(1, 2) == 1 then table.insert(J.reagents, random(1, 4), { itemId = 13, count = random(1, 3) }) end
+        local M1 = Recipe(2, 21, random(1, 5), { { 22, random(1, 3) }, { 11, random(1, 3) } })
+        if random(1, 3) == 1 then table.insert(M1.reagents, { itemId = 13, count = 1 }) end
+        local M2 = Recipe(3, 22, random(1, 4), { { 12, random(1, 3) }, { 11, random(1, 2) } })
+        local stock = {}
+        for _, itemId in ipairs({ 11, 12, 13, 21, 22 }) do stock[itemId] = random(0, 60) end
+        local ctx = Ctx({ recipes = { [1] = J, [2] = M1, [3] = M2 }, prices = { [11] = market(7), [12] = fixed(3) },
+                          facts = { [13] = { sell = 1, bind = 1 } } })
+        local tree = E.Tree(J, ctx)
+        local function Whole(crafts, boundOnly)
+            local need = E.Need(J, tree, crafts, stock)
+            for _, item in pairs(need.items) do
+                if item.buy > 0 and not boundOnly then return false end
+            end
+            return #need.short == 0
+        end
+        -- counted up one craft at a time until it no longer holds
+        local n = 0
+        while Whole(n + 1) do n = n + 1 end
+        if E.StockCrafts(J, tree, stock) ~= n then wrongCount = wrongCount or case end
+        for more = n + 1, n + 20 do if Whole(more) then wrongCount = wrongCount or case end end
+        if n > 0 then counted = counted + 1 end
+
+        ctx.stock, ctx.judge = stock, { 1 }
+        ctx.facts = function(id) return { sell = id == 1 and 100000 or 1, bind = id == 13 and 1 or 0 } end
+        local row = E.Judge(ctx).rows[1]
+        if row.boundCrafts then
+            bounds = bounds + 1
+            if not Whole(row.boundCrafts.crafts, true) or Whole(row.boundCrafts.crafts + 1, true) then
+                wrongBound = wrongBound or case
+            end
+        end
+
+        -- without stock: never less than the figures say, and exactly that for a whole batch
+        local cost, crafts = E.Cost(tree), random(1, 30)
+        local function Spend(count)
+            local sum = 0
+            for itemId, item in pairs(E.Need(J, tree, count, {}).items) do
+                local need, price = item.need, itemId == 11 and 7 or itemId == 12 and 3 or itemId == 13 and 1
+                if price then sum = sum + need * price end
+            end
+            return sum
+        end
+        if Spend(crafts) * cost.batch < (cost.F_b + cost.M_b) * crafts then wrongSpend = wrongSpend or case end
+        if Spend(cost.batch) ~= cost.F_b + cost.M_b then wrongBatch = wrongBatch or case end
+    end
+    T.check("stock: the count is the last one that holds", wrongCount == nil and counted > 100,
+        tostring(wrongCount) .. " of " .. counted)
+    T.check("bound: the count is the last one with nothing short", wrongBound == nil and bounds > 50,
+        tostring(wrongBound) .. " of " .. bounds)
+    T.check("totals: never less than the cost of the crafts", wrongSpend == nil, "case " .. tostring(wrongSpend))
+    T.check("totals: a whole batch costs what the figures say", wrongBatch == nil, "case " .. tostring(wrongBatch))
 end)
 
 T.finish()

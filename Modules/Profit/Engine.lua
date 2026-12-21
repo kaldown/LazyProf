@@ -6,8 +6,10 @@
 --
 --   E.Frac(n, d), E.Add(a, b), E.Mul(a, b), E.Lcm(a, b)   exact fractions { n, d }
 --   E.Sale(R, ctx) -> { S, vendorS, note, disagree, loading }
---   E.Tree(R, ctx) -> { leaves, made, mixed, missing }
+--   E.Tree(R, ctx) -> { leaves, made, mixed, choices, missing }
 --   E.Cost(tree)   -> { batch, F_b, M_b } (nil while something is missing)
+--   E.Need(R, tree, crafts, stock) -> { items, makes, short }
+--   E.StockCrafts(R, tree, stock)  -> crafts with nothing to buy
 --   E.Judge(ctx)   -> { rows, groups = { earns, falls, unjudged, never }, counts }
 --
 -- ctx = { mode = "vendor" | "auction", minLeave, cutPercent, staleDays,
@@ -39,6 +41,16 @@
 --               none when the reagent is made at more than one cost.
 -- They are rounded down, costs are rounded up.
 --
+-- Stock: owned units move no cost and no pay-at-most figure; they answer other
+-- questions beside them (E.Need walks the same make-or-buy choices in whole
+-- crafts, owned units first).
+--   stockCrafts  crafts the stock is enough for, with nothing to buy.
+--   totals       with ctx.crafts: need, have and to buy for that many crafts, and
+--                what leaves the purse now. Fewer crafts than a batch can cost more
+--                each than `C` says: a made reagent comes in whole crafts.
+--   boundCrafts  a recipe with a reagent that cannot be bought holds for this many
+--                crafts only; with too little of it for one craft it is not judged.
+--
 -- Groups: `earns` (leaves Z today), `falls` (would at lower market prices),
 -- `never` (the fixed part alone is too dear), `unjudged` (one reason; no cost,
 -- no figures: such a row never shows a profit).
@@ -48,6 +60,7 @@ local E = {}
 LazyProf.ProfitEngine = E
 
 E.MAX_DEPTH = 3
+E.MAX_STOCK_CRAFTS = 100000   -- where counting the crafts a stock covers ends
 
 -- Order in which a missing reason is reported (the most basic first).
 local MISSING_ORDER = { odd = 1, loading = 2, noPrice = 3, bound = 4, old = 5 }
@@ -320,12 +333,13 @@ local function Walk(tree, state, itemId, option, units)
 end
 
 function E.Tree(R, ctx)
-    local tree = { leaves = {}, made = {}, mixed = {} }
+    local tree = { leaves = {}, made = {}, mixed = {}, choices = {} }
     if R.odd then NoteMissing(tree, { kind = "odd", odd = R.odd }) end
     local state = { leaves = {}, made = {}, cost = {} }
     local path = { [R.output or false] = true }
     for _, reagent in ipairs(R.reagents or {}) do
         local option = Option(ctx, reagent.itemId, 1, path)
+        tree.choices[#tree.choices + 1] = option   -- one per reagent, in order
         Walk(tree, state, reagent.itemId, option, Frac(reagent.count, 1))
     end
     return tree
@@ -362,6 +376,114 @@ function E.Cost(tree)
 end
 
 ---------------------------------------------------------------------------
+-- Stock: what whole crafts need, and how many crafts the stock covers
+---------------------------------------------------------------------------
+-- Takes `units` of an item: owned units first, then what an earlier craft of the
+-- same maker left over, then whole crafts of the maker (their reagents taken the
+-- same way), or units to buy. A bound reagent is never to buy: it is short.
+local function Take(state, itemId, option, units)
+    local need = state.need
+    local item = need.items[itemId]
+    if not item then
+        item = { need = 0, have = 0, buy = 0 }
+        need.items[itemId] = item
+    end
+    local owned = math.min(units, (state.stock[itemId] or 0) - item.have)
+    item.need, item.have = item.need + units, item.have + owned
+    local left = units - owned
+    if left == 0 then return end
+
+    if option.how == "bound" then
+        if not state.short[itemId] then
+            state.short[itemId] = true
+            need.short[#need.short + 1] = itemId
+        end
+    elseif option.how ~= "make" then
+        item.buy = item.buy + left
+    else
+        local maker = option.maker
+        local make = need.makes[itemId]
+        if not make then
+            make = { crafts = 0, leftover = 0 }
+            need.makes[itemId] = make
+        end
+        local spare = math.min(left, state.spare[maker] or 0)
+        left = left - spare
+        local crafts = math.ceil(left / maker.qmin)
+        local over = crafts * maker.qmin - left
+        make.crafts, make.leftover = make.crafts + crafts, make.leftover + over - spare
+        state.spare[maker] = (state.spare[maker] or 0) + over - spare
+        if crafts == 0 then return end
+        for i, part in ipairs(option.parts) do
+            Take(state, maker.reagents[i].itemId, part.option, part.count * crafts)
+        end
+    end
+end
+
+-- For whole crafts of R: `items[itemId]` = units needed, owned units used and
+-- units to buy; `makes[itemId]` = crafts of a made reagent and units left over;
+-- `short` = bound reagents the stock does not cover, in reagent order.
+function E.Need(R, tree, crafts, stock)
+    local need = { items = {}, makes = {}, short = {} }
+    local state = { need = need, stock = stock, spare = {}, short = {} }
+    for i, reagent in ipairs(R.reagents or {}) do
+        Take(state, reagent.itemId, tree.choices[i], reagent.count * crafts)
+    end
+    return need
+end
+
+-- The largest number of crafts for which holds(need); what holds for a number of
+-- crafts holds for every smaller one.
+local function MostCrafts(R, tree, stock, holds)
+    local function Holds(crafts) return holds(E.Need(R, tree, crafts, stock)) end
+    local low, high = 0, 1
+    while Holds(high) do
+        low = high
+        if low == E.MAX_STOCK_CRAFTS then return low end
+        high = math.min(high * 2, E.MAX_STOCK_CRAFTS)
+    end
+    while high - low > 1 do
+        local middle = math.floor((low + high) / 2)
+        if Holds(middle) then low = middle else high = middle end
+    end
+    return low
+end
+
+local function NothingShort(need) return #need.short == 0 end
+
+local function NothingToGet(need)
+    for _, item in pairs(need.items) do
+        if item.buy > 0 then return false end
+    end
+    return NothingShort(need)
+end
+
+function E.StockCrafts(R, tree, stock)
+    return MostCrafts(R, tree, stock, NothingToGet)
+end
+
+-- Need for a number of crafts, with what is still to buy at today's prices.
+local function Totals(R, tree, crafts, stock)
+    local need = E.Need(R, tree, crafts, stock)
+    local spendNow = 0
+    for _, leaf in ipairs(tree.leaves) do
+        local item = need.items[leaf.itemId]   -- nil when owned made reagents cover it
+        if item then spendNow = spendNow + item.buy * leaf.price end
+    end
+    return { crafts = crafts, items = need.items, makes = need.makes, short = need.short, spendNow = spendNow }
+end
+
+-- For how many crafts the bound reagents in stock last; nil without any.
+local function BoundCrafts(R, tree, stock)
+    local items = {}
+    for _, leaf in ipairs(tree.leaves) do
+        if leaf.kind == "bound" then items[#items + 1] = leaf.itemId end
+    end
+    if #items == 0 then return nil end
+    return { crafts = MostCrafts(R, tree, stock, NothingShort), items = items }
+end
+
+---------------------------------------------------------------------------
 -- Judging: pay at most, groups, reasons
 ---------------------------------------------------------------------------
 -- "Leaves at least" steps of the counts (copper).
@@ -382,12 +504,9 @@ local function NoSaleReason(R, ctx, sale)
 end
 
 -- The first bound reagent the stock does not cover for one craft.
-local function ShortBound(tree, ctx)
-    for _, leaf in ipairs(tree.leaves) do
-        if leaf.kind == "bound" and (ctx.stock[leaf.itemId] or 0) < math.ceil(Value(leaf.units)) then
-            return { kind = "bound", itemId = leaf.itemId }
-        end
-    end
+local function ShortBound(R, tree, ctx)
+    local itemId = E.Need(R, tree, 1, ctx.stock).short[1]
+    return itemId and { kind = "bound", itemId = itemId }
 end
 
 -- The one reason a recipe cannot be judged (the most basic first), or nil.
@@ -397,7 +516,7 @@ local function Reason(R, ctx, sale, tree)
     if missing and missing.kind == "loading" then return missing end
     if sale.S <= 0 then return NoSaleReason(R, ctx, sale) end
     if missing and missing.kind == "noPrice" then return missing end
-    return ShortBound(tree, ctx) or missing
+    return ShortBound(R, tree, ctx) or missing
 end
 
 -- The figures of a recipe whose market reagents have room to pay for.
@@ -434,6 +553,7 @@ local function JudgeRecipe(R, ctx)
     }
     -- An odd recipe may lack its output or a reagent: nothing of it is worked out.
     if R.odd then
+        row.stockCrafts = 0
         row.group, row.reason = "unjudged", { kind = "odd", odd = R.odd }
         return row
     end
@@ -448,6 +568,7 @@ local function JudgeRecipe(R, ctx)
     for i, made in ipairs(tree.made) do
         row.made[i] = { itemId = made.itemId, maker = made.maker, units = made.units }
     end
+    row.stockCrafts = E.StockCrafts(R, tree, ctx.stock)
 
     row.reason = Reason(R, ctx, sale, tree)
     if row.reason then
@@ -462,6 +583,8 @@ local function JudgeRecipe(R, ctx)
     row.C = math.ceil((F_b + M_b) / batch)
     row.leaves = row.S - row.C
     if batch > 1 then row.tags.batch = batch end
+    row.boundCrafts = BoundCrafts(R, tree, ctx.stock)
+    if ctx.crafts then row.totals = Totals(R, tree, ctx.crafts, ctx.stock) end
 
     local kept = 100 - ctx.cutPercent
     if M_b * kept > row.S_b * 100 then
