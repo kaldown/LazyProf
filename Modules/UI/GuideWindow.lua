@@ -153,7 +153,8 @@ GuideWindow.returnToPlanning = false   -- planning was set aside for a professio
 GuideWindow.dockPending = false        -- a profession window opened over planning; its path has not arrived yet
 GuideWindow.profKey = nil
 GuideWindow.notice = nil      -- text shown instead of a path (no recipe data)
-GuideWindow.tab = "path"
+GuideWindow.tab = "path"       -- the tab shown (ApplyTabs: the choice in the strip shown)
+GuideWindow.chosenTab = nil   -- the player's choice: "path" | "shopping" | "profit" (nil: path)
 GuideWindow.target = nil      -- Views.Target of the view drawn last (the slider's model)
 GuideWindow.cost = { boxes = {}, operators = {}, footnotes = {} }   -- Views.CostBoxes of the view drawn last
 -- The cost block's frames, made as they are needed:
@@ -383,26 +384,36 @@ local function TabIndex(key)
 end
 
 -- The character's skill in a profession and the cap the client reports: from
--- the open profession window when docked, else from the character's lines.
+-- the open profession window when docked and it shows that profession, else
+-- from the character's lines.
 local function SkillAndCap(mode, profKey)
     local Client = LazyProf.Client
     if mode == "live" then
-        local _, skill, cap = Client:GetLine()
-        return skill, cap
+        local line, skill, cap = Client:GetLine()
+        if line == profKey then return skill, cap end
     end
     return Client:ProfessionRank(profKey)
 end
 
--- The profession the Profit tab is about, or nil when there is none: the
--- option on, WoW Forever, and a profession the character has (docked: the
--- open profession window's line, there also while the planner shows only a
--- notice; planning: the planned profession when the character has a rank in
--- it).
-function GuideWindow:ProfitProfession()
+local function ProfitOn()
     local profit = LazyProf.db.profile.profit
-    if not (profit and profit.view) or LazyProf.ClientFamily ~= "forever" then return nil end
+    return (profit and profit.view and LazyProf.ClientFamily == "forever") and true or false
+end
+
+-- The profession the Profit tab is about, or nil when there is none: the
+-- option on, WoW Forever, and a profession the character has. Docked: the
+-- open profession window's line (there also while the planner shows only a
+-- notice) - but while the path shown is still another profession's (the
+-- window switched professions, the new path is on its way) the strip stays
+-- that path's. Planning: the planned profession when the character has a
+-- rank in it.
+function GuideWindow:ProfitProfession()
+    if not ProfitOn() then return nil end
     if self.mode == "live" then
-        return (LazyProf.Client:GetLine())
+        local line = LazyProf.Client:GetLine()
+        local shown = self.path and self.path.professionKey
+        if line and shown and shown ~= line then return shown end
+        return line
     elseif self.mode == "planning" then
         local key = self.planning and self.planning.profKey
         if key and (LazyProf.Client:ProfessionRank(key) or 0) > 0 then return key end
@@ -426,14 +437,19 @@ function GuideWindow:AtCap(profKey)
     return AtCapIn(self.mode, profKey)
 end
 
--- Planning a profession the character has at its cap, with the Profit view
--- on: "Plan from skill 1" is not offered there, and a saved what-if is not
--- used (it stays saved; switching the option off brings it back).
-local function PlanningAtProfitCap(profKey)
-    local profit = LazyProf.db.profile.profit
-    if not (profit and profit.view) or LazyProf.ClientFamily ~= "forever" then return false end
+-- Planning a profession the character has, at its cap, on WoW Forever: there
+-- the Profit option decides whether a saved "Plan from skill 1" is used.
+local function PlanningAtCap(profKey)
+    if LazyProf.ClientFamily ~= "forever" then return false end
     if (LazyProf.Client:ProfessionRank(profKey) or 0) <= 0 then return false end
     return AtCapIn("planning", profKey)
+end
+
+-- With the Profit view on, "Plan from skill 1" is not offered at the cap and
+-- a saved what-if is not used there (it stays saved; switching the option
+-- off brings it back).
+local function PlanningAtProfitCap(profKey)
+    return ProfitOn() and PlanningAtCap(profKey)
 end
 
 -- The tab keys the strip shows, left to right.
@@ -451,8 +467,9 @@ local function Contains(list, value)
     return false
 end
 
--- The tab to show for `key` when the strip is `shown`: itself when shown;
--- Crafts at the cap is Profit, Profit below the cap (or without it) is Crafts.
+-- The tab shown for the player's choice `key` when the strip is `shown`:
+-- itself when shown; Crafts at the cap is Profit, Profit below the cap (or
+-- without it) is Crafts.
 local function ShownTab(key, shown)
     if Contains(shown, key) then return key end
     if key == "path" and Contains(shown, "profit") then return "profit" end
@@ -460,9 +477,10 @@ local function ShownTab(key, shown)
     return shown[1]
 end
 
--- Put the strip in line with ShownTabs (the buttons are anchored again only
--- when the strip changes) and move the selected tab to a shown one. Such a
--- move is not remembered as the tab chosen. Returns the strip.
+-- Once per Render: put the strip in line with ShownTabs (the buttons are
+-- anchored again only when the strip changes) and show the tab that stands
+-- for the player's choice (chosenTab) in it. The choice itself is not
+-- changed here. Returns the strip.
 function GuideWindow:ApplyTabs()
     local shown = self:ShownTabs()
     local applied = self.shownTabs or { "path", "shopping" }
@@ -470,11 +488,11 @@ function GuideWindow:ApplyTabs()
         local order = {}
         for i, key in ipairs(shown) do order[i] = TabIndex(key) end
         self.tabs:Show(order)
-        self.shownTabs = shown
     end
-    local tab = ShownTab(self.tab, shown)
-    if tab ~= self.tab then
-        self.tab = tab
+    self.shownTabs = shown
+    local tab = ShownTab(self.chosenTab or "path", shown)
+    self.tab = tab
+    if self.tabs:GetSelected() ~= TabIndex(tab) then
         self.tabs:Select(TabIndex(tab))
     end
     -- The leveling top: not on Profit, nor on Shopping at the cap.
@@ -801,6 +819,7 @@ function GuideWindow:Build()
     -- once ShownTabs asks for it (ApplyTabs).
     self.tabs.buttons[TabIndex("profit")]:Hide()
     self.shownTabs = nil
+    self.chosenTab = nil
 
     -- Docked and undocked keep a saved spot and size each.
     PanelShell:Attach(frame, function()
@@ -825,7 +844,8 @@ function GuideWindow:Build()
         end,
     })
 
-    -- Open on the tab this character used last
+    -- Open on the tab this character chose last (the tab shown for it is
+    -- worked out at every Render, against the strip of that moment)
     self:SelectTab(LazyProf.CharStore:Get().lastTab or self.tab)
 end
 
@@ -1695,15 +1715,26 @@ function GuideWindow:RenderTab(toTop)
 end
 
 -- Select a tab. fromClick: the player chose it (remembered per character).
--- A tab the strip does not show stands for one it shows (ShownTab: Crafts
--- at the cap is Profit, Profit below the cap is Crafts).
+-- Select a tab: it becomes the player's choice (chosenTab); the tab shown is
+-- the one that stands for it in the strip (ApplyTabs). At the cap Profit
+-- stands where Crafts stands below it: a click on Profit there keeps a choice
+-- of Profit as it is and makes any other choice Crafts. fromClick: the player
+-- chose it (the choice is remembered per character; nothing else saves it).
 function GuideWindow:SelectTab(key, fromClick)
-    self.tab = ShownTab(self.TABS[TabIndex(key)].key, self:ShownTabs())
-    if fromClick then
-        LazyProf.CharStore:Get().lastTab = self.tab
+    local choice = self.TABS[TabIndex(key)].key
+    -- (The strip the player clicked on is the one drawn last.)
+    local strip = self.shownTabs
+    if choice == "profit" and fromClick and strip and not Contains(strip, "path") then
+        choice = (self.chosenTab == "profit") and "profit" or "path"
     end
-    if not self.frame then return end
-    self.tabs:Select(TabIndex(self.tab))
+    self.chosenTab = choice
+    if fromClick then
+        LazyProf.CharStore:Get().lastTab = choice
+    end
+    if not self.frame then
+        self.tab = ShownTab(choice, self:ShownTabs())
+        return
+    end
     self:Render()
     self.list.frame:SetVerticalScroll(0)
 end
@@ -1766,12 +1797,13 @@ function GuideWindow:OnSliderReleased(value)
 end
 
 -- The Profit view switched on or off in the options: the strip and the tab
--- are drawn again. A planning view with a saved "Plan from skill 1" is
--- planned again (at the cap the option decides whether the what-if is used).
+-- are drawn again. A planning view is planned again only when the option
+-- changes its path: a "Plan from skill 1" saved for a profession the
+-- character has at its cap (PlanningAtProfitCap).
 function GuideWindow:OnProfitOption()
     local planning = self.planning
     local saved = LazyProf.CharStore:Get().planFromOne
-    if planning and saved and saved[planning.profKey] then
+    if planning and saved and saved[planning.profKey] and PlanningAtCap(planning.profKey) then
         self:LoadPlanning(planning.profKey, "profit view changed")
         if self.mode == "planning" then return end
     end

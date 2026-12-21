@@ -2679,6 +2679,138 @@ T.section("profit tab: a saved Plan from skill 1 at the cap", function()
     T.eq("below the cap: the what-if", env.planCalls[#env.planCalls].opts.planFromOne, true)
 end)
 
+-- The player's choice is one thing; the tab shown is worked out from it at
+-- every redraw. Docked on Alchemy at 150 (below the cap) after Tailoring 300.
+local function openAlchemy(env, window)
+    env.addon.Client.GetLine = function() return "alchemy", 150, 225 end
+    window:Update(W.path({ professionKey = "alchemy", profession = "Alchemy", actualSkill = 150, currentSkill = 150 }))
+end
+
+local function capped()
+    return W.path({ steps = {}, gaps = {}, totalCost = 0, nothingLeft = true, actualSkill = 300, currentSkill = 300 })
+end
+
+T.section("profit tab: a forced move is not the choice", function()
+    local env = profitEnv("forever", 300, 300)
+    local window = env.window
+    window:Update(capped())
+    T.eq("Tailoring at the cap shows Profit", window.tab, "profit")
+    T.eq("the choice is still Crafts", window.chosenTab or "path", "path")
+    openAlchemy(env, window)
+    T.eq("Alchemy below the cap: three tabs", tabStrip(window), "Crafts,Shopping,Profit")
+    T.eq("Alchemy opens on Crafts", window.tab, "path")
+    T.eq("nothing saved", env.addon.CharStore:Get().lastTab, nil)
+end)
+
+T.section("profit tab: the first open in planning keeps a saved Profit", function()
+    local env = profitEnv("forever", 143, 300)
+    local window = env.window
+    env.open = false
+    env.playerSkill, env.playerCap = 143, 300
+    env.addon.CharStore:Get().lastTab = "profit"
+    window:OpenPlanning("tailoring")
+    T.eq("three tabs", tabStrip(window), "Crafts,Shopping,Profit")
+    T.eq("opens on Profit", window.tab, "profit")
+    T.eq("saved value kept", env.addon.CharStore:Get().lastTab, "profit")
+end)
+
+T.section("profit tab: clicks at the cap keep Crafts as the choice", function()
+    local env = profitEnv("forever", 300, 300)
+    local window, ui = env.window, env.ui
+    window:Update(capped())
+    ui.fire(window.tabs.buttons[2], "OnClick")
+    T.eq("Shopping chosen", env.addon.CharStore:Get().lastTab, "shopping")
+    ui.fire(window.tabs.buttons[3], "OnClick")
+    T.eq("Profit shown", window.tab, "profit")
+    T.eq("a click on Profit at the cap: the choice is Crafts", window.chosenTab, "path")
+    T.eq("and saved so", env.addon.CharStore:Get().lastTab, "path")
+    openAlchemy(env, window)
+    T.eq("the leveling profession opens on Crafts", window.tab, "path")
+    env.addon.Client.GetLine = function() return "tailoring", 300, 300 end
+    window:Update(capped())
+    T.eq("the capped one shows Profit again", window.tab, "profit")
+end)
+
+T.section("profit tab: Profit chosen below the cap", function()
+    local env = profitEnv("forever", 300, 300)
+    local window, ui = env.window, env.ui
+    openAlchemy(env, window)
+    ui.fire(window.tabs.buttons[3], "OnClick")
+    T.eq("a click on Profit below the cap: the choice is Profit", window.chosenTab, "profit")
+    T.eq("and saved so", env.addon.CharStore:Get().lastTab, "profit")
+    env.addon.Client.GetLine = function() return "tailoring", 300, 300 end
+    window:Update(capped())
+    T.eq("the capped profession opens on Profit", window.tab, "profit")
+    ui.fire(window.tabs.buttons[3], "OnClick")
+    T.eq("a click on Profit at the cap keeps the choice Profit", window.chosenTab, "profit")
+    openAlchemy(env, window)
+    T.eq("the leveling one on Profit too", window.tab, "profit")
+    env.addon.db.profile.profit.view = false
+    window:OnProfitOption()
+    T.eq("option off: Crafts shown", window.tab, "path")
+    T.eq("option off: the saved Profit stays", env.addon.CharStore:Get().lastTab, "profit")
+end)
+
+T.section("profit tab: the strip follows the path shown until the new one arrives", function()
+    local env = profitEnv("forever", 300, 300)
+    local window = env.window
+    window:Update(capped())
+    -- The profession window switched to Alchemy; Tailoring's path is still
+    -- shown, and Tailoring's skill is read from the character's lines.
+    env.playerSkill, env.playerCap = 300, 300
+    env.addon.Client.GetLine = function() return "alchemy", 150, 225 end
+    window:Render()
+    T.eq("still Tailoring's strip", tabStrip(window), "Profit,Shopping")
+    T.eq("its profession", window:ProfitProfession(), "tailoring")
+    openAlchemy(env, window)
+    T.eq("Alchemy's path: its strip", tabStrip(window), "Crafts,Shopping,Profit")
+end)
+
+T.section("profit tab: no Plan from skill 1 in planning at the cap", function()
+    local env = profitEnv("forever", 143, 300)
+    local window = env.window
+    env.open = false
+    env.playerSkill, env.playerCap = 300, 300
+    env.addon.db.profile.showAdvanced = true
+    env.planPath = function(key)
+        return W.path({ planning = true, professionKey = key, hasProfession = true, steps = {}, gaps = {},
+            totalCost = 0, nothingLeft = true, actualSkill = 300, currentSkill = 300 })
+    end
+    env.addon.db.profile.profit.view = false
+    window:OpenPlanning("tailoring")
+    T.check("option off: the what-if is offered (the check below can fail)", window.optionsFrame.shown
+        and window.fromOneBox.frame:IsVisible())
+    env.addon.db.profile.profit.view = true
+    window:OnProfitOption()
+    T.check("option on at the cap: no options frame", not window.optionsFrame.shown)
+    T.check("and no Plan from skill 1", not window.fromOneBox.frame:IsVisible())
+end)
+
+T.section("profit tab: the option plans planning again only when it changes the path", function()
+    local env = profitEnv("forever", 143, 300)
+    local window, addon = env.window, env.addon
+    env.open = false
+    env.playerSkill, env.playerCap = 143, 300
+    window:OpenPlanning("tailoring")
+    local calls = #env.planCalls
+    addon.db.profile.profit.view = false
+    window:OnProfitOption()
+    T.eq("no saved what-if: no new plan", #env.planCalls, calls)
+    addon.CharStore:Get().planFromOne = { tailoring = true }
+    window:OpenPlanning("tailoring")
+    calls = #env.planCalls
+    addon.db.profile.profit.view = true
+    window:OnProfitOption()
+    T.eq("a saved what-if below the cap: no new plan", #env.planCalls, calls)
+    env.playerSkill = 300
+    addon.db.profile.profit.view = false
+    window:OpenPlanning("tailoring")
+    calls = #env.planCalls
+    addon.db.profile.profit.view = true
+    window:OnProfitOption()
+    T.eq("a saved what-if at the cap: one new plan", #env.planCalls, calls + 1)
+end)
+
 T.section("profit tab: planning", function()
     local env = profitEnv("forever", 143, 300)
     local window = env.window
