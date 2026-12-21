@@ -20,10 +20,33 @@
 --       on every other row at each call). unjudged by name, then id. counts: earn / lose =
 --       judged rows with leaves >= 0 / below 0, whatever their cost; unjudged; over.
 --       `result` is not changed otherwise and none of its tables is sorted in place.
+--
+--   V.Head(state, prefs) -> { known, prices = { text, color, tick }, title, counts, notice }
+--       The tab's head as texts. prefs as for Arrange (mode defaults to state.head.mode).
+--       known "N recipes you know" (head.book.learned). prices judges the auction-side
+--       prices only: N = marketCount - yoursCount, M = todayCount, K = yoursCount;
+--       N > 0: M == N "Prices: Auctionator, today" (green, tick), else with Auctionator
+--       "M of N auction prices are of today" (orange), else TSM "Prices: TSM, age not
+--       known" (grey); K > 0 adds "; K your own" (colour and tick unchanged). N == 0:
+--       K > 0 "Prices: your own" (grey), else "No auction prices" (orange). title "Your
+--       recipes - <order> first"; counts "A earn - B lose", then " - C cannot be judged"
+--       and " - N over <amount>" when not 0 (over only with prefs.maxCost); notice: the
+--       auction notice in auction mode, else nil. A state other than "ok" gives only
+--       title and notice.
+--   V.SortOptions(mode) -> { { value, text }, ... }   "unsold" in auction mode only
+--   V.StateRows(state, profName) -> rows | nil, listFollows
+--       RowList line rows for the list's place. noBook / oldBook, notice, error: one
+--       line, no list. ok: a grey loading line when head.loading > 0, then "No recipe
+--       can be judged." when no row is judged; listFollows = true (V.Rows draws the
+--       list, or only the unjudged fold); nil rows when nothing stands above the list.
 local ADDON_NAME, LazyProf = ...
 
 local V = {}
 LazyProf.ProfitView = V
+
+local GREY = { 0.7, 0.7, 0.7 }
+local GREEN = { 0.4, 1, 0.4 }
+local ORANGE = { 1, 0.5, 0 }
 
 V.MIN_SHOWN = 3
 
@@ -133,4 +156,104 @@ function V.Arrange(result, prefs)
     out.counts.unjudged = #out.unjudged
     out.counts.over = #out.over
     return out
+end
+
+-- The head and the list's place -----------------------------------------------
+
+local ORDER_WORDS = { leaves = "most profitable", ["return"] = "best return", unsold = "least lost unsold" }
+
+local function SortOf(prefs, mode)
+    local sort = prefs.sort or "leaves"
+    if sort == "unsold" and mode ~= "auction" then sort = "leaves" end
+    if not ORDER_WORDS[sort] then sort = "leaves" end
+    return sort
+end
+
+local function Plural(n, one, many) return n .. " " .. (n == 1 and one or many) end
+
+local function PricesState(head)
+    local yours = head.yoursCount or 0
+    local n, m = (head.marketCount or 0) - yours, head.todayCount or 0
+    local sources = head.sources or {}
+    if n <= 0 then
+        if yours > 0 then return { text = "Prices: your own", color = GREY } end
+        return { text = "No auction prices", color = ORANGE }
+    end
+    local out
+    if m >= n then
+        out = { text = "Prices: Auctionator, today", color = GREEN, tick = true }
+    elseif sources.auctionator or not sources.tsm then
+        out = { text = m .. " of " .. n .. " auction prices are of today", color = ORANGE }
+    else
+        out = { text = "Prices: TSM, age not known", color = GREY }
+    end
+    if yours > 0 then out.text = out.text .. "; " .. yours .. " your own" end
+    return out
+end
+
+local function AuctionNotice()
+    local cut = math.floor(LazyProf.Constants.AUCTION_CUT * 100 + 0.5)
+    return "Potential, not sure. Counts the lowest listing of today less the " .. cut .. "% cut. " ..
+        "It cannot tell one stray listing from a market, nor whether yours will sell. " ..
+        "Unsold, the deposit is lost."
+end
+
+function V.Head(state, prefs)
+    prefs = prefs or {}
+    local head = state.head or {}
+    local mode = prefs.mode or head.mode or "vendor"
+    local out = {
+        title = "Your recipes - " .. ORDER_WORDS[SortOf(prefs, mode)] .. " first",
+        notice = mode == "auction" and AuctionNotice() or nil,
+    }
+    if state.kind ~= "ok" then return out end
+
+    out.known = Plural(head.book and head.book.learned or 0, "recipe you know", "recipes you know")
+    out.prices = PricesState(head)
+    local counts = V.Arrange(state.result, { sort = SortOf(prefs, mode), mode = mode, maxCost = prefs.maxCost }).counts
+    local text = counts.earn .. " earn - " .. counts.lose .. " lose"
+    if counts.unjudged > 0 then text = text .. " - " .. counts.unjudged .. " cannot be judged" end
+    if prefs.maxCost and counts.over > 0 then
+        text = text .. " - " .. counts.over .. " over " .. LazyProf.ProfitReport.Money(prefs.maxCost)
+    end
+    out.counts = text
+    return out
+end
+
+function V.SortOptions(mode)
+    local out = { { value = "leaves", text = "Leaves most" }, { value = "return", text = "Best return" } }
+    if mode == "auction" then out[3] = { value = "unsold", text = "Least lost unsold" } end
+    return out
+end
+
+local function Line(text, color)
+    return { kind = "line", height = 26, text = text, color = color or GREY, wrap = true }
+end
+
+function V.StateRows(state, profName)
+    local kind = state.kind
+    if kind == "noBook" or kind == "oldBook" then
+        return { Line("Open " .. tostring(profName) .. " once so its recipes can be read.") }
+    elseif kind == "notice" then
+        return { Line(LazyProf.GuideText.RequirementNotice(state.key) or tostring(state.key)) }
+    elseif kind == "error" then
+        return { Line("The profit list could not be worked out: " .. tostring(state.message) ..
+            ". Run /lp diag profit and paste what it shows.") }
+    elseif kind ~= "ok" then
+        return nil
+    end
+
+    local rows = {}
+    local loading = state.head and state.head.loading or 0
+    if loading > 0 then
+        rows[#rows + 1] = Line(loading == 1 and "1 item is still loading; its recipes follow." or
+            (loading .. " items are still loading; their recipes follow."), GREY)
+    end
+    local judged = false
+    for _, row in ipairs(state.result and state.result.rows or {}) do
+        if row.group ~= "unjudged" then judged = true; break end
+    end
+    if not judged then rows[#rows + 1] = Line("No recipe can be judged.") end
+    if #rows == 0 then return nil, true end
+    return rows, true
 end

@@ -13,6 +13,9 @@ package.path = "./?.lua;" .. package.path
 local T = require("scripts.lib.check").new()
 
 local LazyProf = {}
+loadfile("Core/Constants.lua")("LazyProf", LazyProf)
+loadfile("Modules/Guide/Text.lua")("LazyProf", LazyProf)
+loadfile("Modules/Profit/Report.lua")("LazyProf", LazyProf)
 loadfile("Modules/Profit/View.lua")("LazyProf", LazyProf)
 local V = LazyProf.ProfitView
 
@@ -208,7 +211,7 @@ T.section("properties over random row sets", function()
     math.randomseed(20261221)
     local sorts = { "leaves", "return", "unsold" }
     local modes = { "vendor", "auction" }
-    local bad = { place = 0, three = 0, unsold = 0, order = 0 }
+    local bad = { place = 0, three = 0, unsold = 0, order = 0, movedFirst = 0, over = 0, sign = 0 }
     for round = 1, 1000 do
         local rows = {}
         for i = 1, math.random(0, 12) do
@@ -246,6 +249,25 @@ T.section("properties over random row sets", function()
                 if V.Before(list[i], list[i - 1], prefs.sort, prefs.mode) then bad.order = bad.order + 1 end
             end
         end
+        -- the rows moved up are the first of the losing rows: moved, then lose, in order
+        local losers = {}
+        for _, row in ipairs(moved) do losers[#losers + 1] = row end
+        for _, row in ipairs(out.lose) do losers[#losers + 1] = row end
+        for i = 2, #losers do
+            if V.Before(losers[i], losers[i - 1], prefs.sort, prefs.mode) then bad.movedFirst = bad.movedFirst + 1 end
+        end
+        -- over holds exactly the rows that cost more than the amount
+        for _, row in ipairs(out.over) do
+            if not (prefs.maxCost and row.C > prefs.maxCost) then bad.over = bad.over + 1 end
+        end
+        for _, list in ipairs({ out.shown, out.lose }) do
+            for _, row in ipairs(list) do
+                if prefs.maxCost and row.C > prefs.maxCost then bad.over = bad.over + 1 end
+            end
+        end
+        -- shown rows that are not marked do not lose; every row of lose loses
+        for _, row in ipairs(kept) do if row.leaves < 0 then bad.sign = bad.sign + 1 end end
+        for _, row in ipairs(out.lose) do if row.leaves >= 0 then bad.sign = bad.sign + 1 end end
         -- unsold in vendor mode reads as leaves
         if #rows >= 2 then
             local a, b = rows[1], rows[2]
@@ -260,6 +282,170 @@ T.section("properties over random row sets", function()
     T.eq("three before the first fold", bad.three, 0)
     T.eq("lists in order", bad.order, 0)
     T.eq("unsold in vendor mode = leaves", bad.unsold, 0)
+    T.eq("moved rows are the first losers", bad.movedFirst, 0)
+    T.eq("over exactly the rows above the amount", bad.over, 0)
+    T.eq("shown do not lose, lose loses", bad.sign, 0)
+end)
+
+-- The head --------------------------------------------------------------------
+
+local function Color(c) return c and table.concat(c, ",") or "nil" end
+
+-- An "ok" state: rows, and the head fields the judgement sets.
+local function OkState(rows, h)
+    local head = { mode = h.mode or "vendor", book = { learned = h.learned or #rows },
+        sources = h.sources or { auctionator = true, tsm = false },
+        todayCount = h.today or 0, marketCount = h.market or 0, yoursCount = h.yours or 0,
+        loading = h.loading or 0 }
+    return { kind = "ok", result = Result(rows), head = head, profKey = "leatherworking" }
+end
+
+local function Paste1Rows()
+    local rows = { Row("Wild Leather Leggings", 1587, 9998), Row("Wild Leather Vest", 974, 7028),
+        Row("Wild Leather Helmet", 200, 6030), Row("Turtle Scale Breastplate", 197, 7370) }
+    for i = 1, 91 do rows[#rows + 1] = Row("Filler " .. i, -1000 - i, 5000) end
+    for i = 1, 4 do rows[#rows + 1] = Unjudged("Unjudged filler " .. i) end
+    return rows
+end
+
+local function Paste4Rows()
+    local rows = {}
+    for i = 1, 34 do rows[#rows + 1] = Row("Earn " .. i, 100 + i, 10000, 500) end
+    for i = 35, 43 do rows[#rows + 1] = Row("Earn " .. i, 100 + i, 60000, 500) end
+    for i = 1, 56 do rows[#rows + 1] = Row("Lose " .. i, -i, 10000, 500) end
+    return rows
+end
+
+local CUT_NOTICE = "Potential, not sure. Counts the lowest listing of today less the 5% cut. It cannot tell "
+    .. "one stray listing from a market, nor whether yours will sell. Unsold, the deposit is lost."
+
+T.section("head of paste 1 (vendor)", function()
+    local state = OkState(Paste1Rows(), { today = 12, market = 12 })
+    local h = V.Head(state, { sort = "leaves", mode = "vendor" })
+    T.eq("known", h.known, "99 recipes you know")
+    T.eq("prices", h.prices.text, "Prices: Auctionator, today")
+    T.eq("prices green", Color(h.prices.color), "0.4,1,0.4")
+    T.eq("prices tick", h.prices.tick, true)
+    T.eq("counts", h.counts, "4 earn - 91 lose - 4 cannot be judged")
+    T.eq("title", h.title, "Your recipes - most profitable first")
+    T.eq("no notice", h.notice, nil)
+end)
+
+T.section("head of paste 4 (auction)", function()
+    local state = OkState(Paste4Rows(), { mode = "auction", today = 20, market = 20 })
+    local h = V.Head(state, { sort = "leaves", mode = "auction" })
+    T.eq("counts", h.counts, "43 earn - 56 lose")
+    T.eq("notice", h.notice, CUT_NOTICE)
+    local r = V.Head(state, { sort = "return", mode = "auction", maxCost = 50000 })
+    T.eq("counts with max cost", r.counts, "43 earn - 56 lose - 9 over 5g")
+    T.eq("title by return", r.title, "Your recipes - best return first")
+    local u = V.Head(state, { sort = "unsold", mode = "auction" })
+    T.eq("title least lost", u.title, "Your recipes - least lost unsold first")
+    local nothingOver = V.Head(state, { sort = "leaves", mode = "auction", maxCost = 1000000 })
+    T.eq("no over part when none is over", nothingOver.counts, "43 earn - 56 lose")
+    local vendorUnsold = V.Head(OkState(Paste1Rows(), {}), { sort = "unsold", mode = "vendor" })
+    T.eq("unsold in vendor mode reads as most profitable", vendorUnsold.title, "Your recipes - most profitable first")
+end)
+
+T.section("head counts keep earn and lose at zero", function()
+    local h = V.Head(OkState({ Unjudged("A") }, {}), { sort = "leaves", mode = "vendor" })
+    T.eq("zeros kept", h.counts, "0 earn - 0 lose - 1 cannot be judged")
+    T.eq("one recipe", h.known, "1 recipe you know")
+end)
+
+T.section("prices state", function()
+    local function P(h) return V.Head(OkState({}, h), { mode = "vendor" }).prices end
+    local p = P({ today = 5, market = 5 })
+    T.eq("all of today", p.text, "Prices: Auctionator, today")
+    T.eq("green", Color(p.color), "0.4,1,0.4")
+    T.eq("tick", p.tick, true)
+
+    p = P({ today = 3, market = 5 })
+    T.eq("some not of today", p.text, "3 of 5 auction prices are of today")
+    T.eq("orange", Color(p.color), "1,0.5,0")
+    T.check("no tick", not p.tick)
+
+    p = P({ today = 0, market = 5, sources = { auctionator = true, tsm = true } })
+    T.eq("none of today, both addons", p.text, "0 of 5 auction prices are of today")
+
+    p = P({ today = 0, market = 5, sources = { auctionator = false, tsm = true } })
+    T.eq("TSM only", p.text, "Prices: TSM, age not known")
+    T.eq("grey", Color(p.color), "0.7,0.7,0.7")
+    T.check("no tick", not p.tick)
+
+    p = P({ today = 4, market = 6, yours = 2 })
+    T.eq("own prices left out of the auction part", p.text, "Prices: Auctionator, today; 2 your own")
+    T.eq("green stays", Color(p.color), "0.4,1,0.4")
+    T.eq("tick stays", p.tick, true)
+
+    p = P({ today = 1, market = 6, yours = 2 })
+    T.eq("some of today with own", p.text, "1 of 4 auction prices are of today; 2 your own")
+    T.eq("orange stays", Color(p.color), "1,0.5,0")
+
+    p = P({ today = 0, market = 6, yours = 1, sources = { auctionator = false, tsm = true } })
+    T.eq("TSM with own", p.text, "Prices: TSM, age not known; 1 your own")
+
+    p = P({ today = 0, market = 3, yours = 3 })
+    T.eq("own only", p.text, "Prices: your own")
+    T.eq("own only grey", Color(p.color), "0.7,0.7,0.7")
+    T.check("own only no tick", not p.tick)
+
+    p = P({ today = 0, market = 0, yours = 0 })
+    T.eq("none", p.text, "No auction prices")
+    T.eq("none orange", Color(p.color), "1,0.5,0")
+    T.check("none no tick", not p.tick)
+end)
+
+T.section("sort options", function()
+    local v = V.SortOptions("vendor")
+    T.eq("vendor: two", #v, 2)
+    T.eq("vendor 1", v[1].value .. "=" .. v[1].text, "leaves=Leaves most")
+    T.eq("vendor 2", v[2].value .. "=" .. v[2].text, "return=Best return")
+    local a = V.SortOptions("auction")
+    T.eq("auction: three", #a, 3)
+    T.eq("auction 3", a[3].value .. "=" .. a[3].text, "unsold=Least lost unsold")
+end)
+
+T.section("state rows", function()
+    local function Texts(rows)
+        local out = {}
+        for i, row in ipairs(rows) do out[i] = row.text end
+        return table.concat(out, " | ")
+    end
+    local rows = V.StateRows({ kind = "noBook", profKey = "leatherworking" }, "Leatherworking")
+    T.eq("no book", Texts(rows), "Open Leatherworking once so its recipes can be read.")
+    T.eq("a line row", rows[1].kind, "line")
+    rows = V.StateRows({ kind = "oldBook", profKey = "leatherworking" }, "Leatherworking")
+    T.eq("old book", Texts(rows), "Open Leatherworking once so its recipes can be read.")
+    rows = V.StateRows({ kind = "notice", key = "noAddon" }, "Leatherworking")
+    T.eq("notice", Texts(rows), LazyProf.GuideText.RequirementNotice("noAddon"))
+    rows = V.StateRows({ kind = "notice", key = "selfFound" }, "Leatherworking")
+    T.eq("notice self-found", Texts(rows), LazyProf.GuideText.RequirementNotice("selfFound"))
+    rows = V.StateRows({ kind = "error", message = "boom" }, "Leatherworking")
+    T.eq("error", Texts(rows),
+        "The profit list could not be worked out: boom. Run /lp diag profit and paste what it shows.")
+
+    local follows
+    rows, follows = V.StateRows(OkState(Paste1Rows(), {}), "Leatherworking")
+    T.eq("a list: nothing in its place", rows, nil)
+    T.eq("a list follows", follows, true)
+
+    rows, follows = V.StateRows(OkState({ Unjudged("A"), Unjudged("B") }, {}), "Leatherworking")
+    T.eq("nothing judged", Texts(rows), "No recipe can be judged.")
+    T.eq("the unjudged fold follows", follows, true)
+
+    rows, follows = V.StateRows(OkState(Paste1Rows(), { loading = 7 }), "Leatherworking")
+    T.eq("loading line", Texts(rows), "7 items are still loading; their recipes follow.")
+    T.eq("loading grey", Color(rows[1].color), "0.7,0.7,0.7")
+    T.eq("list follows the loading line", follows, true)
+    rows = V.StateRows(OkState({ Unjudged("A") }, { loading = 1 }), "Leatherworking")
+    T.eq("loading one, nothing judged", Texts(rows),
+        "1 item is still loading; its recipes follow. | No recipe can be judged.")
+
+    for _, kind in ipairs({ "noBook", "notice", "error" }) do
+        local _, f = V.StateRows({ kind = kind, key = "noAddon", message = "x" }, "Leatherworking")
+        T.check("no list after " .. kind, not f)
+    end
 end)
 
 T.finish()
