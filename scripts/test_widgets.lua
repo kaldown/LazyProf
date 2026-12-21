@@ -1083,6 +1083,94 @@ section("rowlist profit rows", function()
     list:EditCell(2, 9, "x", function() end)
     T.eq("edit: no such cell, no box", list:EditingCell(), nil)
 
+    -- An open edit stays open when asked for a cell that is not there.
+    list:Render(rows())
+    list:EditCell(2, 2, "4s 99c", function() end)
+    list:EditCell(2, 9, "x", function() end)
+    r, c = list:EditingCell()
+    T.eq("edit: a missing cell leaves the open edit alone", tostring(r) .. "," .. tostring(c), "2,2")
+    T.check("edit: still shown", edit.shown == true)
+    list:Render(rows())
+
+    -- An outcome drawn again with fewer lines keeps none of the old ones.
+    list:Render({ { kind = "recipe", text = "Vest", outcomes = {
+        { caption = "leaves", text = "9s", under = "under 10s" },
+        { caption = "if not", text = "-2s", under = "unsold" } } } })
+    list:Render({ { kind = "recipe", text = "Vest", outcomes = { { text = "5s" }, { caption = "if not", text = "1s" } } } })
+    row = list.rows[1]
+    T.check("outcome reuse: no caption left over", row.outcomes[1].caption.text == "" and row.outcomes[1].caption.shown == false)
+    T.check("outcome reuse: no line under it left over", row.outcomes[1].under.text == "" and row.outcomes[1].under.shown == false)
+    T.check("outcome reuse: the second loses its line under", row.outcomes[2].under.text == "" and row.outcomes[2].under.shown == false)
+    T.eq("outcome reuse: the second keeps its caption", row.outcomes[2].caption.text, "if not")
+    T.check("outcome reuse: the amounts shown", row.outcomes[1].amount.shown == true and row.outcomes[2].amount.shown == true)
+
+    -- A long label: the amount box and the right text stay inside the row,
+    -- apart.
+    list:Render({ { kind = "line", text = "Crafts of the very long label that never ends in a narrow window", right = "1g 2s 3c",
+        input = { width = 40, text = "10" } } })
+    row = list.rows[1]
+    local boxEnd = row.input.points[1][4] + row.input.width
+    local rightLeft = 416 + row.right.points[1][4] - W.OneLineWidth(row.right)
+    T.check("long label: the box ends before the right text", boxEnd + 6 <= rightLeft, boxEnd .. " vs " .. rightLeft)
+    T.check("long label: the label ends before the box", row.text.points[1][4] + row.text.width + 6 <= row.input.points[1][4])
+
+    -- The chevron's click area: 24 wide, as tall as the row.
+    list:Render({ { kind = "recipe", text = "A", toggle = "closed", outcomes = { { caption = "leaves", text = "1s" } } } })
+    row = list.rows[1]
+    function row.chevron:SetHitRectInsets(...) self.hit = { ... } end
+    list:Render({ { kind = "recipe", text = "A", toggle = "closed", outcomes = { { caption = "leaves", text = "1s" } } } })
+    T.eq("chevron reach: 24 wide", row.chevron.width - row.chevron.hit[1] - row.chevron.hit[2], 24)
+    T.eq("chevron reach: to the row's top", row.chevron.hit[3], -15)
+    T.eq("chevron reach: to the row's bottom", 15 + row.chevron.height - row.chevron.hit[4], row.height)
+    list:Render({ { kind = "group", text = "A", toggle = "closed" } })
+    local fold = list.rows[1]
+    function fold.chevron:SetHitRectInsets(...) self.hit = { ... } end
+    list:Render({ { kind = "group", text = "A", toggle = "closed" } })
+    T.eq("chevron reach: a fold head's whole height", fold.chevron.height - fold.chevron.hit[3] - fold.chevron.hit[4], 24)
+
+    -- Every new field: drawn with it, then the same kind without it, shows
+    -- nothing of it; drawn with it again, shows it again.
+    local function nothing() end
+    local cases = {
+        { "recipe icon", { kind = "recipe", text = "A", icon = "i" }, function(x) return x.icon.shown end },
+        { "recipe sub", { kind = "recipe", text = "A", sub = "costs 1s" },
+          function(x) return x.sub.shown ~= false and x.sub.text ~= "" end },
+        { "recipe tags", { kind = "recipe", text = "A", tags = { "cooldown" } }, function(x) return x.tagPlates[1].shown end },
+        { "recipe toggle", { kind = "recipe", text = "A", toggle = "closed" }, function(x) return x.chevron.shown end },
+        { "recipe outcomes", { kind = "recipe", text = "A", outcomes = { { caption = "c", text = "1s", under = "u" } } },
+          function(x) return x.outcomes[1].amount.shown or x.outcomes[1].caption.shown or x.outcomes[1].under.shown end },
+        { "group toggle", { kind = "group", text = "A", toggle = "open" }, function(x) return x.chevron.shown end },
+        { "group icon", { kind = "group", text = "A", icon = "i" }, function(x) return x.icon.shown end },
+        { "cols tag", { kind = "cols", layout = "profit", text = "A", tag = "make" }, function(x) return x.tag.shown end },
+        { "cols colSubs", { kind = "cols", layout = "profit", text = "A", cols = { "1", "2" }, colSubs = { [2] = "made" } },
+          function(x) return x.colSubs[2].shown or x.height == 30 or x.cols[2].points[1][5] ~= 0 end },
+        { "cols colChecks", { kind = "cols", layout = "profit", text = "A", cols = { "1" }, colChecks = { [1] = true } },
+          function(x) return x.colTicks[1].shown or x.cols[1].width ~= 36 end },
+        { "cols colButtons", { kind = "cols", layout = "profit", text = "A", cols = { "1", "2" },
+            colButtons = { [2] = { onClick = nothing } } }, function(x) return x.colButtons[2].shown end },
+        { "cols colFonts", { kind = "cols", layout = "profit", text = "A", cols = { "1", "2", "3" },
+            colFonts = { [3] = "GameFontNormalSmall" } },
+          function(x) return x.cols[3].font == "GameFontNormalSmall" or x.cols[3].font == _G.GameFontNormalSmall end },
+        { "cols colColors", { kind = "cols", layout = "profit", text = "A", cols = { "1", "2" },
+            colColors = { [2] = { 1, 0.5, 0 } } }, function(x) return x.cols[2].color[2] ~= 1 end },
+        { "head caption", { kind = "head", text = "Reagent", caption = "Pay at most, each" },
+          function(x) return x.caption.shown or x.rule.shown or x.caption.text ~= "" end },
+        { "line input", { kind = "line", text = "Crafts", input = { text = "10" } },
+          function(x) return x.input.shown or x.height ~= 20 end },
+    }
+    for _, case in ipairs(cases) do
+        local label, with, shows = case[1], case[2], case[3]
+        local without = { kind = with.kind, text = with.text, layout = with.layout, cols = with.cols }
+        list:Render({ with })
+        local frame = list.rows[1]
+        T.check("field " .. label .. ": shown when given", shows(frame) and true or false)
+        list:Render({ without })
+        T.check("field " .. label .. ": the same frame", list.rows[1] == frame)
+        T.check("field " .. label .. ": nothing of it once gone", not shows(frame))
+        list:Render({ with })
+        T.check("field " .. label .. ": back when given again", shows(frame) and true or false)
+    end
+
     -- A plate after a reagent's name ("make"); the name gives way to it.
     list:Render({ { kind = "cols", layout = "profit", icon = "i", text = "2 Thick Hide", tag = "make",
         cols = { "0", "9s 74c", "10s 31c", "" } } })

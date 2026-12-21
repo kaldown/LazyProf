@@ -131,7 +131,9 @@
 -- row.cellSpans), above the rows, focused, holding `text`. Enter closes it
 -- and calls onCommit(text); Escape, the focus leaving it and the next Render
 -- close it with nothing committed. list:EditingCell() -> rowIndex, col, or
--- nil while none is edited (list.editBox is the box).
+-- nil while none is edited (list.editBox is the box). A cell that is not there
+-- gets no box and leaves an open one alone. The list does not scroll: a row
+-- scrolled out of view gets its box there, out of view with it.
 --
 -- The scroll bar is only there while something scrolls: the stock scroll
 -- frame hides and shows it by itself once the frame carries
@@ -513,6 +515,7 @@ end
 -- only the kit's arrow (down while closed, up while open). Shown when
 -- `toggle` is "open" or "closed"; a click is the row's onClick. Returns its
 -- width (0 when there is none); the caller places it.
+local CHEVRON_HIT_WIDTH = 24
 local function ApplyChevron(row, toggle, onClick)
     local button = row.chevron
     if toggle ~= "open" and toggle ~= "closed" then
@@ -524,11 +527,26 @@ local function ApplyChevron(row, toggle, onClick)
         row.chevron = button
     end
     button:Set("", toggle == "open" and "up" or "down")
+    -- A click area wider than the arrow (WoW Forever: SetHitRectInsets,
+    -- SimpleFrameAPIDocumentation.lua:1315; negative insets grow it); the
+    -- caller grows it to the row's height (SetChevronHeight).
+    local side = -math.max(0, math.floor((CHEVRON_HIT_WIDTH - button:GetWidth()) / 2))
+    button.hitSide = side
+    if button.SetHitRectInsets then button:SetHitRectInsets(side, side, 0, 0) end
     button:SetScript("OnClick", function(_, mouseButton)
         if onClick then onClick(mouseButton or "LeftButton") end
     end)
     button:Show()
     return button:GetWidth()
+end
+
+-- The chevron's click area as tall as the row: `above` and `below` are the
+-- pixels between the arrow and the row's top and bottom.
+local function SetChevronReach(row, above, below)
+    local button = row.chevron
+    if button and button.SetHitRectInsets then
+        button:SetHitRectInsets(button.hitSide or 0, button.hitSide or 0, -math.max(0, above), -math.max(0, below))
+    end
 end
 
 -- An icon given as an item id is that item's icon (WoW Forever:
@@ -669,8 +687,12 @@ KINDS.line = {
         if not (tail and desc.input) and row.input then row.input:Hide() end
         if tail then
             local rightRoom = (desc.right and desc.right ~= "") and (Widgets.OneLineWidth(row.right) + 6) or 0
+            -- The text gives way to the amount box and the badges after it.
+            local boxRoom = desc.input and (INPUT_GAP + (desc.input.width or INPUT_WIDTH) + INPUT_GAP) or 0
+            local badgeRoom = (desc.badges and #desc.badges > 0)
+                and (4 + #desc.badges * (BADGE_SIZE + BADGE_GAP) + BADGE_GAP) or 0
             local textW = math.ceil(Widgets.OneLineWidth(row.text))
-            textW = math.min(textW, math.max(40, width - x - rightOffset - rightRoom))
+            textW = math.min(textW, math.max(40, width - x - rightOffset - rightRoom - boxRoom - badgeRoom))
             row.text:ClearAllPoints()
             row.text:SetPoint("LEFT", row, "LEFT", x, 0)
             row.text:SetWidth(textW)
@@ -1122,6 +1144,8 @@ KINDS.group = {
         if chevronW > 0 then
             row.chevron:ClearAllPoints()
             row.chevron:SetPoint("LEFT", row, "LEFT", x, 0)
+            local spare = math.max(0, (height - row.chevron:GetHeight()) / 2)
+            SetChevronReach(row, spare, spare)
             x = x + chevronW + 4
         end
         if desc.icon then
@@ -1206,7 +1230,10 @@ KINDS.recipe = {
             local out, spec = row.outcomes[i], outcomes[i]
             if spec then
                 local columnW = 0
-                for key, value in pairs({ caption = spec.caption, amount = spec.text, under = spec.under }) do
+                local values = { caption = spec.caption, amount = spec.text, under = spec.under }
+                for key in pairs(OUTCOME_TOPS) do
+                    -- (Every line set, an absent one empty: a reused row keeps none.)
+                    local value = values[key]
                     local fs = out[key]
                     fs:SetText(Coins(value or ""))
                     if value and value ~= "" then
@@ -1306,7 +1333,11 @@ KINDS.recipe = {
             bottom = top + TAG_HEIGHT
             top = bottom + TAG_LINE_GAP
         end
-        return math.max(height, bottom + RECIPE_BOTTOM)
+        height = math.max(height, bottom + RECIPE_BOTTOM)
+        if chevronW > 0 then
+            SetChevronReach(row, OUTCOME_AMOUNT_TOP, height - OUTCOME_AMOUNT_TOP - row.chevron:GetHeight())
+        end
+        return height
     end,
 }
 
@@ -1547,8 +1578,9 @@ end
 function RowList:EditCell(rowIndex, col, text, onCommit)
     local row = self.rows[rowIndex]
     local span = row and row.cellSpans and row.cellSpans[col]
-    StopEditing(self)
+    -- (A cell that is not there leaves an open edit alone.)
     if not span then return end
+    StopEditing(self)
     local box = self.editBox
     if not box then
         local list = self
