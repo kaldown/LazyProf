@@ -866,6 +866,39 @@ function Client:ColorblindMode()
     return C_CVar.GetCVarBool("colorblindMode") and true or false
 end
 
+-- The auction house a price belongs to, as "<region>-<ruleset> <faction>",
+-- e.g. "eu-pvp Alliance": region from GetCurrentRegionName()
+-- (ExpansionDocumentation.lua), ruleset from C_GameRules.IsGameRuleActive
+-- (GameRulesDocumentation.lua) with Enum.GameRule.HardcoreRuleset /
+-- PvPRuleset / RPRuleset (KBIR LuaEnum.lua), faction from UnitFactionGroup of
+-- the player, or of the auction house's npc when atAuctionHouse is true (nil
+-- or "Neutral" -> "Neutral"). Hardcore wins over roleplay when both are on.
+-- Never the realm name (Forever shards). Every call under pcall; any failure,
+-- no region or no Enum.GameRule -> nil. Not tried in game.
+function Client:AuctionHouseKey(atAuctionHouse)
+    local ok, key = pcall(function()
+        local region = GetCurrentRegionName and GetCurrentRegionName()
+        if type(region) ~= "string" or region == "" then return nil end
+        local rules = Enum and Enum.GameRule
+        if not (rules and C_GameRules and C_GameRules.IsGameRuleActive) then return nil end
+        local function on(name)
+            if rules[name] == nil then return false end
+            return C_GameRules.IsGameRuleActive(rules[name]) and true or false
+        end
+        local hardcore, pvp, rp = on("HardcoreRuleset"), on("PvPRuleset"), on("RPRuleset")
+        local ruleset
+        if hardcore then ruleset = pvp and "hc-pvp" or "hc"
+        elseif rp then ruleset = pvp and "rp-pvp" or "rp"
+        elseif pvp then ruleset = "pvp"
+        else ruleset = "normal" end
+        local faction = UnitFactionGroup(atAuctionHouse and "npc" or "player")
+        if faction == nil or faction == "Neutral" then faction = "Neutral" end
+        return region:lower() .. "-" .. ruleset .. " " .. faction
+    end)
+    if ok then return key end
+    return nil
+end
+
 -- The left text of each line of an item's tooltip, in order (empty lines
 -- left out), for /lp diag spec. The tooltip data is C_TooltipInfo.GetItemByID
 -- (GlobalAPI.lua:4212), whose `lines[i].leftText` Blizzard reads the same way

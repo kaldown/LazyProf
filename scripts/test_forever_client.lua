@@ -206,7 +206,7 @@ local SURFACE = { "IsOpen", "AnchorFrame", "PanelOffsetX", "GetLine", "NoDataPro
                   "FreeBagSlots", "Money", "RunMerchantDiagnostic",
                   "StartTrainer", "TrainerInfo", "TrainerServices", "RunTrainerDiagnostic",
                   "BagContents", "IsSelfFoundCharacter", "Now", "RunStockDiagnostic",
-                  "KnowsSpell", "ItemTooltipText", "ColorblindMode",
+                  "KnowsSpell", "ItemTooltipText", "ColorblindMode", "AuctionHouseKey",
                   "RecipeBook", "RecipeCount", "RecipeCooldown", "ItemFacts", "BuildString" }
 
 -- Names of the functions an adapter installs.
@@ -798,6 +798,49 @@ section("stock", function()
     _G.C_CVar = { GetCVarBool = function() return 1 end }
     check(p .. "colour-blind: any true value -> true", Client:ColorblindMode() == true)
     _G.C_CVar = nil
+
+    -- The auction house by region, rules and faction.
+    local savedEnum = _G.Enum
+    local function world(region, rules, faction, npcFaction)
+        _G.Enum = { GameRule = { HardcoreRuleset = 10, PvPRuleset = 213, RPRuleset = 214 } }
+        _G.GetCurrentRegionName = function() return region end
+        _G.C_GameRules = { IsGameRuleActive = function(rule)
+            for _, r in ipairs(rules) do if _G.Enum.GameRule[r] == rule then return true end end
+            return false
+        end }
+        _G.UnitFactionGroup = function(unit) if unit == "npc" then return npcFaction end return faction end
+    end
+    world("EU", { "PvPRuleset" }, "Alliance")
+    check(p .. "AH key: eu-pvp Alliance", Client:AuctionHouseKey() == "eu-pvp Alliance", Client:AuctionHouseKey())
+    world("EU", { "HardcoreRuleset", "PvPRuleset" }, "Horde")
+    check(p .. "AH key: hardcore and PvP", Client:AuctionHouseKey() == "eu-hc-pvp Horde", Client:AuctionHouseKey())
+    world("EU", { "HardcoreRuleset" }, "Horde")
+    check(p .. "AH key: hardcore alone", Client:AuctionHouseKey() == "eu-hc Horde", Client:AuctionHouseKey())
+    world("US", {}, "Alliance")
+    check(p .. "AH key: us-normal Alliance", Client:AuctionHouseKey() == "us-normal Alliance", Client:AuctionHouseKey())
+    world("EU", { "RPRuleset", "PvPRuleset" }, "Alliance")
+    check(p .. "AH key: roleplay and PvP", Client:AuctionHouseKey() == "eu-rp-pvp Alliance", Client:AuctionHouseKey())
+    world("EU", { "RPRuleset" }, "Alliance")
+    check(p .. "AH key: roleplay alone", Client:AuctionHouseKey() == "eu-rp Alliance", Client:AuctionHouseKey())
+    world("EU", { "PvPRuleset" }, "Alliance", nil)
+    check(p .. "AH key: the npc's faction asked at the auction house, nil -> Neutral",
+        Client:AuctionHouseKey(true) == "eu-pvp Neutral", Client:AuctionHouseKey(true))
+    world("EU", { "PvPRuleset" }, "Alliance", "Neutral")
+    check(p .. "AH key: Neutral npc", Client:AuctionHouseKey(true) == "eu-pvp Neutral")
+    world("EU", { "PvPRuleset" }, "Alliance", "Horde")
+    check(p .. "AH key: npc faction used at the auction house", Client:AuctionHouseKey(true) == "eu-pvp Horde")
+    world("EU", { "PvPRuleset" }, nil)
+    check(p .. "AH key: own faction nil -> Neutral", Client:AuctionHouseKey() == "eu-pvp Neutral")
+    world(nil, { "PvPRuleset" }, "Alliance")
+    check(p .. "AH key: no region -> nil", Client:AuctionHouseKey() == nil)
+    world("EU", {}, "Alliance")
+    _G.C_GameRules.IsGameRuleActive = function() error("boom") end
+    check(p .. "AH key: a failing rule call -> nil", Client:AuctionHouseKey() == nil)
+    world("EU", {}, "Alliance")
+    _G.Enum = {}
+    check(p .. "AH key: no Enum.GameRule -> nil", Client:AuctionHouseKey() == nil)
+    _G.Enum = savedEnum
+    _G.GetCurrentRegionName, _G.C_GameRules, _G.UnitFactionGroup = nil, nil, nil
 
     -- The clock ----------------------------------------------------------------
     _G.GetServerTime = function() return 1763900000 end

@@ -506,6 +506,11 @@ function Client:ColorblindMode()
     return GetCVarBool("colorblindMode") and true or false
 end
 
+-- The auction house a price belongs to is named on WoW Forever only.
+function Client:AuctionHouseKey(_atAuctionHouse)
+    return nil
+end
+
 -- Item tooltips are read on WoW Forever only (/lp diag spec); the owner plays
 -- that client, and the Classic tooltip scan is not worth its code here.
 function Client:ItemTooltipText(_itemId)

@@ -195,7 +195,7 @@ section("selection", function()
                          "FreeBagSlots", "Money", "RunMerchantDiagnostic",
                          "StartTrainer", "TrainerInfo", "TrainerServices", "RunTrainerDiagnostic",
                          "BagContents", "IsSelfFoundCharacter", "Now", "RunStockDiagnostic",
-                  "KnowsSpell", "ItemTooltipText", "ColorblindMode" }) do
+                  "KnowsSpell", "ItemTooltipText", "ColorblindMode", "AuctionHouseKey" }) do
         check(p .. "Client:" .. m .. " exists", type(classic.Client[m]) == "function")
     end
 end)
@@ -578,6 +578,8 @@ section("stock", function()
     _G.GetCVarBool = function() return nil end
     check(p .. "colour-blind: nil -> false", Client:ColorblindMode() == false)
     _G.GetCVarBool = nil
+
+    check(p .. "AH key: Classic names none", Client:AuctionHouseKey() == nil and Client:AuctionHouseKey(true) == nil)
 
     _G.GetServerTime = function() return 1763900000 end
     check(p .. "Now is the server time", Client:Now() == 1763900000, Client:Now())
