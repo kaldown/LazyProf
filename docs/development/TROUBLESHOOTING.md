@@ -343,6 +343,66 @@ profession, learned or not:
 | `with a non-item reagent` | Recipes that need something that is not an item, such as a currency. |
 | `Cured Thick Hide (10482) in the book` / `Wild Leather Leggings (10572): ..` | Two Leatherworking recipes to compare with the profession window. |
 | `SECTION ERROR: profit: ..` | The report could not be made; the line says where it failed. Paste it. |
+
+### The Profit tab
+
+**When to use:** to see, inside the LazyProf window, which of your learned recipes earn, what a
+craft costs and leaves, and the most to pay per reagent. WoW Forever only. The figures are the
+ones `/lp diag profit` prints for the same moment: if the two disagree, paste both.
+
+**Switch it on:** LazyProf options, "Craft for profit", "Profit view" (off by default).
+
+**Where it shows:** below the profession's skill cap the window has three tabs: Crafts, Shopping
+and Profit. At the cap there is no Crafts tab: Profit and Shopping remain, and the window opens on
+Profit. Switch the option off and the window is as it was.
+
+**The head**
+
+| Control | What it does |
+|---------|--------------|
+| `Sell to` | `Vendor - sure`: the crafted item is sold to a vendor. `Auction - if it sells`: sold at the auction house after the cut; that sale is potential, and each row says what happens if it does not sell. |
+| `A craft must leave at least` | The amount a craft must leave. It also sets the "pay at most" figures. A plain number is copper; `20s`, `1g 50s` work as in `/lp diag profit`. |
+| `Sort by` | `Leaves most`, `Best return` (what a craft leaves against what it costs), and with `Auction` also `Least lost unsold`. |
+| `Skip crafts that cost over` | Crafts that cost more than this go into one folded line. Empty: none are skipped. |
+
+The line at the top says how many recipes you know and where the prices come from (Auctionator of
+today, TSM with no known age, your own, or none).
+
+**A row and its card:** every row shows what the craft costs and what it leaves. Open a row to see
+its reagents: need, `Have`, `Today` (the price now), and two "pay at most" figures. `buying all`
+holds when you buy every auction reagent at or under its figure. `only this one missing` is for
+one reagent alone, the rest at today's prices: never use two of them at once. The `Crafts` box
+sets how many crafts the card counts, and `You spend now` is what the units you still lack cost at
+today's prices. The figures are today's prices: a vendor sale is sure, an auction sale is
+potential.
+
+**A price of your own:** click a `Today` figure, type an amount such as `4s 50c`, press Enter. The
+row's figures move. Empty text clears it; `0` is refused and the card says why. Your price is kept
+per auction house and counts only for buying that reagent: never as a sale price, and a vendor's
+fixed price still wins over it. It can be typed only when the game reports an auction house for
+this character.
+
+**Figures that change by themselves:** while the Profit tab shows, it judges again when your bags
+change, after an auction house visit (new auction data), after a merchant visit (vendor prices),
+and when item data that was still loading arrives. Nothing else.
+
+**The time of a judgement:** with "UI Updates" on under Debug, `/lp log` has a line
+`profit tab: judged N recipes in M ms` for each judgement.
+
+A reagent that is made, such as a bolt of cloth, is counted in whole crafts wherever the recipe
+uses it, including when it is used at two places of one recipe.
+
+### The Profit tab is missing
+
+- "Profit view" is off: LazyProf options, "Craft for profit".
+- The client is not WoW Forever: the tab is not built there.
+- The tab shows a line asking you to open the profession once: no list of its recipes is saved
+  yet. Open the profession window once.
+- In the planning view of a profession that has never been read, the same line shows. Open the
+  profession window once.
+- LazyProf was just updated and the tab is still missing: quit and start the game again. `/reload`
+  does not load files added by an update.
+- Still nothing: the tab is only for a profession your character has.
 | `bound reagents met: <item id>=<bind type>, ..` | Reagents of the judged recipes that cannot be bought, with the bind type the client reports. |
 
 ### Adding a new diagnostic
