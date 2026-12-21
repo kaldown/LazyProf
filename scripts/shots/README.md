@@ -62,6 +62,13 @@ In this order; a view with nothing to show is skipped, and the report says so
 | `shopping-hover` | The tooltip of the first Shopping row that has one. |
 | `shopping-bottom` | The end of the Shopping tab (only when the list scrolls). |
 | `crafts-more`, `shopping-more` | Both tabs with More options. |
+| `profit` | The Profit tab as found (only where it is shown: the option on, a profession the character has). The Crafts scenes above are skipped at the profession's cap, where there is no Crafts tab. |
+| `profit-open-2` | The second row of the list opened. |
+| `profit-folds` | Every fold of the list opened ("lose money", "cost over", "cannot be judged"). |
+| `profit-return` | The list ordered by return (put back afterwards). |
+| `profit-auction` | "Sell to" set to auction (put back afterwards; the list is judged again each way). Skipped when it is already auction. |
+| `profit-price-box` | The price box opened over the first Today cell that is a button, nothing typed. Skipped without one. |
+| `profit-bottom` | The end of the Profit list (only when it scrolls). |
 | `probe-panel` | The probe's own panel, after the walk. |
 
 ## The report
@@ -86,6 +93,9 @@ Per view, under `== NN scene ==`:
   any other row its texts as drawn, left to right (an owned reagent's tick reads `ok`). Then the
   row's buttons `[Use]`, `(opened)` on an opened step, and `TRUNC:"<text>"` for every text that
   is cut short, on the row or on one of its chips, tags or buttons.
+- On the Profit tab: `profit head: <known> | <prices> | mode=<mode> Z=<amount> sort=<order> max=<amount|none>`
+  and `profit title: <title> | <counts>`; a recipe row reads `recipe | <name> | <sub-line> |
+  <outcomes> | tags <tags>` (`(opened)` on the open card, and on an opened fold).
 - `panel: Other recipes` while that panel shows, then its `frames:` and `rows:` the same way.
 - `tooltip:` and its lines, while a tooltip shows.
 - `shot: <ok|failed|no answer> at <clock>`.
@@ -113,7 +123,10 @@ Only the window's tab, More options, the click of a Crafts step, the "Recipe det
 recipes" buttons of an opened step, a row's hover, the list's scroll offset, and planning when it
 opened planning itself. It never presses Use, Reset, a craft / buy choice, Buy or "Shopping list"
 (it sets the tab itself), and never changes the target, the strategy, selling, the search or a
-size. At its end, or when combat stops it, the tab, the open step, More options and the scroll
+size, nor on the Profit tab the amounts or any price of the player's own. It does change, and put
+back, the Profit tab's open row, folds, "Sell to" and "Sort by" (through the tab's own controls),
+and opens a price box with nothing typed; a price half typed before the walk is lost (the box is
+closed). At its end, or when combat stops it, the tab the player chose, the open step, More options and the scroll
 offsets are as they were; the Other recipes panel is closed, or shown on the step it showed;
 recipe details is closed when the walk opened it, or shown on the recipe it showed (its colours
 then at the profession's skill). It does not start in combat.

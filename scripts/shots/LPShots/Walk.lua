@@ -10,12 +10,16 @@
 -- What it may touch (and nothing else): the window's tab, More options, the
 -- click of a Crafts step, the "Recipe details" and "Other recipes" buttons
 -- of an opened step, a row's hover, the list's scroll offset, and planning
--- when it opened planning itself. It never presses Use, Reset, a craft / buy
+-- when it opened planning itself. On the Profit tab also: the row that is
+-- open, its folds, "Sell to" and "Sort by" (through the tab's own handlers)
+-- and a price box opened over a Today cell with nothing typed in it. It never presses Use, Reset, a craft / buy
 -- choice, Buy or "Shopping list" (it sets the tab itself), and never changes
--- the target, the strategy, selling, the search or a size. When it ends (or
--- is stopped by combat) it puts back what it changed: the tab, More options,
--- the open step, the scroll offsets, recipe details and the Other recipes
--- panel.
+-- the target, the strategy, selling, the search or a size, nor on the Profit
+-- tab the amounts or any price of the player's own. When it ends (or is
+-- stopped by combat) it puts back what it changed: the tab the player chose,
+-- More options, the open step, the scroll offsets, recipe details, the Other
+-- recipes panel and the Profit tab's open row, folds, Sell to and Sort by (a
+-- price being typed in is lost: its box is closed).
 
 local ADDON_NAME, NS = ...
 
@@ -158,6 +162,15 @@ local function RowLine(index, row)
     if kind == "step" then
         head = "step " .. Plain(desc.badge and desc.badge.text)
         parts = { Plain(desc.text), Plain(desc.tag), Plain(desc.sub), Plain(desc.amount) }
+    elseif kind == "recipe" then
+        local outcomes = {}
+        for _, o in ipairs(desc.outcomes or {}) do
+            outcomes[#outcomes + 1] = Plain(o.caption) .. " " .. Plain(o.text) .. (o.under and (" (" .. Plain(o.under) .. ")") or "")
+        end
+        local tags = {}
+        for _, tag in ipairs(desc.tags or {}) do tags[#tags + 1] = Plain(tag) end
+        parts = { Plain(desc.text), Plain(desc.sub), table.concat(outcomes, "; "),
+            "tags " .. (#tags > 0 and table.concat(tags, ", ") or "none") }
     elseif kind == "pick" then
         parts = {}
         for _, key in ipairs({ "text", "sub", "right", "right2" }) do
@@ -202,7 +215,7 @@ local function RowLine(index, row)
             line = line .. "  [" .. Plain(button:GetText()) .. "]"
         end
     end
-    if desc.open then line = line .. "  (opened)" end
+    if desc.open or ((kind == "recipe" or kind == "group") and desc.toggle == "open") then line = line .. "  (opened)" end
     for _, text in ipairs(cut) do
         line = line .. "  TRUNC:\"" .. text .. "\""
     end
@@ -262,9 +275,42 @@ local function Status(self, text)
     if self.opts.onStatus then self.opts.onStatus(text) end
 end
 
+-- The Profit tab's session state of the profession shown, as a copy.
+local function ProfitUiCopy(ui)
+    if not ui then return nil end
+    return { open = ui.open, opened = ui.opened, folds = Copy(ui.folds), crafts = Copy(ui.crafts) }
+end
+
+-- Put the Profit tab's state back as the walk found it: the shown
+-- profession's open row, folds and Crafts numbers (copied back into the table
+-- the window keeps), no price box, "Sell to" and "Sort by" through the tab's
+-- own handlers (which judge again only when the mode changed).
+local function PutProfitBack(self)
+    local addon, window, before = self.addon, self.window, self.before
+    local ui = window.profitUi
+    if ui then
+        ui.editing, ui.editingText, ui.priceError = nil, nil, nil
+        local found = before.profitUi
+        ui.open = found and found.open or nil
+        ui.opened = found and found.opened or false
+        ui.folds, ui.crafts = Copy(found and found.folds), Copy(found and found.crafts)
+    end
+    local profit, tab = addon.db.profile.profit, addon.ProfitTab
+    if type(profit) ~= "table" or not before.profit then return end
+    local live = window.frame and window.frame:IsShown() and tab
+    if profit.mode ~= before.profit.mode then
+        if live and tab.OnMode then tab:OnMode(window, before.profit.mode) else profit.mode = before.profit.mode end
+    end
+    if profit.sort ~= before.profit.sort then
+        if live and tab.OnSort then tab:OnSort(window, before.profit.sort) else profit.sort = before.profit.sort end
+    end
+end
+
 -- Put the window in a known state: nothing hovered, nothing opened, no
--- Other recipes panel, the tab and More options as asked. (Recipe details
--- is closed when the walk opened it; shown before the walk, it stays.)
+-- Other recipes panel, the Profit tab as found, the tab and More options as
+-- asked. (Recipe details is closed when the walk opened it; shown before the
+-- walk, it stays.) Says whether that tab is the one shown: the Crafts tab
+-- is not there at the profession's cap, the Profit tab not without its option.
 local function Base(self, tab, advanced)
     local addon, window = self.addon, self.window
     if self.hovered then
@@ -279,10 +325,12 @@ local function Base(self, tab, advanced)
     local other = OtherPanel(addon)
     if other and other:ShownFrom() then other:Hide() end
     for key in pairs(window.expanded) do window.expanded[key] = nil end
+    PutProfitBack(self)
     if (addon.db.profile.showAdvanced and true or false) ~= (advanced and true or false) then
         window:OnMoreOptions()
     end
     window:SelectTab(tab)
+    return window.tab == tab
 end
 
 local function ScrollToEnd(window)
@@ -333,21 +381,21 @@ end
 -- `late` (optional) runs once the view has settled and may still say no.
 local SCENES = {
     { name = "as-found", setup = function() return true end },
-    { name = "crafts", setup = function(self) Base(self, "path", false) return true end },
+    { name = "crafts", setup = function(self) return Base(self, "path", false) end },
 }
 for i = 1, MAX_OPEN do
     SCENES[#SCENES + 1] = { name = "crafts-open-" .. i, setup = function(self)
-        Base(self, "path", false)
+        if not Base(self, "path", false) then return false end
         return OpenRun(self, i)
     end }
 end
 SCENES[#SCENES + 1] = { name = "crafts-hover", setup = function(self)
-    Base(self, "path", false)
+    if not Base(self, "path", false) then return false end
     return Hover(self, IsRunRow)
 end }
 -- "Recipe details" is a button of an opened step's actions row.
 SCENES[#SCENES + 1] = { name = "recipe-details", setup = function(self)
-    Base(self, "path", false)
+    if not Base(self, "path", false) then return false end
     if not OpenRun(self, 1) then return false end
     local button = ActionButton(self.window, DETAILS_BUTTON)
     if not button then return false end
@@ -361,7 +409,7 @@ end }
 -- draws its rows when it shows, and their icons with the items' data.
 SCENES[#SCENES + 1] = { name = "other-recipes",
     setup = function(self)
-        Base(self, "path", false)
+        if not Base(self, "path", false) then return false end
         local other = OtherPanel(self.addon)
         if not other then return false end
         for i = 1, #RunRows(self.window) do
@@ -381,18 +429,88 @@ SCENES[#SCENES + 1] = { name = "other-recipes",
 -- The end of a list: scrolled only after the view has settled, because the
 -- client works out how far a list scrolls a frame after it was drawn.
 SCENES[#SCENES + 1] = { name = "crafts-bottom",
-    setup = function(self) Base(self, "path", false) return true end,
+    setup = function(self) return Base(self, "path", false) end,
     late = function(self) return ScrollToEnd(self.window) end }
-SCENES[#SCENES + 1] = { name = "shopping", setup = function(self) Base(self, "shopping", false) return true end }
+SCENES[#SCENES + 1] = { name = "shopping", setup = function(self) return Base(self, "shopping", false) end }
 SCENES[#SCENES + 1] = { name = "shopping-hover", setup = function(self)
-    Base(self, "shopping", false)
+    if not Base(self, "shopping", false) then return false end
     return Hover(self)
 end }
 SCENES[#SCENES + 1] = { name = "shopping-bottom",
-    setup = function(self) Base(self, "shopping", false) return true end,
+    setup = function(self) return Base(self, "shopping", false) end,
     late = function(self) return ScrollToEnd(self.window) end }
-SCENES[#SCENES + 1] = { name = "crafts-more", setup = function(self) Base(self, "path", true) return true end }
-SCENES[#SCENES + 1] = { name = "shopping-more", setup = function(self) Base(self, "shopping", true) return true end }
+SCENES[#SCENES + 1] = { name = "crafts-more", setup = function(self) return Base(self, "path", true) end }
+SCENES[#SCENES + 1] = { name = "shopping-more", setup = function(self) return Base(self, "shopping", true) end }
+
+-- The Profit tab (only where it is shown). Each scene starts from the state
+-- the walk found (Base) and changes at most the open row, the folds, "Sell
+-- to" or "Sort by", through the tab's own handlers; Base and Restore put
+-- them back.
+local function ProfitBase(self)
+    return Base(self, "profit", false) and self.addon.ProfitTab ~= nil
+end
+
+-- The recipe rows of the list above its folds, in order.
+local function ProfitRecipeRows(window)
+    local out = {}
+    for _, row in ipairs(Rows(window)) do
+        local d = row.desc or {}
+        if d.kind == "group" then break end
+        if d.kind == "recipe" then out[#out + 1] = row end
+    end
+    return out
+end
+
+SCENES[#SCENES + 1] = { name = "profit", setup = function(self) return ProfitBase(self) end }
+SCENES[#SCENES + 1] = { name = "profit-open-2", setup = function(self)
+    if not ProfitBase(self) then return false end
+    local row = ProfitRecipeRows(self.window)[2]
+    if not row then return false end
+    if row.desc.toggle ~= "open" then row.desc.onClick() end
+    return true
+end }
+SCENES[#SCENES + 1] = { name = "profit-folds", setup = function(self)
+    if not ProfitBase(self) then return false end
+    local found = false
+    for _ = 1, 8 do
+        local closed
+        for _, row in ipairs(Rows(self.window)) do
+            local d = row.desc or {}
+            if d.kind == "group" and d.fold and d.toggle ~= "open" then closed = d break end
+        end
+        if not closed then break end
+        found = true
+        closed.onClick()
+    end
+    return found
+end }
+SCENES[#SCENES + 1] = { name = "profit-return", setup = function(self)
+    if not ProfitBase(self) then return false end
+    self.addon.ProfitTab:OnSort(self.window, "return")
+    return true
+end }
+SCENES[#SCENES + 1] = { name = "profit-auction", setup = function(self)
+    if not ProfitBase(self) then return false end
+    local profit = self.addon.db.profile.profit
+    if type(profit) ~= "table" or profit.mode == "auction" then return false end
+    self.addon.ProfitTab:OnMode(self.window, "auction")
+    return true
+end }
+-- The price box over the first Today cell that is a button, nothing typed.
+SCENES[#SCENES + 1] = { name = "profit-price-box", setup = function(self)
+    if not ProfitBase(self) then return false end
+    for _, row in ipairs(Rows(self.window)) do
+        local d = row.desc or {}
+        if d.kind == "cols" and d.itemId and d.colButtons and d.colButtons[2] then
+            self.addon.ProfitTab:OnPrice(self.window, d.itemId, d)
+            return self.window.list:EditingCell() ~= nil
+        end
+    end
+    return false
+end }
+SCENES[#SCENES + 1] = { name = "profit-bottom",
+    setup = function(self) return ProfitBase(self) end,
+    late = function(self) return ScrollToEnd(self.window) end }
 
 -- A row list as report lines: "frames: <count>" and one line per frame
 -- (rows sharing a card) "<n> <style> rows <first>-<last>" with " badge
@@ -479,6 +597,23 @@ local function Describe(self)
     if title and title:IsShown() then
         Add(self, "list:", (shown(title.title) or "") .. " | " .. (shown(title.right) or ""))
     end
+    -- The Profit tab's head, as texts, and the title over its list.
+    local head = window.profitHead
+    if window.tab == "profit" and head and head:IsShown() then
+        local profit = self.addon.db.profile.profit or {}
+        local Report = self.addon.ProfitReport
+        local function money(copper)
+            if copper == nil then return "none" end
+            return Report and Report.Money and Plain(Report.Money(copper)) or tostring(copper)
+        end
+        local tab = self.addon.ProfitTab
+        Add(self, "profit head:", (shown(head.known) or "") .. " | " .. (shown(head.prices) or "")
+            .. " | mode=" .. tostring(profit.mode) .. " Z=" .. money(profit.minLeave or 0)
+            .. " sort=" .. tostring(tab and tab.SortShown and (tab:SortShown()) or profit.sort)
+            .. " max=" .. money(profit.maxCost))
+        local counts = title and title:IsShown() and shown(title.right) or ""
+        Add(self, "profit title:", (title and title:IsShown() and shown(title.title) or "") .. " | " .. counts)
+    end
     ListLines(self, window.list)
     -- The Other recipes panel beside the window, while it shows: its title,
     -- then its list the same way.
@@ -553,6 +688,7 @@ local function Restore(self)
     end
     -- The opened runs belong to the profession that was shown: put back
     -- before planning is closed, which switches to another profession's.
+    PutProfitBack(self)
     local expanded = before.expandedTable
     for key in pairs(expanded) do expanded[key] = nil end
     for key, value in pairs(before.expanded) do expanded[key] = value end
@@ -561,8 +697,14 @@ local function Restore(self)
         self.openedPlanning = false
     end
     addon.db.profile.showAdvanced = before.advanced
+    -- The player's choice of tab (not only the tab shown: at the cap the
+    -- choice Crafts is shown as Profit) and the one remembered per character.
+    window.chosenTab = before.chosenTab
+    local store = addon.CharStore and addon.CharStore:Get()
+    if store then store.lastTab = before.lastTab end
     if window.frame then
-        window:SelectTab(before.tab)
+        window:Render()
+        if window.list and window.list.frame then window.list.frame:SetVerticalScroll(0) end
         if window.list and window.list.frame and before.scroll then
             window.list.frame:SetVerticalScroll(before.scroll)
         end
@@ -763,6 +905,11 @@ function Walk:Start(opts)
     local otherList = otherFrom and other.list and other.list.frame
     self.before = {
         tab = window.tab,
+        chosenTab = window.chosenTab,
+        lastTab = addon.CharStore and addon.CharStore:Get().lastTab or nil,
+        profitUi = ProfitUiCopy(window.profitUi),
+        profit = type(addon.db.profile.profit) == "table"
+            and { mode = addon.db.profile.profit.mode, sort = addon.db.profile.profit.sort } or nil,
         advanced = addon.db.profile.showAdvanced,
         expanded = Copy(window.expanded),
         expandedTable = window.expanded,
