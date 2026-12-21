@@ -320,8 +320,9 @@ end
 --   { kind = "noBook", profKey }    no saved book: its window was never opened
 --   { kind = "oldBook", profKey }   a book of another game build or reader
 --   { kind = "error", message }     anything that went wrong inside, as text
--- An "ok" state is kept until the profession, mode, amount, the shown book's
--- savedAt or count, or the generation (Invalidate) changes.
+-- An "ok" state is kept while its key holds (see InputsKey) and no Invalidate
+-- came: callers are ProfitPrices:SetYours, ProfitBook's cooldown notes and
+-- LazyProf:OnAuctionHouseShown.
 local generation = 0
 local kept   -- { key, state }
 
@@ -339,6 +340,35 @@ local function TabBook(profKey)
     return Book:All()[profKey], nil
 end
 
+-- What the judgement reads besides prices, stock and item facts: every saved
+-- book (which ones, their time, count and whether they are of this build) with
+-- the learned recipes of each that AllRecipes would mark, how the shown book was
+-- come by (the head's "read in N ms"), and the day the prices count as today.
+local function InputsKey(profKey, opts, book, how)
+    local Book, Client = LazyProf.ProfitBook, LazyProf.Client
+    local parts = { profKey, opts.mode, tostring(opts.minLeave), generation,
+                    tostring(book.savedAt), tostring(book.count), tostring(how and how.ms),
+                    tostring(Client.Now and math.floor(Client:Now() / 86400)) }
+    local all, keys = Book:All(), {}
+    for key in pairs(all) do keys[#keys + 1] = key end
+    table.sort(keys)
+    for _, key in ipairs(keys) do
+        local saved = all[key]
+        local current = Book:Current(saved)
+        parts[#parts + 1] = key .. "@" .. tostring(saved.savedAt) .. "/" .. tostring(saved.count) ..
+            (current and "+" or "-")
+        if current then
+            local learned, ids = Book:Learned(key), {}
+            for id in pairs(saved.recipes or {}) do
+                if learned[id] then ids[#ids + 1] = id end
+            end
+            table.sort(ids)
+            parts[#parts + 1] = table.concat(ids, ",")
+        end
+    end
+    return table.concat(parts, "\031")
+end
+
 local function Clock()
     local clock = _G.debugprofilestop
     return clock and clock() or nil
@@ -353,8 +383,7 @@ local function State(profKey, opts)
     if not book then return { kind = "noBook", profKey = profKey } end
     if not LazyProf.ProfitBook:Current(book) then return { kind = "oldBook", profKey = profKey } end
 
-    local key = table.concat({ profKey, opts.mode, tostring(opts.minLeave), generation,
-                               tostring(book.savedAt), tostring(book.count) }, "\031")
+    local key = InputsKey(profKey, opts, book, how)
     if kept and kept.key == key then return kept.state end
 
     local started = Clock()

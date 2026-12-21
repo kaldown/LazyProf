@@ -56,7 +56,11 @@ local function LearnCooldowns(saved, profKey)
     for id in pairs(Client:KnownRecipeIds(profKey)) do
         local recipe = saved.recipes[id]
         local by = recipe and not recipe.cooldown and Client:RecipeCooldown(id)
-        if by then SetCooldown(recipe, by) end
+        if by then
+            SetCooldown(recipe, by)
+            -- Written in place (count and savedAt stay): a recipe on a cooldown makes no reagent.
+            if LazyProf.Profit and LazyProf.Profit.Invalidate then LazyProf.Profit:Invalidate() end
+        end
     end
 end
 

@@ -91,7 +91,13 @@ T.section("cooldowns", function()
     recipes[10572].cooldown, recipes[10573].cooldown = false, false
     cooling = { [10572] = "recipe", [10573] = "spell" }
     asked = {}
+    local invalidated = 0
+    LazyProf.Profit = { Invalidate = function() invalidated = invalidated + 1 end }
     Book:Capture("leatherworking")
+    T.eq("cooldowns: a cooldown noted asks the profit view to judge again", invalidated, 1)
+    Book:Capture("leatherworking")
+    T.eq("cooldowns: one already known does not", invalidated, 1)
+    LazyProf.Profit = nil
     T.check("cooldowns: a saved book asks again and switches it on", calls == before
         and recipes[10572].cooldown == true and recipes[10572].cooldownBy == "recipe")
     T.check("cooldowns: only for the recipes the character knows", #asked == 1 and asked[1] == 10572

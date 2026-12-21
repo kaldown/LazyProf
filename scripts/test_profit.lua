@@ -657,6 +657,7 @@ T.section("tab state: one judgement until something changes", function()
     local ticks = 0
     _G.debugprofilestop = function() ticks = ticks + 3.25; return ticks end
 
+    env.known("leatherworking", { 10572 })   -- the same learned set with the window closed
     local s = Profit:TabState("leatherworking")
     T.eq("tab: ok", s.kind, "ok")
     T.eq("tab: profession", s.profKey, "leatherworking")
@@ -667,39 +668,101 @@ T.section("tab state: one judgement until something changes", function()
     T.eq("tab: defaults from the profile", calls.ctx.mode .. " " .. calls.ctx.minLeave, "vendor 1000")
     T.eq("tab: no crafts", calls.ctx.crafts, nil)
     T.eq("tab: judged once", calls.n, 1)
-    T.check("tab: same inputs, same state", Profit:TabState("leatherworking") == s and calls.n == 1, calls.n)
-    T.check("tab: same with the window closed", (function() env.open = false; return Profit:TabState("leatherworking") == s end)() and calls.n == 1, calls.n)
+    T.eq("tab: the book just read from the window", s.head.book.ms, 12)
+    -- The book now stands saved: no longer "read in 12 ms".
+    s = Profit:TabState("leatherworking")
+    T.check("tab: judged again for the head", calls.n == 2 and s.head.book.ms == nil, calls.n)
+    T.check("tab: same inputs, same state", Profit:TabState("leatherworking") == s and calls.n == 2, calls.n)
+    T.check("tab: same with the window closed", (function() env.open = false; return Profit:TabState("leatherworking") == s end)() and calls.n == 2, calls.n)
     env.open = true
 
     Profit:TabState("leatherworking", { mode = "auction" })
-    T.eq("tab: another mode judges again", calls.n, 2)
+    T.eq("tab: another mode judges again", calls.n, 3)
     T.eq("tab: with that mode", calls.ctx.mode, "auction")
     Profit:TabState("leatherworking", { mode = "auction" })
-    T.eq("tab: and keeps it", calls.n, 2)
+    T.eq("tab: and keeps it", calls.n, 3)
     Profit:TabState("leatherworking", { mode = "auction", minLeave = 2000 })
-    T.eq("tab: another amount judges again", calls.n, 3)
+    T.eq("tab: another amount judges again", calls.n, 4)
     T.eq("tab: with that amount", calls.ctx.minLeave, 2000)
     Profit:Invalidate()
     Profit:TabState("leatherworking", { mode = "auction", minLeave = 2000 })
-    T.eq("tab: Invalidate judges again", calls.n, 4)
+    T.eq("tab: Invalidate judges again", calls.n, 5)
 
     -- A book read again (a recipe learned, a new build) is never the old judgement.
     Profit:TabState("leatherworking")
-    T.eq("tab: back to the defaults", calls.n, 5)
+    T.eq("tab: back to the defaults", calls.n, 6)
     env.window.leatherworking[10650] = Recipe(10650, "Dragonscale Gauntlets", 8347, { { LEATHER, 24 } })
     s = Profit:TabState("leatherworking")
-    T.eq("tab: a book read again judges again", calls.n, 6)
+    T.eq("tab: a book read again judges again", calls.n, 7)
     T.eq("tab: on the new book", s.head.book.count, 3)
     local saved = env.addon.db.global.profitBooks.leatherworking
+    env.known("leatherworking", { 10572, 10650 })
     env.open = false
     Profit:TabState("leatherworking")
-    T.eq("tab: closed window, same book: kept", calls.n, 6)
+    T.eq("tab: closed window: no longer read now, judged again", calls.n, 8)
+    Profit:TabState("leatherworking")
+    T.eq("tab: closed window, same book: kept", calls.n, 8)
     saved.savedAt = saved.savedAt + 1
     Profit:TabState("leatherworking")
-    T.eq("tab: a saved book of another time judges again", calls.n, 7)
+    T.eq("tab: a saved book of another time judges again", calls.n, 9)
     _G.debugprofilestop = nil
     s = Profit:TabState("leatherworking", { minLeave = 5 })
     T.check("tab: no clock, still a state", s.kind == "ok" and s.ms == nil, Dump(s.ms))
+end)
+
+T.section("tab state: what the judgement reads beside the book", function()
+    local env = Setup()
+    local Profit = env.addon.Profit
+    local calls = CountJudge(env)
+    env.window.leatherworking[10650] = Recipe(10650, "Dragonscale Gauntlets", 8347, { { LEATHER, 24 } }, { learned = false })
+    local s = Profit:TabState("leatherworking")
+    local book = env.addon.db.global.profitBooks.leatherworking
+    local count, savedAt = book.count, book.savedAt
+    T.eq("tab: one learned", s.head.book.learned, 1)
+
+    -- Learning a recipe changes neither the list's count nor the saved book.
+    env.window.leatherworking[10650].learned = true
+    s = Profit:TabState("leatherworking")
+    T.check("tab: the book stood still", book == env.addon.db.global.profitBooks.leatherworking
+        and book.count == count and book.savedAt == savedAt)
+    T.eq("tab: a recipe learned judges again", calls.n, 2)
+    T.eq("tab: with it", s.head.book.learned, 2)
+    -- A recipe learned in another profession whose book can make reagents.
+    env.addon.db.global.profitBooks.tailoring = { version = 1, build = env.build, count = 1, savedAt = 1,
+        recipes = { [3914] = Recipe(3914, "Brown Linen Pants", 4316, { { 2996, 2 } }) } }
+    env.addon.db.global.profitBooks.tailoring.recipes[3914].learned = nil
+    Profit:TabState("leatherworking")
+    T.eq("tab: another saved book judges again", calls.n, 3)
+    env.known("tailoring", { 3914 })
+    Profit:TabState("leatherworking")
+    T.eq("tab: a recipe learned in another profession judges again", calls.n, 4)
+    Profit:TabState("leatherworking")
+    T.eq("tab: and keeps it", calls.n, 4)
+
+    -- A cooldown noted at a capture: the book's count and time stay.
+    env.cooling[10572] = "recipe"
+    Profit:TabState("leatherworking")
+    T.check("tab: cooldown written in place", book.recipes[10572].cooldown == true and book.count == count
+        and book.savedAt == savedAt)
+    T.eq("tab: a cooldown noted judges again", calls.n, 5)
+    Profit:TabState("leatherworking")
+    T.eq("tab: once", calls.n, 5)
+
+    -- Read from the window or from the saved book: the head says how.
+    env.addon.db.global.profitBooks.leatherworking = nil
+    s = Profit:TabState("leatherworking")
+    T.eq("tab: read from the window", s.head.book.ms, 12)
+    T.eq("tab: judged", calls.n, 6)
+    s = Profit:TabState("leatherworking")
+    T.check("tab: the same book no longer read now: judged again", calls.n == 7 and s.head.book.ms == nil, calls.n)
+
+    -- The day the prices count as "of today".
+    env.addon.Client.Now = function() return 5000 + 86400 end
+    Profit:TabState("leatherworking")
+    T.eq("tab: a new day judges again", calls.n, 8)
+    env.addon.Client.Now = function() return 5000 + 86400 + 3600 end
+    Profit:TabState("leatherworking")
+    T.eq("tab: the same day keeps it", calls.n, 8)
 end)
 
 T.section("tab state: a price of your own or an auction house visit judges again", function()
