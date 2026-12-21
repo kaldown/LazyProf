@@ -1,6 +1,6 @@
 -- Modules/UI/GuideWindow.lua
 -- The LazyProf window: one framed window with two tabs, Crafts and Shopping,
--- under a shared header that answers how far (the target: a number box and a
+-- (and Profit, see below) under a shared header that answers how far (the target: a number box and a
 -- slider from the real skill to the last cap) and what it costs (three boxes
 -- that read as one sum: You spend - Back from selling = Net cost).
 -- Everything else in the header - spare crafts, what crafts are
@@ -41,6 +41,14 @@
 -- built as plain data by Modules/Guide/Views.lua from the stages of the path
 -- (Modules/Guide/Stages.lua) and drawn by Widgets/RowList.lua. Position,
 -- closed state and combat hide/restore belong to Widgets/PanelShell.lua.
+-- The Profit tab (WoW Forever, the option profile.profit.view, a profession
+-- the character has): below the profession's cap the tabs are Crafts,
+-- Shopping, Profit; at the cap Profit, Shopping (leveling is over). The cap is
+-- read from the character's skill against the profession's last milestone,
+-- never from the path (a notice has none). The leveling top - target row,
+-- cost, the line before the list, the More options switch and frame - is not
+-- shown on Profit, nor on Shopping at the cap. ShownTabs says which tabs show;
+-- Render applies it and moves a tab that is not shown to one that is.
 -- The Other recipes panel beside the window (Modules/UI/OtherRecipes.lua)
 -- is told of every view drawn (it follows its run, or closes) and closes
 -- when the window closes or takes another profession's path.
@@ -116,11 +124,15 @@ local GOLD = { 1, 0.82, 0 }
 local WHITE = { 1, 1, 1 }
 local GREY = { 0.7, 0.7, 0.7 }
 
--- Tabs in display order. key names the tab in saved data. (A tab saved by an
--- older build as "guide" or "steps" is not in the list and opens the first.)
+-- Tabs by index (the order shown is ShownTabs'). key names the tab in saved
+-- data. (A tab saved by an older build as "guide" or "steps" is not in the
+-- list and opens the first.) Every client family gets a button per tab; the
+-- Profit button stays hidden where there is no Profit tab (Classic clients,
+-- the option off), and the two others keep the anchors the tab widget gave.
 GuideWindow.TABS = {
     { key = "path", label = "Crafts" },   -- (key kept: stored as lastTab)
     { key = "shopping", label = "Shopping" },
+    { key = "profit", label = "Profit" },
 }
 
 -- What the crafts are counted as selling for, in the order of the dropdown.
@@ -164,6 +176,8 @@ GuideWindow.expanded = GuideWindow.state.expanded
 GuideWindow.search = GuideWindow.state.search
 GuideWindow.nextStep = nil    -- Views.NextStep of the view drawn last
 GuideWindow.listTitleShown = false   -- the title over the list is shown
+GuideWindow.shownTabs = nil   -- the tab keys of the strip as applied last (nil: Crafts, Shopping)
+GuideWindow.levelingTop = true   -- the leveling top is shown (see Layout)
 
 function GuideWindow:Initialize()
     -- Frames are built the first time the window is shown.
@@ -366,6 +380,106 @@ local function TabIndex(key)
         if tab.key == key then return i end
     end
     return 1
+end
+
+-- The character's skill in a profession and the cap the client reports: from
+-- the open profession window when docked, else from the character's lines.
+local function SkillAndCap(mode, profKey)
+    local Client = LazyProf.Client
+    if mode == "live" then
+        local _, skill, cap = Client:GetLine()
+        return skill, cap
+    end
+    return Client:ProfessionRank(profKey)
+end
+
+-- The profession the Profit tab is about, or nil when there is none: the
+-- option on, WoW Forever, and a profession the character has (docked: the
+-- open profession window's line, there also while the planner shows only a
+-- notice; planning: the planned profession when the character has a rank in
+-- it).
+function GuideWindow:ProfitProfession()
+    local profit = LazyProf.db.profile.profit
+    if not (profit and profit.view) or LazyProf.ClientFamily ~= "forever" then return nil end
+    if self.mode == "live" then
+        return (LazyProf.Client:GetLine())
+    elseif self.mode == "planning" then
+        local key = self.planning and self.planning.profKey
+        if key and (LazyProf.Client:ProfessionRank(key) or 0) > 0 then return key end
+    end
+    return nil
+end
+
+-- Is the character at the profession's cap in `mode`'s reading of the skill?
+local function AtCapIn(mode, profKey)
+    local skill, cap = SkillAndCap(mode, profKey)
+    local prof = LazyProf.Professions:Get(profKey)
+    local milestones = prof and prof.milestones
+    local last = (milestones and milestones[#milestones]) or cap
+    return (skill and last and skill >= last) and true or false
+end
+
+-- Is the character at the profession's cap? Its skill against the last of
+-- the profession's milestones (without milestones: the cap the client
+-- reports). Never read from the path.
+function GuideWindow:AtCap(profKey)
+    return AtCapIn(self.mode, profKey)
+end
+
+-- Planning a profession the character has at its cap, with the Profit view
+-- on: "Plan from skill 1" is not offered there, and a saved what-if is not
+-- used (it stays saved; switching the option off brings it back).
+local function PlanningAtProfitCap(profKey)
+    local profit = LazyProf.db.profile.profit
+    if not (profit and profit.view) or LazyProf.ClientFamily ~= "forever" then return false end
+    if (LazyProf.Client:ProfessionRank(profKey) or 0) <= 0 then return false end
+    return AtCapIn("planning", profKey)
+end
+
+-- The tab keys the strip shows, left to right.
+function GuideWindow:ShownTabs()
+    local key = self:ProfitProfession()
+    if not key then return { "path", "shopping" } end
+    if self:AtCap(key) then return { "profit", "shopping" } end
+    return { "path", "shopping", "profit" }
+end
+
+local function Contains(list, value)
+    for _, v in ipairs(list) do
+        if v == value then return true end
+    end
+    return false
+end
+
+-- The tab to show for `key` when the strip is `shown`: itself when shown;
+-- Crafts at the cap is Profit, Profit below the cap (or without it) is Crafts.
+local function ShownTab(key, shown)
+    if Contains(shown, key) then return key end
+    if key == "path" and Contains(shown, "profit") then return "profit" end
+    if key == "profit" and Contains(shown, "path") then return "path" end
+    return shown[1]
+end
+
+-- Put the strip in line with ShownTabs (the buttons are anchored again only
+-- when the strip changes) and move the selected tab to a shown one. Such a
+-- move is not remembered as the tab chosen. Returns the strip.
+function GuideWindow:ApplyTabs()
+    local shown = self:ShownTabs()
+    local applied = self.shownTabs or { "path", "shopping" }
+    if table.concat(shown, ",") ~= table.concat(applied, ",") then
+        local order = {}
+        for i, key in ipairs(shown) do order[i] = TabIndex(key) end
+        self.tabs:Show(order)
+        self.shownTabs = shown
+    end
+    local tab = ShownTab(self.tab, shown)
+    if tab ~= self.tab then
+        self.tab = tab
+        self.tabs:Select(TabIndex(tab))
+    end
+    -- The leveling top: not on Profit, nor on Shopping at the cap.
+    self.levelingTop = not (tab == "profit" or (tab == "shopping" and not Contains(shown, "path")))
+    return shown
 end
 
 local function SellingText(mode)
@@ -683,6 +797,10 @@ function GuideWindow:Build()
     self.tabs = Widgets.CreateTabs(frame, labels, function(index)
         self:SelectTab(self.TABS[index].key, true)
     end)
+    -- Crafts and Shopping as they are anchored by the tab widget; Profit only
+    -- once ShownTabs asks for it (ApplyTabs).
+    self.tabs.buttons[TabIndex("profit")]:Hide()
+    self.shownTabs = nil
 
     -- Docked and undocked keep a saved spot and size each.
     PanelShell:Attach(frame, function()
@@ -1113,11 +1231,14 @@ function GuideWindow:Layout()
         y = y + block:GetHeight()
     end
 
-    self.moreBtn:SetShown(path ~= nil)
+    -- (Not on the Profit tab, nor on Shopping at the cap: ApplyTabs.)
+    local top = self.levelingTop
+    advanced = advanced and top
+    self.moreBtn:SetShown(path ~= nil and top)
     place(self.optionsFrame, advanced, advanced and self:LayoutOptions() or nil, MARGIN)
     place(self.planRow, self.mode == "planning")
-    place(self.targetRow, path ~= nil and self.target ~= nil)
-    local hasCost = path ~= nil and #self.cost.boxes > 0
+    place(self.targetRow, path ~= nil and self.target ~= nil and top)
+    local hasCost = path ~= nil and #self.cost.boxes > 0 and top
     place(self.costBlock, hasCost, hasCost and self:LayoutCost(width) or nil)
     local hasNext = path ~= nil and self:NextShown()
     place(self.nextBlock, hasNext, hasNext and self:LayoutNext(width) or nil)
@@ -1271,8 +1392,10 @@ end
 -- Calculate the planning path of a profession and show it.
 function GuideWindow:LoadPlanning(profKey, reason)
     local planFromOne = LazyProf.CharStore:Get().planFromOne
+    local fromOne = planFromOne and planFromOne[profKey] or false
+    if fromOne and PlanningAtProfitCap(profKey) then fromOne = false end
     local path, noticeKey = LazyProf.Pathfinder:CalculateForProfession(profKey, {
-        planFromOne = planFromOne and planFromOne[profKey] or false,
+        planFromOne = fromOne,
         reason = reason,
     })
     local info = LazyProf.Constants.PROFESSIONS[profKey]
@@ -1409,6 +1532,7 @@ function GuideWindow:Render()
     self.slider:IsHeld()
     local Views = LazyProf.GuideViews
     local profile = LazyProf.db.profile
+    self:ApplyTabs()
     local view = self:ComputeView()
     self.view = view
     local path = view.path
@@ -1531,6 +1655,9 @@ end
 function GuideWindow:TabRows()
     local Views = LazyProf.GuideViews
     local view = self.view or {}
+    if self.tab == "profit" then
+        return self:ProfitRows()
+    end
     if not view.path then
         return { { kind = "line", height = 26, text = self.notice or "", color = { 0.8, 0.8, 0.8 }, wrap = true } },
             Views.ListTitle(view, self.tab)
@@ -1549,6 +1676,13 @@ function GuideWindow:TabRows()
     return Views.Path(view, ctx), Views.ListTitle(view, "path")
 end
 
+-- Rows of the Profit tab and the title over them: the one place they are
+-- asked for, only while the Profit tab is shown. (Nothing yet: its list
+-- comes with the Profit view.)
+function GuideWindow:ProfitRows()
+    return {}, {}
+end
+
 function GuideWindow:RenderTab(toTop)
     if not self.frame then return end
     local rows, title = self:TabRows()
@@ -1561,8 +1695,10 @@ function GuideWindow:RenderTab(toTop)
 end
 
 -- Select a tab. fromClick: the player chose it (remembered per character).
+-- A tab the strip does not show stands for one it shows (ShownTab: Crafts
+-- at the cap is Profit, Profit below the cap is Crafts).
 function GuideWindow:SelectTab(key, fromClick)
-    self.tab = self.TABS[TabIndex(key)].key
+    self.tab = ShownTab(self.TABS[TabIndex(key)].key, self:ShownTabs())
     if fromClick then
         LazyProf.CharStore:Get().lastTab = self.tab
     end
@@ -1627,6 +1763,19 @@ function GuideWindow:OnSliderReleased(value)
         self:ShowTarget(target)
         self.targetInput:SetValue(self.slider:GetValue())
     end
+end
+
+-- The Profit view switched on or off in the options: the strip and the tab
+-- are drawn again. A planning view with a saved "Plan from skill 1" is
+-- planned again (at the cap the option decides whether the what-if is used).
+function GuideWindow:OnProfitOption()
+    local planning = self.planning
+    local saved = LazyProf.CharStore:Get().planFromOne
+    if planning and saved and saved[planning.profKey] then
+        self:LoadPlanning(planning.profKey, "profit view changed")
+        if self.mode == "planning" then return end
+    end
+    self:Refresh()
 end
 
 -- "More options" / "Fewer options": remembered in the settings.
