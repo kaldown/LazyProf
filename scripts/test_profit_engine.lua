@@ -743,4 +743,74 @@ T.section("sell instead", function()
         and b.sellInstead.reagents == 1187 and b.sellInstead.craft == 1000)
 end)
 
+T.section("or buy it: a reagent made at two costs", function()
+    -- 2 <- 3 <- 4 <- 5 <- 6, one for one. Three levels down 5 is bought at 900;
+    -- the ten 4 needed directly are made from a 6 at 100: 1900 for eleven 4.
+    local chain = {}
+    for item = 2, 5 do chain[item] = Recipe(item, item, 1, { { item + 1, 1 } }) end
+    local function MadeOf(reagents, extra)
+        local judged = Recipe(20, 1, 1, reagents)
+        local recipes = { [20] = judged }
+        for id, R in pairs(chain) do recipes[id] = R end
+        for id, R in pairs(extra or {}) do recipes[id] = R end
+        return JudgeOne(judged, { recipes = recipes, minLeave = 100, prices = { [5] = market(900), [6] = market(100) },
+                                  facts = { [1] = { sell = 2000, bind = 0 } } })
+    end
+    for name, reagents in pairs({ ["short way last"] = { { 2, 1 }, { 4, 10 } },
+                                  ["short way first"] = { { 4, 10 }, { 2, 1 } } }) do
+        local row = MadeOf(reagents)
+        local m4 = Made(row, 4)
+        T.check("two costs, " .. name .. ': no "or buy it" figure', row.group == "earns" and m4 ~= nil
+            and m4.orBuy == nil and Made(row, 2).orBuy == 900, m4 and m4.orBuy)
+    end
+
+    -- needed directly and for another reagent, made from the same 100 both times
+    local same = MadeOf({ { 5, 2 }, { 4, 3 } })
+    T.check("one cost in two places: the figure stays", same.C == 500 and FracIs(Made(same, 5).units, 5, 1)
+        and Made(same, 5).orBuy == 380 and Made(same, 4).orBuy == 380, Made(same, 5).orBuy)
+
+    -- 30 is made from a 31 made from 32 at 100. Three levels down (36 <- 35 <- 30)
+    -- the 31 can no longer be made, so there 30 comes from its other maker at 400.
+    local two = Recipe(40, 1, 1, { { 30, 1 }, { 36, 1 } })
+    local row = JudgeOne(two, { prices = { [32] = market(100), [33] = market(400) },
+        facts = { [1] = { sell = 2000, bind = 0 } },
+        recipes = { [40] = two, [41] = Recipe(41, 30, 1, { { 31, 1 } }), [42] = Recipe(42, 30, 1, { { 33, 1 } }),
+                    [43] = Recipe(43, 31, 1, { { 32, 1 } }), [44] = Recipe(44, 35, 1, { { 30, 1 } }),
+                    [45] = Recipe(45, 36, 1, { { 35, 1 } }) } })
+    local entries, figures = 0, 0
+    for _, m in ipairs(row.made) do
+        if m.itemId == 30 then
+            entries = entries + 1
+            if m.orBuy then figures = figures + 1 end
+        end
+    end
+    T.check('two makers at two costs: no "or buy it" figure', row.group == "earns" and entries == 2 and figures == 0,
+        entries .. " " .. figures)
+end)
+
+T.section("rules held by a figure", function()
+    -- 7 at 163 and 63 at the vendor: 1204 for a batch of 3 is 401.33 a craft
+    local J3 = Recipe(3, 910, 1, { { 911, 7 }, { 912, 1 } })
+    local M3 = Recipe(4, 911, 3, { { 913, 1 } })
+    local three = JudgeOne(J3, { prices = { [913] = market(100), [912] = fixed(21) },
+        recipes = { [3] = J3, [4] = M3 }, facts = { [910] = { sell = 500, bind = 0 } }, minLeave = 98 })
+    T.check("rounding: the cost at the pay-at-most prices is rounded up", Item(three, 913).payAll == 163
+        and three.leavesAtPay == 98, three.leavesAtPay)
+
+    local J = Recipe(1, 100, 1, { { 50, 1 }, { 51, 1 } })
+    local function Instead(price, mode)
+        return JudgeOne(J, { mode = mode, prices = { [50] = market(price), [51] = fixed(500) },
+            market = { [100] = market(1000) }, facts = { [100] = { sell = 800, bind = 0 } } }).sellInstead
+    end
+    local s = Instead(1200)
+    T.check("sell instead: a vendor's reagent does not count", s and s.reagents == 1140 and Instead(840) == nil,
+        s and s.reagents)
+    local a = Instead(1200, "auction")
+    T.check("sell instead: auction mode compares with the auction value", a and a.craft == 950
+        and Instead(900, "auction") == nil, a and a.craft)
+
+    local both = JudgeOne(J, { facts = { [100] = { sell = 800, bind = 0 }, [50] = { sell = 25, bind = 1 } } })
+    T.check("groups: a missing price comes before a bound reagent", ReasonIs(both, "noPrice", 51), ReasonText(both))
+end)
+
 T.finish()

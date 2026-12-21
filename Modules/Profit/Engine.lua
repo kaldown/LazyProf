@@ -6,7 +6,7 @@
 --
 --   E.Frac(n, d), E.Add(a, b), E.Mul(a, b), E.Lcm(a, b)   exact fractions { n, d }
 --   E.Sale(R, ctx) -> { S, vendorS, note, disagree, loading }
---   E.Tree(R, ctx) -> { leaves, made, missing }
+--   E.Tree(R, ctx) -> { leaves, made, mixed, missing }
 --   E.Cost(tree)   -> { batch, F_b, M_b } (nil while something is missing)
 --   E.Judge(ctx)   -> { rows, groups = { earns, falls, unjudged, never }, counts }
 --
@@ -35,7 +35,8 @@
 --               one recipe belong together; at or under them the craft leaves Z.
 --   paySingle   only this one missing: every other reagent at today's price.
 --   never       the buying-all figure at Z = 0.
---   orBuy       a made reagent bought instead of made, beside the payAll figures.
+--   orBuy       a made reagent bought instead of made, beside the payAll figures;
+--               none when the reagent is made at more than one cost.
 -- They are rounded down, costs are rounded up.
 --
 -- Groups: `earns` (leaves Z today), `falls` (would at lower market prices),
@@ -84,6 +85,7 @@ function E.Mul(a, b)
 end
 
 local function Value(f) return f.n / f.d end
+local function Same(a, b) return a.n == b.n and a.d == b.d end
 local ZERO = function() return Frac(0, 1) end
 
 ---------------------------------------------------------------------------
@@ -272,8 +274,15 @@ end
 
 -- One entry per item and maker. The same reagent can be made at two costs in one
 -- tree (the depth cap or the no-circle rule buys below it in one place and makes
--- in another), so its parts are the average over all its units.
-local function AddMade(tree, byMaker, itemId, option, units)
+-- in another), so its parts are the average over all its units. An average is no
+-- price to buy some of the units at: such an item is noted in tree.mixed.
+local function AddMade(tree, state, itemId, option, units)
+    local byMaker, first = state.made, state.cost[itemId]
+    if not first then
+        state.cost[itemId] = option
+    elseif not (Same(first.fixed, option.fixed) and Same(first.market, option.market)) then
+        tree.mixed[itemId] = true
+    end
     local key = itemId .. ":" .. option.maker.id
     local made = byMaker[key]
     local crafts = E.Mul(units, Frac(1, option.maker.qmin))
@@ -292,7 +301,7 @@ end
 
 local function Walk(tree, state, itemId, option, units)
     if option.how == "make" then
-        AddMade(tree, state.made, itemId, option, units)
+        AddMade(tree, state, itemId, option, units)
         local crafts = E.Mul(units, Frac(1, option.maker.qmin))
         for i, part in ipairs(option.parts) do
             local reagent = option.maker.reagents[i]
@@ -311,9 +320,9 @@ local function Walk(tree, state, itemId, option, units)
 end
 
 function E.Tree(R, ctx)
-    local tree = { leaves = {}, made = {} }
+    local tree = { leaves = {}, made = {}, mixed = {} }
     if R.odd then NoteMissing(tree, { kind = "odd", odd = R.odd }) end
-    local state = { leaves = {}, made = {} }
+    local state = { leaves = {}, made = {}, cost = {} }
     local path = { [R.output or false] = true }
     for _, reagent in ipairs(R.reagents or {}) do
         local option = Option(ctx, reagent.itemId, 1, path)
@@ -408,7 +417,7 @@ local function PayAtMost(row, tree, ctx)
     end
     row.leavesAtPay = row.S - math.ceil(atPay / batch)
     for i, made in ipairs(tree.made) do
-        if not ctx.bound(ctx.facts(made.itemId)) then
+        if not tree.mixed[made.itemId] and not ctx.bound(ctx.facts(made.itemId)) then
             local most = E.Add(made.fixedPart, E.Mul(Frac(budget, M_b), made.marketPart))
             row.made[i].orBuy = math.floor(Value(most))
         end
