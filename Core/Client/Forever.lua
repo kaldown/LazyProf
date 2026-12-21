@@ -872,9 +872,9 @@ end
 -- (GameRulesDocumentation.lua) with Enum.GameRule.HardcoreRuleset /
 -- PvPRuleset / RPRuleset (KBIR LuaEnum.lua), faction from UnitFactionGroup of
 -- the player, or of the auction house's npc when atAuctionHouse is true (nil
--- or "Neutral" -> "Neutral"). The ruleset joins the active rules in the
--- order hc, rp, pvp ("normal" when none), so no two rulesets share a key; a
--- build missing any of the three enum names gives nil.
+-- or "Neutral" -> "Neutral"). The ruleset is "rp", "pvp" or "rppvp" ("normal"
+-- when neither), with "hc-" before it under hardcore rules: no two rulesets
+-- share a key. A build missing any of the three enum names gives nil.
 -- Never the realm name (Forever shards). Every call under pcall; any failure,
 -- no region or no Enum.GameRule -> nil. Not tried in game.
 function Client:AuctionHouseKey(atAuctionHouse)
@@ -883,14 +883,12 @@ function Client:AuctionHouseKey(atAuctionHouse)
         if type(region) ~= "string" or region == "" then return nil end
         local rules = Enum and Enum.GameRule
         if not (rules and C_GameRules and C_GameRules.IsGameRuleActive) then return nil end
-        local names = { "HardcoreRuleset", "RPRuleset", "PvPRuleset" }
-        local words = { "hc", "rp", "pvp" }
-        local parts = {}
-        for i, name in ipairs(names) do
-            if rules[name] == nil then return nil end
-            if C_GameRules.IsGameRuleActive(rules[name]) then parts[#parts + 1] = words[i] end
-        end
-        local ruleset = #parts > 0 and table.concat(parts, "-") or "normal"
+        local hardcore, rp, pvp = rules.HardcoreRuleset, rules.RPRuleset, rules.PvPRuleset
+        if hardcore == nil or rp == nil or pvp == nil then return nil end
+        local on = C_GameRules.IsGameRuleActive
+        local ruleset = (on(rp) and "rp" or "") .. (on(pvp) and "pvp" or "")
+        if ruleset == "" then ruleset = "normal" end
+        if on(hardcore) then ruleset = "hc-" .. ruleset end
         local faction = UnitFactionGroup(atAuctionHouse and "npc" or "player") or "Neutral"
         return region:lower() .. "-" .. ruleset .. " " .. faction
     end)
