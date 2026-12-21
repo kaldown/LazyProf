@@ -370,6 +370,54 @@ T.section("a price of your own", function()
     T.check("gone at the next redraw", rowWithText(window, "did not understand") == nil)
 end)
 
+-- Prices, bags and item data redraw the tab at any moment: what is being typed stays.
+T.section("a redraw while a number is typed", function()
+    local env = load()
+    local window = env.window
+    env.ui.fire(rowWithText(window, "16 Thick Leather").colButtons[2], "OnClick", "LeftButton")
+    window.list.editBox:type("1")
+    window:Refresh()
+    window.list.editBox:type("2s")
+    T.eq("the price goes on where it was", window.list.editBox:GetText(), "12s")
+    window.list.editBox:SetCursorPosition(1)
+    window:Refresh()
+    window.list.editBox:type("5")
+    T.eq("at the cursor", window.list.editBox:GetText(), "152s")
+    env.ui.fire(window.list.editBox, "OnEnterPressed")
+    T.eq("and is the price saved", env.yours[1] and env.yours[1].copper, 15200)
+
+    env.ui.fire(rowWithText(window, "16 Thick Leather").colButtons[2], "OnClick", "LeftButton")
+    window:Refresh()
+    window.list.editBox:type("3s")
+    T.eq("nothing typed yet: the first key still replaces the price", window.list.editBox:GetText(), "3s")
+    env.ui.fire(window.list.editBox, "OnEscapePressed")
+
+    local box = rowWithText(window, "Crafts").input
+    box:SetFocus()
+    box:type("2")
+    window:Refresh()
+    box = rowWithText(window, "Crafts").input
+    T.check("the Crafts box keeps the keyboard", box:HasFocus())
+    box:type("5")
+    T.eq("and what was typed", box:GetText(), "25")
+    T.eq("not taken before Enter", window.profitUi.crafts[10572], nil)
+    env.ui.fire(box, "OnEnterPressed")
+    T.eq("taken with Enter", window.profitUi.crafts[10572], 25)
+    box = rowWithText(window, "Crafts").input
+    T.check("the box is done", not box:HasFocus() and box:GetText() == "25", box:GetText())
+    box:SetFocus()
+    box:type("9")
+    env.ui.fire(box, "OnEscapePressed")
+    window:Refresh()
+    T.eq("Escape: nothing comes back", rowWithText(window, "Crafts").input:GetText(), "25")
+    box = rowWithText(window, "Crafts").input
+    box:SetFocus()
+    box:type("9")
+    env.addon.ProfitTab:OnRow(window, 10544)
+    box = rowWithText(window, "Crafts").input
+    T.check("another recipe's card: not carried over", box:GetText() == "1" and not box:HasFocus(), box:GetText())
+end)
+
 T.section("a refused price whose card is not shown: the list's first row", function()
     local env = load()
     local window = env.window

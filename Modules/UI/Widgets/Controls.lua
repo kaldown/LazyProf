@@ -236,6 +236,14 @@ end
 -- form of it): that one is shown. Any other answer puts the value in force
 -- back. Escape and losing the keyboard put the value in force back, a text
 -- set while typing included.
+-- A redraw that hides the box and draws it again keeps the typing with
+--   box:Typing()             what is being typed: { text, cursor, touched }
+--                            (touched false: still the value in force); nil
+--                            without the keyboard
+--   box:ResumeTyping(typing) the keyboard back, with that text and cursor.
+--                            The template selects the whole text when a box
+--                            gets the keyboard, so the next key would replace
+--                            it: undone, unless nothing was typed yet
 local AMOUNT_MAX_LETTERS = 16
 
 function Widgets.CreateAmountInput(parent, name, width, onCommit)
@@ -256,6 +264,20 @@ function Widgets.CreateAmountInput(parent, name, width, onCommit)
 
     function box:GetValueText()
         return self.valueText
+    end
+
+    function box:Typing()
+        if not self:HasFocus() then return nil end
+        local text = self:GetText() or ""
+        return { text = text, cursor = self:GetCursorPosition(), touched = text ~= self.valueText }
+    end
+
+    function box:ResumeTyping(typing)
+        self:SetFocus()
+        if not typing.touched then return end
+        self:SetText(typing.text)
+        self:HighlightText(0, 0)
+        self:SetCursorPosition(typing.cursor or #typing.text)
     end
 
     box:SetScript("OnEnterPressed", function(self)

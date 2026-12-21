@@ -197,7 +197,22 @@ function M.install(opts)
             function f:SetNumeric(n) self.numeric = n end
             function f:SetMaxLetters(n) self.maxLetters = n end
             function f:SetAutoFocus(a) self.autoFocus = a end
-            function f:SetFocus() self.focused = true end
+            -- (The client's input box selects its whole text when it gets the
+            -- keyboard, and loses the keyboard when it is hidden.)
+            function f:SetFocus()
+                if not self.focused then self.selected = true end
+                self.focused = true
+            end
+            function f:HighlightText(from, to) self.selected = not (from == 0 and to == 0) end
+            function f:GetCursorPosition() return self.cursor or #self.text end
+            -- A key typed: it replaces what is selected, else goes in at the cursor.
+            function f:type(text)
+                local at = self.selected and 0 or self:GetCursorPosition()
+                local rest = self.selected and "" or self.text
+                self.selected = false
+                self:SetText(rest:sub(1, at) .. text .. rest:sub(at + 1))
+                self.cursor = at + #text
+            end
             function f:ClearFocus()
                 local was = self.focused
                 self.focused = false

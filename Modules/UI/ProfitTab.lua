@@ -19,7 +19,9 @@
 --                                      (heights from content); the window's list title
 --                                      and list follow
 --   ProfitTab:AfterRender(window)      after the list is drawn: a price box that was
---                                      open (window.profitUi.editing) is opened again
+--                                      open (window.profitUi.editing) is opened again,
+--                                      and a number half typed in it or in the Crafts
+--                                      box goes on where it was
 --
 -- The head, top down: status row ("N recipes you know" left, the prices' state
 -- right; on the window's status line; prices that do not fit beside the count
@@ -265,13 +267,19 @@ function ProfitTab:Rows(window, profKey)
     local V = View()
     local ui = self:UseProfession(window, profKey)
     local list = window.list
-    -- A price box still open is opened again after the redraw, with what was typed.
+    -- What is being typed goes on after the redraw (AfterRender): a price box
+    -- still open, or the Crafts number, unless it was just taken with Enter.
     if ui.editing then
         if list:EditingCell() and list.editBox then
-            ui.editingText = list.editBox:GetText()
+            ui.editingText = list.editBox:Typing()
         else
             ui.editing, ui.editingText = nil, nil
         end
+    end
+    ui.craftsTyping = nil
+    for _, row in ipairs(list.rows or {}) do
+        local typing = row.inputSpec and not ui.craftsTaken and row.input:Typing()
+        if typing then ui.craftsTyping = { card = row.desc.card, typing = typing } end
     end
 
     local state = LazyProf.Profit:TabState(profKey)
@@ -309,14 +317,22 @@ end
 
 function ProfitTab:AfterRender(window)
     local ui = window.profitUi
+    local crafts = ui and ui.craftsTyping
+    if crafts then
+        ui.craftsTyping = nil
+        for _, row in ipairs(window.list.rows) do
+            if row.inputSpec and row.desc.card == crafts.card then row.input:ResumeTyping(crafts.typing) end
+        end
+    end
     if not (ui and ui.editing) then return end
     for index, row in ipairs(window.list.rows) do
         local desc = row.desc
         if desc.itemId == ui.editing and desc.kind == "cols" and desc.colButtons and desc.colButtons[2] then
-            local itemId = ui.editing
-            window.list:EditCell(index, 2, ui.editingText or "", function(text)
+            local itemId, typing = ui.editing, ui.editingText
+            window.list:EditCell(index, 2, desc.cols[2] or "", function(text)
                 return self:CommitPrice(window, itemId, text)
             end)
+            if typing then window.list.editBox:ResumeTyping(typing) end
             return
         end
     end
@@ -374,8 +390,11 @@ function ProfitTab:OnCrafts(window, id, text)
     local digits = Trim(text)
     local n = digits:find("^%d+$") and tonumber(digits)
     if not (n and n >= 1 and n <= MAX_CRAFTS) then return false end
-    self:Ui(window).crafts[id] = n
+    local ui = self:Ui(window)
+    ui.crafts[id] = n
+    ui.craftsTaken = true
     Redraw(window)
+    ui.craftsTaken = nil
     return true
 end
 

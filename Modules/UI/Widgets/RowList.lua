@@ -382,6 +382,7 @@ local function ClearRowScripts(row)
         cell:Hide()
     end
     row.inputSpec = nil
+    if row.input then row.input:ClearFocus() end   -- (as the client does for a hidden box)
     for _, badge in ipairs(row.badges or {}) do badge:Hide() end
     if row.box then row.box:Hide() end
     if row.after then row.after:Hide() end
