@@ -132,6 +132,24 @@ end
 local USAGE = ". Use: /lp diag profit [auction] [x<N>] [<amount> such as 20s or 1g50s]"
 local LEGGINGS_20S = "Wild Leather Leggings: costs 82s sells for 1g 15s 85c leaves 20s 3c to 33s 85c room +16%"
 
+T.section("amounts", function()
+    local env = Setup()
+    local Parse = env.addon.Profit.ParseAmount
+    local function is(text, want)
+        local got, why = Parse(text)
+        T.check("amount: '" .. text .. "'", got == want, tostring(got) .. " " .. tostring(why))
+    end
+    is("150", 150) is("20s", 2000) is("1g 50s", 15000) is("1g50s", 15000)
+    is("0c", 0) is("  10s  ", 1000)
+    is("50s 1g", nil) is("10 5s", nil) is("1g 2g", nil)
+    local got, why = Parse("")
+    T.check("amount: empty", got == nil and why == "empty", tostring(why))
+    got, why = Parse("   ")
+    T.check("amount: blank", got == nil and why == "empty", tostring(why))
+    got, why = Parse("abc")
+    T.check("amount: not understood", got == nil and why == "did not understand 'abc'", tostring(why))
+end)
+
 T.section("args", function()
     local env = Setup()
     local Parse = env.addon.Profit.ParseArgs

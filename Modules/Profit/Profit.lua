@@ -3,6 +3,7 @@
 -- the item facts and the owned stock into the profit engine and shows its
 -- report as text in the copyable window.
 --
+--   Profit.ParseAmount(text)       copper | nil, why (an amount as typed)
 --   Profit.ParseArgs(s)            { mode, minLeave, crafts } | nil, what to say
 --   Profit:RunDiagnostic(args)     the command
 --
@@ -39,20 +40,42 @@ local function Amount(word)
     return copper, largest, smallest
 end
 
+-- One more word of an amount: the total so far and the smallest coin it used
+-- (nil before the first word) in, the new pair out; nil when the word is not an
+-- amount or does not follow the coins before it. A word that starts a new amount
+-- (nothing before it) replaces the total.
+local function AddWord(total, lastCoin, word)
+    local amount, largest, smallest = Amount(word)
+    if amount and (lastCoin == nil or largest < lastCoin) then
+        return (lastCoin and total or 0) + amount, smallest
+    end
+end
+
+-- An amount of money as typed: "150", "20s", "1g 50s", "1g50s" -> copper. Nil and
+-- why ("empty", or "did not understand '<word>'" for the first word that broke
+-- the rule) otherwise.
+function Profit.ParseAmount(text)
+    local total, lastCoin
+    for word in (text or ""):gmatch("%S+") do
+        total, lastCoin = AddWord(total, lastCoin, word)
+        if not total then return nil, "did not understand '" .. word .. "'" end
+    end
+    if not total then return nil, "empty" end
+    return total
+end
+
 function Profit.ParseArgs(s)
     local defaults = LazyProf.db.profile.profit
     local opts = { mode = defaults.mode, minLeave = defaults.minLeave }
     local lastCoin   -- the smallest coin of the amount given so far
     for word in (s or ""):gmatch("%S+") do
         local crafts = tonumber(word:match("^x(%d+)$"))
-        local amount, largest, smallest = Amount(word)
         if word == "auction" or word == "vendor" then
             opts.mode = word
         elseif crafts and crafts >= 1 and crafts <= MAX_CRAFTS then
             opts.crafts = crafts
-        elseif amount and (lastCoin == nil or largest < lastCoin) then
-            opts.minLeave = (lastCoin and opts.minLeave or 0) + amount
-            lastCoin = smallest
+        elseif AddWord(opts.minLeave, lastCoin, word) then
+            opts.minLeave, lastCoin = AddWord(opts.minLeave, lastCoin, word)   -- same word, same answer
         else
             return nil, "diag profit: did not understand '" .. word ..
                 "'. Use: /lp diag profit [auction] [x<N>] [<amount> such as 20s or 1g50s]"

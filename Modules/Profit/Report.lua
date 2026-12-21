@@ -50,21 +50,29 @@ local function YesNo(v) return v and "yes" or "no" end
 local function YesNoUnknown(v) return v == nil and "?" or YesNo(v) end
 
 -- A pay-at-most figure; nothing to pay when it is not above 0.
-local function Fig(v)
+function R.Fig(v)
     if v == nil or v <= 0 then return "-" end
     return Money(v)
 end
+local Fig = R.Fig
 
-local function Units(f)
+function R.Units(f)
     if f.d == 1 then return tostring(f.n) end
     return f.n .. "/" .. f.d
 end
+local Units = R.Units
 
-local function Percent(room)
-    local v = math.floor(100 * (room - 1))
+-- The room of a row (its sale over its cost) as whole percent, and as text.
+function R.PercentValue(room)
+    return math.floor(100 * (room - 1))
+end
+
+function R.Percent(room)
+    local v = R.PercentValue(room)
     if v >= 0 then return "+" .. v .. "%" end
     return v .. "%"
 end
+local Percent = R.Percent
 
 local function Names(head, ids)
     local list = {}
@@ -111,11 +119,12 @@ local REASONS = {
     noVendor = function() return "sells to no vendor" end,
 }
 
-local function ReasonText(reason, head)
+function R.ReasonText(reason, head)
     local make = REASONS[reason.kind]
     if make then return make(reason, head) end
     return "reason not known (" .. tostring(reason.kind) .. ")"
 end
+local ReasonText = R.ReasonText
 
 ---------------------------------------------------------------------------
 -- Head
