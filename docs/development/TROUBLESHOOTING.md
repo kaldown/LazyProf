@@ -343,6 +343,7 @@ profession, learned or not:
 | `with a non-item reagent` | Recipes that need something that is not an item, such as a currency. |
 | `Cured Thick Hide (10482) in the book` / `Wild Leather Leggings (10572): ..` | Two Leatherworking recipes to compare with the profession window. |
 | `SECTION ERROR: profit: ..` | The report could not be made; the line says where it failed. Paste it. |
+| `bound reagents met: <item id>=<bind type>, ..` | Reagents of the judged recipes that cannot be bought, with the bind type the client reports. |
 
 ### The Profit tab
 
@@ -353,8 +354,8 @@ ones `/lp diag profit` prints for the same moment: if the two disagree, paste bo
 **Switch it on:** LazyProf options, "Craft for profit", "Profit view" (off by default).
 
 **Where it shows:** below the profession's skill cap the window has three tabs: Crafts, Shopping
-and Profit. At the cap there is no Crafts tab: Profit and Shopping remain, and the window opens on
-Profit. Switch the option off and the window is as it was.
+and Profit. At the cap the tabs are Profit and Shopping, with no Crafts tab: the window shows the tab you
+chose last, and Profit where that was Crafts. Switch the option off and the window is as it was.
 
 **The head**
 
@@ -365,8 +366,11 @@ Profit. Switch the option off and the window is as it was.
 | `Sort by` | `Leaves most`, `Best return` (what a craft leaves against what it costs), and with `Auction` also `Least lost unsold`. |
 | `Skip crafts that cost over` | Crafts that cost more than this go into one folded line. Empty: none are skipped. |
 
-The line at the top says how many recipes you know and where the prices come from (Auctionator of
-today, TSM with no known age, your own, or none).
+The line at the top says how many recipes you know, and on the right where the prices come from:
+`Prices: Auctionator, today`; `M of N auction prices are of today` (orange: some Auctionator prices
+are older); `Prices: TSM, age not known`; `Prices: your own` (only prices you typed); or
+`No auction prices` (orange). When you typed some, `; K your own` is added at the end of the first
+three. If it does not fit beside the count it moves to the first line under it.
 
 **A row and its card:** every row shows what the craft costs and what it leaves. Open a row to see
 its reagents: need, `Have`, `Today` (the price now), and two "pay at most" figures. `buying all`
@@ -379,12 +383,16 @@ potential.
 **A price of your own:** click a `Today` figure, type an amount such as `4s 50c`, press Enter. The
 row's figures move. Empty text clears it; `0` is refused and the card says why. Your price is kept
 per auction house and counts only for buying that reagent: never as a sale price, and a vendor's
-fixed price still wins over it. It can be typed only when the game reports an auction house for
-this character.
+fixed price still wins over it. The house is the one whose auction window you opened last (kept
+from then on), else the one the game reports for this character. When the game reports none, no
+`Today` figure can be clicked.
 
 **Figures that change by themselves:** while the Profit tab shows, it judges again when your bags
-change, after an auction house visit (new auction data), after a merchant visit (vendor prices),
-and when item data that was still loading arrives. Nothing else.
+change, after an auction house visit (new auction data), after a merchant visit that records a
+price this character pays that differs from the one kept, when item data that was still loading
+arrives, when you set or clear a price of your own, and when you change `Sell to` or
+`A craft must leave at least`. `Sort by` and `Skip crafts that cost over` only reorder and fold
+the list; they change no figure.
 
 **The time of a judgement:** with "UI Updates" on under Debug, `/lp log` has a line
 `profit tab: judged N recipes in M ms` for each judgement.
@@ -403,7 +411,6 @@ uses it, including when it is used at two places of one recipe.
 - LazyProf was just updated and the tab is still missing: quit and start the game again. `/reload`
   does not load files added by an update.
 - Still nothing: the tab is only for a profession your character has.
-| `bound reagents met: <item id>=<bind type>, ..` | Reagents of the judged recipes that cannot be bought, with the bind type the client reports. |
 
 ### Adding a new diagnostic
 
