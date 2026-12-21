@@ -11,7 +11,7 @@
 --
 -- Descriptor fields shared by the row kinds:
 --   kind      "line" | "cols" | "step" | "chips" | "actions" | "group" |
---             "pick" | "sep" (none or another: "line")
+--             "pick" | "recipe" | "head" | "sep" (none or another: "line")
 --   height    row height (default per kind)
 --   indent    pixels from the left
 --   bg        { r, g, b, a } background; hoverBg while the mouse is over it
@@ -45,13 +45,29 @@
 --                text, e.g. "vendor") or a button in its place
 --     "nomark"   need / have / buy / cost up to the right edge, with neither
 --                mark nor button
+--     "profit"   the Profit tab's reagent table: have / today / buying all /
+--                only this one missing, 36 / 68 / 74 / 84 wide, up to the
+--                right edge, no mark; `indent` counts levels here (0 to 3,
+--                ten pixels each)
+--   Per cell i: colFonts[i] (font object name of the value), colSubs[i]
+--   (small grey text under the value, may carry colour codes; the row is 30
+--   high when any cell has one, row.colSubs[i]), colChecks[i] (a green tick
+--   after the number, inside its column, row.colTicks[i]), colButtons[i] =
+--   { onClick, tooltip } (the cell is a button: onClick(mouseButton), a
+--   tooltip as `tooltip` above; row.colButtons[i]). tag: a small grey plate
+--   after the name (e.g. "make"); the name gives way to it. row.cellSpans[i]
+--   = { right, width } says where each column of the last render is.
 --   The text ends where the first column that has something in it begins, so
 --   a row that only fills its last column has the room of the empty ones.
 --   More on "line" rows: box (a Widgets.BOX_STYLES name: a tinted, bordered
 --   strip behind the row, row.box), badges ({ "1", "2" }: small round badges
 --   after the text, then `after`, more text in the row's font and colour;
 --   neither is drawn on a wrap = true line), action ({ text, onClick }: a text
---   button at the right end, row.action; the text ends before it).
+--   button at the right end, row.action; the text ends before it), input =
+--   { width (default 40), text, onCommit } (an amount box right after the
+--   text, before the badges and `after`, row.input - Widgets.CreateAmountInput:
+--   Enter calls onCommit(text), which returns true to keep it; a redraw never
+--   overwrites typing; the row is at least 24 high; not on a wrap = true line).
 -- "step": icon (32), text (row.title, strong, `color`), tag (text in a gold
 --   plate after the title, level with its last line, row.tag), sub (under
 --   the title, grey, may carry colour codes), amount (right-aligned on the
@@ -68,12 +84,33 @@
 -- "group": icon, text (title font), right (strong), rightColor, rightInset (as
 --   on "line": pixels kept free at the row's right end, e.g.
 --   RowListMetrics.COL_MARK_WIDTH - 4 so a total ends where the Cost column of
---   the table under it ends). Height 24.
+--   the table under it ends). Height 24. A fold head: toggle = "open" |
+--   "closed" puts a chevron at the left (down while closed, up while open,
+--   row.chevron), before the icon; a click on it is the row's onClick.
 -- "pick": icon (28), text (strong, `color`), sub (dim, under the text), right
 --   and right2 (right-aligned, rightColor / right2Color), button = { text,
 --   onClick, tooltip } at the right (row.button). The text and the sub wrap
 --   in the room left of the right texts and the button and the row grows
 --   with them. Height 40 at least.
+-- "recipe" (the Profit tab's list): icon (28; an item id is that item's
+--   icon, else a texture path), text (the name, strong, `color`; wraps in the
+--   room left of the outcomes), sub (grey line 2, may carry colour codes:
+--   beside the outcomes when it fits there on one line, else under them as
+--   wide as the row), outcomes = 1 or 2 of { caption, text, color, under }
+--   (right-aligned columns, the last one nearest the chevron: `caption`
+--   small and grey over the amount, `text` the amount in the strong font and
+--   `color`, `under` small and grey under it; a column is as wide as its
+--   widest line, 10 between two, 12 before them), tags = { "needs Sewing
+--   Machine", ... } (grey plates on lines of their own under the rest,
+--   right-aligned, wrapping as wholes; row.tagPlates[i]), toggle = "open" |
+--   "closed" (a chevron at the top right, up while open, row.chevron; a
+--   click on it is the row's onClick). Height from content, 44 at least
+--   (two lines; a line under an amount and each line of tags add to it).
+-- "head" (the Profit tab's reagent table head): text (the name column's
+--   title), cols = titles of the columns, at the bottom, wrapping upwards
+--   when a title is longer than its column, caption (gold, over the last two
+--   columns, with a thin line under it), layout (default "profit"). Height
+--   44 at least.
 -- "sep": a thin line.
 --
 -- Cards and the rail (any kind): neighbouring rows with the same `card` value
@@ -88,6 +125,13 @@
 -- the cards, a line's box, the rows, the rail's badges. Every text a row sets and
 -- every tooltip line goes through Widgets.Coins; row.desc keeps the plain
 -- text. list:SetTooltipAnchor(frame) puts the tooltips right of that frame.
+--
+-- Editing a cell: list:EditCell(rowIndex, col, text, onCommit) puts an amount
+-- box over cell `col` of row `rowIndex` of the last render (a "cols" row:
+-- row.cellSpans), above the rows, focused, holding `text`. Enter closes it
+-- and calls onCommit(text); Escape, the focus leaving it and the next Render
+-- close it with nothing committed. list:EditingCell() -> rowIndex, col, or
+-- nil while none is edited (list.editBox is the box).
 --
 -- The scroll bar is only there while something scrolls: the stock scroll
 -- frame hides and shows it by itself once the frame carries
@@ -104,7 +148,8 @@ LazyProf.Widgets = LazyProf.Widgets or {}
 local Widgets = LazyProf.Widgets
 
 local WHITE = "Interface\\Buttons\\WHITE8x8"
-local DEFAULT_HEIGHT = { line = 20, cols = 18, sep = 8, step = 44, chips = 24, actions = 28, group = 24, pick = 40 }
+local DEFAULT_HEIGHT = { line = 20, cols = 18, sep = 8, step = 44, chips = 24, actions = 28, group = 24, pick = 40,
+    recipe = 44, head = 44 }
 local SUB_HEIGHT = 16
 local SUB_INDENT = 18
 local SUB_COLOR = { 0.7, 0.7, 0.7 }
@@ -152,6 +197,37 @@ local PICK_BUTTON_GAP = 8      -- between a pick row's button and its right text
 local LINE_FULL_HEIGHT = 26    -- a line with a full-size button is at least this high
 local BADGE_SIZE = 14
 local BADGE_GAP = 2
+-- The Profit tab's rows (first guesses until a screenshot).
+local RECIPE_ICON = 28
+local RECIPE_TEXT_X = 36
+local RECIPE_TEXT_TOP = 6      -- the name's top
+local RECIPE_LINE = 14         -- one line of the name (strong font)
+local RECIPE_SMALL_LINE = 12   -- one line of the small fonts
+local RECIPE_SUB_TOP = 24      -- the grey line's top under a one-line name
+local RECIPE_LINE_GAP = 3      -- between the name's last line and the grey line
+local RECIPE_BOTTOM = 6        -- room under the last line
+local RECIPE_COLUMN_GAP = 12   -- between the name and the outcomes
+local OUTCOME_GAP = 10         -- between two outcomes
+local OUTCOME_CAPTION_TOP = 4
+local OUTCOME_AMOUNT_TOP = 15
+local OUTCOME_UNDER_TOP = 30
+local CHEVRON_GAP = 6          -- between the outcomes and the chevron
+local TAG_LINE_GAP = 4         -- above the tags and between their lines
+local TAG_PLATE_GAP = 6        -- between two tags of a line
+local COL_CHECK_ROOM = 14      -- a ticked cell: the tick's room right of the number
+local COL_CHECK = 12
+local COL_VALUE_LIFT = 6       -- a cell with a line under it: the value moves up
+local COL_SUB_DROP = 7         -- and the line under it sits this far below the middle
+local COL_SUB_HEIGHT = 30      -- a cols row with any line under a value
+local HEAD_CAPTION_TOP = 3
+local HEAD_TITLES_TOP = 18     -- the column titles' room starts here (under the caption)
+local HEAD_BOTTOM = 4
+local INPUT_GAP = 6            -- around a line's amount box
+local INPUT_WIDTH = 40
+local INPUT_HEIGHT = 20
+local LINE_INPUT_HEIGHT = 24   -- a line with an amount box is at least this high
+local EDIT_HEIGHT = 20
+local QUESTION_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 local TAG_GOLD = { 1, 0.82, 0 }
 local TAG_DARK = { 0.10, 0.08, 0.03 }
 local TAG_GREY = { 0.7, 0.7, 0.7 }
@@ -178,8 +254,15 @@ Widgets.RowListMetrics.COL_NUMBER_WIDTH = COL_NUMBER_WIDTH
 local MAX_COLUMNS = 4
 local REAGENT_WIDTHS = { COL_NUMBER_WIDTH, COL_NUMBER_WIDTH, COL_NUMBER_WIDTH, COL_COST_WIDTH }
 local DEFAULT_LAYOUT = { widths = REAGENT_WIDTHS, trailing = COL_MARK_WIDTH, mark = true }
+-- "profit": the Profit tab's reagent table - Have (a number, room for a
+-- tick), Today (an amount), buying all and only this one missing (amounts to
+-- the copper). Its rows' `indent` counts levels (0 to 3), ten pixels each: at
+-- list width 416, in a card, a name three levels in keeps 82.
+local PROFIT_WIDTHS = { COL_NUMBER_WIDTH, 68, 74, COL_COST_WIDTH }
+local MAX_INDENT_LEVEL = 3
 local LAYOUTS = {
     nomark = { widths = REAGENT_WIDTHS, trailing = COL_EDGE },
+    profit = { widths = PROFIT_WIDTHS, trailing = COL_EDGE, indentStep = 10 },
 }
 
 local function Font(name)
@@ -284,13 +367,19 @@ local function ClearRowScripts(row)
             button:Hide()
         end
     end
-    for _, key in ipairs({ "toggle", "action" }) do
+    for _, key in ipairs({ "toggle", "action", "chevron" }) do
         local button = row[key]
         if button then
             button:SetScript("OnClick", nil)
             button:Hide()
         end
     end
+    for _, cell in pairs(row.colButtons or {}) do
+        cell:SetScript("OnClick", nil)
+        cell:SetScript("OnEnter", nil)
+        cell:Hide()
+    end
+    row.inputSpec = nil
     for _, badge in ipairs(row.badges or {}) do badge:Hide() end
     if row.box then row.box:Hide() end
     if row.after then row.after:Hide() end
@@ -420,6 +509,50 @@ local function ApplyAction(row, spec, rightOffset)
     return button:GetWidth() + 6
 end
 
+-- The chevron of a recipe row or a fold head: a text button with no text,
+-- only the kit's arrow (down while closed, up while open). Shown when
+-- `toggle` is "open" or "closed"; a click is the row's onClick. Returns its
+-- width (0 when there is none); the caller places it.
+local function ApplyChevron(row, toggle, onClick)
+    local button = row.chevron
+    if toggle ~= "open" and toggle ~= "closed" then
+        if button then button:Hide() end
+        return 0
+    end
+    if not button then
+        button = Widgets.CreateTextButton(row)
+        row.chevron = button
+    end
+    button:Set("", toggle == "open" and "up" or "down")
+    button:SetScript("OnClick", function(_, mouseButton)
+        if onClick then onClick(mouseButton or "LeftButton") end
+    end)
+    button:Show()
+    return button:GetWidth()
+end
+
+-- An icon given as an item id is that item's icon (WoW Forever:
+-- C_Item.GetItemIconByID, ItemDocumentation.lua:611); a path is used as it is.
+local function IconTexture(icon)
+    if type(icon) == "number" and C_Item and C_Item.GetItemIconByID then
+        return C_Item.GetItemIconByID(icon) or QUESTION_ICON
+    end
+    return icon
+end
+
+-- The amount box of a line, made the first time a line needs one; it calls
+-- the onCommit of the descriptor drawn last (row.inputSpec).
+local function LineInput(row)
+    if not row.input then
+        row.input = Widgets.CreateAmountInput(row, nil, INPUT_WIDTH, function(text)
+            local spec = row.inputSpec
+            if spec and spec.onCommit then return spec.onCommit(text) end
+            return false
+        end)
+    end
+    return row.input
+end
+
 -- A stock button of the full size on a row (actions, pick), made once per key.
 local function FullButton(row, list, key, index)
     local holder = key and row or list
@@ -529,9 +662,11 @@ KINDS.line = {
         SetColor(row.text, desc.color, desc.sub and SUB_COLOR or { 1, 1, 1 })
 
         -- Badges after the text, then more text.
-        local tail = not desc.wrap and ((desc.badges and #desc.badges > 0) or desc.after)
+        local tail = not desc.wrap and ((desc.badges and #desc.badges > 0) or desc.after or desc.input)
         for _, badge in ipairs(row.badges or {}) do badge:Hide() end
         if row.after then row.after:Hide() end
+        row.inputSpec = nil
+        if not (tail and desc.input) and row.input then row.input:Hide() end
         if tail then
             local rightRoom = (desc.right and desc.right ~= "") and (Widgets.OneLineWidth(row.right) + 6) or 0
             local textW = math.ceil(Widgets.OneLineWidth(row.text))
@@ -540,6 +675,20 @@ KINDS.line = {
             row.text:SetPoint("LEFT", row, "LEFT", x, 0)
             row.text:SetWidth(textW)
             local cursor = x + textW
+            if desc.input then
+                -- The amount box right after the text.
+                local box = LineInput(row)
+                local boxW = desc.input.width or INPUT_WIDTH
+                row.inputSpec = desc.input
+                cursor = cursor + INPUT_GAP
+                box:SetSize(boxW, INPUT_HEIGHT)
+                box:ClearAllPoints()
+                box:SetPoint("LEFT", row, "LEFT", cursor, 0)
+                box:SetValueText(desc.input.text or "")
+                box:Show()
+                cursor = cursor + boxW + INPUT_GAP
+                height = math.max(height, LINE_INPUT_HEIGHT)
+            end
             if desc.badges and #desc.badges > 0 then
                 row.badges = row.badges or {}
                 cursor = cursor + 4
@@ -600,11 +749,21 @@ KINDS.cols = {
         row.mark:SetJustifyH("LEFT")
         row.mark:SetPoint("LEFT", row, "RIGHT", -COL_MARK_WIDTH + 4, 0)
         -- Placed per render: a pooled row serves every layout.
-        row.cols = {}
+        row.cols, row.colTicks, row.colSubs, row.colButtons, row.cellSpans = {}, {}, {}, {}, {}
         for i = 1, MAX_COLUMNS do
             local col = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
             col:SetJustifyH("RIGHT")
             row.cols[i] = col
+            local tick = row:CreateTexture(nil, "OVERLAY")
+            tick:SetTexture(CHIP_TICK)
+            tick:SetSize(COL_CHECK, COL_CHECK)
+            tick:Hide()
+            row.colTicks[i] = tick
+            local sub = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+            sub:SetJustifyH("RIGHT")
+            sub:SetWordWrap(false)
+            sub:Hide()
+            row.colSubs[i] = sub
         end
         return row
     end,
@@ -623,33 +782,109 @@ KINDS.cols = {
         local layout = LAYOUTS[desc.layout] or DEFAULT_LAYOUT
         local widths = layout.widths
         -- Columns from the right edge inwards. The text ends where the
-        -- first column with something in it begins.
+        -- first column with something in it begins. A ticked cell keeps
+        -- the tick's room right of its number; a line under a value lifts
+        -- the value and makes the row 30 high.
         local right = layout.trailing
         local textEnd = right
+        local hasSub = false
+        local cells = {}
         for i = MAX_COLUMNS, 1, -1 do
-            local col = row.cols[i]
+            local col, tick, sub = row.cols[i], row.colTicks[i], row.colSubs[i]
+            local cellButton = row.colButtons[i]
+            row.cellSpans[i] = nil
             if widths[i] then
                 local value = desc.cols and desc.cols[i] or ""
-                col:SetFontObject(Font(header and "GameFontNormalSmall" or "GameFontHighlightSmall"))
+                local subText = desc.colSubs and desc.colSubs[i] or ""
+                local checked = desc.colChecks and desc.colChecks[i]
+                local checkRoom = checked and COL_CHECK_ROOM or 0
+                local y = subText ~= "" and COL_VALUE_LIFT or 0
+                col:SetFontObject(Font(desc.colFonts and desc.colFonts[i]
+                    or (header and "GameFontNormalSmall" or "GameFontHighlightSmall")))
                 col:ClearAllPoints()
-                col:SetWidth(widths[i])
-                col:SetPoint("RIGHT", row, "RIGHT", -right, 0)
+                col:SetWidth(widths[i] - checkRoom)
+                col:SetPoint("RIGHT", row, "RIGHT", -(right + checkRoom), y)
                 col:SetText(Coins(value))
                 SetColor(col, desc.colColors and desc.colColors[i], header and { 1, 0.82, 0 } or { 1, 1, 1 })
                 col:Show()
+                if checked then
+                    tick:ClearAllPoints()
+                    tick:SetPoint("RIGHT", row, "RIGHT", -right, y)
+                    tick:Show()
+                else
+                    tick:Hide()
+                end
+                if subText ~= "" then
+                    sub:ClearAllPoints()
+                    sub:SetWidth(widths[i])
+                    sub:SetPoint("RIGHT", row, "RIGHT", -right, -COL_SUB_DROP)
+                    sub:SetText(Coins(subText))
+                    SetColor(sub, nil, SUB_COLOR)
+                    sub:Show()
+                    hasSub = true
+                else
+                    sub:SetText("")
+                    sub:Hide()
+                end
+                row.cellSpans[i] = { right = right, width = widths[i] }
+                local spec = desc.colButtons and desc.colButtons[i]
+                if spec then
+                    if not cellButton then
+                        cellButton = CreateFrame("Button", nil, row)
+                        local glow = cellButton:CreateTexture(nil, "HIGHLIGHT")
+                        glow:SetAllPoints()
+                        glow:SetColorTexture(1, 1, 1, 0.08)
+                        cellButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
+                        row.colButtons[i] = cellButton
+                    end
+                    cellButton:ClearAllPoints()
+                    cellButton:SetPoint("RIGHT", row, "RIGHT", -right, 0)
+                    cellButton:SetScript("OnClick", function(_, mouseButton)
+                        if spec.onClick then spec.onClick(mouseButton) end
+                    end)
+                    cellButton:SetScript("OnEnter", function(self)
+                        if spec.tooltip then ShowTooltip(self, { tooltip = spec.tooltip }) end
+                    end)
+                    cellButton:Show()
+                    cells[#cells + 1] = { button = cellButton, width = widths[i] }
+                elseif cellButton then
+                    cellButton:Hide()
+                end
                 right = right + widths[i]
                 if value ~= "" then textEnd = right end
             else
                 col:SetText("")
                 col:Hide()
+                tick:Hide()
+                sub:SetText("")
+                sub:Hide()
+                if cellButton then cellButton:Hide() end
             end
+        end
+        if hasSub then height = math.max(height, COL_SUB_HEIGHT) end
+        for _, cell in ipairs(cells) do
+            cell.button:SetSize(cell.width, height)
         end
         row.text:SetFontObject(Font(header and "GameFontNormalSmall" or "GameFontHighlightSmall"))
         row.text:ClearAllPoints()
         row.text:SetPoint("LEFT", row, "LEFT", x, 0)
-        row.text:SetPoint("RIGHT", row, "RIGHT", -textEnd - 2, 0)
         row.text:SetText(Coins(desc.text or ""))
         SetColor(row.text, desc.color, header and { 1, 0.82, 0 } or { 1, 1, 1 })
+        if desc.tag then
+            -- A small plate after the name; the name gives way to it.
+            if not row.tag then row.tag = MakeTag(row, "well") end
+            local plate = SetTag(row.tag, desc.tag, TAG_GREY)
+            local room = math.max(20, width - x - textEnd - 2 - plate - TAG_GAP)
+            local nameW = math.min(math.ceil(Widgets.OneLineWidth(row.text)), room)
+            row.text:SetWidth(math.max(1, nameW))
+            row.tag:ClearAllPoints()
+            row.tag:SetPoint("LEFT", row, "LEFT", x + nameW + TAG_GAP, 0)
+            row.tag:Show()
+        else
+            if row.tag then row.tag:Hide() end
+            row.text:SetWidth(0)
+            row.text:SetPoint("RIGHT", row, "RIGHT", -textEnd - 2, 0)
+        end
         if not layout.mark then
             ApplyButton(row, "button", nil, 0, height)
             row.mark:SetText("")
@@ -882,10 +1117,19 @@ KINDS.group = {
     end,
     apply = function(row, desc, _, height)
         local x = 4
+        -- A fold head: the chevron first, at the left.
+        local chevronW = ApplyChevron(row, desc.toggle, desc.onClick)
+        if chevronW > 0 then
+            row.chevron:ClearAllPoints()
+            row.chevron:SetPoint("LEFT", row, "LEFT", x, 0)
+            x = x + chevronW + 4
+        end
         if desc.icon then
+            row.icon:ClearAllPoints()
+            row.icon:SetPoint("LEFT", row, "LEFT", x - 2, 0)
             row.icon:SetTexture(desc.icon)
             row.icon:Show()
-            x = 22
+            x = x + 18
         else
             row.icon:Hide()
         end
@@ -899,6 +1143,246 @@ KINDS.group = {
         row.text:SetText(Coins(desc.text or ""))
         SetColor(row.text, desc.color, { 1, 0.82, 0 })
         return height
+    end,
+}
+
+-- One outcome column of a recipe row: caption, amount, line under it.
+local function MakeOutcome(row)
+    local out = {}
+    out.caption = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.dim)
+    out.amount = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.strong)
+    out.under = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.dim)
+    for _, key in ipairs({ "caption", "amount", "under" }) do
+        out[key]:SetJustifyH("RIGHT")
+        out[key]:SetWordWrap(false)
+    end
+    return out
+end
+
+local OUTCOME_TOPS = { caption = OUTCOME_CAPTION_TOP, amount = OUTCOME_AMOUNT_TOP, under = OUTCOME_UNDER_TOP }
+local OUTCOME_LINES = { caption = RECIPE_SMALL_LINE - 1, amount = RECIPE_LINE, under = RECIPE_SMALL_LINE - 1 }
+
+KINDS.recipe = {
+    build = function(content)
+        local row = CreateFrame("Button", nil, content)
+        row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        row.bg = row:CreateTexture(nil, "BACKGROUND")
+        row.bg:SetAllPoints()
+        row.icon = row:CreateTexture(nil, "ARTWORK")
+        row.icon:SetSize(RECIPE_ICON, RECIPE_ICON)
+        row.icon:SetPoint("TOPLEFT", row, "TOPLEFT", 2, -RECIPE_TEXT_TOP)
+        row.text = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.strong)
+        row.text:SetJustifyH("LEFT")
+        row.text:SetJustifyV("TOP")
+        row.text:SetWordWrap(true)
+        row.sub = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
+        row.sub:SetJustifyH("LEFT")
+        row.sub:SetJustifyV("TOP")
+        row.sub:SetWordWrap(true)
+        row.outcomes = { MakeOutcome(row), MakeOutcome(row) }
+        row.tagPlates = {}
+        return row
+    end,
+    apply = function(row, desc, width, height)
+        if desc.icon then
+            row.icon:SetTexture(IconTexture(desc.icon))
+            row.icon:Show()
+        else
+            row.icon:Hide()
+        end
+        -- From the right: the chevron (level with the amounts), then the
+        -- outcomes, the last one nearest the chevron.
+        local right = 4
+        local chevronW = ApplyChevron(row, desc.toggle, desc.onClick)
+        if chevronW > 0 then
+            row.chevron:ClearAllPoints()
+            row.chevron:SetPoint("TOPRIGHT", row, "TOPRIGHT", -right, -OUTCOME_AMOUNT_TOP)
+            right = right + chevronW + CHEVRON_GAP
+        end
+        local outcomes = desc.outcomes or {}
+        local outBottom = chevronW > 0 and (OUTCOME_AMOUNT_TOP + RECIPE_LINE) or 0
+        local anyOutcome = false
+        for i = #row.outcomes, 1, -1 do
+            local out, spec = row.outcomes[i], outcomes[i]
+            if spec then
+                local columnW = 0
+                for key, value in pairs({ caption = spec.caption, amount = spec.text, under = spec.under }) do
+                    local fs = out[key]
+                    fs:SetText(Coins(value or ""))
+                    if value and value ~= "" then
+                        columnW = math.max(columnW, math.ceil(Widgets.OneLineWidth(fs)))
+                        outBottom = math.max(outBottom, OUTCOME_TOPS[key] + OUTCOME_LINES[key])
+                    end
+                end
+                for key in pairs(OUTCOME_TOPS) do
+                    local fs = out[key]
+                    fs:ClearAllPoints()
+                    fs:SetPoint("TOPRIGHT", row, "TOPRIGHT", -right, -OUTCOME_TOPS[key])
+                    fs:SetWidth(math.max(1, columnW))
+                    if fs:GetText() ~= "" then fs:Show() else fs:Hide() end
+                end
+                SetColor(out.amount, spec.color, { 1, 1, 1 })
+                SetColor(out.caption, nil, SUB_COLOR)
+                SetColor(out.under, nil, SUB_COLOR)
+                right = right + columnW + OUTCOME_GAP
+                anyOutcome = true
+            else
+                for key in pairs(OUTCOME_TOPS) do
+                    out[key]:SetText("")
+                    out[key]:Hide()
+                end
+            end
+        end
+        -- (The gap after the last outcome becomes the gap before the name.)
+        if anyOutcome then right = right - OUTCOME_GAP + RECIPE_COLUMN_GAP end
+
+        -- The name wraps in the room left of them.
+        local room = math.max(20, width - RECIPE_TEXT_X - right)
+        local full = math.max(20, width - RECIPE_TEXT_X - 4)
+        row.text:ClearAllPoints()
+        row.text:SetPoint("TOPLEFT", row, "TOPLEFT", RECIPE_TEXT_X, -RECIPE_TEXT_TOP)
+        row.text:SetWidth(room)
+        row.text:SetText(Coins(desc.text or ""))
+        SetColor(row.text, desc.color, { 1, 1, 1 })
+        local textH = math.max(RECIPE_LINE, row.text:GetStringHeight() or 0)
+        local bottom = math.max(outBottom, RECIPE_TEXT_TOP + textH)
+
+        -- The grey line under the name: beside the outcomes when it fits
+        -- there on one line, else under them, as wide as the row.
+        local subText = desc.sub or ""
+        row.sub:SetText(Coins(subText))
+        SetColor(row.sub, nil, SUB_COLOR)
+        row.sub:ClearAllPoints()
+        if subText ~= "" then
+            local subTop = math.max(RECIPE_SUB_TOP, RECIPE_TEXT_TOP + textH + RECIPE_LINE_GAP)
+            local subW = full
+            if subTop < outBottom then
+                if math.ceil(Widgets.OneLineWidth(row.sub)) <= room then
+                    subW = room
+                else
+                    subTop = outBottom + RECIPE_LINE_GAP
+                end
+            end
+            row.sub:SetPoint("TOPLEFT", row, "TOPLEFT", RECIPE_TEXT_X, -subTop)
+            row.sub:SetWidth(subW)
+            row.sub:Show()
+            bottom = math.max(bottom, subTop + math.max(RECIPE_SMALL_LINE, row.sub:GetStringHeight() or 0))
+        else
+            row.sub:Hide()
+        end
+
+        -- Tags: plates on lines of their own, right-aligned, wrapping as wholes.
+        local tags = desc.tags or {}
+        local lines, line, lineW = {}, nil, 0
+        for i, text in ipairs(tags) do
+            local plate = row.tagPlates[i]
+            if not plate then
+                plate = MakeTag(row, "well")
+                row.tagPlates[i] = plate
+            end
+            local w = SetTag(plate, text, TAG_GREY)
+            if line and lineW + TAG_PLATE_GAP + w > full then line = nil end
+            if not line then
+                line = { plates = {}, widths = {} }
+                lines[#lines + 1] = line
+                lineW = w
+            else
+                lineW = lineW + TAG_PLATE_GAP + w
+            end
+            line.plates[#line.plates + 1] = plate
+            line.widths[#line.widths + 1] = w
+        end
+        for i = #tags + 1, #row.tagPlates do row.tagPlates[i]:Hide() end
+        local top = bottom + TAG_LINE_GAP
+        for _, l in ipairs(lines) do
+            local offset = 4
+            for j = #l.plates, 1, -1 do
+                local plate = l.plates[j]
+                plate:ClearAllPoints()
+                plate:SetPoint("TOPRIGHT", row, "TOPRIGHT", -offset, -top)
+                plate:Show()
+                offset = offset + l.widths[j] + TAG_PLATE_GAP
+            end
+            bottom = top + TAG_HEIGHT
+            top = bottom + TAG_LINE_GAP
+        end
+        return math.max(height, bottom + RECIPE_BOTTOM)
+    end,
+}
+
+-- The head of the Profit tab's reagent table: the name's title, the column
+-- titles (they may wrap upwards) and over the last two columns a caption
+-- with a thin line under it.
+KINDS.head = {
+    build = function(content)
+        local row = CreateFrame("Button", nil, content)
+        row.bg = row:CreateTexture(nil, "BACKGROUND")
+        row.bg:SetAllPoints()
+        row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        row.text:SetJustifyH("LEFT")
+        row.text:SetWordWrap(false)
+        row.caption = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        row.caption:SetJustifyH("CENTER")
+        row.caption:SetWordWrap(false)
+        row.rule = row:CreateTexture(nil, "ARTWORK")
+        row.rule:SetColorTexture(RAIL_COLOR[1], RAIL_COLOR[2], RAIL_COLOR[3], RAIL_COLOR[4])
+        row.cols = {}
+        for i = 1, MAX_COLUMNS do
+            local col = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            col:SetJustifyH("RIGHT")
+            col:SetJustifyV("BOTTOM")
+            col:SetWordWrap(true)
+            row.cols[i] = col
+        end
+        return row
+    end,
+    apply = function(row, desc, _, height)
+        local layout = LAYOUTS[desc.layout or "profit"] or LAYOUTS.profit
+        local widths = layout.widths
+        local right = layout.trailing
+        local spans = {}
+        local titlesH = 0
+        for i = MAX_COLUMNS, 1, -1 do
+            local col = row.cols[i]
+            if widths[i] then
+                spans[i] = { right = right, width = widths[i] }
+                col:ClearAllPoints()
+                col:SetWidth(widths[i])
+                col:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -right, HEAD_BOTTOM)
+                col:SetText(Coins(desc.cols and desc.cols[i] or ""))
+                SetColor(col, nil, SUB_COLOR)
+                col:Show()
+                titlesH = math.max(titlesH, col:GetStringHeight() or 0)
+                right = right + widths[i]
+            else
+                col:SetText("")
+                col:Hide()
+            end
+        end
+        row.text:ClearAllPoints()
+        row.text:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 4, HEAD_BOTTOM)
+        row.text:SetPoint("RIGHT", row, "RIGHT", -right - 2, 0)
+        row.text:SetText(Coins(desc.text or ""))
+        SetColor(row.text, nil, SUB_COLOR)
+        -- The caption over the last two columns.
+        local last, before = spans[#widths], spans[#widths - 1]
+        if desc.caption and desc.caption ~= "" and last and before then
+            local spanW = last.width + before.width
+            row.caption:ClearAllPoints()
+            row.caption:SetPoint("TOPRIGHT", row, "TOPRIGHT", -last.right, -HEAD_CAPTION_TOP)
+            row.caption:SetWidth(spanW)
+            row.caption:SetText(Coins(desc.caption))
+            row.caption:Show()
+            row.rule:ClearAllPoints()
+            row.rule:SetPoint("TOPRIGHT", row, "TOPRIGHT", -last.right, -(HEAD_TITLES_TOP - 2))
+            row.rule:SetSize(spanW, 1)
+            row.rule:Show()
+        else
+            row.caption:SetText("")
+            row.caption:Hide()
+            row.rule:Hide()
+        end
+        return math.max(height, HEAD_TITLES_TOP + titlesH + HEAD_BOTTOM)
     end,
 }
 
@@ -1045,7 +1529,58 @@ function RowList:SetTooltipAnchor(frame)
     self.tooltipAnchor = frame
 end
 
+-- The amount box over a cell (list:EditCell) goes away: hidden, nothing
+-- committed.
+local function StopEditing(list)
+    local box = list.editBox
+    if not box then return end
+    list.editing = nil
+    list.editCommit = nil
+    box:Hide()
+    if box:HasFocus() then box:ClearFocus() end
+end
+
+-- Put an amount box over cell `col` of row `rowIndex` (of the last render),
+-- focused, holding `text`. Enter closes it and calls onCommit(text); Escape,
+-- a click elsewhere and the next render close it with nothing committed.
+-- A row without that cell gets none.
+function RowList:EditCell(rowIndex, col, text, onCommit)
+    local row = self.rows[rowIndex]
+    local span = row and row.cellSpans and row.cellSpans[col]
+    StopEditing(self)
+    if not span then return end
+    local box = self.editBox
+    if not box then
+        local list = self
+        box = Widgets.CreateAmountInput(self.content, nil, span.width, function(typed)
+            local commit = list.editCommit
+            StopEditing(list)
+            if commit then return commit(typed) end
+            return false
+        end)
+        box:HookScript("OnEscapePressed", function() StopEditing(list) end)
+        box:HookScript("OnEditFocusLost", function() StopEditing(list) end)
+        self.editBox = box
+    end
+    box:SetSize(span.width, EDIT_HEIGHT)
+    box:ClearAllPoints()
+    box:SetPoint("RIGHT", row, "RIGHT", -span.right, 0)
+    box:SetFrameLevel((self.levels and self.levels.badge or ((self.content:GetFrameLevel() or 1) + 3)) + 1)
+    box:SetValueText(text or "")
+    box:Show()
+    self.editing = { rowIndex, col }
+    self.editCommit = onCommit
+    box:SetFocus()
+end
+
+-- The cell being edited: rowIndex, col; nil when none.
+function RowList:EditingCell()
+    if self.editing then return self.editing[1], self.editing[2] end
+    return nil
+end
+
 function RowList:Render(descriptors, toTop)
+    StopEditing(self)
     for _, pool in pairs(self.pools) do
         pool:ReleaseAll()
     end
@@ -1079,6 +1614,11 @@ function RowList:Render(descriptors, toTop)
         local row = self.pools[KINDS[desc.kind] and desc.kind or "line"]:Acquire()
         local sub = desc.sub and def == KINDS.line
         local indent = desc.indent or (sub and SUB_INDENT or 0)
+        -- A layout with indent levels counts `indent` in levels.
+        local levels = def == KINDS.cols and LAYOUTS[desc.layout] and LAYOUTS[desc.layout].indentStep
+        if levels then
+            indent = math.max(0, math.min(MAX_INDENT_LEVEL, desc.indent or 0)) * levels
+        end
         local height = desc.height or (sub and SUB_HEIGHT) or DEFAULT_HEIGHT[desc.kind] or DEFAULT_HEIGHT.line
         -- Cards open and close here, so every row kind gets them.
         if desc.card then

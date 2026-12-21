@@ -886,6 +886,220 @@ T.eq("pick: its right texts end that room before the row's edge", list.rows[1].r
 end)
 
 -- ===========================================================================
+-- 11b. Row list: the Profit tab's rows - recipe rows with one or two
+-- outcomes, fold heads, a line's amount box, an editable cell
+-- ===========================================================================
+section("rowlist profit rows", function()
+    local T = {
+        eq = function(name, got, want)
+            check(name, got == want, "got " .. tostring(got) .. ", want " .. tostring(want))
+        end,
+        check = check,
+    }
+    local ui = require("scripts.lib.fakeui").install({ family = "forever" })
+    local addon = { ClientFamily = "forever", Widgets = {} }
+    for _, path in ipairs({ "Modules/UI/Widgets/RowPool.lua", "Modules/UI/Widgets/Kit.lua",
+        "Modules/UI/Widgets/Controls.lua", "Modules/UI/Widgets/RowList.lua" }) do
+        assert(loadfile(path))("LazyProf", addon)
+    end
+    local W = addon.Widgets
+    local list = W.CreateRowList(CreateFrame("Frame", nil, UIParent), "ProfitRows")
+    list:SetWidth(416)
+    local clicks = 0
+    local function click() clicks = clicks + 1 end
+
+    -- Two outcomes: "if it sells" then "if not", right of the name; the name
+    -- wraps in the room left of them.
+    local auction = { kind = "recipe", icon = "i", text = "Black Dragonscale Shoulders of a Long Name",
+        sub = "costs 33g 40s 34c",
+        outcomes = { { caption = "if it sells", text = "6g 49s 66c", color = { 0.45, 0.75, 1 } },
+                     { caption = "if not", text = "-31g 22s 98c", color = { 1, 0.3, 0.3 } } },
+        toggle = "closed", onClick = click }
+    list:Render({ auction })
+    local row = list.rows[1]
+    local o1, o2 = row.outcomes[1], row.outcomes[2]
+    T.eq("recipe: its name", row.text.text, "Black Dragonscale Shoulders of a Long Name")
+    T.check("recipe: the name wraps", row.text.wordWrap == true)
+    T.check("recipe: the first amount as coins", o1.amount.text:find("UI-GoldIcon", 1, true) ~= nil)
+    T.eq("recipe: the captions", o1.caption.text .. "/" .. o2.caption.text, "if it sells/if not")
+    T.eq("recipe: the amount's colour", o1.amount.color[1], 0.45)
+    -- (fake UI: "-31g 22s 98c" with icons is 15 characters, 90 wide; the
+    -- chevron 16 and 6 after it; 10 between the outcomes; 12 before them)
+    T.eq("recipe: the last outcome next to the chevron", o2.amount.points[1][4], -(4 + 16 + 6))
+    T.eq("recipe: its column as wide as its widest line", o2.amount.width, 90)
+    T.eq("recipe: the first outcome left of it", o1.amount.points[1][4], -(26 + 90 + 10))
+    local firstLeft = 416 - (26 + 90 + 10) - o1.amount.width
+    T.eq("recipe: the name's room ends before the amounts", row.text.width, firstLeft - 12 - 36)
+    T.check("fixture: the name is longer than its room", row.text:GetUnboundedStringWidth() > row.text.width)
+    T.eq("recipe: the name after the icon", row.text.points[1][4], 36)
+    T.eq("recipe: the grey line beside the outcomes when it fits there", row.sub.width, row.text.width)
+    T.eq("recipe: two lines make 44", row.height, 44)
+    T.eq("recipe: a closed chevron points down", row.chevron.arrow.texture, "Interface\\Buttons\\Arrow-Down-Up")
+    ui.fire(row, "OnClick", "LeftButton")
+    T.eq("recipe: the row calls onClick", clicks, 1)
+    ui.fire(row.chevron, "OnClick", "LeftButton")
+    T.eq("recipe: so does the chevron", clicks, 2)
+
+    -- A grey line too long for that room goes under the outcomes, as wide
+    -- as the row.
+    local longSub = {}
+    for k, v in pairs(auction) do longSub[k] = v end
+    longSub.sub = "costs 33g 40s 34c - returns 19% if it sells - lowest listing less the cut 39g 90s"
+    list:Render({ longSub })
+    row = list.rows[1]
+    T.eq("recipe: a long grey line as wide as the row", row.sub.width, 416 - 36 - 4)
+    T.eq("recipe: under the amounts", row.sub.points[1][5], -(15 + 14 + 3))
+    T.eq("recipe: the row grows with it", row.height, 15 + 14 + 3 + 12 + 6)
+
+    -- One outcome with a line under it; an open chevron points up.
+    list:Render({ { kind = "recipe", icon = "i", text = "Wild Leather Vest", sub = "costs 70s 28c",
+        outcomes = { { caption = "leaves", text = "9s 74c", under = "under 10s" } }, toggle = "open" } })
+    row = list.rows[1]
+    T.eq("recipe: one outcome", row.outcomes[1].amount.points[1][4], -26)
+    T.check("recipe: the second hidden", row.outcomes[2].amount.shown == false and row.outcomes[2].caption.shown == false)
+    T.check("recipe: the line under the amount", row.outcomes[1].under.text:find("^under 10") ~= nil, row.outcomes[1].under.text)
+    T.eq("recipe: an open chevron points up", row.chevron.arrow.texture, "Interface\\Buttons\\Arrow-Up-Up")
+    T.check("recipe: the row grows to hold the line under the amount", row.height > 44, row.height)
+
+    -- Tags on a third line, right-aligned, wrapping onto a fourth.
+    local tagged = { kind = "recipe", icon = "i", text = "Ironfeather Leggings", sub = "costs 41g",
+        outcomes = { { caption = "leaves", text = "5g" } },
+        tags = { "needs Sewing Machine", "in multiples of 2", "makes 1 to 3, counted 1", "reagents sell for more",
+                 "prices disagree" } }
+    list:Render({ tagged })
+    row = list.rows[1]
+    local plates = row.tagPlates
+    -- plate widths on the fake UI: 6 a character + 10: 130, 112, 148, 142, 100, 6 apart; room
+    -- 416 - 36 - 4 = 376: lines of two, two and one
+    T.eq("tags: the first right-aligned on its line", plates[1].points[1][1], "TOPRIGHT")
+    T.eq("tags: the last of the first line at the right edge", plates[2].points[1][4], -4)
+    T.eq("tags: the one before it left of it", plates[1].points[1][4], -(4 + 112 + 6))
+    T.check("tags: the third wraps to the next line", plates[3].points[1][5] < plates[1].points[1][5])
+    T.eq("tags: the lines 18 apart", plates[1].points[1][5] - plates[3].points[1][5], 18)
+    T.eq("tags: the fourth at the right edge of the second line", plates[4].points[1][4], -4)
+    T.check("tags: the fifth on a third line", plates[5].points[1][5] < plates[3].points[1][5])
+    T.eq("tags: alone at the right edge of its line", plates[5].points[1][4], -4)
+    T.eq("tags: the plate's text", plates[1].text.text, "needs Sewing Machine")
+    T.eq("tags: the row holds both lines", row.height, -plates[5].points[1][5] + 14 + 6)
+    list:Render({ { kind = "recipe", text = "Hat", tags = { "cooldown" } } })
+    T.eq("tags: one tag, one line", list.rows[1].height, -list.rows[1].tagPlates[1].points[1][5] + 14 + 6)
+    T.check("tags: the old ones hidden", list.rows[1].tagPlates[2].shown == false)
+
+    -- A reused recipe row carries nothing over; a line drawn after it shows
+    -- none of it either.
+    list:Render({ auction })
+    list:Render({ { kind = "recipe", text = "Hat" } })
+    row = list.rows[1]
+    T.check("reuse: the same frame", row.outcomes ~= nil)
+    T.check("reuse: no outcomes", row.outcomes[1].amount.shown == false and row.outcomes[2].amount.shown == false
+        and row.outcomes[1].caption.shown == false and row.outcomes[1].under.shown == false)
+    T.check("reuse: no chevron", row.chevron.shown == false)
+    T.check("reuse: no icon", row.icon.shown == false)
+    T.eq("reuse: no sub", row.sub.text, "")
+    T.check("reuse: no tags", row.tagPlates[1].shown == false)
+    T.eq("reuse: 44 high", row.height, 44)
+    T.eq("reuse: the name takes the row", row.text.width, 416 - 36 - 4)
+    clicks = 0
+    ui.fire(row, "OnClick", "LeftButton")
+    T.eq("reuse: no click left over", clicks, 0)
+    local recipeFrame = row
+    list:Render({ { kind = "line", text = "plain" } })
+    T.check("reuse: the recipe row is put away", recipeFrame.shown == false)
+    T.check("reuse: the line has no chevron", list.rows[1].chevron == nil)
+
+    -- A fold head: a click on it or its chevron opens / closes.
+    list:Render({ { kind = "group", text = "91 lose money at today's prices", toggle = "closed", onClick = click } })
+    row = list.rows[1]
+    T.eq("group: a chevron at the left", row.chevron.points[1][4], 4)
+    T.eq("group: the text after it", row.text.points[1][4], 4 + 16 + 4)
+    T.eq("group: closed points down", row.chevron.arrow.texture, "Interface\\Buttons\\Arrow-Down-Up")
+    ui.fire(row, "OnClick", "LeftButton")
+    ui.fire(row.chevron, "OnClick", "LeftButton")
+    T.eq("group: both call onClick", clicks, 2)
+    list:Render({ { kind = "group", text = "Buy", toggle = "open" } })
+    T.eq("group: open points up", list.rows[1].chevron.arrow.texture, "Interface\\Buttons\\Arrow-Up-Up")
+    list:Render({ { kind = "group", icon = "bag", text = "Buy" } })
+    T.check("group: no toggle, no chevron", list.rows[1].chevron.shown == false)
+    T.eq("group: the icon back at the edge", list.rows[1].icon.points[1][4], 2)
+    T.eq("group: the text after the icon", list.rows[1].text.points[1][4], 22)
+
+    -- A line's amount box, right after its text (the Crafts number).
+    local committed = {}
+    list:Render({ { kind = "line", text = "Crafts", after = "you buy:",
+        input = { width = 40, text = "10", onCommit = function(t) committed[#committed + 1] = t; return true end } } })
+    row = list.rows[1]
+    local box = row.input
+    T.eq("input: an edit box", box.ftype, "EditBox")
+    T.eq("input: its text", box.text, "10")
+    T.eq("input: its width", box.width, 40)
+    -- ("Crafts" is 36 wide on the fake UI)
+    T.eq("input: right after the text", box.points[1][4], 4 + 36 + 6)
+    T.eq("input: the text after it", row.after.points[1][4], 4 + 36 + 6 + 40 + 6)
+    T.eq("input: the row holds the box", row.height, 24)
+    box:SetFocus()
+    box.text = "25"
+    ui.fire(box, "OnEnterPressed")
+    T.eq("input: Enter commits the typed text", committed[1], "25")
+    T.eq("input: and keeps it", box.text, "25")
+    list:Render({ { kind = "line", text = "Crafts" } })
+    T.check("input: a line without one hides it", list.rows[1].input.shown == false)
+    T.eq("input: and is 20 high", list.rows[1].height, 20)
+
+    -- An editable cell: an amount box over a reagent table cell.
+    local typed = {}
+    local function rows()
+        return {
+            { kind = "head", text = "Reagent", caption = "Pay at most, each", cols = { "Have", "Today", "buying all", "only" } },
+            { kind = "cols", layout = "profit", text = "16 Thick Leather", cols = { "100", "4s 99c", "5s 28c", "5s 35c" },
+              colButtons = { [2] = { onClick = function() end } } },
+        }
+    end
+    list:Render(rows())
+    T.eq("edit: nothing edited", list:EditingCell(), nil)
+    list:EditCell(2, 2, "4s 99c", function(t) typed[#typed + 1] = t; return true end)
+    local edit = list.editBox
+    T.check("edit: a box shown", edit ~= nil and edit.shown == true)
+    T.check("edit: focused", edit:HasFocus() == true)
+    T.eq("edit: with the text", edit.text, "4s 99c")
+    T.eq("edit: as wide as the cell", edit.width, 68)
+    T.check("edit: over the cell", edit.points[1][1] == "RIGHT" and edit.points[1][2] == list.rows[2]
+        and edit.points[1][4] == -162)
+    T.check("edit: above the rows", edit.level > list.rows[2].level)
+    local r, c = list:EditingCell()
+    T.eq("edit: which cell", tostring(r) .. "," .. tostring(c), "2,2")
+    edit.text = "4s 50c"
+    ui.fire(edit, "OnEnterPressed")
+    T.eq("edit: Enter commits", typed[1], "4s 50c")
+    T.check("edit: and closes", edit.shown == false and list:EditingCell() == nil)
+    list:EditCell(2, 2, "4s 99c", function(t) typed[#typed + 1] = t; return true end)
+    edit.text = "9g"
+    ui.fire(edit, "OnEscapePressed")
+    T.eq("edit: Escape drops it", #typed, 1)
+    T.check("edit: and closes", edit.shown == false and list:EditingCell() == nil)
+    list:EditCell(2, 2, "4s 99c", function(t) typed[#typed + 1] = t; return true end)
+    list:Render(rows())
+    T.check("edit: a render hides it", edit.shown == false and list:EditingCell() == nil)
+    T.eq("edit: without committing", #typed, 1)
+    list:EditCell(2, 9, "x", function() end)
+    T.eq("edit: no such cell, no box", list:EditingCell(), nil)
+
+    -- A plate after a reagent's name ("make"); the name gives way to it.
+    list:Render({ { kind = "cols", layout = "profit", icon = "i", text = "2 Thick Hide", tag = "make",
+        cols = { "0", "9s 74c", "10s 31c", "" } } })
+    row = list.rows[1]
+    -- ("2 Thick Hide" is 72 wide on the fake UI, the plate 4 * 6 + 10)
+    T.eq("cols tag: its text", row.tag.text.text, "make")
+    T.eq("cols tag: right after the name", row.tag.points[1][4], 20 + 72 + 6)
+    T.eq("cols tag: the name as wide as its text", row.text.width, 72)
+    list:Render({ { kind = "cols", layout = "profit", icon = "i", text = "2 Cured Thick Hide of a Very Long Name Indeed",
+        tag = "make", cols = { "0", "9s 74c", "10s 31c", "" } } })
+    -- (room: 416 - 20 - (4 + 84 + 74 + 68 + 36) - 2 = 128, less the plate and its gap)
+    T.eq("cols tag: a long name gives way to it", row.text.width, 128 - 34 - 6)
+    list:Render({ { kind = "cols", layout = "profit", text = "Wildvine", cols = { "0", "33c", "34c", "3s 26c" } } })
+    T.check("cols tag: a reused row hides it", row.tag.shown == false)
+end)
+
+-- ===========================================================================
 -- 12. One-line measure, and rows reused with a longer text
 -- ===========================================================================
 section("one-line measure", function()
