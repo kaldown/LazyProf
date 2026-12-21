@@ -40,6 +40,34 @@
 --       line, no list. ok: a grey loading line when head.loading > 0, else "No recipe
 --       can be judged." when no row is judged; listFollows = true (V.Rows draws the
 --       list, or only the unjudged fold); nil rows when nothing stands above the list.
+--
+--   V.Rows(state, prefs, ui) -> RowList descriptors of the list (state "ok"; prefs as
+--       for Arrange). ui = { open = recipeId | nil, folds = { lose, over, unjudged = bool },
+--       crafts = { [recipeId] = n }, houseKey = key | nil, names(itemId) -> s (else
+--       head.names), icon(itemId) -> texture | nil (reagent rows and chips; none without),
+--       onRow(recipeId) (a recipe row's click), onFold(name) ("lose" | "over" |
+--       "unjudged"), onPrice(itemId, desc) (a Today cell's click; desc is the cols
+--       row, so the window finds its index for list:EditCell), onCommit of the Crafts
+--       box calls onCrafts(recipeId, text) and returns what it returns }.
+--       Shown rows, then the fold heads (kind "group", toggle; `fold` = its name; an
+--       opened fold draws its rows closed below it): "N lose money at today's prices
+--       (nearest: <name>, loses X)" (N = rows of the fold itself), "N cost over <amount>
+--       a craft" (with prefs.maxCost), "N cannot be judged: <why>" (one shared reason
+--       or "open to see why"). With no judged row only the last fold.
+--       A recipe row (kind "recipe", card "profit:<id>", icon and itemId = output):
+--       line 2 "costs C - returns P% - a vendor pays S" (auction sale: "costs C -
+--       returns P% if it sells - lowest listing less the cut S"); outcomes: sold to a
+--       vendor one: "leaves" green with "a craft, sure" (at least Z = head.minLeave),
+--       "leaves" pale yellow with "under Z" (0 to under Z), "loses" red without a sign;
+--       an auction sale two: "if it sells" blue ("under Z" below Z), "if not"
+--       Unsold green (+) or red. Unjudged: the reason as line 2, no outcome. Tags.
+--       ui.open's row is the open card's head ("costs C today ...", cardStyle
+--       "current") followed, in the same card, by the room line, the reagent table
+--       (head + cols "profit" from row.layout; the stock of an item only at its
+--       first place), the two grey lines (only with pay columns), Crafts (line with
+--       input, chips from E.RowTotals(row, n, state.stock), "then make", "short:",
+--       "N crafts leave X" | "" with "You spend now X" at the right), "Never above",
+--       the sell-instead and the dearer-price lines.
 local ADDON_NAME, LazyProf = ...
 
 local V = {}
@@ -257,4 +285,328 @@ function V.StateRows(state, profName)
     if not judged and loading == 0 then rows[#rows + 1] = Line("No recipe can be judged.") end
     if #rows == 0 then return nil, true end
     return rows, true
+end
+
+-- The rows of the list and the open card ----------------------------------------
+
+local WHITE = { 1, 1, 1 }
+local PALE = { 1, 0.85, 0.45 }
+local RED = { 1, 0.3, 0.3 }
+local BLUE = { 0.45, 0.75, 1 }
+local ORANGE_CODE, GOLD_CODE = "|cffff8000", "|cffffd100"
+
+local UNJUDGED_WHY = {
+    noVendor = "they sell to no vendor", noPrice = "a reagent has no price", old = "a price is too old",
+    bound = "a reagent cannot be bought", loading = "their data is loading", odd = "the game lists them oddly",
+}
+
+local function Report() return LazyProf.ProfitReport end
+local function Money(copper) return Report().Money(copper) end
+
+local function CardKey(row) return "profit:" .. row.recipe.id end
+
+-- A row whose sale is a vendor's: vendor mode, or no auction price counted.
+local function SoldToVendor(row, mode) return mode ~= "auction" or row.saleInfo == nil end
+
+-- Line 2 of a row; `today` in the open card's head.
+local function CostLine(row, mode, today)
+    local text = "costs " .. Money(row.C) .. (today and " today" or "")
+    local potential = not SoldToVendor(row, mode)
+    local ret = V.Return(row)
+    if ret then text = text .. " - returns " .. ret .. "%" .. (potential and " if it sells" or "") end
+    if potential then return text .. " - lowest listing less the cut " .. Money(row.S) end
+    return text .. " - a vendor pays " .. Money(row.S)
+end
+
+local function Outcomes(row, mode, Z)
+    local under = "under " .. Money(Z)
+    if SoldToVendor(row, mode) then
+        if row.leaves < 0 then return { { caption = "loses", text = Money(-row.leaves), color = RED } } end
+        if row.leaves < Z then return { { caption = "leaves", text = Money(row.leaves), color = PALE, under = under } } end
+        return { { caption = "leaves", text = Money(row.leaves), color = GREEN, under = "a craft, sure" } }
+    end
+    local unsold = V.Unsold(row)
+    return {
+        { caption = "if it sells", text = Money(row.leaves), color = BLUE, under = row.leaves < Z and under or nil },
+        { caption = "if not", text = (unsold > 0 and "+" or "") .. Money(unsold), color = unsold >= 0 and GREEN or RED },
+    }
+end
+
+local function Tags(row)
+    local tags, out = row.tags or {}, {}
+    if tags.batch then out[#out + 1] = "in multiples of " .. tags.batch end
+    if tags.range then out[#out + 1] = "makes " .. tags.range[1] .. " to " .. tags.range[2] .. ", counted " .. tags.range[1] end
+    for _, tool in ipairs(tags.needs or {}) do out[#out + 1] = "needs " .. tool end
+    if row.sellInstead then out[#out + 1] = "reagents sell for more" end
+    if row.disputed or tags.disagree then out[#out + 1] = "prices disagree" end
+    if tags.cooldown then out[#out + 1] = "cooldown" end
+    return out
+end
+
+local function Capital(text) return (text:gsub("^%l", string.upper)) end
+
+-- One recipe row, closed or as the open card's head.
+local function RecipeRow(row, mode, Z, ui, open, names)
+    local judged = row.group ~= "unjudged"
+    local desc = {
+        kind = "recipe", card = CardKey(row), icon = row.recipe.output, itemId = row.recipe.output,
+        text = row.recipe.name or ("recipe " .. row.recipe.id), recipeId = row.recipe.id,
+        toggle = open and "open" or "closed", cardStyle = open and "current" or nil,
+        tags = Tags(row), outcomes = {},
+    }
+    if judged then
+        desc.sub = CostLine(row, mode, open)
+        desc.outcomes = Outcomes(row, mode, Z)
+    elseif row.reason then
+        desc.sub = Report().ReasonText(row.reason, { names = names })
+    end
+    local id = row.recipe.id
+    desc.onClick = function() if ui.onRow then ui.onRow(id) end end
+    return desc
+end
+
+local function Grey(card, text, color, indent)
+    return { kind = "line", card = card, text = text, color = color or GREY, wrap = true, indent = indent }
+end
+
+-- The room line of the open card, and whether the table has pay-at-most columns.
+local function RoomLine(row, Z, names)
+    local R = Report()
+    if row.group == "unjudged" then
+        if not row.reason then return nil, false end
+        return Capital(R.ReasonText(row.reason, { names = names })) .. ".", false
+    end
+    if row.M_b == 0 then
+        local x = Money(row.leaves)
+        if row.leaves < 0 then x = "|cffff4d4d" .. x .. "|r" end
+        return "Every reagent has a vendor's price: a craft leaves " .. x .. " whatever the auction house does.", false
+    end
+    if row.group == "never" then
+        return "Cannot leave " .. Money(Z) .. " at any auction price: the reagents with a fixed price alone cost " ..
+            Money(math.ceil(row.F_b / row.batch)) .. ".", false
+    end
+    if row.group == "earns" then
+        return "Auction prices may rise " .. R.PercentValue(row.room) .. "% together and a craft still leaves " ..
+            Money(row.leavesAtPay) .. ".", true
+    end
+    return "Auction reagents must get " .. (-R.PercentValue(row.room)) .. "% cheaper. " ..
+        "Buy when they are at or under these figures:", true
+end
+
+local function CoversOne(have, units) return have >= math.ceil(units.n / units.d) end
+
+-- Today's small mark and the cell's tooltip for a bought market reagent.
+local function MarketMark(info)
+    if not info then return nil end
+    if info.yours then return GOLD_CODE .. "yours|r" end
+    if info.source and info.source:find("^TSM") then return "TSM" end   -- no field tells TSM apart
+    if info.ageDays and info.ageDays >= 1 and info.ageDays <= 2 then
+        return ORANGE_CODE .. info.ageDays .. "d|r"
+    end
+end
+
+-- The table rows of one layout entry and its parts; `seen` keeps the items
+-- whose stock is shown already (the engine uses it once).
+local function EntryRows(out, entry, ctx)
+    local R, card, pay = Report(), ctx.card, ctx.pay
+    local first = not ctx.seen[entry.itemId]
+    ctx.seen[entry.itemId] = true
+    local desc = { kind = "cols", layout = "profit", card = card, indent = math.min(entry.depth - 1, 3),
+        text = R.Units(entry.units) .. " " .. ctx.names(entry.itemId), itemId = entry.itemId,
+        icon = ctx.ui.icon and ctx.ui.icon(entry.itemId) or nil,
+        cols = { "", "", "", "" }, colColors = {}, colSubs = {}, colChecks = {}, colButtons = {} }
+
+    local have, covers
+    if entry.how == "make" then
+        have = entry.have
+        covers = entry.made and CoversOne(have, entry.made.units)
+    elseif entry.item then
+        have = entry.item.have
+        covers = CoversOne(have, entry.item.units)
+    end
+    if first and have then
+        desc.cols[1] = tostring(have)
+        if covers then desc.colChecks[1], desc.colColors[1] = true, GREEN end
+    end
+
+    if entry.how == "make" then
+        desc.tag = "make"
+        desc.cols[2], desc.colSubs[2] = Money(entry.each), "made"
+        local orBuy = entry.made and entry.made.orBuy
+        if pay and orBuy then desc.cols[3], desc.colSubs[3] = R.Fig(orBuy), "if bought" end
+    elseif entry.how == "bound" then
+        desc.cols[2] = "from your stock only"
+    elseif entry.kind == "fixed" then
+        desc.cols[2], desc.colSubs[2] = Money(entry.price), "vendor"
+        if pay then desc.cols[3] = "fixed price" end
+    elseif entry.kind == "market" then
+        local item, info = entry.item or {}, entry.info
+        desc.cols[2], desc.colSubs[2] = Money(entry.price), MarketMark(info)
+        if item.payAll and entry.price > item.payAll then desc.colColors[2] = ORANGE end
+        if pay then desc.cols[3], desc.cols[4] = R.Fig(item.payAll), R.Fig(item.paySingle) end
+        if ctx.ui.houseKey then
+            local itemId, ui = entry.itemId, ctx.ui
+            desc.colButtons[2] = {
+                tooltip = { { info and info.source or "price" }, { "Click to type your own price" } },
+                onClick = function() if ui.onPrice then ui.onPrice(itemId, desc) end end,
+            }
+        end
+    end
+    out[#out + 1] = desc
+
+    if entry.how == "make" and entry.parts then
+        local needs = entry.needs and #entry.needs > 0 and table.concat(entry.needs, ", ")
+        out[#out + 1] = Grey(card, needs and ("you make it at a " .. needs .. ", from:") or "you make it from:",
+            GREY, math.min(entry.depth, 3) * 10)
+        for _, part in ipairs(entry.parts) do EntryRows(out, part, ctx) end
+    end
+end
+
+-- Chips and lines of what n crafts take.
+local function CraftsRows(out, row, n, stock, ctx)
+    local card, ui, id = ctx.card, ctx.ui, row.recipe.id
+    out[#out + 1] = { kind = "line", card = card, text = "Crafts", after = "you buy:",
+        input = { text = tostring(n), onCommit = function(text) return ui.onCrafts and ui.onCrafts(id, text) end } }
+    local totals = LazyProf.ProfitEngine.RowTotals(row, n, stock or {})
+    if not totals then return end
+
+    local chips, makes, seen, short = {}, {}, {}, {}
+    for _, itemId in ipairs(totals.short) do short[itemId] = true end
+    local function Walk(entry)
+        local itemId = entry.itemId
+        local t = totals.items[itemId]
+        if t and not seen[itemId] then
+            seen[itemId] = true
+            local make = entry.how == "make" and totals.makes[itemId]
+            if make and make.crafts > 0 then
+                makes[#makes + 1] = { entry = entry, crafts = make.crafts }
+            elseif not short[itemId] then
+                local chip = { text = t.need .. " " .. ctx.names(itemId), itemId = itemId,
+                    icon = ui.icon and ui.icon(itemId) or nil }
+                if t.buy > 0 then chip.tag = "buy " .. t.buy else chip.check = true end
+                chips[#chips + 1] = chip
+            end
+        end
+        for _, part in ipairs(entry.parts or {}) do Walk(part) end
+    end
+    for _, entry in ipairs(row.layout or {}) do Walk(entry) end
+    if #chips > 0 then out[#out + 1] = { kind = "chips", card = card, chips = chips } end
+
+    for _, m in ipairs(makes) do
+        local maker = m.entry.maker
+        local units = m.crafts * (maker.qmin or 1)
+        local text = "then make " .. units .. " " .. ctx.names(m.entry.itemId)
+        local needs = m.entry.needs and #m.entry.needs > 0 and table.concat(m.entry.needs, ", ")
+        if m.crafts ~= units or needs then
+            text = text .. " (" .. m.crafts .. (m.crafts == 1 and " craft" or " crafts") ..
+                (needs and (", at a " .. needs) or "") .. ")"
+        end
+        out[#out + 1] = Grey(card, text, WHITE)
+    end
+    if #totals.short > 0 then
+        local list = {}
+        for i, itemId in ipairs(totals.short) do list[i] = ctx.names(itemId) end
+        out[#out + 1] = Grey(card, "short: " .. table.concat(list, ", ") .. " (from your stock only)", ORANGE)
+    end
+    local leave = LazyProf.ProfitEngine.CraftsLeave(row, n)
+    out[#out + 1] = { kind = "line", card = card, color = WHITE,
+        text = leave and (n .. " crafts leave " .. Money(leave)) or "",
+        right = "You spend now " .. Money(totals.spendNow), rightColor = WHITE }
+end
+
+local function OpenCard(out, row, state, mode, Z, ui, names)
+    local card = CardKey(row)
+    local room, pay = RoomLine(row, Z, names)
+    if room then out[#out + 1] = Grey(card, room, row.group == "unjudged" and ORANGE or WHITE) end
+
+    if row.layout and #row.layout > 0 then
+        local headCols = pay and { "Have", "Today", "buying all", "only this one missing" } or { "Have", "Today", "", "" }
+        out[#out + 1] = { kind = "head", card = card, layout = "profit", text = "Reagent", cols = headCols,
+            caption = pay and "Pay at most, each" or nil }
+        local ctx = { card = card, pay = pay, names = names, ui = ui, seen = {} }
+        for _, entry in ipairs(row.layout) do EntryRows(out, entry, ctx) end
+        if pay then
+            out[#out + 1] = Grey(card, "Buying all: holds when you buy every auction reagent at or under its figure.")
+            out[#out + 1] = Grey(card, "Only this one missing: for a single reagent, the rest at today's prices. " ..
+                "Do not use two of them at once.")
+        end
+    end
+
+    if row.tree then
+        CraftsRows(out, row, (ui.crafts or {})[row.recipe.id] or 1, state.stock,
+            { card = card, names = names, ui = ui })
+    end
+
+    local never = {}
+    for _, item in ipairs(row.items or {}) do
+        if item.never then never[#never + 1] = names(item.itemId) .. " " .. Money(item.never) end
+    end
+    if #never > 0 then
+        out[#out + 1] = Grey(card, "Never above (past these the craft loses money, buying all): " ..
+            table.concat(never, ", "))
+    end
+    if row.sellInstead then
+        out[#out + 1] = Grey(card, "Reagents worth more than the craft: the auction reagents of one craft would " ..
+            "sell for about " .. Money(row.sellInstead.reagents) .. " after the cut, if they sell (the crafted item " ..
+            "brings " .. Money(row.sellInstead.craft) .. ").")
+    end
+    if row.disputed and row.leavesDearer then
+        local list = {}
+        for i, itemId in ipairs(row.disputed) do list[i] = names(itemId) end
+        out[#out + 1] = Grey(card, "At the dearer price of " .. table.concat(list, ", ") .. " a craft leaves " ..
+            Money(row.leavesDearer) .. ".")
+    end
+end
+
+local function UnjudgedWhy(rows)
+    local why
+    for _, row in ipairs(rows) do
+        local reason = row.reason
+        local key = reason and reason.kind
+        if key == "noPrice" and reason.crafted then key = "noVendor" end
+        if not (key and UNJUDGED_WHY[key]) or (why and why ~= key) then return "open to see why" end
+        why = key
+    end
+    return why and UNJUDGED_WHY[why] or "open to see why"
+end
+
+local function Fold(out, name, text, rows, ctx)
+    if #rows == 0 then return end
+    local open = ctx.ui.folds and ctx.ui.folds[name]
+    local ui = ctx.ui
+    out[#out + 1] = { kind = "group", text = text, toggle = open and "open" or "closed", color = BLUE,
+        fold = name, onClick = function() if ui.onFold then ui.onFold(name) end end }
+    if open then
+        for _, row in ipairs(rows) do ctx.Recipe(row) end
+    end
+end
+
+function V.Rows(state, prefs, ui)
+    prefs, ui = prefs or {}, ui or {}
+    local head = state.head or {}
+    local mode = prefs.mode or head.mode or "vendor"
+    local Z = head.minLeave or 0
+    local names = ui.names or head.names or function(itemId) return "item " .. itemId end
+    local arranged = V.Arrange(state.result or {}, { sort = SortOf(prefs, mode), mode = mode, maxCost = prefs.maxCost })
+
+    local out = {}
+    local ctx = { ui = ui }
+    function ctx.Recipe(row)
+        local open = ui.open ~= nil and ui.open == row.recipe.id
+        out[#out + 1] = RecipeRow(row, mode, Z, ui, open, names)
+        if open then OpenCard(out, row, state, mode, Z, ui, names) end
+    end
+
+    for _, row in ipairs(arranged.shown) do ctx.Recipe(row) end
+    local lose = arranged.lose[1]
+    if lose then
+        Fold(out, "lose", #arranged.lose .. " lose money at today's prices (nearest: " ..
+            (lose.recipe.name or "") .. ", loses " .. Money(-lose.leaves) .. ")", arranged.lose, ctx)
+    end
+    if prefs.maxCost then
+        Fold(out, "over", #arranged.over .. " cost over " .. Money(prefs.maxCost) .. " a craft", arranged.over, ctx)
+    end
+    Fold(out, "unjudged", #arranged.unjudged .. " cannot be judged: " .. UnjudgedWhy(arranged.unjudged),
+        arranged.unjudged, ctx)
+    return out
 end
