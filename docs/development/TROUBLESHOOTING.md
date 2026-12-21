@@ -15,6 +15,7 @@ Run these in-game to check addon health:
 /lp diag               -- List available diagnostics
 /lp diag learned       -- Dump learned-recipe detection state (copyable window; Classic-family clients)
 /lp diag forever       -- Dump WoW Forever client facts and adapter results (copyable window)
+/lp diag profit [auction] [x<N>] [<amount>] -- Your learned recipes of the open (or last read) profession judged for profit (copyable window; WoW Forever)
 /lp diag prices        -- List every reagent price of the path, where it came from and which route was kept (copyable window)
 /lp diag merchant      -- At a merchant: what it sells as LazyProf reads it, and what would be bought (copyable window)
 /lp diag trainer       -- At a profession trainer: what it lists as LazyProf reads it, and what is remembered (copyable window)
@@ -104,7 +105,7 @@ prints `SECTION ERROR: <section>: <message>` and the other sections still print.
 | `check: skipped - ...` | The window shows another player's, a guild or an NPC list, or a profession without recipe data: nothing to check. |
 | `check difficulty at skill S (+M): agree=A differ=D sample(id:client/craftlib)=[...]` | For learned recipes: the difficulty the client shows at your skill (`S` includes the profession's skill modifier `M`) against the one CraftLib's thresholds give. `optimal` = orange, `medium` = yellow, `easy` = green, `trivial` = gray; `belowOrange` = you know the recipe but your skill is below CraftLib's orange level, so that level is too high. Differences mean a wrong threshold in the data. |
 | `check gray (client maxTrivialLevel): agree=A differ=D noClientValue=N sample(...)` | The skill at which the client says the recipe turns gray against CraftLib's gray level. `noClientValue` counts recipes for which the client gives none. |
-| `check reagents: agree=A differ=D errors=E sample(id)=[...]` | The client's reagent list (basic reagents and counts) against CraftLib's. `errors` counts recipes whose reagent list the client could not give. |
+| `check reagents: agree=A differ=D errors=E sample(id)=[...]` | The client's reagent list (the basic reagents a craft requires, and counts) against CraftLib's. `errors` counts recipes whose reagent list the client could not give. |
 | `check product: agree=A differ=D sample(id:client/craftlib)=[...]` | The item the recipe crafts according to the client against CraftLib's item id (recipes without an item, like enchants, are left out). |
 
 If the check lines show differences, paste the whole output: the sampled recipe ids
@@ -242,6 +243,93 @@ Syndicator addon only; without it only the bags of the character you play count.
 | `syndicator alts: counted "A-Realm", ...; not counted "B-Realm" (other faction), ...` | Which characters count as alts, by the scan's own rule: the same realm and the same faction as the character you play, as Syndicator recorded both. The reason is given for each one that does not count (`other faction`, `other realm`, `faction unknown`, `realm unknown`, `no details`, `no record`; every alt says `the played character's realm or faction is unknown` when Syndicator has no details for you). Soulbound items of a counted alt are left out. |
 | `syndicator item fields: isBound=... itemCount=... itemID=... ...` | The plain fields of the first item Syndicator stores for you (bags, then bank); text longer than 30 characters (an item link) is shown by its length. `isBound` is the field the scan reads to leave an alt's soulbound items out; if it is missing here, Syndicator stores no such mark and an alt's soulbound items still count. `no stored item` when Syndicator has none. |
 | `SECTION ERROR: adapter: ..` / `SECTION ERROR: stock: ..` / `SECTION ERROR: bags: ..` | A part of the dump failed; the rest still prints. |
+
+### `/lp diag profit` - which recipes earn
+
+**When to use:** to see which of your learned recipes earn when the reagents are bought and the
+result is sold, and how much to pay per reagent at most; or when a figure of that report looks
+wrong. WoW Forever only: on another client the command prints one line and does nothing.
+
+`/lp diag profit [auction] [x<N>] [<amount>]`, in any order, for this one run only:
+
+| Argument | Meaning |
+|----------|---------|
+| (none) | Sell to a vendor; a craft must leave at least 10s. |
+| `auction` / `vendor` | Where the crafted item is sold. An auction sale is potential: nothing says how many will sell. |
+| `x20` | Also count need, have and to buy for 20 crafts (1 to 10000). |
+| `20s`, `1g50s`, `0`, `150` | What a craft must leave at least; a plain number is copper. |
+
+Open the profession window once and run the command: LazyProf saves the list of recipes the game
+gives. After that the command also works with the window closed, for the profession this
+character read last. Run it with each profession open once, so that reagents made by another of
+your professions are known. Prices come from Auctionator or TSM: scan the auction house first.
+
+**The top lines**
+
+| Line | Meaning |
+|------|---------|
+| `diag profit: <profession> sell to=vendor a craft must leave at least 10s` | What was judged and how; `crafts=N` at the end when `x<N>` was given. |
+| `book: build .. recipes=N learned=N read in N ms` | The recipe list was read from the game just now. `saved book of <date>` instead: the saved one was used. It is read again with the window open after a game update, or when the number of recipes changed. If the build is not the one you play, open the profession and run the command again. |
+| `books saved: ..` | The professions with a saved recipe list. A reagent is made only through a recipe of these that this character has learned. |
+| `prices: Auctionator=.. TSM=..; auction prices of today from Auctionator: A of the B reagents of these recipes that have an auction price` | Which price addons are there, and how many of the prices are of today. TSM does not say how old its prices are, so they are never counted as today's. `no price addon found`: nothing sold only at auction can be judged. |
+| `items loading: N` | The game had not sent the data of N items yet. Run the command again in a moment. |
+| `stock: bags only` | Bank or alts are asked for in the options, but only the bags count without Syndicator. |
+| `pay at most: ..` and the three lines under it | How to read the figures (below). |
+| `recipes that leave at least, today: 0c N, 5s N, ..` | How many judged recipes leave that much a craft at the prices used here. |
+| `sell to auction: potential - ..` | With `auction` only: what the sale price does not say. |
+
+**The four groups**
+
+| Group | Meaning |
+|-------|---------|
+| `== Earns today (N) ==` | A craft leaves at least the amount asked for. The one that leaves most comes first. |
+| `== Earns when prices fall (N) ==` | It would leave that amount if the auction prices were lower. The nearest comes first. |
+| `== Cannot be judged (N) ==` | One reason per recipe and no figures: no price, a price too old (3 days or more, or of unknown age), an item that cannot be bought and that you have too little of, data still loading, something that is not an item, or nobody buys the result. |
+| `== Never leaves 10s (N) ==` | What the merchant and unbuyable reagents cost leaves no room, whatever the auction house asks. |
+
+With `auction`, the first two titles add `auction sales are potential`, and in each group a recipe
+whose sale price two sources disagree on comes last.
+
+**A recipe and its reagents**
+
+| Line | Meaning |
+|------|---------|
+| `<recipe>: costs C sells for S leaves A to B room +16%` | One craft. `B` is what is left at the prices listed under it, `A` what is left when every auction reagent costs its "buying all" figure. `room`: how much all auction prices together may rise; with a minus, how much they must fall. Reagents you own count at the same price, not as free. |
+| `.. every reagent has a fixed price, nothing to pay at most` | All reagents come from merchants or cannot be bought. |
+| `(if it does not sell: a vendor pays V, leaves L)` | With `auction`: the sure outcome, which can be a loss. `(sold to a vendor: ..)` says why the vendor's price was counted instead of the auction price. |
+| `  16 x <reagent> at 3s 50c (Auctionator, today) market \| pay at most .. \| have N` | Units a craft needs, the price used, where it comes from and how old it is, the three figures explained below, and how many you own. `fixed` instead of `market`: a merchant's price, with no figures. `sources disagree`: Auctionator and TSM are far apart. |
+| `  2 x <reagent> cannot be bought, counted at the .. a vendor pays for it` | A bound reagent. Only what you own can be used. |
+| `  makes 2 x <reagent> with <recipe>; or buy it for at most ..` | Making it is cheaper than buying it, or it has no price that counts. The reagents listed are those of making it. |
+| `  above pay at most: ..` | In "Earns when prices fall": the reagents that are too dear today. |
+| `  stock: enough for N crafts` | What you own covers N crafts with nothing to buy. |
+| `  holds for N crafts only: ..` | A reagent that cannot be bought runs out after N crafts. |
+| `  for N crafts: <reagent> need .. have .. to buy ..` | With `x<N>`: the totals, `to make ..` for a reagent you make. |
+| `  You spend now: ..` | With `x<N>`: what the units still to buy cost at the prices above. `without <item>`: that one cannot be bought and is not in the sum. |
+| `  left over: ..`, `  cannot be bought: ..` | With `x<N>`: made reagents not used up, and bound reagents you are short of. |
+| `  the figures of a craft do not hold for N crafts: ..` | With `x<N>`: why the cost of one craft times N is not what N crafts cost. |
+| `  reagents worth more than the craft: ..` | You own some of the reagents, and those of one craft would bring more at auction than the crafted item does, if they sell. |
+| `  tags: ..` | `cooldown`; `makes 1-3` (the lowest number is counted); `figures hold for crafts in multiples of N` (a made reagent comes several at a time); `needs: Anvil` (a tool or place). |
+
+**How to read "pay at most"**
+
+- `buying all`: the figures of one recipe belong together. Buy every auction reagent at or under its
+  figure and a craft leaves at least the amount asked for. Do not mix figures of two different days.
+- `if only this one is missing`: the highest price for this reagent alone, with all others at the
+  prices listed. Use it for one reagent, never for two at once.
+- `never above, buying all`: when every auction reagent costs this much a craft leaves nothing; past it
+  the craft loses money.
+- `-` means there is no price worth paying.
+
+**`== Book facts (to confirm in game) ==`** counts what the game said about the recipes of this
+profession, learned or not:
+
+| Line | Meaning |
+|------|---------|
+| `recipes with an output item` / `making several a craft` / `with a range` | Recipes that make an item, that make at least 2 a craft, and whose number varies. |
+| `with a cooldown: N (calls: ..)` | Recipes with a cooldown, and whether the client had each of the two calls that tell (`?`: not noted when the book was read). |
+| `with a non-item reagent` | Recipes that need something that is not an item, such as a currency. |
+| `Cured Thick Hide (10482) in the book` / `Wild Leather Leggings (10572): ..` | Two Leatherworking recipes to compare with the profession window. |
+| `bound reagents met: <item id>=<bind type>, ..` | Reagents of the judged recipes that cannot be bought, with the bind type the client reports. |
 
 ### Adding a new diagnostic
 

@@ -4,6 +4,10 @@ All notable changes to LazyProf will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `/lp diag profit` (WoW Forever): which of your learned recipes earn when the reagents are bought and the result is sold to a vendor or at the auction house, with the most worth paying per reagent.
+
 ## [0.14.0] - 2026-12-03
 
 **Requires Auctionator or TSM for prices.**
