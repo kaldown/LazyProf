@@ -6,7 +6,9 @@ local Constants = LazyProf.Constants
 LazyProf.defaults = {
     profile = {
         -- Craft for profit: a craft must leave at least minLeave copper; sell to vendor | auction
-        profit = { minLeave = 1000, mode = "vendor" },
+        -- view: the Profit tab is on; sort: leaves | return | unsold; maxCost: copper or
+        -- none (no key: the saved-settings library cannot hold nil as a default)
+        profit = { minLeave = 1000, mode = "vendor", view = false, sort = "leaves" },
         -- Pathfinding
         strategy = Constants.STRATEGY.CHEAPEST,
         materialResolution = Constants.MATERIAL_RESOLUTION.COST_COMPARE,
@@ -94,6 +96,7 @@ LazyProf.defaults = {
 -- settings.
 LazyProf.RESET_MESSAGE = "Settings reset to defaults. Also cleared: the vendor prices and trainers LazyProf has seen; "
     .. "every character's targets, chosen recipes, remembered routes, and craft-or-buy choices; "
+    .. "your own auction prices; the recipe lists read for the Profit tab; "
     .. "window positions; the known recipes (read again when you open each profession)."
 
 -- The stock options say "Requires: Syndicator" and are greyed out while it
@@ -378,6 +381,27 @@ LazyProf.options = {
                 },
             },
         },
+        profit = {
+            name = "Craft for profit",
+            type = "group",
+            order = 2.5,
+            hidden = function() return LazyProf.ClientFamily ~= "forever" end,
+            args = {
+                profitView = {
+                    name = "Profit view",
+                    desc = "Adds a Profit tab: the recipes you know, sorted by what a craft leaves.",
+                    type = "toggle",
+                    order = 1,
+                    width = "full",
+                    get = function() return LazyProf.db.profile.profit.view == true end,
+                    set = function(_, v)
+                        LazyProf.db.profile.profit.view = v and true or false
+                        local window = LazyProf.GuideWindow
+                        if window and window.OnProfitOption then window:OnProfitOption() end
+                    end,
+                },
+            },
+        },
         pricing = {
             name = "Pricing",
             type = "group",
@@ -545,7 +569,8 @@ LazyProf.options = {
                     desc = "Reset all settings to defaults. This also clears the vendor " ..
                            "prices and trainers LazyProf has seen, every character's " ..
                            "targets, chosen recipes, remembered routes and craft-or-buy " ..
-                           "choices, window positions and the known recipes " ..
+                           "choices, your own auction prices, the recipe lists read for the Profit tab, " ..
+                           "window positions and the known recipes " ..
                            "(read again when you open each profession).\n\n" ..
                            "Same as /lp reset",
                     type = "execute",
@@ -554,7 +579,8 @@ LazyProf.options = {
                     confirmText = "Reset all settings to their defaults? This also clears the vendor " ..
                                   "prices and trainers LazyProf has seen, every character's " ..
                                   "targets, chosen recipes, remembered routes and craft-or-buy " ..
-                                  "choices, window positions and the known recipes " ..
+                                  "choices, your own auction prices, the recipe lists read for the Profit tab, " ..
+                                  "window positions and the known recipes " ..
                                   "(read again when you open each profession).",
                     func = function()
                         LazyProf:ResetSettings()
