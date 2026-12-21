@@ -1208,8 +1208,56 @@ T.section("batch: a maker at two places", function()
     T.check("two places: a craft that is not a whole batch still costs more", Spend(R, tree, 1, PRICES) == 2000
         and Spend(R, tree, 3, PRICES) == 4200)
 
-    -- Random trees of the same shape: J needs X directly (and maybe through C at two
-    -- levels down) and through A <- B three levels down, where X's part P is bought.
+    -- One cost at both places: R needs 1 X and 1 Y, Y is made from 1 X, X two at a
+    -- time from 2 P bought at 10s at both depths. The two half crafts share what one
+    -- craft of X leaves over, so every number of crafts is already exact (the batch
+    -- used to be 1, C 2000). The engine takes the sure batch, 2; no figure of a craft
+    -- differs by it: each is worked out here from the sums of one craft.
+    local function OneCost(extra, minLeave)
+        local J = Recipe(1, 200, 1, { { 201, 1 }, { 202, 1 } })
+        for _, pair in ipairs(extra) do J.reagents[#J.reagents + 1] = { itemId = pair[1], count = pair[2] } end
+        local list = { [1] = J, [2] = Recipe(2, 202, 1, { { 201, 1 } }), [3] = Recipe(3, 201, 2, { { 203, 2 } }) }
+        local o = { recipes = list, minLeave = minLeave, facts = { [200] = { sell = 5000, bind = 0 } },
+                    prices = { [203] = market(1000), [204] = fixed(300), [205] = market(70) } }
+        return J, JudgeOne(J, o), E.Tree(J, Ctx(o))
+    end
+    local ONE_COST_PRICES = { [203] = 1000, [204] = 300, [205] = 70 }
+    for name, case in pairs({ ["as found"] = { {}, 0 }, ["with more reagents"] = { { { 204, 1 }, { 205, 3 } }, 500 } }) do
+        local J, one, oneTree = OneCost(case[1], case[2])
+        local Z, S = case[2], one.S
+        -- the sums of one craft, from the units of each item a craft takes
+        local F1, M1 = 0, 0
+        for _, item in ipairs(one.items) do
+            local n = item.units.n / item.units.d
+            if item.kind == "market" then M1 = M1 + n * item.price else F1 = F1 + n * item.price end
+        end
+        local budget1, atPay1, same = S - Z - F1, F1, true
+        for _, item in ipairs(one.items) do
+            if item.kind == "market" then
+                local n = item.units.n / item.units.d
+                local payAll = math.floor(budget1 * item.price / M1)
+                same = same and item.payAll == payAll and item.never == math.floor((S - F1) * item.price / M1)
+                    and item.paySingle == math.floor((budget1 - (M1 - n * item.price)) / n)
+                atPay1 = atPay1 + n * payAll
+            end
+        end
+        same = same and one.leavesAtPay == S - math.ceil(atPay1) and one.C == math.ceil(F1 + M1)
+        T.check("one cost at two places, " .. name .. ": the sure batch of 2", one.group == "earns" and one.batch == 2
+            and one.tags.batch == 2, tostring(one.batch))
+        T.eq("one cost at two places, " .. name .. ": a whole batch buys what the figures say",
+            Spend(J, oneTree, 2, ONE_COST_PRICES), one.F_b + one.M_b)
+        T.check("one cost at two places, " .. name .. ": the figures are those of one craft", same,
+            Figures(one, "payAll") .. " | " .. Figures(one, "paySingle") .. " | " .. Figures(one, "never")
+            .. " | " .. tostring(one.leavesAtPay))
+        T.check("one cost at two places, " .. name .. ": one and three crafts are already exact",
+            Spend(J, oneTree, 1, ONE_COST_PRICES) == F1 + M1 and Spend(J, oneTree, 3, ONE_COST_PRICES) == 3 * (F1 + M1))
+    end
+    local _, asFound = OneCost({}, 0)
+    T.check("one cost at two places: C as before", asFound.C == 2000 and asFound.leaves == 3000
+        and Item(asFound, 203).payAll == 2500, tostring(asFound.C))
+
+    -- Random trees of the same shape: J needs X directly (and maybe through item 106
+    -- two levels down) and through A <- B three levels down, where X's part P is bought.
     math.randomseed(20261223)
     local random = math.random
     local wrongOne, wrongMore, wider = nil, nil, 0

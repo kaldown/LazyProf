@@ -18,9 +18,12 @@
 --         facts(itemId) -> { sell, bind } | nil (loading), bound(facts) -> bool,
 --         stock = { [itemId] = n }, crafts = n | nil }
 --
--- Money: every figure is whole copper for a batch (the smallest number of
--- crafts for which every made reagent comes in whole crafts at every place of the
--- tree it is used). Units are exact
+-- Money: every figure is whole copper for a batch: the smallest number of crafts
+-- for which every made reagent comes in whole crafts at every place of the tree it
+-- is used. That is always enough; where two places make the same thing at one cost
+-- a smaller number can already be exact, and the engine takes the sure one. No
+-- figure of a craft differs by it (they are the same for any multiple of a number
+-- that is exact). Units are exact
 -- fractions; a float is used only to compare making against buying. A price
 -- with a fraction of a copper is rounded up before it counts.
 --
@@ -370,8 +373,12 @@ end
 ---------------------------------------------------------------------------
 -- The smallest number of crafts for which every made reagent comes in whole
 -- crafts at every place it is used (and every leaf in whole units). E.Need crafts
--- each place on its own, so a maker's crafts summed over its places are not enough:
--- two half crafts are one craft summed, but two crafts bought.
+-- each place on its own, so a maker's crafts summed over its places are not enough
+-- where the places make it at different costs: two half crafts are one craft
+-- summed, but E.Need makes that craft with the parts of the place it reaches first.
+-- Where they make it at one cost, what one craft leaves over serves the other and
+-- the summed crafts were already exact; whole crafts at every place is still
+-- enough, and no figure of a craft differs by it.
 local function Batch(tree)
     local batch = 1
     for _, made in ipairs(tree.made) do
