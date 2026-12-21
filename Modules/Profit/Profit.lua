@@ -329,19 +329,6 @@ function Profit:Invalidate()
     generation = generation + 1
 end
 
--- A price of the player's own changes what a craft costs.
-do
-    local Prices = LazyProf.ProfitPrices
-    local setYours = Prices and Prices.SetYours
-    if setYours then
-        function Prices:SetYours(...)
-            local ok, why = setYours(self, ...)
-            if ok then Profit:Invalidate() end
-            return ok, why
-        end
-    end
-end
-
 -- The book of profKey: read from the window when it shows this character's own
 -- list of that profession, else the saved one.
 local function TabBook(profKey)

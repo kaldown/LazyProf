@@ -137,6 +137,8 @@ function ProfitPrices:SetYours(itemId, copper)
         all[house][itemId] = { price = copper, day = math.floor(LazyProf.Client:Now() / 86400) }
     end
     self:BeginRun()
+    -- A price of the player's own changes what a craft costs: the Profit tab judges again.
+    if LazyProf.Profit and LazyProf.Profit.Invalidate then LazyProf.Profit:Invalidate() end
     return true
 end
 

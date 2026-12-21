@@ -715,11 +715,14 @@ T.section("tab state: a price of your own or an auction house visit judges again
     T.check("yours: a refused price changes nothing", addon.ProfitPrices:SetYours(LEATHER, -1) == false)
     Profit:TabState("leatherworking")
     T.eq("yours: kept after a refused price", calls.n, 2)
+    T.check("yours: cleared", addon.ProfitPrices:SetYours(LEATHER, nil) == true)
+    Profit:TabState("leatherworking")
+    T.eq("yours: a cleared price judges again", calls.n, 3)
     _G.LibStub = function() return { NewAddon = function(_, a) return a end } end
     assert(loadfile("Core/Init.lua"))("LazyProf", addon)
     addon:OnAuctionHouseShown()
     Profit:TabState("leatherworking")
-    T.eq("yours: at the auction house judged again", calls.n, 3)
+    T.eq("yours: at the auction house judged again", calls.n, 4)
 end)
 
 T.section("tab state: what the tab shows instead of rows", function()
