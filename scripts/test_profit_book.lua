@@ -22,6 +22,7 @@ g.profitBooks = nil
 
 local calls, build, count, line, now, known = 0, "1.60.1.71037", 3, "leatherworking", 1000, { [10572] = true }
 local nilBook = false
+local ranks = { leatherworking = 250, tailoring = 1, alchemy = 1 }
 local function bookFor(key)
     return { key = key, count = count, ms = 4, cooldownCalls = { recipe = true, spell = false }, recipes = {
         [10572] = { id = 10572, name = "Wild Leather Leggings", learned = true, output = 15, qmin = 1, qmax = 1,
@@ -36,6 +37,7 @@ LazyProf.Client = {
     BuildString = function() return build end,
     GetLine = function() return line end,
     KnownRecipeIds = function() return known end,
+    ProfessionRank = function(_, key) if ranks[key] then return ranks[key], 300 end return 0, nil end,
     Now = function() return now end,
 }
 
@@ -92,6 +94,15 @@ T.section("learned", function()
         Book:Learned("leatherworking") == planner.leatherworking)
     LazyProf.Client.IsOpen = nil
     line = "tailoring"
+    ranks.leatherworking = nil
+    T.check("learned: a dropped profession has none, whatever the saved map says",
+        next(Book:Learned("leatherworking")) == nil and planner.leatherworking[111] == true)
+    T.check("has: not a dropped profession", Book:Has("leatherworking") == false)
+    line = "leatherworking"
+    T.check("has: the profession the window shows", Book:Has("leatherworking") == true)
+    line = "tailoring"
+    ranks.leatherworking = 250
+    T.check("has: a trained profession, its window closed", Book:Has("leatherworking") == true)
     T.check("learned: nothing known gives an empty set", next(Book:Learned("alchemy")) == nil)
     line = "leatherworking"
     Book:Capture("leatherworking")

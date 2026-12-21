@@ -5,7 +5,10 @@
 --   ProfitBook:Capture(profKey)   saved, how: reads the game when the window shows
 --                                 profKey and the saved book is missing or out of
 --                                 date (another build or recipe count)
---   ProfitBook:Learned(profKey)   { [recipeId] = true }
+--   ProfitBook:Has(profKey)       whether this character has the profession now
+--   ProfitBook:Learned(profKey)   { [recipeId] = true }; empty for a profession
+--                                 this character does not have (any more)
+--   ProfitBook:Current(saved)     whether a saved book is of the running game build
 --   ProfitBook:Last()             the profession read last by this character
 --   ProfitBook:All()              { [profKey] = saved }
 --   ProfitBook:ReagentSet()       { [itemId] = true } over every saved book
@@ -67,7 +70,19 @@ function ProfitBook:Capture(profKey)
     return saved, { read = true, ms = book.ms }
 end
 
+function ProfitBook:Has(profKey)
+    if ShowsProfession(profKey) then return true end
+    local Client = LazyProf.Client
+    return Client ~= nil and Client.ProfessionRank ~= nil and (Client:ProfessionRank(profKey) or 0) > 0
+end
+
+function ProfitBook:Current(saved)
+    return saved.build == LazyProf.Client:BuildString()
+end
+
 function ProfitBook:Learned(profKey)
+    -- The planner's saved map outlives a dropped profession.
+    if not self:Has(profKey) then return {} end
     local Client = LazyProf.Client
     if Client and Client.KnownRecipeIds and ShowsProfession(profKey) then
         return Client:KnownRecipeIds(profKey)

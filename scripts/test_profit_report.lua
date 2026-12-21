@@ -94,18 +94,28 @@ T.section("head", function()
     local saved = R.Lines(Result(), Head({ book = { build = "71037", count = 434, learned = 74, savedAt = "2026-12-20" } }))
     T.eq("head: line 2 saved", saved[2], "book: build 71037 recipes=434 learned=74 saved book of 2026-12-20")
     T.eq("head: line 3", lines[3], "prices: Auctionator=yes TSM=no; auction prices of today from Auctionator: 3 of the 4 reagents of these recipes that have an auction price")
-    T.eq("head: pay at most line", lines[4], "pay at most: from today's prices; the figures of one recipe belong together")
-    T.eq("head: legend 1", lines[5], "  buying all: holds when every auction reagent is bought at or under its figure; if only this one is missing: the rest at today's prices; never above, buying all: past it the craft loses money")
-    T.eq("head: legend 2", lines[6], "  leaves A to B: A when every reagent costs its buying-all figure, B at today's prices; room: how much all prices together may rise (or must fall, with a minus)")
-    T.eq("head: legend 3", lines[7], "  owned reagents count at today's price, not as free")
-    T.eq("head: counts", lines[8], "recipes that leave at least, today: 0c 5, 5s 4, 10s 3, 20s 2, 50s 1")
+    T.eq("head: pay at most line", lines[4], "pay at most: from the prices shown here; the figures of one recipe belong together")
+    T.eq("head: legend 1", lines[5], "  buying all: holds when every auction reagent is bought at or under its figure; if only this one is missing: the rest at the prices shown; never above, buying all: past it the craft loses money")
+    T.eq("head: legend 2", lines[6], "  leaves A to B: A when every reagent costs its buying-all figure, B at the prices shown; room: how much all prices together may rise (or must fall, with a minus)")
+    T.eq("head: legend 3", lines[7], "  owned reagents count at the price shown, not as free")
+    T.eq("head: counts", lines[8], "recipes that leave at least, at the prices shown: 0c 5, 5s 4, 10s 3, 20s 2, 50s 1")
     T.eq("head: with crafts", R.Lines(Result(), Head({ crafts = 10 }))[1],
         "diag profit: Leatherworking sell to=vendor a craft must leave at least 20s crafts=10")
-    T.check("head: no loading line when nothing loads", not Contains(lines, "items loading"))
+    T.check("head: no loading line when nothing loads", not Contains(lines, "names loading"))
     T.check("head: loading line", Has(R.Lines(Result(), Head({ loading = 3 })),
-        "items loading: 3 - run the command again in a moment"))
+        "items or names loading: 3 - run the command again in a moment"))
     T.check("head: saved books line", Has(R.Lines(Result(), Head({ books = { "Alchemy", "Leatherworking" } })),
         "books saved: Alchemy, Leatherworking - reagents are made only through learned recipes of these; open a profession and run the command to add its book"))
+    local old = R.Lines(Result(), Head({ books = { "Alchemy", "Cooking" }, oldBooks = { "Alchemy", "Cooking" } }))
+    T.eq("head: books of another build follow the books line", old[4],
+        "  not used, read under another game version: Alchemy, Cooking - open their windows and run the command again")
+    T.check("head: no such line without one", not Contains(R.Lines(Result(), Head({ books = { "Alchemy" }, oldBooks = {} })),
+        "another game version"))
+    local none = R.Lines(Result(), Head({ book = { build = "71037", count = 434, learned = 0, ms = 12 } }))
+    T.eq("head: no learned recipe known", none[3],
+        "no learned recipe known: open the profession window and run the command again")
+    T.check("head: then no empty groups, but the book facts", not Contains(none, "== Earns") and not Contains(none, "== Never")
+        and Contains(none, "== Book facts"))
     T.check("head: no price addon", Has(R.Lines(Result(), Head({ sources = { auctionator = false, tsm = false } })),
         "prices: no price addon found - install Auctionator or TSM"))
     T.check("stock: bags only line", Has(R.Lines(Result(), Head({ bagsOnly = true })),

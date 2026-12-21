@@ -8,6 +8,7 @@
 --
 -- head = { profession, mode = "vendor" | "auction", minLeave, crafts,
 --          book = { build, count, learned, ms, savedAt }, books = { name, ... },
+--          oldBooks = { name, ... } (saved under another game build, not used),
 --          sources = { auctionator, tsm }, todayCount, marketCount, bagsOnly,
 --          loading, cooldownCalls = { recipe, spell }, names(itemId) -> s,
 --          facts = { withOutput, several, range, cooldown, notItem, has10482,
@@ -124,6 +125,14 @@ local function HeadLines(result, head, out)
             " - reagents are made only through learned recipes of these; open a profession and run the command to add its book"
     end
 
+    if head.oldBooks and #head.oldBooks > 0 then
+        out[#out + 1] = "  not used, read under another game version: " .. table.concat(head.oldBooks, ", ") ..
+            " - open their windows and run the command again"
+    end
+    if book.learned == 0 then
+        out[#out + 1] = "no learned recipe known: open the profession window and run the command again"
+    end
+
     if not head.sources.auctionator and not head.sources.tsm then
         out[#out + 1] = "prices: no price addon found - install Auctionator or TSM"
     else
@@ -132,24 +141,24 @@ local function HeadLines(result, head, out)
             " of the " .. head.marketCount .. " reagents of these recipes that have an auction price"
     end
     if (head.loading or 0) > 0 then
-        out[#out + 1] = "items loading: " .. head.loading .. " - run the command again in a moment"
+        out[#out + 1] = "items or names loading: " .. head.loading .. " - run the command again in a moment"
     end
     if head.bagsOnly then
         out[#out + 1] = "stock: bags only - install Syndicator to count the bank and alts"
     end
-    out[#out + 1] = "pay at most: from today's prices; the figures of one recipe belong together"
+    out[#out + 1] = "pay at most: from the prices shown here; the figures of one recipe belong together"
     out[#out + 1] = "  buying all: holds when every auction reagent is bought at or under its figure; " ..
-        "if only this one is missing: the rest at today's prices; " ..
+        "if only this one is missing: the rest at the prices shown; " ..
         "never above, buying all: past it the craft loses money"
-    out[#out + 1] = "  leaves A to B: A when every reagent costs its buying-all figure, B at today's prices; " ..
+    out[#out + 1] = "  leaves A to B: A when every reagent costs its buying-all figure, B at the prices shown; " ..
         "room: how much all prices together may rise (or must fall, with a minus)"
-    out[#out + 1] = "  owned reagents count at today's price, not as free"
+    out[#out + 1] = "  owned reagents count at the price shown, not as free"
 
     local counts = {}
     for _, step in ipairs(LEAVE_STEPS) do
         counts[#counts + 1] = Money(step) .. " " .. (result.counts[step] or 0)
     end
-    out[#out + 1] = "recipes that leave at least, today: " .. table.concat(counts, ", ")
+    out[#out + 1] = "recipes that leave at least, at the prices shown: " .. table.concat(counts, ", ")
 
     if head.mode == "auction" then
         out[#out + 1] = "sell to auction: potential - counts the lowest listed price less the cut and says " ..
@@ -353,7 +362,9 @@ end
 function R.Lines(result, head)
     local out = {}
     HeadLines(result, head, out)
-    for _, group in ipairs({ "earns", "falls", "unjudged", "never" }) do
+    -- Without a learned recipe there is nothing to group; the head says so.
+    local groups = head.book.learned == 0 and {} or { "earns", "falls", "unjudged", "never" }
+    for _, group in ipairs(groups) do
         local rows = result.groups[group]
         out[#out + 1] = Title(group, #rows, head)
         for _, row in ipairs(rows) do

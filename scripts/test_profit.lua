@@ -61,6 +61,9 @@ local function Setup()
     env.age = {}
     env.facts = { [LEGGINGS] = { sell = 11585, bind = 2 } }
     env.requests = {}
+    env.names = DeepCopy(NAMES)
+    env.build = "1.60.1.71139"
+    env.ranks = { leatherworking = 250, tailoring = 100 }   -- the professions this character has
     env.window = {
         leatherworking = {
             [10572] = Recipe(10572, "Wild Leather Leggings", LEGGINGS, { { LEATHER, 16 }, { HIDE, 2 }, { WILDVINE, 2 } }),
@@ -84,9 +87,10 @@ local function Setup()
             for id, r in pairs(Listed() or {}) do if r.learned then known[id] = true end end
             return known
         end,
-        BuildString = function() return "1.60.1.71139" end,
+        BuildString = function() return env.build end,
+        ProfessionRank = function(_, key) if env.ranks[key] then return env.ranks[key], 300 end return 0, nil end,
         Now = function() return 5000 end,
-        GetItemInfo = function(_, id) return NAMES[id] end,
+        GetItemInfo = function(_, id) return env.names[id] end,
         ItemFacts = function(_, id)
             env.requests[id] = (env.requests[id] or 0) + 1
             local f = env.facts[id]
@@ -158,11 +162,11 @@ T.section("run, window open", function()
         "book: build 1.60.1.71139 recipes=2 learned=1 read in 12 ms",
         "books saved: leatherworking - reagents are made only through learned recipes of these; open a profession and run the command to add its book",
         "prices: Auctionator=yes TSM=no; auction prices of today from Auctionator: 3 of the 3 reagents of these recipes that have an auction price",
-        "pay at most: from today's prices; the figures of one recipe belong together",
-        "  buying all: holds when every auction reagent is bought at or under its figure; if only this one is missing: the rest at today's prices; never above, buying all: past it the craft loses money",
-        "  leaves A to B: A when every reagent costs its buying-all figure, B at today's prices; room: how much all prices together may rise (or must fall, with a minus)",
-        "  owned reagents count at today's price, not as free",
-        "recipes that leave at least, today: 0c 1, 5s 1, 10s 1, 20s 1, 50s 0",
+        "pay at most: from the prices shown here; the figures of one recipe belong together",
+        "  buying all: holds when every auction reagent is bought at or under its figure; if only this one is missing: the rest at the prices shown; never above, buying all: past it the craft loses money",
+        "  leaves A to B: A when every reagent costs its buying-all figure, B at the prices shown; room: how much all prices together may rise (or must fall, with a minus)",
+        "  owned reagents count at the price shown, not as free",
+        "recipes that leave at least, at the prices shown: 0c 1, 5s 1, 10s 1, 20s 1, 50s 0",
         "== Earns today (1) ==",
         LEGGINGS_20S,
         "  16 x Thick Leather at 3s 50c (Auctionator, today) market | pay at most buying all 4s 9c | if only this one is missing 4s 36c | never above, buying all, 4s 94c | have 0",
@@ -224,6 +228,36 @@ T.section("run, window closed", function()
     T.check("run: a book that did not note the cooldown calls says ?",
         env.has("with a cooldown: 0 (calls: GetRecipeCooldown=? GetSpellBaseCooldown=?)"))
 
+    -- Read under another game build: not used until its window is open again.
+    env.build = "1.60.1.80000"
+    env.run("20s")
+    T.check("run: a shown book of another build gives one line and no window", env.text == nil and #env.printed == 1
+        and env.printed[1] == "diag profit: the recipes of leatherworking were read under another game version"
+            .. " - open its window, then run it again.", env.printed[1])
+    env.open = true
+    local list = env.addon.Client.RecipeBook
+    env.addon.Client.RecipeBook = function() return nil end
+    env.run("20s")
+    T.check("run: nor when the open window gives no list yet", env.text == nil and #env.printed == 1)
+    env.addon.Client.RecipeBook = list
+    env.run("20s")
+    T.check("run: read again with the window open", env.has(LEGGINGS_20S)
+        and env.lines[2] == "book: build 1.60.1.80000 recipes=2 learned=1 read in 12 ms", env.lines[2])
+
+    -- Dropped since: the profession read last is no longer this character's.
+    env.open, env.ranks.leatherworking = false, nil
+    env.run("20s")
+    T.check("run: a dropped profession read last is not shown", env.text == nil and #env.printed == 1
+        and env.printed[1] == "diag profit: open a profession window once, then run it again.", env.printed[1])
+    env.ranks.leatherworking = 250
+
+    -- Nothing known of what is learned (the planner never saw the window).
+    env.addon.db.char.learnedRecipes.leatherworking = nil
+    env.run("20s")
+    T.check("run: no learned recipe known is said", env.has("no learned recipe known: open the profession window and run the command again")
+        and not env.text:find("== Earns", 1, true), env.text)
+    env.known("leatherworking", { 10572 })
+
     -- A linked or guild list: no key, so it is treated as a closed window.
     env.open, env.line = true, nil
     env.run("20s")
@@ -246,7 +280,7 @@ T.section("loading", function()
     env.facts[WILDVINE] = false
     env.run("20s")
     T.check("run: items loading are counted in the head",
-        env.has("items loading: 1 - run the command again in a moment"), env.text)
+        env.has("items or names loading: 1 - run the command again in a moment"), env.text)
     T.check("run: the recipe waits, without a figure", env.has(
         "Wild Leather Leggings: cannot be judged - data for Wildvine still loading: run the command again")
         and not env.text:find("sells for", 1, true))
@@ -254,7 +288,37 @@ T.section("loading", function()
     env.facts[WILDVINE] = nil
     env.run("20s")
     T.check("run: judged once the data is there", env.has(LEGGINGS_20S)
-        and not env.text:find("items loading", 1, true))
+        and not env.text:find("names loading", 1, true))
+end)
+
+T.section("names", function()
+    local env = Setup()
+    env.run("20s")
+    -- A later login: the facts are saved, the client has no name yet.
+    env.requests = {}
+    env.names[LEATHER], env.names[HIDE] = nil, nil
+    env.run("20s")
+    T.check("names: items without a name are counted", env.has("items or names loading: 2 - run the command again in a moment"),
+        env.text)
+    T.check("names: the id stands in", env.text:find("  16 x item 4304 at 3s 50c", 1, true) ~= nil)
+    T.check("names: their data is asked for, once", env.requests[LEATHER] == 1 and env.requests[HIDE] == 1
+        and env.requests[WILDVINE] == nil, Dump(env.requests))
+
+    env = Setup()
+    env.facts[WILDVINE], env.names[WILDVINE] = false, nil
+    env.run("20s")
+    T.check("names: an item without data and name counts once", env.has("items or names loading: 1 - run the command again in a moment"),
+        env.text)
+    T.eq("names: and is asked for once", env.requests[WILDVINE], 1)
+
+    env = Setup()
+    env.auction[RAW_HIDE], env.auction[SALT] = 200, 100
+    env.window.leatherworking[10572].name = nil
+    env.window.leatherworking[10482].name = nil
+    env.window.leatherworking[10482].learned = true
+    env.run("20s")
+    T.check("names: a recipe without a name shows its id", env.text and env.text:find("\nrecipe 10572: costs ", 1, true) ~= nil
+        and env.text:find("  makes 2 x Cured Thick Hide with recipe 10482", 1, true) ~= nil, env.text)
 end)
 
 T.section("what this character cannot use", function()
@@ -286,6 +350,29 @@ T.section("what this character cannot use", function()
     env.run("20s")
     T.check("other profession: once known it is used",
         env.text:find("  makes 2 x Cured Thick Hide with Cured Thick Hide", 1, true) ~= nil, env.text)
+
+    -- Tailoring dropped: the planner's saved map still says learned.
+    env.ranks.tailoring = nil
+    env.run("20s")
+    T.check("dropped profession: makes no reagent", env.has(LEGGINGS_20S)
+        and not env.text:find("  makes ", 1, true), env.text)
+    T.check("dropped profession: the planner's map is left alone",
+        env.addon.db.char.learnedRecipes.tailoring[10482] == true)
+
+    -- Tailoring's book is of another game build.
+    env.ranks.tailoring = 100
+    env.run("20s")
+    local OLD = "  not used, read under another game version: tailoring - open their windows and run the command again"
+    T.check("other build: no line while every book is of this one", not env.text:find("another game version", 1, true))
+    env.addon.db.global.profitBooks.tailoring.build = "1.60.1.71037"
+    env.run("20s")
+    T.check("other build: makes no reagent", env.has(LEGGINGS_20S) and not env.text:find("  makes ", 1, true), env.text)
+    T.check("other build: named under the books line", env.lines[3]:find("^books saved: leatherworking, tailoring ") ~= nil
+        and env.lines[4] == OLD, env.lines[4])
+    env.ranks.tailoring = nil
+    env.run("20s")
+    T.check("other build: a profession this character lacks has no window to open",
+        not env.text:find("another game version", 1, true))
 
     -- Salt was seen at a merchant by another character only.
     env = Setup()
@@ -348,7 +435,13 @@ T.section("nothing is written", function()
     env.run("")
     env.known("leatherworking", { 10572 })
     local db = env.addon.db
+    local function Characters()   -- without the profession read last, the one thing a run notes there
+        local copy = DeepCopy(db.global.characters)
+        for _, record in pairs(copy) do record.profitLast = nil end
+        return Dump(copy)
+    end
     local book, profile, char = Dump(db.global.profitBooks), Dump(db.profile), Dump(db.char)
+    local characters = Characters()
     env.run("auction x3 20s")
     T.eq("args are not saved: the profile is unchanged", Dump(db.profile), profile)
     T.eq("run: the saved book is unchanged", Dump(db.global.profitBooks), book)
@@ -358,6 +451,8 @@ T.section("nothing is written", function()
     env.run("5s")
     T.check("run: nor with the window closed", Dump(db.global.profitBooks) == book and Dump(db.profile) == profile
         and Dump(db.char) == char)
+    T.eq("run: the planner's data of the characters is unchanged", Characters(), characters)
+    T.eq("run: only the profession read last is noted", db.global.characters[ME].profitLast, "leatherworking")
 end)
 
 T.section("slash", function()

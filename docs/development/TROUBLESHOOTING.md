@@ -269,13 +269,15 @@ your professions are known. Prices come from Auctionator or TSM: scan the auctio
 | Line | Meaning |
 |------|---------|
 | `diag profit: <profession> sell to=vendor a craft must leave at least 10s` | What was judged and how; `crafts=N` at the end when `x<N>` was given. |
-| `book: build .. recipes=N learned=N read in N ms` | The recipe list was read from the game just now. `saved book of <date>` instead: the saved one was used. It is read again with the window open after a game update, or when the number of recipes changed. If the build is not the one you play, open the profession and run the command again. |
-| `books saved: ..` | The professions with a saved recipe list. A reagent is made only through a recipe of these that this character has learned. |
+| `book: build .. recipes=N learned=N read in N ms` | The recipe list was read from the game just now. `saved book of <date>` instead: the saved one was used. It is read again with the window open after a game update, or when the number of recipes changed. A list saved under another game version is never used: with the window closed the command then prints one line asking you to open it. |
+| `books saved: ..` | The professions with a saved recipe list. A reagent is made only through a recipe of these that this character has learned, in a profession it still has. |
+| `  not used, read under another game version: ..` | These lists were saved before a game update, so no reagent is made through them. Open each profession and run the command again. |
+| `no learned recipe known: ..` | LazyProf does not know what this character has learned, so there are no groups. Open the profession window and run the command again. |
 | `prices: Auctionator=.. TSM=..; auction prices of today from Auctionator: A of the B reagents of these recipes that have an auction price` | Which price addons are there, and how many of the prices are of today. TSM does not say how old its prices are, so they are never counted as today's. `no price addon found`: nothing sold only at auction can be judged. |
-| `items loading: N` | The game had not sent the data of N items yet. Run the command again in a moment. |
+| `items or names loading: N` | The game had not sent the data or the name of N items yet (an item without a name shows as `item 4304`). Run the command again in a moment. |
 | `stock: bags only` | Bank or alts are asked for in the options, but only the bags count without Syndicator. |
 | `pay at most: ..` and the three lines under it | How to read the figures (below). |
-| `recipes that leave at least, today: 0c N, 5s N, ..` | How many judged recipes leave that much a craft at the prices used here. |
+| `recipes that leave at least, at the prices shown: 0c N, 5s N, ..` | How many judged recipes leave that much a craft at those prices, which can be a day or two old. |
 | `sell to auction: potential - ..` | With `auction` only: what the sale price does not say. |
 
 **The four groups**
@@ -284,7 +286,7 @@ your professions are known. Prices come from Auctionator or TSM: scan the auctio
 |-------|---------|
 | `== Earns today (N) ==` | A craft leaves at least the amount asked for. The one that leaves most comes first. |
 | `== Earns when prices fall (N) ==` | It would leave that amount if the auction prices were lower. The nearest comes first. |
-| `== Cannot be judged (N) ==` | One reason per recipe and no figures: no price, a price too old (3 days or more, or of unknown age), an item that cannot be bought and that you have too little of, data still loading, something that is not an item, or nobody buys the result. |
+| `== Cannot be judged (N) ==` | One reason per recipe and no figures: no price, an Auctionator price that is too old (3 days or more, or of unknown age; a TSM price has no known age, is used and says so), an item that cannot be bought and that you have too little of, data still loading, something that is not an item, or nobody buys the result. |
 | `== Never leaves 10s (N) ==` | What the merchant and unbuyable reagents cost leaves no room, whatever the auction house asks. |
 
 With `auction`, the first two titles add `auction sales are potential`, and in each group a recipe
@@ -300,7 +302,7 @@ whose sale price two sources disagree on comes last.
 | `  16 x <reagent> at 3s 50c (Auctionator, today) market \| pay at most .. \| have N` | Units a craft needs, the price used, where it comes from and how old it is, the three figures explained below, and how many you own. `fixed` instead of `market`: a merchant's price, with no figures. `sources disagree`: Auctionator and TSM are far apart. |
 | `  2 x <reagent> cannot be bought, counted at the .. a vendor pays for it` | A bound reagent. Only what you own can be used. |
 | `  makes 2 x <reagent> with <recipe>; or buy it for at most ..` | Making it is cheaper than buying it, or it has no price that counts. The reagents listed are those of making it. |
-| `  above pay at most: ..` | In "Earns when prices fall": the reagents that are too dear today. |
+| `  above pay at most: ..` | In "Earns when prices fall": the reagents that cost more than their "buying all" figure. |
 | `  stock: enough for N crafts` | What you own covers N crafts with nothing to buy. |
 | `  holds for N crafts only: ..` | A reagent that cannot be bought runs out after N crafts. |
 | `  for N crafts: <reagent> need .. have .. to buy ..` | With `x<N>`: the totals, `to make ..` for a reagent you make. |

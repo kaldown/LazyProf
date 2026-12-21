@@ -8,7 +8,8 @@
 --
 -- The arguments hold for one run. A run changes no setting and nothing of the
 -- planner's; it saves only what the profit view keeps for itself: the recipe
--- book of the open profession (ProfitBook) and item facts (ProfitItems).
+-- book of the open profession and which one this character read last
+-- (ProfitBook; `profitLast` under CharStore), and item facts (ProfitItems).
 local ADDON_NAME, LazyProf = ...
 
 local Profit = {}
@@ -53,25 +54,30 @@ end
 
 -- The profession to report on, its saved book and how it was come by. With the
 -- window closed, or on a list that is not the player's own (then the client
--- names no profession), it is the profession this character read last.
+-- names no profession), it is the profession this character read last - none
+-- when the character has dropped it since.
 local function ShownBook()
     local Client, Book = LazyProf.Client, LazyProf.ProfitBook
     local profKey = Client:IsOpen() and Client:GetLine() or nil
     if profKey then return profKey, Book:Capture(profKey) end
     profKey = Book:Last()
-    return profKey, profKey and Book:All()[profKey], nil
+    if not (profKey and Book:Has(profKey)) then return nil end
+    return profKey, Book:All()[profKey], nil
 end
 
--- Every saved recipe with this character's own `learned`. New tables on every
--- run: the engine keeps its index of makers per table, and the saved book must
--- not learn who knows what.
+-- Every recipe of the saved books with this character's own `learned`. A book of
+-- another game build is left out: a changed recipe would make a reagent at a cost
+-- that is not true. New tables on every run: the engine keeps its index of makers
+-- per table, and the saved book must not learn who knows what.
 local function AllRecipes()
     local recipes = {}
     for profKey, book in pairs(LazyProf.ProfitBook:All()) do
-        local learned = LazyProf.ProfitBook:Learned(profKey)
-        for id, saved in pairs(book.recipes) do
+        local current = LazyProf.ProfitBook:Current(book)
+        local learned = current and LazyProf.ProfitBook:Learned(profKey)
+        for id, saved in pairs(current and book.recipes or {}) do
             local recipe = {}
             for k, v in pairs(saved) do recipe[k] = v end
+            recipe.name = recipe.name or ("recipe " .. id)
             recipe.learned = learned[id] and true or false
             recipes[id] = recipe
         end
@@ -151,16 +157,35 @@ local function BookFacts(book, recipes, reagentIds, met)
     return facts
 end
 
+-- The professions with a saved book, and those of them this character has whose
+-- book is of another game build (only their windows can be opened).
 local function SavedBooks()
-    local keys = {}
-    for profKey in pairs(LazyProf.ProfitBook:All()) do keys[#keys + 1] = profKey end
+    local Book = LazyProf.ProfitBook
+    local keys, old = {}, {}
+    for profKey, book in pairs(Book:All()) do
+        keys[#keys + 1] = profKey
+        if not Book:Current(book) and Book:Has(profKey) then old[#old + 1] = profKey end
+    end
     table.sort(keys)
-    return keys
+    table.sort(old)
+    return keys, old
 end
 
-local function ItemName(itemId)
-    local name = LazyProf.Client:GetItemInfo(itemId)
-    return name or ("item " .. itemId)
+-- Item names, each asked once a run. `nameless` takes the items without a name
+-- yet that the facts do not already wait for; their data is asked for.
+local function NameReader(met)
+    local names, nameless = {}, {}
+    return function(itemId)
+        if not names[itemId] then
+            local name = LazyProf.Client:GetItemInfo(itemId)
+            if not name and met[itemId] ~= false then
+                nameless[#nameless + 1] = itemId
+                LazyProf.Client:ItemFacts(itemId)
+            end
+            names[itemId] = name or ("item " .. itemId)
+        end
+        return names[itemId]
+    end, nameless
 end
 
 -- The report as lines of text.
@@ -190,7 +215,9 @@ local function Report(profKey, book, how, opts)
 
     local reagentIds = ReagentIds(judge, recipes)
     local today, market = CountPrices(reagentIds)
-    return LazyProf.ProfitReport.Lines(result, {
+    local books, oldBooks = SavedBooks()
+    local names, nameless = NameReader(met)
+    local head = {
         profession = profKey,
         mode = opts.mode,
         minLeave = opts.minLeave,
@@ -202,16 +229,24 @@ local function Report(profKey, book, how, opts)
             ms = how and how.ms and math.floor(how.ms + 0.5),
             savedAt = book.savedAt and date("%Y-%m-%d %H:%M", book.savedAt) or "an unknown date",
         },
-        books = SavedBooks(),
+        books = books,
+        oldBooks = oldBooks,
         sources = Prices:Sources(),
         todayCount = today,
         marketCount = market,
         bagsOnly = (stockMeta or {}).bagsOnly,
         loading = Items:LoadingCount(),
         cooldownCalls = book.cooldownCalls,
-        names = ItemName,
+        names = names,
         facts = BookFacts(book, recipes, reagentIds, met),
-    })
+    }
+    local lines = LazyProf.ProfitReport.Lines(result, head)
+    if #nameless > 0 then
+        -- Only the written lines tell which names were missing; the count stands above them.
+        head.loading = head.loading + #nameless
+        lines = LazyProf.ProfitReport.Lines(result, head)
+    end
+    return lines
 end
 
 function Profit:RunDiagnostic(args)
@@ -227,6 +262,11 @@ function Profit:RunDiagnostic(args)
     local profKey, book, how = ShownBook()
     if not book then
         LazyProf:Print("diag profit: open a profession window once, then run it again.")
+        return
+    end
+    if not LazyProf.ProfitBook:Current(book) then
+        LazyProf:Print("diag profit: the recipes of " .. profKey ..
+            " were read under another game version - open its window, then run it again.")
         return
     end
     local lines = Report(profKey, book, how, opts)
