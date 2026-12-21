@@ -317,7 +317,7 @@ local function Paste4Rows()
     return rows
 end
 
-local CUT_NOTICE = "Potential, not sure. Counts the lowest listing of today less the 5% cut. It cannot tell "
+local CUT_NOTICE = "Potential, not sure. Counts the lowest listing less the 5% cut; one not of today says so. It cannot tell "
     .. "one stray listing from a market, nor whether yours will sell. Unsold, the deposit is lost."
 
 T.section("head of paste 1 (vendor)", function()
@@ -1040,6 +1040,110 @@ T.section("old prices, loading data", function()
     T.eq("loading row", legs.sub, "its data is still loading")
     T.eq("loading card", rows[at + 1].text, "Its data is still loading; the list follows by itself.")
     T.check("no command named", FindText(rows, "command") == nil)
+end)
+
+T.section("an auction sale in words: what loses, how old the listing is, what is not sure", function()
+    local prefs = { sort = "leaves", mode = "auction" }
+    local function Listing(source, ageDays) return { price = 1, source = source, ageDays = ageDays } end
+    local function Sub(info)
+        local row = Row("Sold Cap", 2800, 1000, 500, { saleInfo = info })
+        return Find(V.Rows(OkState({ row }, { mode = "auction" }), prefs, UI()), "recipe", "Sold Cap").sub
+    end
+    local base = "costs 10s - returns 280% if it sells - lowest listing less the cut 38s"
+    T.eq("a listing of today says nothing more", Sub(Listing("Auctionator, today", 0)), base)
+    T.eq("an older one says its age", Sub(Listing("Auctionator, 2 days old", 2)),
+        base .. " |cffff8000(Auctionator, 2 days old)|r")
+    T.eq("one of no known age says so", Sub(Listing("TSM, age not known")), base .. " (TSM, age not known)")
+
+    -- a sale that loses
+    local loser = Row("Lost Cap", -1200, 5000, 500)
+    local state = OkState({ loser }, { mode = "auction" })
+    state.head.minLeave = 1000
+    local first = Find(V.Rows(state, prefs, UI()), "recipe", "Lost Cap").outcomes[1]
+    T.eq("a loss carries no 'under'", Outcome(first), "if it sells -12s / nil")
+    T.eq("and is red", Color(first.color), RED)
+
+    -- the open card: a sale is never said as sure
+    local function Card(row, crafts)
+        local s = OkState({ row }, { mode = "auction" })
+        s.head.minLeave, s.stock = 1000, {}
+        return V.Rows(s, prefs, UI({ open = row.recipe.id, crafts = { [row.recipe.id] = crafts } }))
+    end
+    local judged = JudgedState({ 10572 }).result.rows[1]
+    judged.saleInfo = Listing("Auctionator, today", 0)
+    local rows = Card(judged, 10)
+    T.check("the room line speaks of a sale", FindText(rows, "together and a sale still leaves 10s 9c.") ~= nil)
+    local leave = FindText(rows, "10 crafts leave")
+    T.eq("ten crafts, if they sell", leave and leave.text, "10 crafts leave 1g 58s 70c if they sell")
+    T.eq("blue", leave and Color(leave.color), BLUE)
+
+    local fixed = JudgedState({ 9002 }).result.rows[1]
+    fixed.saleInfo = Listing("Auctionator, today", 0)
+    rows = Card(fixed)
+    T.check("fixed prices only: the sale is still the auction house's", FindText(rows,
+        "Every reagent has a vendor's price: a sale at this listing leaves 11s.") ~= nil)
+    local never = JudgedState({ 9001 }).result.rows[1]
+    never.saleInfo = Listing("Auctionator, today", 0)
+    T.check("a sale that can never leave Z", FindText(Card(never),
+        "A sale at this listing cannot leave 10s: the reagents with a fixed price alone cost 9s.") ~= nil)
+    local dearer = JudgedState({ 10572 }).result.rows[1]
+    dearer.saleInfo, dearer.disputed, dearer.leavesDearer = Listing("Auctionator, today", 0), { 4304 }, 5
+    T.check("the dearer price speaks of a sale", FindText(Card(dearer),
+        "At the dearer price of Thick Leather a sale leaves 5c.") ~= nil)
+end)
+
+T.section("at auction, a row sold to a vendor says why", function()
+    local why = { bound = "this item cannot be sold at auction.", ["no auction price"] = "this item has no auction price.",
+        ["too old"] = "this item's auction price is too old.",
+        ["below vendor"] = "the auction house pays no more than a vendor." }
+    for note, text in pairs(why) do
+        local row = JudgedState({ 10572 }).result.rows[1]
+        row.saleNote = note
+        local state = OkState({ row }, { mode = "auction" })
+        state.head.minLeave, state.stock = 1000, {}
+        local rows = V.Rows(state, { mode = "auction" }, UI({ open = 10572 }))
+        T.check("why: " .. note, FindText(rows, "Counted as sold to a vendor: " .. text) ~= nil)
+        rows = V.Rows(state, { mode = "auction" }, UI())
+        T.check("not on a closed row: " .. note, FindText(rows, "Counted as sold") == nil)
+        state.head.mode = "vendor"
+        rows = V.Rows(state, { mode = "vendor" }, UI({ open = 10572 }))
+        T.check("not in vendor mode: " .. note, FindText(rows, "Counted as sold") == nil)
+    end
+end)
+
+T.section("a reagent from the stock only: how many crafts, and no vendor's price claimed", function()
+    local recipes, saved = {}, RECIPES
+    for k, v in pairs(RECIPES) do recipes[k] = v end
+    RECIPES = recipes
+    recipes[9010] = Rec(9010, "Rune Belt", 9210, { { 9101, 1 }, { 9103, 3 } })
+    recipes[9011] = Rec(9011, "Rune Cloak", 9211, { { 9101, 1 }, { 9102, 1 }, { 9103, 3 } })
+    SELL[9210], SELL[9211] = 4000, 1500
+    local ok, err = pcall(function()
+        local function Rows(id, held, ui)
+            return V.Rows(JudgedState({ id }, { stock = { [9103] = held }, bound = { [9103] = true } }),
+                { mode = "vendor" }, UI(ui))
+        end
+        T.eq("two crafts", table.concat(Find(Rows(9010, 6), "recipe", "Rune Belt").tags, ", "), "only 2 crafts")
+        T.eq("one craft", table.concat(Find(Rows(9010, 5), "recipe", "Rune Belt").tags, ", "), "only 1 craft")
+        local rows = Rows(9010, 6, { open = 9010 })
+        T.check("no reagent of the auction house", FindText(rows,
+            "No reagent comes from the auction house: a craft leaves 30s 70c whatever it does.") ~= nil)
+        rows = Rows(9011, 6, { open = 9011 })
+        T.check("never, with one from the stock", FindText(rows,
+            "Cannot leave 10s at any auction price: the reagents not from the auction house alone cost 9s 30c.") ~= nil)
+    end)
+    RECIPES = saved
+    if not ok then error(err) end
+end)
+
+T.section("the loss fold names the smallest loss, whatever the order", function()
+    local rows = { Row("Good A", 2000, 1000), Row("Good B", 2000, 1000), Row("Good C", 2000, 1000),
+        Row("Dear", -500, 10000), Row("Cheap", -200, 500) }
+    for _, sort in ipairs({ "leaves", "return" }) do
+        local out = V.Rows(OkState(rows, {}), { sort = sort, mode = "vendor" }, UI())
+        T.eq("by " .. sort, (FindText(out, "lose money") or {}).text,
+            "2 lose money at today's prices (nearest: Cheap, loses 2s)")
+    end
 end)
 
 T.finish()

@@ -378,7 +378,10 @@ holds when you buy every auction reagent at or under its figure. `only this one 
 one reagent alone, the rest at today's prices: never use two of them at once. The `Crafts` box
 sets how many crafts the card counts, and `You spend now` is what the units you still lack cost at
 today's prices. The figures are today's prices: a vendor sale is sure, an auction sale is
-potential.
+potential. With `Sell to` on Auction, a listing that is not of today shows its source and age after
+the amount, for example `(Auctionator, 2 days old)`, and the card of a recipe that counts a vendor's
+price instead says why. The tag `only N crafts` means the recipe needs a reagent that cannot be
+bought: the figures hold for the crafts your stock of it covers.
 
 **A price of your own:** click a `Today` figure, type an amount such as `4s 50c`, press Enter. The
 row's figures move. Empty text clears it; `0` is refused and the card says why. Your price is kept
@@ -388,7 +391,8 @@ from then on), else the one the game reports for this character. When the game r
 `Today` figure can be clicked.
 
 **Figures that change by themselves:** while the Profit tab shows, it judges again when your bags
-change, after an auction house visit (new auction data), after a merchant visit that records a
+change, when Auctionator has new prices (also while the auction house is open; TSM's count when it
+closes), after a merchant visit that records a
 price this character pays that differs from the one kept, when item data that was still loading
 arrives, when you set or clear a price of your own, and when you change `Sell to` or
 `A craft must leave at least`. `Sort by` and `Skip crafts that cost over` only reorder and fold

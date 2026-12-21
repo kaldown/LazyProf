@@ -56,16 +56,20 @@
 --       box calls onCrafts(recipeId, text) and returns what it returns }.
 --       Shown rows, then the fold heads (kind "group", toggle; `fold` = its name; an
 --       opened fold draws its rows closed below it): "N lose money at today's prices
---       (nearest: <name>, loses X)" (N = rows of the fold itself), "N cost over <amount>
+--       (nearest: <name>, loses X)" (N = rows of the fold itself, nearest = its smallest loss), "N cost over <amount>
 --       a craft" (with prefs.maxCost), "N cannot be judged: <why>" (one shared reason
 --       or "open to see why"). With no judged row only the last fold.
 --       A recipe row (kind "recipe", card "profit:<id>", icon and itemId = output):
 --       line 2 "costs C - returns P% - a vendor pays S" (auction sale: "costs C -
---       returns P% if it sells - lowest listing less the cut S"); outcomes: sold to a
+--       returns P% if it sells - lowest listing less the cut S", with the listing's
+--       source and age when it is not of today); outcomes: sold to a
 --       vendor one: "leaves" green with "a craft, sure" (at least Z = head.minLeave),
 --       "leaves" pale yellow with "under Z" (0 to under Z), "loses" red without a sign;
---       an auction sale two: "if it sells" blue ("under Z" below Z), "if not"
---       Unsold green (+) or red. Unjudged: the reason as line 2, no outcome. Tags.
+--       an auction sale two: "if it sells" blue ("under Z" from 0 to under Z) or red
+--       (a loss), "if not" Unsold green (+) or red. Unjudged: the reason as line 2, no
+--       outcome. Tags, first "only N crafts" for a row with a reagent from stock only.
+--       An auction sale's card says "a sale", "if they sell"; a row judged at auction
+--       and sold to a vendor says in its card why.
 --       ui.open's row is the open card's head ("costs C today ...", cardStyle
 --       "current") followed, in the same card, by the room line, the reagent table
 --       (head + cols "profit" from row.layout; the stock of an item only at its
@@ -236,7 +240,7 @@ end
 
 local function AuctionNotice()
     local cut = math.floor(LazyProf.Constants.AUCTION_CUT * 100 + 0.5)
-    return "Potential, not sure. Counts the lowest listing of today less the " .. cut .. "% cut. " ..
+    return "Potential, not sure. Counts the lowest listing less the " .. cut .. "% cut; one not of today says so. " ..
         "It cannot tell one stray listing from a market, nor whether yours will sell. " ..
         "Unsold, the deposit is lost."
 end
@@ -326,13 +330,20 @@ local function CardKey(row) return "profit:" .. row.recipe.id end
 -- A row whose sale is a vendor's: vendor mode, or no auction price counted.
 local function SoldToVendor(row, mode) return mode ~= "auction" or row.saleInfo == nil end
 
+-- How old the listing a sale counts is: nothing for one of today.
+local function ListingAge(info)
+    if not info.source or info.ageDays == 0 then return "" end
+    local text = "(" .. info.source .. ")"
+    return " " .. (info.ageDays and ORANGE_CODE .. text .. "|r" or text)
+end
+
 -- Line 2 of a row; `today` in the open card's head.
 local function CostLine(row, mode, today)
     local text = "costs " .. Money(row.C) .. (today and " today" or "")
     local potential = not SoldToVendor(row, mode)
     local ret = V.Return(row)
     if ret then text = text .. " - returns " .. ret .. "%" .. (potential and " if it sells" or "") end
-    if potential then return text .. " - lowest listing less the cut " .. Money(row.S) end
+    if potential then return text .. " - lowest listing less the cut " .. Money(row.S) .. ListingAge(row.saleInfo) end
     return text .. " - a vendor pays " .. Money(row.S)
 end
 
@@ -343,15 +354,18 @@ local function Outcomes(row, mode, Z)
         if row.leaves < Z then return { { caption = "leaves", text = Money(row.leaves), color = PALE, under = under } } end
         return { { caption = "leaves", text = Money(row.leaves), color = GREEN, under = "a craft, sure" } }
     end
-    local unsold = V.Unsold(row)
+    local unsold, loses = V.Unsold(row), row.leaves < 0
     return {
-        { caption = "if it sells", text = Money(row.leaves), color = BLUE, under = row.leaves < Z and under or nil },
+        { caption = "if it sells", text = Money(row.leaves), color = loses and RED or BLUE,
+          under = not loses and row.leaves < Z and under or nil },
         { caption = "if not", text = (unsold > 0 and "+" or "") .. Money(unsold), color = unsold >= 0 and GREEN or RED },
     }
 end
 
 local function Tags(row)
     local tags, out = row.tags or {}, {}
+    -- a reagent that cannot be bought: the row holds for the crafts the stock covers
+    if row.boundCrafts then out[1] = "only " .. Plural(row.boundCrafts.crafts, "craft", "crafts") end
     if tags.batch then out[#out + 1] = "in multiples of " .. tags.batch end
     if tags.range then out[#out + 1] = "makes " .. tags.range[1] .. " to " .. tags.range[2] .. ", counted " .. tags.range[1] end
     for _, tool in ipairs(tags.needs or {}) do out[#out + 1] = "needs " .. tool end
@@ -389,9 +403,19 @@ local function Grey(card, text, color, indent)
     return { kind = "line", card = card, text = text, color = color or GREY, wrap = true, indent = indent }
 end
 
+-- Why a row counts a vendor's price although the list is judged at auction.
+local VENDOR_WHY = {
+    bound = "this item cannot be sold at auction",
+    ["no auction price"] = "this item has no auction price",
+    ["too old"] = "this item's auction price is too old",
+    ["below vendor"] = "the auction house pays no more than a vendor",
+}
+
 -- The room line of the open card, and whether the table has pay-at-most columns.
-local function RoomLine(row, Z, names)
+-- A sale at auction is never worded as if it were sure.
+local function RoomLine(row, mode, Z, names)
     local R = Report()
+    local sale = not SoldToVendor(row, mode)
     if row.group == "unjudged" then
         if not row.reason then return nil, false end
         if row.reason.kind == "loading" then return LOADING_CARD, false end
@@ -400,14 +424,20 @@ local function RoomLine(row, Z, names)
     if row.M_b == 0 then
         local x = Money(row.leaves)
         if row.leaves < 0 then x = "|cffff4d4d" .. x .. "|r" end
-        return "Every reagent has a vendor's price: a craft leaves " .. x .. " whatever the auction house does.", false
+        local why = row.boundCrafts and "No reagent comes from the auction house: " or "Every reagent has a vendor's price: "
+        if sale then return why .. "a sale at this listing leaves " .. x .. ".", false end
+        return why .. "a craft leaves " .. x .. " whatever " ..
+            (row.boundCrafts and "it" or "the auction house") .. " does.", false
     end
     if row.group == "never" then
-        return "Cannot leave " .. Money(Z) .. " at any auction price: the reagents with a fixed price alone cost " ..
+        return (sale and "A sale at this listing cannot leave " .. Money(Z) or
+            "Cannot leave " .. Money(Z) .. " at any auction price") .. ": the reagents " ..
+            (row.boundCrafts and "not from the auction house" or "with a fixed price") .. " alone cost " ..
             Money(math.ceil(row.F_b / row.batch)) .. ".", false
     end
     if row.group == "earns" then
-        return "Auction prices may rise " .. R.PercentValue(row.room) .. "% together and a craft still leaves " ..
+        return "Auction prices may rise " .. R.PercentValue(row.room) .. "% together and a " ..
+            (sale and "sale" or "craft") .. " still leaves " ..
             Money(row.leavesAtPay) .. ".", true
     end
     return "Auction reagents must get " .. (-R.PercentValue(row.room)) .. "% cheaper. " ..
@@ -578,15 +608,19 @@ local function CraftsRows(out, row, n, stock, ctx)
         end
     end
     local leave = LazyProf.ProfitEngine.CraftsLeave(row, n)
-    out[#out + 1] = { kind = "line", card = card, color = WHITE,
-        text = leave and (n .. " crafts leave " .. Money(leave)) or "",
+    out[#out + 1] = { kind = "line", card = card,
+        color = ctx.sale and leave and (leave < 0 and RED or BLUE) or WHITE,
+        text = leave and (n .. " crafts leave " .. Money(leave) .. (ctx.sale and " if they sell" or "")) or "",
         right = "You spend now " .. Money(totals.spendNow), rightColor = WHITE }
 end
 
 local function OpenCard(out, row, state, mode, Z, ui, names)
     local card = CardKey(row)
-    local room, pay = RoomLine(row, Z, names)
+    local sale = not SoldToVendor(row, mode)
+    local room, pay = RoomLine(row, mode, Z, names)
     if room then out[#out + 1] = Grey(card, room, row.group == "unjudged" and ORANGE or WHITE) end
+    local why = mode == "auction" and row.group ~= "unjudged" and VENDOR_WHY[row.saleNote]
+    if why then out[#out + 1] = Grey(card, "Counted as sold to a vendor: " .. why .. ".") end
 
     if row.layout and #row.layout > 0 then
         local headCols = pay and { "Have", "Today", "buying all", "only this one missing" } or { "Have", "Today", "", "" }
@@ -607,7 +641,7 @@ local function OpenCard(out, row, state, mode, Z, ui, names)
             names)
     elseif row.tree then
         CraftsRows(out, row, (ui.crafts or {})[row.recipe.id] or 1, state.stock,
-            { card = card, names = names, ui = ui })
+            { card = card, names = names, ui = ui, sale = sale })
     end
 
     local never = {}
@@ -626,7 +660,8 @@ local function OpenCard(out, row, state, mode, Z, ui, names)
     if row.disputed and row.leavesDearer then
         local list = {}
         for i, itemId in ipairs(row.disputed) do list[i] = names(itemId) end
-        out[#out + 1] = Grey(card, "At the dearer price of " .. table.concat(list, ", ") .. " a craft leaves " ..
+        out[#out + 1] = Grey(card, "At the dearer price of " .. table.concat(list, ", ") .. " a " ..
+            (sale and "sale" or "craft") .. " leaves " ..
             Money(row.leavesDearer) .. ".")
     end
 end
@@ -683,6 +718,9 @@ function V.Rows(state, prefs, ui)
 
     for _, row in ipairs(arranged.shown) do ctx.Recipe(row) end
     local lose = arranged.lose[1]
+    for _, row in ipairs(arranged.lose) do   -- the smallest loss, whatever the order
+        if row.leaves > lose.leaves then lose = row end
+    end
     if lose then
         Fold(out, "lose", #arranged.lose .. " lose money at today's prices (nearest: " ..
             (lose.recipe.name or "") .. ", loses " .. Money(-lose.leaves) .. ")", arranged.lose, ctx)
