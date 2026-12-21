@@ -13,7 +13,8 @@
 --               source = text, ageDays = n | nil, tooOld = bool, disagree = bool }
 --
 -- Fixed: this character's own merchant record (VendorMemory keeps it under
--- CharStore), else the highest of what the vendor sources know.
+-- CharStore), else the highest of TSM's, Auctionator's and the shipped list's
+-- vendor price. The account-wide merchant memory is never read here.
 -- Market: the first reader of MARKET_ORDER that answers. An Auctionator price
 -- whose age is not known is not today's: it comes after TSM and is too old.
 -- `disagree`: Auctionator's price and TSM's minimum buyout both exist and
@@ -68,7 +69,9 @@ ProfitPrices.READERS = {
         local price, ageDays = Auctionator(itemId)
         if not price then return nil end
         if ageDays == nil then return price, nil, "Auctionator, age not known" end
-        if ageDays > 0 then return price, ageDays, "Auctionator, " .. ageDays .. " days old" end
+        if ageDays > 0 then
+            return price, ageDays, "Auctionator, " .. ageDays .. (ageDays == 1 and " day old" or " days old")
+        end
         return nil
     end,
 }
@@ -114,8 +117,10 @@ local function ReadFixed(itemId)
     local vendor = LazyProf.PriceProviders and LazyProf.PriceProviders.vendor
     if vendor and vendor.Sources then
         local sources = vendor:Sources(itemId)
+        -- Not "seen": that is the account-wide merchant memory (another
+        -- character's discount may sit in it, and it is rounded).
         local best, which
-        for _, key in ipairs({ "seen", "TSM", "Auctionator", "list" }) do
+        for _, key in ipairs({ "TSM", "Auctionator", "list" }) do
             local price = sources[key]
             if price and price > 0 and (not best or price > best) then
                 best, which = price, key

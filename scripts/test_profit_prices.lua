@@ -102,6 +102,25 @@ T.section("fixed", function()
     info = Prices:Lookup(ITEM)
     T.check("fixed: a vendor price wins over a cheaper auction price",
         info.kind == "fixed" and info.price == 100, show(info))
+
+    reset()
+    LazyProf.db.global.vendorPrices[ITEM] = 120
+    list[ITEM] = 100
+    info = Prices:Lookup(ITEM)
+    T.check("fixed: the account-wide merchant memory is not used",
+        info.kind == "fixed" and info.price == 100 and info.source == "vendor (list)", show(info))
+
+    reset()
+    LazyProf.db.global.vendorPrices[ITEM] = 80
+    info = Prices:Lookup(ITEM)
+    T.check("fixed: account memory alone is no fixed price (none)", info.kind == "none", show(info))
+
+    reset()
+    LazyProf.db.global.vendorPrices[ITEM] = 80
+    aucPrice[ITEM], aucAge[ITEM] = 60, 0
+    info = Prices:Lookup(ITEM)
+    T.check("fixed: account memory alone is no fixed price (market)",
+        info.kind == "market" and info.price == 60, show(info))
 end)
 
 T.section("market", function()
@@ -125,7 +144,7 @@ T.section("market", function()
     aucPrice[ITEM], aucAge[ITEM] = 70, 1
     info = Prices:Lookup(ITEM)
     T.check("market: then an older Auctionator price with its age",
-        info.kind == "market" and info.price == 70 and info.source == "Auctionator, 1 days old" and info.ageDays == 1,
+        info.kind == "market" and info.price == 70 and info.source == "Auctionator, 1 day old" and info.ageDays == 1,
         show(info))
 
     reset()
