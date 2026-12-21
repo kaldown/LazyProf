@@ -113,6 +113,34 @@ T.section("sale", function()
     local e = E.Sale(LEGGINGS, LeggingsCtx({ mode = "auction", market = { [8212] = dis } }))
     T.check("sale: a disagreeing auction price is marked", e.disagree == true and e.S == 14250)
 
+    -- ... but only when the auction price is what counts
+    local function Disagreeing(price, age, bind)
+        local info = market(price, age); info.disagree = true
+        return E.Sale(LEGGINGS, LeggingsCtx({ mode = "auction", market = { [8212] = info },
+            facts = { [8212] = { sell = 11585, bind = bind or 0 } } }))
+    end
+    local dOld, dBelow, dBound = Disagreeing(15000, 3), Disagreeing(12000), Disagreeing(15000, 0, 1)
+    T.check("sale: a disagreeing price too old to count is not marked", dOld.note == "too old" and dOld.disagree == false)
+    T.check("sale: a disagreeing price below the vendor is not marked",
+        dBelow.note == "below vendor" and dBelow.disagree == false)
+    T.check("sale: a bound output is not marked", dBound.note == "bound" and dBound.disagree == false)
+    T.check("sale: no auction price is not marked", n.disagree == false)
+
+    -- 3 to 5 a craft: the lowest count sells, the cut is rounded down per item
+    -- (333 less 5% is 316.35: 3 x 316 = 948, not 949)
+    local three = Recipe(2, 78, 3, { { 4304, 1 } }, { qmax = 5 })
+    local v3 = E.Sale(three, Ctx({ facts = { [78] = { sell = 100, bind = 0 } } }))
+    T.check("sale: vendor value of a craft of three", v3.S == 300 and v3.vendorS == 300, v3.S)
+    local a3 = E.Sale(three, Ctx({ mode = "auction", market = { [78] = market(333) },
+        facts = { [78] = { sell = 100, bind = 0 } } }))
+    T.check("sale: auction value of a craft of three, rounded per item",
+        a3.S == 948 and a3.vendorS == 300 and a3.note == nil, a3.S)
+
+    -- 100 less 5% is exactly the vendor's 95: the sure sale counts
+    local same = E.Sale(three, Ctx({ mode = "auction", market = { [78] = market(100) },
+        facts = { [78] = { sell = 95, bind = 0 } } }))
+    T.check("sale: auction equal to the vendor counts the vendor", same.S == 285 and same.note == "below vendor", same.note)
+
     local l = E.Sale(LEGGINGS, LeggingsCtx({ facts = { [8212] = false } }))
     T.check("sale: crafted item loading", l.loading == 8212 and l.S == nil and l.vendorS == nil)
 end)
@@ -213,14 +241,33 @@ T.section("depth and circles", function()
     T.check("make or buy: a circle with no price ends", none.missing and none.missing.kind == "noPrice"
         and none.missing.itemId == 20)
 
-    -- the item itself is never made below a craft of the same item
+    -- With a yield of 2 going round the circle looks cheaper each time: 20 made
+    -- from 21, 21 made two at a time from 20. The inner 20 is bought at 100, so
+    -- a craft costs 50; made again from a bought 21 (60) it would say 30.
     local X2 = Recipe(13, 20, 1, { { 21, 1 } })
     local Y2 = Recipe(14, 21, 2, { { 20, 1 } })
-    local loop = E.Tree(J, Ctx({ prices = { [20] = market(100), [21] = market(300) },
+    local loop = E.Tree(J, Ctx({ prices = { [20] = market(100), [21] = market(60) },
         recipes = { [10] = J, [13] = X2, [14] = Y2 } }))
-    local count20 = 0
-    for _, m in ipairs(loop.made) do if m.itemId == 20 then count20 = count20 + 1 end end
-    T.check("make or buy: an item being made is bought further down", count20 == 1 and Leaf(loop, 20) ~= nil)
+    local lc = E.Cost(loop)
+    T.check("make or buy: an item being made is bought further down", lc and lc.M_b / lc.batch == 50
+        and Leaf(loop, 20) ~= nil and Leaf(loop, 21) == nil, lc and lc.M_b / lc.batch)
+
+    -- One reagent made in two ways: below 2 <- 3 the depth ends at 4, so its 5 is
+    -- bought at 900; the ten 4 needed directly get theirs made from 6 at 100.
+    local function TwoWays(reagents)
+        local judged = Recipe(20, 1, 1, reagents)
+        return E.Tree(judged, Ctx({ prices = { [5] = market(900), [6] = market(100) },
+            recipes = { [20] = judged, [2] = B, [3] = C, [4] = D, [5] = Er } }))
+    end
+    for name, two in pairs({ ["short way last"] = TwoWays({ { 2, 1 }, { 4, 10 } }),
+                             ["short way first"] = TwoWays({ { 4, 10 }, { 2, 1 } }) }) do
+        local m4, entries = Made(two, 4), 0
+        for _, m in ipairs(two.made) do if m.itemId == 4 then entries = entries + 1 end end
+        T.check("made two ways, " .. name .. ": the cost is the average over all units", entries == 1
+            and FracIs(m4.units, 11, 1) and FracIs(m4.crafts, 11, 1) and FracIs(m4.marketPart, 1900, 11)
+            and FracIs(m4.fixedPart, 0, 1) and E.Cost(two).M_b == 1900,
+            m4 and (m4.marketPart.n .. "/" .. m4.marketPart.d))
+    end
 end)
 
 T.section("yield", function()
@@ -267,9 +314,36 @@ T.section("bound and missing", function()
     T.check("missing: a reagent still loading comes before a missing price", t5.missing
         and t5.missing.kind == "loading" and t5.missing.itemId == 53)
 
+    -- a maker held up only by an item still loading: say so, not "no price"
+    local J5 = Recipe(6, 100, 1, { { 54, 1 } })
+    local M5 = Recipe(7, 54, 1, { { 55, 1 }, { 56, 1 } })
+    local M6 = Recipe(8, 56, 1, { { 57, 1 } })
+    local function Held(prices, facts)
+        return E.Tree(J5, Ctx({ prices = prices, facts = facts, recipes = { [6] = J5, [7] = M5, [8] = M6 } }))
+    end
+    local function MissingIs(tree, kind, itemId)
+        return tree.missing ~= nil and tree.missing.kind == kind and tree.missing.itemId == itemId
+    end
+    local loading57 = { [57] = false }
+    T.check("missing: a maker held up by a loading item names that item",
+        MissingIs(Held({ [55] = market(5) }, loading57), "loading", 57))
+    T.check("missing: the same when the buy price is too old",
+        MissingIs(Held({ [54] = market(9, 4), [55] = market(5) }, loading57), "loading", 57))
+    T.check("missing: the same for a bound reagent",
+        MissingIs(Held({ [55] = market(5) }, { [57] = false, [54] = { sell = 25, bind = 1 } }), "loading", 57))
+    T.check("missing: a maker that also lacks a price stays no price", MissingIs(Held({}, loading57), "noPrice", 54))
+    local kept = Held({ [54] = market(9), [55] = market(5) }, loading57)
+    T.check("missing: with a buy price it is bought meanwhile", kept.missing == nil and Leaf(kept, 54) ~= nil)
+
     local oddJ = Recipe(3, 100, 1, { { 51, 1 } }, { odd = "not an item" })
     local t6 = E.Tree(oddJ, Ctx({}))
     T.check("missing: odd recipe", t6.missing and t6.missing.kind == "odd" and t6.missing.odd == "not an item")
+
+    -- a source price with a fraction of a copper is rounded up before it counts
+    local J4 = Recipe(9, 100, 1, { { 58, 3 }, { 59, 3 } })
+    local t8 = E.Tree(J4, Ctx({ prices = { [58] = fixed(1.5), [59] = market(2.1) } }))
+    T.check("price: a fraction of a copper is rounded up per unit", Leaf(t8, 58).price == 2 and Leaf(t8, 59).price == 3
+        and E.Cost(t8).F_b == 6 and E.Cost(t8).M_b == 9, E.Cost(t8).F_b .. " " .. E.Cost(t8).M_b)
 
     -- the same item reached directly and through a made reagent is one leaf
     local J3 = Recipe(4, 100, 1, { { 60, 1 }, { 61, 1 } })

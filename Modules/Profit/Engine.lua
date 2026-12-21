@@ -16,13 +16,16 @@
 --
 -- Money: every figure is whole copper for a batch (the smallest number of
 -- crafts for which every made reagent comes in whole crafts). Units are exact
--- fractions; a float is used only to compare making against buying.
+-- fractions; a float is used only to compare making against buying. A price
+-- with a fraction of a copper is rounded up before it counts.
 --
 -- Make or buy: a reagent is made when a learned recipe without cooldown and
 -- without an odd read makes it (qmin >= 1), it lies at most MAX_DEPTH below the
 -- judged recipe, it is not already being made further up, every reagent of
 -- that maker can be costed, and making costs less per unit than buying (or the
 -- reagent has no usable buy price). Several makers: the lowest cost per unit.
+-- A reagent without a usable buy price whose maker only waits for an item still
+-- loading is reported as loading, with that item.
 local ADDON_NAME, LazyProf = ...
 
 local E = {}
@@ -103,7 +106,6 @@ function E.Sale(R, ctx)
         result.note = "no auction price"
         return result
     end
-    result.disagree = info.disagree and true or false
     if TooOld(info, ctx) then
         result.note = "too old"
         return result
@@ -114,6 +116,7 @@ function E.Sale(R, ctx)
         return result
     end
     result.S = auctionS
+    result.disagree = info.disagree and true or false   -- only where this price counts
     return result
 end
 
@@ -154,17 +157,25 @@ end
 -- `unit` is their sum as a float (for the comparison only).
 local Option
 
+-- The option of making an item with this maker; nil when a reagent cannot be
+-- costed, then with the first item still loading if nothing else is in the way.
 local function MakeOption(ctx, maker, depth, path)
     local fixed, market, parts = ZERO(), ZERO(), {}
     local inner = setmetatable({ [maker.output] = true }, { __index = path })
+    local loading
     for _, reagent in ipairs(maker.reagents or {}) do
         local child = Option(ctx, reagent.itemId, depth + 1, inner)
-        if child.how == "missing" then return nil end
-        local count = Frac(reagent.count, 1)
-        fixed = E.Add(fixed, E.Mul(count, child.fixed))
-        market = E.Add(market, E.Mul(count, child.market))
-        parts[#parts + 1] = { option = child, count = reagent.count }
+        if child.how == "missing" then
+            if child.missing.kind ~= "loading" then return nil end
+            loading = loading or child.missing.itemId
+        else
+            local count = Frac(reagent.count, 1)
+            fixed = E.Add(fixed, E.Mul(count, child.fixed))
+            market = E.Add(market, E.Mul(count, child.market))
+            parts[#parts + 1] = { option = child, count = reagent.count }
+        end
     end
+    if loading then return nil, loading end
     if #parts == 0 then return nil end
     local per = Frac(1, maker.qmin)
     fixed, market = E.Mul(fixed, per), E.Mul(market, per)
@@ -180,19 +191,21 @@ Option = function(ctx, itemId, depth, path)
 
     local buy
     local info = ctx.price(itemId)
+    local price = info and info.price and math.ceil(info.price)
     local bound = ctx.bound(facts)
-    if not bound and info and info.price and (info.kind == "fixed" or (info.kind == "market" and not TooOld(info, ctx))) then
-        local p = Frac(info.price, 1)
-        buy = { how = "buy", kind = info.kind, price = info.price, info = info,
+    if not bound and price and (info.kind == "fixed" or (info.kind == "market" and not TooOld(info, ctx))) then
+        local p = Frac(price, 1)
+        buy = { how = "buy", kind = info.kind, price = price, info = info,
                 fixed = info.kind == "fixed" and p or ZERO(), market = info.kind == "market" and p or ZERO(),
-                unit = info.price }
+                unit = price }
     end
 
-    local best
+    local best, loading
     if depth <= E.MAX_DEPTH and not path[itemId] then
         for _, maker in ipairs(Makers(ctx, itemId) or {}) do
             if CanMake(maker) then
-                local made = MakeOption(ctx, maker, depth, path)
+                local made, waitsFor = MakeOption(ctx, maker, depth, path)
+                loading = loading or waitsFor
                 if made and (not best or made.unit < best.unit) then best = made end
             end
         end
@@ -200,13 +213,16 @@ Option = function(ctx, itemId, depth, path)
 
     if best and (not buy or best.unit < buy.unit) then return best end
     if buy then return buy end
+    if loading then
+        return { how = "missing", missing = { kind = "loading", itemId = loading } }
+    end
     if bound then
         local sell = Frac(facts.sell or 0, 1)
         return { how = "bound", price = facts.sell or 0, info = info, fixed = sell, market = ZERO(),
                  unit = facts.sell or 0 }
     end
-    if info and info.kind == "market" and info.price then
-        return { how = "missing", info = info, kind = "market", price = info.price,
+    if info and info.kind == "market" and price then
+        return { how = "missing", info = info, kind = "market", price = price,
                  missing = { kind = "old", itemId = itemId, days = info.ageDays } }
     end
     return { how = "missing", info = info, missing = { kind = "noPrice", itemId = itemId } }
@@ -233,11 +249,22 @@ local function AddLeaf(tree, byItem, itemId, units, kind, price, info)
     tree.leaves[#tree.leaves + 1] = leaf
 end
 
+-- Average of two costs per unit, weighted by the units each stands for.
+local function Average(a, unitsA, b, unitsB)
+    local units = E.Add(unitsA, unitsB)
+    return E.Mul(E.Add(E.Mul(a, unitsA), E.Mul(b, unitsB)), Frac(units.d, units.n))
+end
+
+-- One entry per item and maker. The same reagent can be made at two costs in one
+-- tree (the depth cap or the no-circle rule buys below it in one place and makes
+-- in another), so its parts are the average over all its units.
 local function AddMade(tree, byMaker, itemId, option, units)
     local key = itemId .. ":" .. option.maker.id
     local made = byMaker[key]
     local crafts = E.Mul(units, Frac(1, option.maker.qmin))
     if made then
+        made.fixedPart = Average(made.fixedPart, made.units, option.fixed, units)
+        made.marketPart = Average(made.marketPart, made.units, option.market, units)
         made.units = E.Add(made.units, units)
         made.crafts = E.Add(made.crafts, crafts)
         return
