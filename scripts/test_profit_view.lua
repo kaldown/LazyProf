@@ -437,6 +437,20 @@ T.section("sort options", function()
     T.eq("auction 3", a[3].value .. "=" .. a[3].text, "unsold=Least lost unsold")
 end)
 
+T.section("the first row shown", function()
+    -- judged at auction, asked with vendor preferences: the mode of the judgement holds
+    local state = OkState(Paste4Rows(), { mode = "auction", today = 20, market = 20 })
+    local prefs = { sort = "unsold", mode = "vendor" }
+    local first = V.FirstShown(state, prefs)
+    local rows = V.Rows(state, prefs, {})
+    T.eq("the first row V.Rows draws", first, rows[1].recipeId)
+    T.eq("least lost unsold first, as at auction", rows[1].text, "Earn 34")
+    T.eq("vendor-judged, the same order reads as leaves",
+        V.FirstShown(OkState(Paste4Rows(), { mode = "vendor" }), prefs) ~= nil, true)
+    T.eq("an empty list", V.FirstShown(OkState({}, {}), prefs), nil)
+    T.eq("a state without a list", V.FirstShown({ kind = "noBook" }, prefs), nil)
+end)
+
 T.section("state rows", function()
     local function Texts(rows)
         local out = {}

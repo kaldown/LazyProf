@@ -51,7 +51,8 @@ local function load(opts)
     opts = opts or {}
     local env = W.load(opts.family or "forever", PROFIT_FILES)
     local addon = env.addon
-    env.addon.Client.GetLine = function() return "tailoring", 300, 300 end
+    env.line = "tailoring"
+    env.addon.Client.GetLine = function() return env.line, 300, 300 end
     addon.db.profile.profit = { view = opts.view ~= false, minLeave = 1000, mode = "vendor", sort = "leaves" }
     env.house = opts.house == nil and "EU-PvP-Alliance" or (opts.house or nil)
     env.judges, env.tabStates, env.yours = 0, 0, {}
@@ -59,7 +60,7 @@ local function load(opts)
     local book = { savedAt = 1, count = 6, recipes = {} }
     addon.ProfitBook = {
         Capture = function() return book, { ms = 1 } end,
-        All = function() return { tailoring = book } end,
+        All = function() return { tailoring = book, alchemy = book } end,
         Current = function() return true end,
         Learned = function() return {} end,
     }
@@ -307,7 +308,7 @@ T.section("the number of crafts", function()
     T.eq("chips of ten", chipsText(window),
         "160 Thick Leather [buy 60], 20 Wildvine [buy 20], 20 Thick Hide [buy 20], 20 Deeprock Salt [buy 2]")
     T.eq("box shows 10", rowWithText(window, "Crafts").input:GetText(), "10")
-    for _, bad in ipairs({ "0", "10000", "2.5", "abc" }) do
+    for _, bad in ipairs({ "0", "10000", "2.5", "abc", "1e3", "0x10", "+5", "-1" }) do
         enter(env.ui, rowWithText(window, "Crafts").input, bad)
         T.eq(bad .. " refused", window.profitUi.crafts[10572], 10)
     end
@@ -350,6 +351,88 @@ T.section("a price of your own", function()
     T.eq("in the card", red and red.desc.card, "profit:10572")
     fakeui.openMenu(window.profitHead.sort.button).radios[2].setSelected()
     T.check("gone at the next redraw", rowWithText(window, "did not understand") == nil)
+end)
+
+T.section("a refused price whose card is not shown: the list's first row", function()
+    local env = load()
+    local window = env.window
+    env.addon.ProfitTab:CommitPrice(window, 99999, "abc")
+    local first = window.list.rows[1].desc
+    T.eq("first row", first.text, "did not understand 'abc'")
+    T.check("red, in no card", first.color[1] == 1 and first.card == nil)
+end)
+
+T.section("each profession keeps its own list state", function()
+    local env = load()
+    local window = env.window
+    local function switch(key)
+        env.line = key
+        window:Update(W.path({ professionKey = key, profession = key, steps = {}, gaps = {}, totalCost = 0,
+            nothingLeft = true, actualSkill = 300, currentSkill = 300 }))
+    end
+    local function foldOpen()
+        for _, row in ipairs(window.list.rows) do
+            if row.desc.kind == "group" and row.desc.fold and row.desc.toggle == "open" then return row.desc.fold end
+        end
+    end
+    -- Tailoring: the vest opened by hand, a fold open, a refused price, a price box open.
+    env.ui.fire(recipeRow(window, "Wild Leather Vest"), "OnClick", "LeftButton")
+    for _, row in ipairs(window.list.rows) do
+        if row.desc.kind == "group" and row.desc.fold then env.ui.fire(row, "OnClick", "LeftButton"); break end
+    end
+    local fold = foldOpen()
+    T.check("tailoring: a fold open", fold ~= nil)
+    local row = rowWithText(window, "12 Thick Leather")
+    env.ui.fire(row.colButtons[2], "OnClick", "LeftButton")
+    enter(env.ui, window.list.editBox, "abc")
+    T.check("tailoring: the red line", rowWithText(window, "did not understand") ~= nil)
+    row = rowWithText(window, "12 Thick Leather")
+    env.ui.fire(row.colButtons[2], "OnClick", "LeftButton")
+    window.list.editBox:SetText("4s")
+    T.check("tailoring: a box open", window.list:EditingCell() ~= nil)
+    env.addon.ProfitTab:CommitPrice(window, 99999, "xyz")   -- a red line waiting for the next redraw
+
+    switch("alchemy")
+    T.eq("alchemy shown", window:ProfitProfession(), "alchemy")
+    T.eq("alchemy: its first row open", openRecipes(window), "Wild Leather Leggings")
+    T.eq("alchemy: no fold open", foldOpen(), nil)
+    T.eq("alchemy: no box open", window.list:EditingCell(), nil)
+    T.check("alchemy: no red line", rowWithText(window, "did not understand") == nil)
+
+    switch("tailoring")
+    T.eq("tailoring again: the vest open", openRecipes(window), "Wild Leather Vest")
+    T.eq("tailoring again: its fold open", foldOpen(), fold)
+    T.eq("tailoring again: no box open", window.list:EditingCell(), nil)
+    T.check("tailoring again: no red line", rowWithText(window, "did not understand") == nil)
+end)
+
+T.section("the status line on the Profit tab and on the others", function()
+    local env = load()
+    local window, head = env.window, env.window.profitHead
+    T.check("Profit: the window's status hidden", not window.status.shown)
+    T.check("Profit: the count on the status line", head.known.points[1][2] == window.body
+        and head.known.points[1][5] == -38 and head.known.shown)
+    T.check("Profit: the prices on it too", head.prices.points[1][2] == window.body and head.prices.points[1][5] == -38)
+    T.check("Profit: no More options switch", not window.moreBtn.shown)
+    env.ui.fire(window.tabs.buttons[2], "OnClick")
+    T.check("Shopping: the status line back", window.status.shown)
+    T.check("Shopping: the head hidden", not head:IsVisible())
+    env.ui.fire(window.tabs.buttons[3], "OnClick")
+    env.requirement = "noAddon"
+    env.addon.Profit:Invalidate()
+    window:Render()
+    T.check("a notice: the status line hidden too", not window.status.shown and not head:IsVisible())
+    T.check("a notice: nothing clickable on the line", not window.moreBtn.shown)
+end)
+
+T.section("no profession: nothing of an old judgement stays", function()
+    local env = load()
+    local window = env.window
+    T.check("a state at first", window.profitState ~= nil)
+    env.addon.db.profile.profit.view = false
+    window:ProfitRows()
+    T.eq("state cleared", window.profitState, nil)
+    T.eq("prefs cleared", window.profitPrefs, nil)
 end)
 
 T.section("no house key: no cell is a button", function()

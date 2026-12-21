@@ -31,7 +31,8 @@
 --               (Views.NextStep), in a framed box, with a "Shopping list"
 --               button when there is something to fetch or buy
 --   profitHead  Profit tab: its head (Modules/UI/ProfitTab.lua), while the
---               profit state has a list
+--               profit state has a list; its status row takes the status
+--               line's place (the window's status is hidden on that tab)
 --   listTitle   the title over the list (Views.ListTitle) with a rule under
 --               it; hidden while there is none
 -- The list itself sits in a dark box (listBox) a little larger than it.
@@ -1255,6 +1256,8 @@ function GuideWindow:Layout()
 
     -- (Not on the Profit tab, nor on Shopping at the cap: ApplyTabs.)
     local top = self.levelingTop
+    -- On the Profit tab the head's status row stands on the status line.
+    self.status:SetShown(self.tab ~= "profit")
     advanced = advanced and top
     self.moreBtn:SetShown(path ~= nil and top)
     place(self.optionsFrame, advanced, advanced and self:LayoutOptions() or nil, MARGIN)
@@ -1267,7 +1270,7 @@ function GuideWindow:Layout()
     -- The Profit tab's head (Modules/UI/ProfitTab.lua), while its state has a list.
     if self.profitHead then
         if self.tab == "profit" and self.profitHeadShown then
-            y = LazyProf.ProfitTab:Layout(self, y)
+            y = LazyProf.ProfitTab:Layout(self, y, STATUS_CENTER)
         else
             self.profitHead:Hide()
         end
@@ -1722,7 +1725,9 @@ end
 function GuideWindow:ProfitRows()
     local key = self:ProfitProfession()
     if not (key and LazyProf.ProfitTab and LazyProf.Profit and LazyProf.ProfitView) then
+        -- (Nothing a click reads may stay from an earlier judgement.)
         self.profitHeadShown = false
+        self.profitState, self.profitPrefs = nil, nil
         return {}, {}
     end
     return LazyProf.ProfitTab:Rows(self, key)

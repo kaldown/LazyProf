@@ -41,6 +41,10 @@
 --       can be judged." when no row is judged; listFollows = true (V.Rows draws the
 --       list, or only the unjudged fold); nil rows when nothing stands above the list.
 --
+--   V.FirstShown(state, prefs) -> recipeId | nil   the first row V.Rows shows (same
+--       arrangement: the mode the state was judged in, the order read for it); nil
+--       for a state other than "ok" or no shown row
+--
 --   V.Rows(state, prefs, ui) -> RowList descriptors of the list (state "ok"; prefs as
 --       for Arrange, but the mode is head.mode, how the result was judged; prefs.mode
 --       only when the head has none). ui = { open = recipeId | nil, folds = { lose, over, unjudged = bool },
@@ -650,13 +654,24 @@ local function Fold(out, name, text, rows, ctx)
     end
 end
 
+-- The arrangement V.Rows draws: the mode the result was judged in, the order read for it.
+local function Arranged(state, prefs)
+    local mode = (state.head or {}).mode or prefs.mode or "vendor"   -- how the result was judged
+    return V.Arrange(state.result or {}, { sort = SortOf(prefs, mode), mode = mode, maxCost = prefs.maxCost }), mode
+end
+
+function V.FirstShown(state, prefs)
+    if state.kind ~= "ok" then return nil end
+    local first = Arranged(state, prefs or {}).shown[1]
+    return first and first.recipe.id or nil
+end
+
 function V.Rows(state, prefs, ui)
     prefs, ui = prefs or {}, ui or {}
     local head = state.head or {}
-    local mode = head.mode or prefs.mode or "vendor"   -- how the result was judged
+    local arranged, mode = Arranged(state, prefs)
     local Z = head.minLeave or 0
     local names = ui.names or head.names or function(itemId) return "item " .. itemId end
-    local arranged = V.Arrange(state.result or {}, { sort = SortOf(prefs, mode), mode = mode, maxCost = prefs.maxCost })
 
     local out = {}
     local ctx = { ui = ui }

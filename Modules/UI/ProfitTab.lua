@@ -12,29 +12,36 @@
 --                                      and the list title { title, right }. The one
 --                                      place the state is asked for
 --                                      (GuideWindow:ProfitRows)
---   ProfitTab:Layout(window, top) -> bottom   places the head's rows from `top`
---                                      down (heights from content); the window's list
---                                      title and list follow
+--   ProfitTab:Layout(window, top, statusCentre) -> bottom   puts the status row on
+--                                      the window's status line (centre `statusCentre`
+--                                      below the body's top; the window hides its own
+--                                      status there) and the other rows from `top` down
+--                                      (heights from content); the window's list title
+--                                      and list follow
 --   ProfitTab:AfterRender(window)      after the list is drawn: a price box that was
 --                                      open (window.profitUi.editing) is opened again
 --
 -- The head, top down: status row ("N recipes you know" left, the prices' state
--- right), "Sell to" (Vendor - sure / Auction - if it sells), "A craft must leave
+-- right; on the window's status line; prices that do not fit beside the count
+-- go to the first row under it), "Sell to" (Vendor - sure / Auction - if it sells), "A craft must leave
 -- at least" + amount box + a grey note, "Sort by" + dropdown and "Skip crafts that
 -- cost over" + amount box (empty: none), the auction notice (auction mode). A row
 -- whose right part does not fit beside its left part puts it on a line of its own.
 -- head.spans[name] = { region, row, left, right, text } (pixels from the body's
 -- left) says where each part went at the last Layout.
 --
--- window.profitUi (the session's, per window, never saved):
+-- window.profitUi (the session's, never saved): the state of the profession
+-- shown; window.profitUis[profKey] keeps one per profession for the session
+-- (ProfitTab:UseProfession; a switch drops `editing` and `priceError`):
 --   open     recipe id of the open card (follows the recipe across redraws)
 --   opened   true once a row was opened or closed by hand; while false the first
 --            shown row is open
 --   folds    [name] = true: the fold "lose" | "over" | "unjudged" is open
 --   crafts   [recipeId] = n: the Crafts number of a card (1 to 9999; default 1)
 --   editing  item id whose Today cell has the price box open
---   priceError  text of a refused price, shown under the table at the next
---            redraw only
+--   priceError  { itemId, text } of a refused price, shown under the reagent
+--            table of the card with that item (else as the list's first row) at
+--            the next redraw only
 --
 -- What each control does (settings are written only here, by the player):
 --   Sell to          profile.profit.mode; the state's key changes, so the next
@@ -98,12 +105,30 @@ local function Prefs()
     return { sort = s.sort or "leaves", mode = s.mode or "vendor", maxCost = s.maxCost }
 end
 
--- The session's state of the list.
+local function NewUi() return { open = nil, opened = false, folds = {}, crafts = {}, editing = nil } end
+
+-- The session's state of the list (of the profession shown last).
 function ProfitTab:Ui(window)
-    if not window.profitUi then
-        window.profitUi = { open = nil, opened = false, folds = {}, crafts = {}, editing = nil }
-    end
+    if not window.profitUi then window.profitUi = NewUi() end
     return window.profitUi
+end
+
+-- The state of profKey's list becomes window.profitUi: each profession keeps
+-- its own for the session (window.profitUis). At a switch a price box being
+-- edited and a refused price's line are dropped, not kept.
+function ProfitTab:UseProfession(window, profKey)
+    window.profitUis = window.profitUis or {}
+    if window.profitUiKey == profKey and window.profitUi then
+        window.profitUis[profKey] = window.profitUi   -- (a table put in its place is the one kept)
+        return window.profitUi
+    end
+    local old = window.profitUi
+    if old then old.editing, old.editingText, old.priceError = nil, nil, nil end
+    local ui = window.profitUis[profKey] or NewUi()
+    ui.editing, ui.editingText, ui.priceError = nil, nil, nil
+    window.profitUis[profKey] = ui
+    window.profitUi, window.profitUiKey = ui, profKey
+    return ui
 end
 
 local function Redraw(window)
@@ -206,39 +231,39 @@ local function Fill(self, window, headTexts)
     head.hasNotice = headTexts.notice ~= nil
 end
 
--- The first row the list shows (opened while no row was opened by hand).
-local function FirstShown(state, prefs)
-    if state.kind ~= "ok" then return nil end
-    local shown = View().Arrange(state.result or {}, prefs).shown
-    return shown[1] and shown[1].recipe.id
-end
-
 -- The open card's recipe id now.
 function ProfitTab:OpenId(window, state, prefs)
     local ui = self:Ui(window)
     if ui.opened then return ui.open end
-    return FirstShown(state, prefs)
+    return View().FirstShown(state, prefs)
 end
 
--- The red line of a refused price, put under the open card's reagent table.
-local function AddPriceError(rows, card, text)
-    local at
-    for i, row in ipairs(rows) do
-        if row.card == card and (row.kind == "cols" or row.kind == "head") then at = i end
+-- The red line of a refused price: under the reagent table of the card that
+-- shows the item's Today cell; as the list's first row when no card shows it.
+local function AddPriceError(rows, refused)
+    local card
+    for _, row in ipairs(rows) do
+        if row.kind == "cols" and row.card and row.itemId == refused.itemId then card = row.card; break end
     end
-    if not at then
+    local line = { kind = "line", text = refused.text, color = RED, wrap = true }
+    local at
+    if card then
         for i, row in ipairs(rows) do
-            if row.card == card then at = i end
+            if row.card == card and (row.kind == "cols" or row.kind == "head") then at = i end
         end
     end
-    if not at then return end
-    table.insert(rows, at + 1, { kind = "line", card = card, text = text, color = RED, wrap = true })
+    if not at then
+        table.insert(rows, 1, line)
+        return
+    end
+    line.card = card
+    table.insert(rows, at + 1, line)
 end
 
 function ProfitTab:Rows(window, profKey)
     self:Build(window)
     local V = View()
-    local ui = self:Ui(window)
+    local ui = self:UseProfession(window, profKey)
     local list = window.list
     -- A price box still open is opened again after the redraw, with what was typed.
     if ui.editing then
@@ -259,7 +284,7 @@ function ProfitTab:Rows(window, profKey)
     local stateRows, follows = V.StateRows(state, info and info.name)
     local rows = {}
     for _, row in ipairs(stateRows or {}) do rows[#rows + 1] = row end
-    local priceError = ui.priceError
+    local refused = ui.priceError
     ui.priceError = nil
     if follows and state.kind == "ok" then
         local open = self:OpenId(window, state, prefs)
@@ -276,7 +301,7 @@ function ProfitTab:Rows(window, profKey)
             onPrice = function(itemId, desc) self:OnPrice(window, itemId, desc) end,
         })
         for _, row in ipairs(view) do rows[#rows + 1] = row end
-        if priceError and open then AddPriceError(rows, "profit:" .. open, priceError) end
+        if refused then AddPriceError(rows, refused) end
     end
     window.profitState, window.profitPrefs = state, prefs
     return rows, { title = headTexts.title, right = headTexts.counts }
@@ -346,8 +371,9 @@ function ProfitTab:OnFold(window, name)
 end
 
 function ProfitTab:OnCrafts(window, id, text)
-    local n = tonumber(Trim(text))
-    if not (n and n == math.floor(n) and n >= 1 and n <= MAX_CRAFTS) then return false end
+    local digits = Trim(text)
+    local n = digits:find("^%d+$") and tonumber(digits)
+    if not (n and n >= 1 and n <= MAX_CRAFTS) then return false end
     self:Ui(window).crafts[id] = n
     Redraw(window)
     return true
@@ -379,7 +405,7 @@ function ProfitTab:CommitPrice(window, itemId, text)
     local copper, why = LazyProf.Profit.ParseAmount(text)
     if copper == 0 then copper, why = nil, TEXT.zeroPrice end
     if not copper then
-        ui.priceError = why
+        ui.priceError = { itemId = itemId, text = why }
         Redraw(window)
         return false
     end
@@ -392,10 +418,10 @@ end
 
 -- Put a font string at `left` (pixels from the body's left) on the line whose
 -- centre is `centre` below the head's top, as wide as its text.
-local function PlaceText(head, name, fs, rowKey, left, centre, width)
+local function PlaceText(head, name, fs, rowKey, left, centre, width, anchor)
     width = width or LazyProf.Widgets.OneLineWidth(fs)
     fs:ClearAllPoints()
-    fs:SetPoint("LEFT", head, "TOPLEFT", left, -centre)
+    fs:SetPoint("LEFT", anchor or head, "TOPLEFT", left, -centre)
     fs:SetWidth(width)
     fs:Show()
     head.spans[name] = { region = fs, row = rowKey, left = left, right = left + width, text = true }
@@ -408,7 +434,7 @@ local function PlaceFrame(head, name, frame, rowKey, left, centre, width, region
     head.spans[name] = { region = region or frame, row = rowKey, left = left, right = left + width }
 end
 
-function ProfitTab:Layout(window, top)
+function ProfitTab:Layout(window, top, statusCentre)
     local head = window.profitHead
     local width = window.frame:GetWidth()
     local Widgets = LazyProf.Widgets
@@ -416,20 +442,21 @@ function ProfitTab:Layout(window, top)
     head.spans = {}
     local y = 0
 
-    -- Status: known left, prices right (on a line of their own when they do not fit).
-    local knownEnd = PlaceText(head, "known", head.known, 1, MARGIN, y + ROW_STATUS / 2)
+    -- Status, on the window's status line: known left, prices right (on the
+    -- head's first row when they do not fit beside it).
+    local body = window.body
+    local knownEnd = PlaceText(head, "known", head.known, 1, MARGIN, statusCentre, nil, body)
     local tickRoom = head.tick:IsShown() and (TICK_SIZE + TICK_GAP) or 0
     local pricesW = Widgets.OneLineWidth(head.prices)
-    local pricesRow, pricesCentre = 1, y + ROW_STATUS / 2
+    local pricesRow, pricesCentre, pricesAnchor = 1, statusCentre, body
     if knownEnd + PART_GAP + tickRoom + pricesW > right then
-        y = y + ROW_STATUS
-        pricesRow, pricesCentre = 2, y + ROW_STATUS / 2
+        pricesRow, pricesCentre, pricesAnchor = 2, y + ROW_STATUS / 2, head
         pricesW = math.min(pricesW, right - MARGIN - tickRoom)
+        y = y + ROW_STATUS
     end
-    PlaceText(head, "prices", head.prices, pricesRow, right - pricesW, pricesCentre, pricesW)
+    PlaceText(head, "prices", head.prices, pricesRow, right - pricesW, pricesCentre, pricesW, pricesAnchor)
     head.tick:ClearAllPoints()
-    head.tick:SetPoint("RIGHT", head, "TOPLEFT", right - pricesW - TICK_GAP, -pricesCentre)
-    y = y + ROW_STATUS
+    head.tick:SetPoint("RIGHT", pricesAnchor, "TOPLEFT", right - pricesW - TICK_GAP, -pricesCentre)
 
     -- Sell to
     local centre = y + ROW_CONTROL / 2
