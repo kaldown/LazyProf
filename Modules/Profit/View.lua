@@ -32,11 +32,12 @@
 --       recipes - <order> first"; counts "A earn - B lose", then " - C cannot be judged"
 --       and " - N over <amount>" when not 0 (over only with prefs.maxCost); notice: the
 --       auction notice in auction mode, else nil. A state other than "ok" gives only
---       title and notice.
+--       the title (no notice: no list stands under it). Colour tables handed out are
+--       shared: read-only for callers.
 --   V.SortOptions(mode) -> { { value, text }, ... }   "unsold" in auction mode only
 --   V.StateRows(state, profName) -> rows | nil, listFollows
 --       RowList line rows for the list's place. noBook / oldBook, notice, error: one
---       line, no list. ok: a grey loading line when head.loading > 0, then "No recipe
+--       line, no list. ok: a grey loading line when head.loading > 0, else "No recipe
 --       can be judged." when no row is judged; listFollows = true (V.Rows draws the
 --       list, or only the unjudged fold); nil rows when nothing stands above the list.
 local ADDON_NAME, LazyProf = ...
@@ -202,11 +203,9 @@ function V.Head(state, prefs)
     prefs = prefs or {}
     local head = state.head or {}
     local mode = prefs.mode or head.mode or "vendor"
-    local out = {
-        title = "Your recipes - " .. ORDER_WORDS[SortOf(prefs, mode)] .. " first",
-        notice = mode == "auction" and AuctionNotice() or nil,
-    }
+    local out = { title = "Your recipes - " .. ORDER_WORDS[SortOf(prefs, mode)] .. " first" }
     if state.kind ~= "ok" then return out end
+    out.notice = mode == "auction" and AuctionNotice() or nil
 
     out.known = Plural(head.book and head.book.learned or 0, "recipe you know", "recipes you know")
     out.prices = PricesState(head)
@@ -233,12 +232,14 @@ end
 function V.StateRows(state, profName)
     local kind = state.kind
     if kind == "noBook" or kind == "oldBook" then
-        return { Line("Open " .. tostring(profName) .. " once so its recipes can be read.") }
+        return { Line("Open " .. (profName or "the profession") .. " once so its recipes can be read.") }
     elseif kind == "notice" then
-        return { Line(LazyProf.GuideText.RequirementNotice(state.key) or tostring(state.key)) }
+        return { Line(LazyProf.GuideText.RequirementNotice(state.key) or "The profit list cannot be shown.") }
     elseif kind == "error" then
-        return { Line("The profit list could not be worked out: " .. tostring(state.message) ..
-            ". Run /lp diag profit and paste what it shows.") }
+        local message = tostring(state.message)
+        if message:sub(-1) ~= "." then message = message .. "." end
+        return { Line("The profit list could not be worked out: " .. message ..
+            " Run /lp diag profit and paste what it shows.") }
     elseif kind ~= "ok" then
         return nil
     end
@@ -253,7 +254,7 @@ function V.StateRows(state, profName)
     for _, row in ipairs(state.result and state.result.rows or {}) do
         if row.group ~= "unjudged" then judged = true; break end
     end
-    if not judged then rows[#rows + 1] = Line("No recipe can be judged.") end
+    if not judged and loading == 0 then rows[#rows + 1] = Line("No recipe can be judged.") end
     if #rows == 0 then return nil, true end
     return rows, true
 end

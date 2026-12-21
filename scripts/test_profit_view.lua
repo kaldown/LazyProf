@@ -347,6 +347,26 @@ T.section("head of paste 4 (auction)", function()
     T.eq("unsold in vendor mode reads as most profitable", vendorUnsold.title, "Your recipes - most profitable first")
 end)
 
+T.section("over counts rows that also count in earn and lose", function()
+    local rows = { Row("Cheap earner", 500, 1000), Row("Dear earner", 900, 90000),
+        Row("Cheap loser", -10, 1000), Row("Dear loser", -20, 90000) }
+    local state = OkState(rows, {})
+    local out = V.Arrange(state.result, { sort = "leaves", mode = "vendor", maxCost = 50000 })
+    local dearLoserOver = false
+    for _, row in ipairs(out.over) do if row.recipe.name == "Dear loser" then dearLoserOver = true end end
+    T.check("the dear loser sits in over", dearLoserOver)
+    T.eq("lose counts it", out.counts.lose, 2)
+    T.eq("over counts it", out.counts.over, 2)
+    T.eq("counts line", V.Head(state, { sort = "leaves", mode = "vendor", maxCost = 50000 }).counts,
+        "2 earn - 2 lose - 2 over 5g")
+end)
+
+T.section("no notice without a list", function()
+    local h = V.Head({ kind = "noBook" }, { sort = "leaves", mode = "auction" })
+    T.eq("no notice", h.notice, nil)
+    T.eq("title still", h.title, "Your recipes - most profitable first")
+end)
+
 T.section("head counts keep earn and lose at zero", function()
     local h = V.Head(OkState({ Unjudged("A") }, {}), { sort = "leaves", mode = "vendor" })
     T.eq("zeros kept", h.counts, "0 earn - 0 lose - 1 cannot be judged")
@@ -389,6 +409,16 @@ T.section("prices state", function()
     T.eq("own only", p.text, "Prices: your own")
     T.eq("own only grey", Color(p.color), "0.7,0.7,0.7")
     T.check("own only no tick", not p.tick)
+
+    p = P({ today = 7, market = 3 })
+    T.eq("today above N counts as all", p.text, "Prices: Auctionator, today")
+    p = P({ today = 4, market = 5, yours = 2 })
+    T.eq("today above N with own", p.text, "Prices: Auctionator, today; 2 your own")
+
+    p = P({ today = 0, market = 4, yours = 1, sources = { auctionator = false, tsm = false } })
+    T.eq("neither addon, N > 0", p.text, "0 of 3 auction prices are of today; 1 your own")
+    T.eq("neither addon orange", Color(p.color), "1,0.5,0")
+    T.check("neither addon no tick", not p.tick)
 
     p = P({ today = 0, market = 0, yours = 0 })
     T.eq("none", p.text, "No auction prices")
@@ -438,9 +468,18 @@ T.section("state rows", function()
     T.eq("loading line", Texts(rows), "7 items are still loading; their recipes follow.")
     T.eq("loading grey", Color(rows[1].color), "0.7,0.7,0.7")
     T.eq("list follows the loading line", follows, true)
-    rows = V.StateRows(OkState({ Unjudged("A") }, { loading = 1 }), "Leatherworking")
-    T.eq("loading one, nothing judged", Texts(rows),
-        "1 item is still loading; its recipes follow. | No recipe can be judged.")
+    rows, follows = V.StateRows(OkState({ Unjudged("A") }, { loading = 1 }), "Leatherworking")
+    T.eq("loading one, nothing judged: only the loading line", Texts(rows),
+        "1 item is still loading; its recipes follow.")
+    T.eq("the unjudged fold follows while loading", follows, true)
+
+    rows = V.StateRows({ kind = "notice", key = "somethingNew" }, "Leatherworking")
+    T.eq("notice without a text", Texts(rows), "The profit list cannot be shown.")
+    rows = V.StateRows({ kind = "noBook" }, nil)
+    T.eq("no book, no profession name", Texts(rows), "Open the profession once so its recipes can be read.")
+    rows = V.StateRows({ kind = "error", message = "bad data." }, "Leatherworking")
+    T.eq("error ending in a full stop", Texts(rows),
+        "The profit list could not be worked out: bad data. Run /lp diag profit and paste what it shows.")
 
     for _, kind in ipairs({ "noBook", "notice", "error" }) do
         local _, f = V.StateRows({ kind = kind, key = "noAddon", message = "x" }, "Leatherworking")
