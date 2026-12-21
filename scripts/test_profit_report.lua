@@ -302,8 +302,16 @@ T.section("unjudged", function()
         "X: cannot be judged - Soulbound Gem cannot be bought and you have too few of it"))
     T.check("unjudged: loading", Has(One({ kind = "loading", itemId = 4304 }),
         "X: cannot be judged - data for Thick Leather still loading: run the command again"))
-    T.check("unjudged: odd", Has(One({ kind = "odd", odd = "no count" }),
-        "X: cannot be judged - needs something that is not an item, or gives no item count (no count)"))
+    for odd, text in pairs({
+        ["no item"] = "makes no item, so there is nothing to sell",
+        ["not an item"] = "needs something that is not an item",
+        ["no count"] = "the game does not say how many items it needs or makes",
+        ["no reagents"] = "the game lists no reagents for it",
+        ["no schematic"] = "the game gives no details of it",
+        ["something new"] = "the game's data for it cannot be used (something new)",
+    }) do
+        T.check("unjudged: odd, " .. odd, Has(One({ kind = "odd", odd = odd }), "X: cannot be judged - " .. text))
+    end
     T.check("unjudged: no vendor", Has(One({ kind = "noVendor", itemId = 8212 }), "X: cannot be judged - sells to no vendor"))
     T.check("unjudged: no stock line", not Contains(One({ kind = "noVendor", itemId = 8212 }), "stock"))
     T.check("unjudged: title", Has(One({ kind = "noVendor", itemId = 8212 }), "== Cannot be judged (1) =="))

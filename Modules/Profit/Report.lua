@@ -76,6 +76,16 @@ local function Crafts(n)
     return n .. (n == 1 and " craft" or " crafts")
 end
 
+-- What keeps a recipe from being judged, by the word the recipe book notes.
+local ODD = {
+    ["a reagent to choose"] = "needs a reagent you choose, so its cost is not known",
+    ["no item"] = "makes no item, so there is nothing to sell",
+    ["not an item"] = "needs something that is not an item",
+    ["no count"] = "the game does not say how many items it needs or makes",
+    ["no reagents"] = "the game lists no reagents for it",
+    ["no schematic"] = "the game gives no details of it",
+}
+
 local REASONS = {
     noPrice = function(r, head)
         if r.crafted then
@@ -96,8 +106,7 @@ local REASONS = {
         return "data for " .. head.names(r.itemId) .. " still loading: run the command again"
     end,
     odd = function(r)
-        if r.odd == "a reagent to choose" then return "needs a reagent you choose, so its cost is not known" end
-        return "needs something that is not an item, or gives no item count (" .. tostring(r.odd) .. ")"
+        return ODD[r.odd] or "the game's data for it cannot be used (" .. tostring(r.odd) .. ")"
     end,
     noVendor = function() return "sells to no vendor" end,
 }

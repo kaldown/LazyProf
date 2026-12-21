@@ -105,7 +105,7 @@ prints `SECTION ERROR: <section>: <message>` and the other sections still print.
 | `check: skipped - ...` | The window shows another player's, a guild or an NPC list, or a profession without recipe data: nothing to check. |
 | `check difficulty at skill S (+M): agree=A differ=D sample(id:client/craftlib)=[...]` | For learned recipes: the difficulty the client shows at your skill (`S` includes the profession's skill modifier `M`) against the one CraftLib's thresholds give. `optimal` = orange, `medium` = yellow, `easy` = green, `trivial` = gray; `belowOrange` = you know the recipe but your skill is below CraftLib's orange level, so that level is too high. Differences mean a wrong threshold in the data. |
 | `check gray (client maxTrivialLevel): agree=A differ=D noClientValue=N sample(...)` | The skill at which the client says the recipe turns gray against CraftLib's gray level. `noClientValue` counts recipes for which the client gives none. |
-| `check reagents: agree=A differ=D errors=E sample(id)=[...]` | The client's reagent list (the basic reagents a craft requires, and counts) against CraftLib's. `errors` counts recipes whose reagent list the client could not give. |
+| `check reagents: agree=A differ=D errors=E sample(id)=[...]` | The client's reagent list (basic reagents and counts) against CraftLib's. `errors` counts recipes whose reagent list the client could not give. |
 | `check product: agree=A differ=D sample(id:client/craftlib)=[...]` | The item the recipe crafts according to the client against CraftLib's item id (recipes without an item, like enchants, are left out). |
 
 If the check lines show differences, paste the whole output: the sampled recipe ids
@@ -295,7 +295,7 @@ Two things only a visit settles:
 |-------|---------|
 | `== Earns today (N) ==` | A craft leaves at least the amount asked for. The one that leaves most comes first. |
 | `== Earns when prices fall (N) ==` | It would leave that amount if the auction prices were lower. The nearest comes first. |
-| `== Cannot be judged (N) ==` | One reason per recipe and no figures: no price, an Auctionator price that is too old (3 days or more, or of unknown age; a TSM price has no known age, is used and says so), an item that cannot be bought and that you have too little of, data still loading, something that is not an item, a reagent you choose yourself, or nobody buys the result. |
+| `== Cannot be judged (N) ==` | One reason per recipe and no figures: no price, an Auctionator price that is too old (3 days or more, or of unknown age; a TSM price has no known age, is used and says so), an item that cannot be bought and that you have too little of, data still loading, something that is not an item, a reagent you choose yourself, a craft that makes no item (an enchant), or nobody buys the result. |
 | `== Never leaves 10s (N) ==` | What the merchant and unbuyable reagents cost leaves no room, whatever the auction house asks. |
 
 With `auction`, the first two titles add `auction sales are potential`, and in each group a recipe
@@ -312,7 +312,7 @@ whose sale price two sources disagree on comes last.
 | `  16 x <reagent> at 3s 50c (Auctionator, today) market \| pay at most .. \| have N` | Units a craft needs, the price used, where it comes from and how old it is, the three figures explained below, and how many you own. `fixed` instead of `market`: a merchant's price, with no figures. `sources disagree`: Auctionator and TSM are far apart. |
 | `.., sources disagree on <reagents>: at the dearer price it leaves L` | At the end of the recipe's first line: for these reagents the higher of the two prices is above the one used. `L` is what a craft leaves when all of them cost the higher one. The groups and the order do not count it: check these reagents at the auction house before you buy. |
 | `  2 x <reagent> cannot be bought, counted at the .. a vendor pays for it` | A bound reagent. Only what you own can be used. |
-| `  makes 2 x <reagent> with <recipe>; or buy it for at most ..` | Making it is cheaper than buying it, or it has no price that counts. The reagents listed are those of making it. No "or buy it" when it is made at two costs, or bought in another place of the same recipe. |
+| `  makes 2 x <reagent> with <recipe>; or buy it for at most ..` | Making it is cheaper than buying it, or it has no price that counts. The reagents listed are those of making it. It is not made when making needs a bound reagent you have too few of. No "or buy it" when it is made at two costs, or bought in another place of the same recipe. |
 | `  above pay at most: ..` | In "Earns when prices fall": the reagents that cost more than their "buying all" figure. |
 | `  stock: enough for N crafts` | What you own covers N crafts with nothing to buy. |
 | `  holds for N crafts only: ..` | A reagent that cannot be bought runs out after N crafts. |
@@ -342,6 +342,7 @@ profession, learned or not:
 | `with a cooldown: N (calls: ..)` | Recipes with a cooldown, and whether the client had each of the two calls that tell (`?`: not noted when the book was read). The line under it names them, each with what told: `spell` (the spell's base cooldown), `recipe` (it was cooling down) or `charges`. A cooldown seen once stays noted: with the window open the recipes you know are asked again on every run. |
 | `with a non-item reagent` | Recipes that need something that is not an item, such as a currency. |
 | `Cured Thick Hide (10482) in the book` / `Wild Leather Leggings (10572): ..` | Two Leatherworking recipes to compare with the profession window. |
+| `SECTION ERROR: profit: ..` | The report could not be made; the line says where it failed. Paste it. |
 | `bound reagents met: <item id>=<bind type>, ..` | Reagents of the judged recipes that cannot be bought, with the bind type the client reports. |
 
 ### Adding a new diagnostic

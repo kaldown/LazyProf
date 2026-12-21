@@ -1047,6 +1047,35 @@ T.section("stock: bound reagents", function()
     T.check("bound: less than a batch comes before an old price", ReasonIs(Alone(3, { 53, 1 }), "bound", 50)
         and ReasonIs(Alone(4, { 53, 1 }), "old", 53, 5))
 
+    -- 60 costs 40 to buy; making it from the bound 50 would be cheaper but takes a 50
+    -- nobody can buy: without enough of them 60 is bought, the recipe is not hidden
+    local function Buyable(have, price60, crafts)
+        return JudgeOne(Q, { recipes = { [2] = Q, [3] = MQ }, facts = FACTS, crafts = crafts,
+            prices = { [60] = price60 or market(40) }, stock = { [50] = have } })
+    end
+    for _, have in ipairs({ 0, 1 }) do
+        local row = Buyable(have, nil, 3)
+        T.check("bound: with " .. have .. " of the maker's bound reagent the reagent is bought", row.group == "earns"
+            and row.C == 40 and row.leaves == 960 and #row.made == 0 and #row.items == 1 and row.items[1].itemId == 60
+            and row.items[1].payAll == 1000 and row.boundCrafts == nil and row.batch == 1
+            and row.totals.spendNow == 120 and #row.totals.short == 0, row.group .. " " .. ReasonText(row))
+    end
+    local own = Buyable(2)
+    T.check("bound: with enough of it the reagent is made", own.group == "earns" and #own.made == 1
+        and own.boundCrafts.crafts == 4, own.group)
+    T.check("bound: an old price of the reagent that could be bought is the reason",
+        ReasonIs(Buyable(0, market(40, 5)), "old", 60, 5), ReasonText(Buyable(0, market(40, 5))))
+    T.check("bound: without a price for it the bound reagent stays the reason", ReasonIs(Buyable(0, NONE), "bound", 50),
+        ReasonText(Buyable(0, NONE)))
+
+    -- 60 needs bound 50 (not owned) and can be bought; 61 needs bound 52 (owned) and cannot
+    local Two = Recipe(12, 100, 1, { { 60, 1 }, { 61, 1 } })
+    local two = JudgeOne(Two, { recipes = { [12] = Two, [3] = MQ, [13] = Recipe(13, 61, 1, { { 52, 1 } }) },
+        prices = { [60] = market(40) }, stock = { [52] = 3 },
+        facts = { [100] = { sell = 1000, bind = 0 }, [50] = { sell = 25, bind = 1 }, [52] = { sell = 5, bind = 1 } } })
+    T.check("bound: only the maker short of its bound reagent is left out", two.group == "earns" and two.C == 45
+        and #two.made == 1 and two.made[1].itemId == 61 and two.boundCrafts.crafts == 3, ReasonText(two))
+
     -- short directly and again inside a made reagent
     local P, MP = Recipe(6, 100, 1, { { 50, 1 }, { 61, 1 }, { 52, 1 } }), Recipe(7, 61, 1, { { 50, 1 } })
     local ctx = Ctx({ recipes = { [6] = P, [7] = MP }, facts = { [50] = { sell = 1, bind = 1 }, [52] = { sell = 1, bind = 1 } } })

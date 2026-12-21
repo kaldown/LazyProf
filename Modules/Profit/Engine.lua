@@ -29,7 +29,9 @@
 -- that maker can be costed, and making costs less per unit than buying (or the
 -- reagent has no usable buy price). Several makers: the lowest cost per unit.
 -- A reagent without a usable buy price whose maker only waits for an item still
--- loading is reported as loading, with that item.
+-- loading is reported as loading, with that item. When a maker needs a bound reagent
+-- the stock does not cover for one batch, the recipe is judged again without the
+-- makers that need it: what they make is then bought, if it has a price.
 --
 -- Pay at most: a craft must leave at least Z = ctx.minLeave. What a batch sells
 -- for less Z and the fixed part is what its market reagents may cost together.
@@ -206,6 +208,8 @@ local function MakeOption(ctx, maker, depth, path)
         if child.how == "missing" then
             if child.missing.kind ~= "loading" then return nil end
             loading = loading or child.missing.itemId
+        elseif child.how == "bound" and ctx.barred and ctx.barred[reagent.itemId] then
+            return nil
         else
             local count = Frac(reagent.count, 1)
             fixed = E.Add(fixed, E.Mul(count, child.fixed))
@@ -536,6 +540,23 @@ local function Reason(R, ctx, sale, tree)
     return ShortBound(R, tree, ctx) or missing
 end
 
+-- The tree of a recipe and the reason it cannot be judged, if any. A maker whose
+-- bound reagent is not owned makes nothing: then its product is to be bought.
+local function TreeAndReason(R, ctx, sale)
+    local tree = E.Tree(R, ctx)
+    local reason = Reason(R, ctx, sale, tree)
+    local barred = {}   -- [itemId] = true: bound reagents no maker may use
+    local buying = setmetatable({ barred = barred }, { __index = ctx })
+    local other, bought = reason, tree
+    while other and other.kind == "bound" and not barred[other.itemId] do
+        barred[other.itemId] = true
+        bought = E.Tree(R, buying)
+        other = Reason(R, buying, sale, bought)
+    end
+    if other and (other.kind == "bound" or other.kind == "noPrice") then return tree, reason end
+    return bought, other
+end
+
 -- The figures of a recipe whose market reagents have room to pay for.
 local function PayAtMost(row, tree, ctx)
     local batch, F_b, M_b = row.batch, row.F_b, row.M_b
@@ -591,7 +612,8 @@ local function JudgeRecipe(R, ctx)
         return row
     end
 
-    local sale, tree = E.Sale(R, ctx), E.Tree(R, ctx)
+    local sale = E.Sale(R, ctx)
+    local tree, reason = TreeAndReason(R, ctx, sale)
     row.S, row.vendorS, row.saleNote, row.saleInfo = sale.S, sale.vendorS, sale.note, sale.info
     row.tags.disagree = sale.disagree
     for i, leaf in ipairs(tree.leaves) do
@@ -603,8 +625,8 @@ local function JudgeRecipe(R, ctx)
     end
     row.stockCrafts = E.StockCrafts(R, tree, ctx.stock)
 
-    row.reason = Reason(R, ctx, sale, tree)
-    if row.reason then
+    row.reason = reason
+    if reason then
         row.group = "unjudged"
         return row
     end

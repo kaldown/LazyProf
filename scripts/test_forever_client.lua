@@ -1130,9 +1130,10 @@ section("recipe book", function()
         -- The recipe does not say how many it makes.
         [9013] = { outputItemID = 9113, quantityMin = 0, quantityMax = 0, reagentSlotSchematics = { slot(2589, 1) } },
         [9014] = { outputItemID = 9114, reagentSlotSchematics = { slot(2589, 1) } },
+        [9015] = { outputItemID = 9115, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {} },
     }
     local ids = { 10572, 10482, 18560, 9001, 9002, 9003, 9004, 9005, 9006, 9007, 9008, 9009,
-                  9010, 9011, 9012, 9013, 9014 }
+                  9010, 9011, 9012, 9013, 9014, 9015 }
     local infos = {}
     for _, id in ipairs(ids) do infos[id] = { recipeID = id, name = "Recipe " .. id, learned = id ~= 10482 } end
     local cooldowns = { [18560] = { 345600, true, 0, 0 } }
@@ -1189,13 +1190,17 @@ section("recipe book", function()
         r[9004] and r[9004].odd)
     check(p .. "tool requirement names", r[9005] and r[9005].needs and r[9005].needs[1] == "Anvil"
         and #r[9005].needs == 1)
-    check(p .. "no required basic slot -> no reagents", r[9006] and r[9006].odd == "no reagents",
-        r[9006] and r[9006].odd)
+    -- Leaving a basic reagent out would count it as free, so it counts whatever
+    -- the client says about it being required.
+    check(p .. "a basic slot said not to be required still counts", r[9006] and r[9006].odd == nil
+        and #r[9006].reagents == 1 and r[9006].reagents[1].itemId == 2589, r[9006] and r[9006].odd)
+    check(p .. "no slot at all -> no reagents", r[9015] and r[9015].odd == "no reagents", r[9015] and r[9015].odd)
     check(p .. "a reagent with a count of 0 -> no count", r[9007] and r[9007].odd == "no count",
         r[9007] and r[9007].odd)
     check(p .. "a reagent without a count -> no count", r[9008] and r[9008].odd == "no count",
         r[9008] and r[9008].odd)
-    check(p .. "an optional slot's count is not asked", r[9009] and r[9009].odd == nil, r[9009] and r[9009].odd)
+    check(p .. "... also in a basic slot said not to be required", r[9009] and r[9009].odd == "no count",
+        r[9009] and r[9009].odd)
     check(p .. "a required slot of another type -> a reagent to choose", r[9010] and r[9010].odd == "a reagent to choose"
         and r[9012] and r[9012].odd == "a reagent to choose", r[9010] and r[9010].odd)
     check(p .. "an optional slot of another type is ignored", r[9011] and r[9011].odd == nil and #r[9011].reagents == 1,

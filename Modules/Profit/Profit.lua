@@ -275,17 +275,24 @@ function Profit:RunDiagnostic(args)
         LazyProf:Print(problem)
         return
     end
-    local profKey, book, how = ShownBook()
-    if not book then
-        LazyProf:Print("diag profit: open a profession window once, then run it again.")
+    -- An error is shown as text to paste, never as a window that stays away.
+    local ok, lines, message = pcall(function()
+        local profKey, book, how = ShownBook()
+        if not book then
+            return nil, "diag profit: open a profession window once, then run it again."
+        end
+        if not LazyProf.ProfitBook:Current(book) then
+            return nil, "diag profit: the recipes of " .. profKey ..
+                " were read by another game or addon version - open its window, then run it again."
+        end
+        return Report(profKey, book, how, opts)
+    end)
+    if not ok then
+        lines = { "diag profit: " .. (args or ""), "SECTION ERROR: profit: " .. tostring(lines) }
+    elseif not lines then
+        LazyProf:Print(message)
         return
     end
-    if not LazyProf.ProfitBook:Current(book) then
-        LazyProf:Print("diag profit: the recipes of " .. profKey ..
-            " were read by another game or addon version - open its window, then run it again.")
-        return
-    end
-    local lines = Report(profKey, book, how, opts)
     LazyProf:Print("diag profit: output ready - copy it from the window that opened.")
     LazyProf:ShowDiagnosticOutput(table.concat(lines, "\n"))
 end

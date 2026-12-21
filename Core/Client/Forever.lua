@@ -201,20 +201,19 @@ end
 -- "a reagent to choose" when the craft requires a slot that is not basic: the
 -- player picks what goes in, so its cost is not known (Blizzard has the case as
 -- ProfessionsUtil.IsReagentSlotModifyingRequired,
--- Blizzard_FrameXMLUtil/ProfessionsUtil.lua:136). The first of them met. Slots the
--- craft does not require do not count (CraftingReagentSlotSchematic:
--- Blizzard_APIDocumentationGenerated/TradeSkillUITypesDocumentation.lua:243-259;
--- `required` is never nil there, so only an explicit false leaves a slot out).
+-- Blizzard_FrameXMLUtil/ProfessionsUtil.lua:136). The first of them met. Slots of
+-- another type the craft does not require do not count
+-- (CraftingReagentSlotSchematic: Blizzard_APIDocumentationGenerated/
+-- TradeSkillUITypesDocumentation.lua:243-259; `required` is never nil there). A
+-- basic slot always counts, whatever `required` says: left out, it would be free.
 -- The recipe book and the /lp diag forever reagent check both read slots here.
 local function ReagentSlots(schematic)
     local list, odd = {}, nil
     local slotTypes = Enum.TradeskillSlotDataType
     local currency = slotTypes and slotTypes.Currency
     for _, slot in ipairs(schematic.reagentSlotSchematics or {}) do
-        if slot.required == false then
-            -- optional: the craft works without it
-        elseif slot.reagentType ~= Enum.CraftingReagentType.Basic then
-            odd = odd or "a reagent to choose"
+        if slot.reagentType ~= Enum.CraftingReagentType.Basic then
+            if slot.required ~= false then odd = odd or "a reagent to choose" end
         else
             local first = slot.reagents and slot.reagents[1]
             if (currency ~= nil and slot.dataSlotType == currency) or not (first and first.itemID) then

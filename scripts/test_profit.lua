@@ -447,8 +447,7 @@ T.section("ages, bound reagents, stock", function()
     env = Setup()
     env.window.leatherworking[7] = Recipe(7, "Odd", 700, { { 701, 0 } }, { odd = "no count" })
     env.run("20s")
-    T.check("odd: listed with its reason", env.has("Odd: cannot be judged - needs something that is not an item, "
-        .. "or gives no item count (no count)"), env.text)
+    T.check("odd: listed with its reason", env.has("Odd: cannot be judged - the game does not say how many items it needs or makes"), env.text)
     T.check("odd: its reagents' data is not asked for", env.requests[701] == nil)
     env.window.leatherworking[7] = nil
     env.window.leatherworking[10572].odd = "no count"
@@ -542,6 +541,18 @@ T.section("slash", function()
     T.check("slash: the diag help names the command on Forever", listed())
     addon.ClientFamily = "classic"
     T.check("slash: and on no other client", not listed())
+end)
+
+T.section("an error still gives text to paste", function()
+    local env = Setup()
+    env.addon.Client.RecipeBook = function() error("no such call") end
+    env.run("20s")
+    T.check("error: reading the book", env.text ~= nil and env.lines[1] == "diag profit: 20s"
+        and env.lines[2]:find("^SECTION ERROR: profit: .*no such call") ~= nil, env.text)
+    env = Setup()
+    env.addon.ProfitEngine.Judge = function() error("broken") end
+    env.run("")
+    T.check("error: judging", env.text ~= nil and env.text:find("SECTION ERROR: profit: .*broken") ~= nil, env.text)
 end)
 
 T.finish()
