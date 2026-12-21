@@ -77,6 +77,7 @@ local FILES = {
     "Modules/UI/Widgets/RowList.lua",
     "Modules/Profit/View.lua",
     "Modules/UI/GuideWindow.lua",
+    "Modules/UI/ProfitTab.lua",
 }
 
 -- extraFiles: more files to load after the window (optional).

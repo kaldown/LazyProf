@@ -30,6 +30,8 @@
 --   nextBlock   Crafts tab: the line that says what to do before crafting
 --               (Views.NextStep), in a framed box, with a "Shopping list"
 --               button when there is something to fetch or buy
+--   profitHead  Profit tab: its head (Modules/UI/ProfitTab.lua), while the
+--               profit state has a list
 --   listTitle   the title over the list (Views.ListTitle) with a rule under
 --               it; hidden while there is none
 -- The list itself sits in a dark box (listBox) a little larger than it.
@@ -1262,6 +1264,14 @@ function GuideWindow:Layout()
     place(self.costBlock, hasCost, hasCost and self:LayoutCost(width) or nil)
     local hasNext = path ~= nil and self:NextShown()
     place(self.nextBlock, hasNext, hasNext and self:LayoutNext(width) or nil)
+    -- The Profit tab's head (Modules/UI/ProfitTab.lua), while its state has a list.
+    if self.profitHead then
+        if self.tab == "profit" and self.profitHeadShown then
+            y = LazyProf.ProfitTab:Layout(self, y)
+        else
+            self.profitHead:Hide()
+        end
+    end
     place(self.listTitle, self.listTitleShown)
 
     -- (The list's box starts LIST_GAP under the header.)
@@ -1593,6 +1603,14 @@ function GuideWindow:Render()
     self:SetListTitle(title)
     self:Layout()
     self.list:Render(rows)
+    self:AfterListRender()
+end
+
+-- After the list is drawn: the Profit tab opens again a price box a redraw closed.
+function GuideWindow:AfterListRender()
+    if self.tab == "profit" and self.profitHeadShown and LazyProf.ProfitTab then
+        LazyProf.ProfitTab:AfterRender(self)
+    end
 end
 
 -- Put a list title (Views.ListTitle) over the list. Returns true when that
@@ -1697,10 +1715,17 @@ function GuideWindow:TabRows()
 end
 
 -- Rows of the Profit tab and the title over them: the one place they are
--- asked for, only while the Profit tab is shown. (Nothing yet: its list
--- comes with the Profit view.)
+-- asked for, only while the Profit tab is shown (Render and RenderTab, never
+-- while the window is hidden: Refresh waits for it to show). The state is
+-- asked of Profit:TabState once here; the head's texts come from the same
+-- answer (ProfitTab:Rows).
 function GuideWindow:ProfitRows()
-    return {}, {}
+    local key = self:ProfitProfession()
+    if not (key and LazyProf.ProfitTab and LazyProf.Profit and LazyProf.ProfitView) then
+        self.profitHeadShown = false
+        return {}, {}
+    end
+    return LazyProf.ProfitTab:Rows(self, key)
 end
 
 function GuideWindow:RenderTab(toTop)
@@ -1708,10 +1733,12 @@ function GuideWindow:RenderTab(toTop)
     local rows, title = self:TabRows()
     -- A title (or the line before the list) that comes or goes moves the list.
     local hadNext = self.nextBlock:IsShown()
-    if self:SetListTitle(title) or hadNext ~= (self:NextShown() and true or false) then
+    -- (The Profit tab's head follows its state: laid out at every redraw.)
+    if self:SetListTitle(title) or hadNext ~= (self:NextShown() and true or false) or self.tab == "profit" then
         self:Layout()
     end
     self.list:Render(rows, toTop)
+    self:AfterListRender()
 end
 
 -- Select a tab. fromClick: the player chose it (remembered per character).
