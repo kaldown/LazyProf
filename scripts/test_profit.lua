@@ -573,4 +573,30 @@ T.section("an error still gives text to paste", function()
     T.check("error: judging", env.text ~= nil and env.text:find("SECTION ERROR: profit: .*broken") ~= nil, env.text)
 end)
 
+T.section("your price", function()
+    local env = Setup()
+    env.addon.db.global.profitYourPrices = {}
+    env.addon.Client.AuctionHouseKey = function(_, atHouse) return atHouse and "eu-pvp Horde" or "eu-pvp Alliance" end
+    T.check("yours: set", env.addon.ProfitPrices:SetYours(LEATHER, 360) == true)
+    env.run("20s")
+    T.check("yours: the report shows the own price with its label", env.text:find(
+        "  16 x Thick Leather at 3s 60c (your price, typed 1970-01-01) market |", 1, true) ~= nil, env.text)
+    T.check("yours: counted as of today", env.has("prices: Auctionator=yes TSM=no; auction prices of today from "
+        .. "Auctionator: 3 of the 3 reagents of these recipes that have an auction price"), env.text)
+
+    local addon = env.addon
+    _G.LibStub = function() return { NewAddon = function(_, a) return a end } end
+    assert(loadfile("Core/Init.lua"))("LazyProf", addon)
+    addon.Print = function(_, msg) env.printed[#env.printed + 1] = msg end
+    addon.ShowDiagnosticOutput = function(_, text) env.text = text end
+    local init = io.open("Core/Init.lua"):read("*a")
+    T.check("yours: AUCTION_HOUSE_SHOW is registered", init:find('self:RegisterEvent("AUCTION_HOUSE_SHOW", "OnAuctionHouseShown")', 1, true) ~= nil)
+    T.eq("yours: AUCTION_HOUSE_SHOW is handled", addon.OnAuctionHouseShown ~= nil, true)
+    addon:OnAuctionHouseShown()
+    T.eq("yours: the auctioneer's house is noted", addon.CharStore:Get().profitHouse, "eu-pvp Horde")
+    env.run("20s")
+    T.check("yours: the Horde house does not see the Alliance price", env.text:find(
+        "  16 x Thick Leather at 3s 50c (Auctionator, today) market |", 1, true) ~= nil, env.text)
+end)
+
 T.finish()

@@ -12,6 +12,9 @@
 --   CharStore:Profession(key)     { target = number|nil, pins = { {from, to, recipeId}, ... },
 --                                   route = the route kept last (ranges like pins, plus `at`,
 --                                   the skill it was planned from), or nil }
+--   Field profitHouse: the auction house visited last, as Client:AuctionHouseKey(true)
+--   names it at AUCTION_HOUSE_SHOW (Core/Init.lua), or nil; the profit view's own
+--   prices are read for it (Modules/Profit/Prices.lua).
 --
 -- Before the GUID or the database exists (very early in loading) both return
 -- a working table that is simply not saved.

@@ -231,7 +231,7 @@ T.section("market order", function()
     Prices.READERS.test = nil
     T.check("market order: a reader put first answers first",
         info.kind == "market" and info.price == 33 and info.source == "test reader", show(info))
-    T.eq("market order: restored", table.concat(Prices.MARKET_ORDER, ","), "auctionatorToday,tsmMinBuyout,auctionatorOlder")
+    T.eq("market order: restored", table.concat(Prices.MARKET_ORDER, ","), "yours,auctionatorToday,tsmMinBuyout,auctionatorOlder")
 end)
 
 T.section("memo", function()
@@ -255,6 +255,105 @@ T.section("sources", function()
     local info = Prices:Lookup(ITEM)
     T.check("sources: no addon, no price", info.kind == "none", show(info))
     _G.CraftLib = nil
+end)
+
+T.section("your price", function()
+    local HOUSE, NOW = "eu-pvp Alliance", 86400 + 5
+    local houseKey = HOUSE
+    LazyProf.Client = { GetItemInfo = function() return nil end, Now = function() return NOW end,
+                        AuctionHouseKey = function() return houseKey end }
+    local LEATHER = 4304
+    local function prices() return LazyProf.db.global.profitYourPrices end
+
+    reset()
+    LazyProf.db.global.profitYourPrices = {}
+    aucPrice[LEATHER], aucAge[LEATHER] = 300, 0
+    T.eq("yours: the house key from the player when no house was visited", Prices:HouseKey(), HOUSE)
+    T.check("yours: set", Prices:SetYours(LEATHER, 350) == true)
+    T.check("yours: saved per house with its day", prices()[HOUSE] and prices()[HOUSE][LEATHER]
+        and prices()[HOUSE][LEATHER].price == 350 and prices()[HOUSE][LEATHER].day == 1)
+    local mine = Prices:Yours(LEATHER)
+    T.check("yours: read back", mine and mine.price == 350 and mine.day == 1)
+    local info = Prices:Lookup(LEATHER)
+    T.check("yours: first among auction prices (350 over Auctionator 300)",
+        info.kind == "market" and info.price == 350 and info.source == "your price, typed 1970-01-02"
+            and info.ageDays == 0 and info.yours == true and info.tooOld == false, show(info))
+    T.check("yours: Market reads it too", Prices:Market(LEATHER).price == 350)
+
+    T.eq("yours: day text of a leap day", Prices.DayText(11016), "2000-02-29")
+    T.eq("yours: day text of today", Prices.DayText(20808), "2026-12-21")
+
+    -- Typed long ago: still never too old, still of today.
+    prices()[HOUSE][LEATHER].day = 0
+    Prices:BeginRun()
+    info = Prices:Lookup(LEATHER)
+    T.check("yours: never too old", info.price == 350 and info.ageDays == 0 and info.tooOld == false
+        and info.source == "your price, typed 1970-01-01", show(info))
+
+    -- TSM far off: no dispute.
+    tsm.DBMinBuyout[LEATHER] = 5000
+    Prices:BeginRun()
+    info = Prices:Lookup(LEATHER)
+    T.check("yours: never disputed", info.price == 350 and info.disagree == false and info.dearer == nil, show(info))
+
+    -- A vendor price still wins.
+    list[LEATHER] = 200
+    Prices:BeginRun()
+    info = Prices:Lookup(LEATHER)
+    T.check("yours: a vendor price still first", info.kind == "fixed" and info.price == 200, show(info))
+    list[LEATHER] = nil
+    tsm.DBMinBuyout[LEATHER] = nil
+
+    -- Kept per house.
+    houseKey = "eu-pvp Horde"
+    Prices:BeginRun()
+    T.check("yours: another house does not see it", Prices:Yours(LEATHER) == nil)
+    T.eq("yours: another house reads Auctionator", Prices:Lookup(LEATHER).price, 300)
+    local CharStore = LazyProf.CharStore
+    CharStore:Get().profitHouse = HOUSE
+    Prices:BeginRun()
+    T.eq("yours: the house visited last wins over the player's", Prices:HouseKey(), HOUSE)
+    T.eq("yours: so it is seen there", Prices:Lookup(LEATHER).price, 350)
+
+    -- SetYours drops the memo.
+    T.check("yours: change", Prices:SetYours(LEATHER, 400) == true)
+    T.eq("yours: a change is seen at once", Prices:Lookup(LEATHER).price, 400)
+
+    -- Refused.
+    local ok, why = Prices:SetYours(LEATHER, 0)
+    T.check("yours: 0 refused", ok == false and why == "notPositive", tostring(why))
+    ok, why = Prices:SetYours(LEATHER, -5)
+    T.check("yours: -5 refused", ok == false and why == "notPositive", tostring(why))
+    ok, why = Prices:SetYours(LEATHER, 0.5)
+    T.check("yours: under a copper refused", ok == false and why == "notPositive", tostring(why))
+    T.eq("yours: unchanged after a refusal", Prices:Yours(LEATHER).price, 400)
+
+    -- Cleared.
+    T.check("yours: clear", Prices:SetYours(LEATHER, nil) == true)
+    T.check("yours: gone", Prices:Yours(LEATHER) == nil)
+    T.eq("yours: Auctionator again", Prices:Lookup(LEATHER).price, 300)
+
+    -- No house key.
+    CharStore:Get().profitHouse = nil
+    houseKey = nil
+    T.check("yours: no house key", Prices:HouseKey() == nil)
+    ok, why = Prices:SetYours(LEATHER, 350)
+    T.check("yours: no house -> noHouse", ok == false and why == "noHouse", tostring(why))
+    prices()[HOUSE] = { [LEATHER] = { price = 350, day = 1 } }
+    Prices:BeginRun()
+    T.check("yours: no house -> no reader result", Prices:Yours(LEATHER) == nil
+        and Prices.READERS.yours(LEATHER) == nil)
+    T.eq("yours: no house -> Auctionator", Prices:Lookup(LEATHER).price, 300)
+
+    -- The leveling chain never sees it.
+    houseKey = HOUSE
+    LazyProf.db.profile.priceSourcePriority = { "auctionator" }
+    LazyProf.PriceManager.cache = {}
+    LazyProf.PriceManager:Initialize()
+    T.eq("yours: the leveling chain reads Auctionator", LazyProf.PriceManager:GetPriceInfo(LEATHER).price, 300)
+    LazyProf.db.profile.priceSourcePriority = {}
+    LazyProf.PriceManager:Initialize()
+    LazyProf.Client = { GetItemInfo = function() return nil end }
 end)
 
 T.finish()

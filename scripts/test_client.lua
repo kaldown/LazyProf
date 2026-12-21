@@ -651,9 +651,9 @@ section("init", function()
     }
     addon:OnEnable()
     -- No profession-window event here (those go through Client:Start);
-    -- AUCTION_HOUSE_CLOSED has the same name on every client family.
-    check(p .. "Init registers only AUCTION_HOUSE_CLOSED, BAG_UPDATE and GET_ITEM_INFO_RECEIVED",
-        sortedKeys(events) == "AUCTION_HOUSE_CLOSED,BAG_UPDATE,GET_ITEM_INFO_RECEIVED", sortedKeys(events))
+    -- AUCTION_HOUSE_SHOW / _CLOSED have the same names on every client family.
+    check(p .. "Init registers only AUCTION_HOUSE_CLOSED, AUCTION_HOUSE_SHOW, BAG_UPDATE and GET_ITEM_INFO_RECEIVED",
+        sortedKeys(events) == "AUCTION_HOUSE_CLOSED,AUCTION_HOUSE_SHOW,BAG_UPDATE,GET_ITEM_INFO_RECEIVED", sortedKeys(events))
     check(p .. "OnEnable calls Client:Start", type(startCallbacks) == "table")
     for _, cb in ipairs({ "onOpen", "onClose", "onUpdate", "onScroll" }) do
         check(p .. "callback " .. cb, startCallbacks and type(startCallbacks[cb]) == "function")

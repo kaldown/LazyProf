@@ -76,6 +76,10 @@ LazyProf.defaults = {
         -- What a vendor pays for an item and how it binds, for one game build:
         -- { build, items = { [itemId] = { sell, bind } } } (Modules/Profit/Items.lua)
         profitItems = {},
+        -- Prices the player typed for the profit view, per auction house:
+        -- [houseKey][itemId] = { price = copper, day = days since 1970 (UTC) }
+        -- (Modules/Profit/Prices.lua; the leveling planner never reads them)
+        profitYourPrices = {},
     },
     char = {
         -- Per-character price cache

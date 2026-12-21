@@ -8,14 +8,27 @@
 --   ProfitPrices:Market(itemId)    PriceInfo from the auction readers only
 --                                  (what a crafted item sells for at auction)
 --   ProfitPrices:Sources()         { auctionator = bool, tsm = bool }
+--   ProfitPrices:HouseKey()        the auction house own prices belong to: the one
+--                                  visited last (CharStore profitHouse), else the
+--                                  player's (Client:AuctionHouseKey); nil if unknown
+--   ProfitPrices:Yours(itemId)     { price, day } the player typed for this house, or nil
+--   ProfitPrices:SetYours(itemId, copper | nil)
+--                                  true | false, "noHouse" | "notPositive"; nil clears;
+--                                  under 1 copper is refused. Drops the run's memo;
+--                                  the caller then invalidates what it shows.
 --
 -- PriceInfo = { kind = "fixed" | "market" | "none", price = copper | nil,
 --               source = text, ageDays = n | nil, tooOld = bool, disagree = bool,
---               dearer = copper | nil }
+--               dearer = copper | nil, yours = true | nil (the player's own price) }
 --
 -- Fixed: this character's own merchant record (VendorMemory keeps it under
 -- CharStore), else the highest of TSM's, Auctionator's and the shipped list's
 -- vendor price. The account-wide merchant memory is never read here.
+-- Your price: db.global.profitYourPrices[houseKey][itemId] = { price, day }
+-- (day = floor(Client:Now() / 86400), the day it was typed). Read only here:
+-- the leveling planner's price chain never sees it. It is the first market
+-- reader, counts as of today, is never too old and never disputed; a vendor's
+-- fixed price still wins over it.
 -- Market: the first reader of MARKET_ORDER that answers. An Auctionator price
 -- whose age is not known is not today's: it comes after TSM and is too old.
 -- `disagree`: Auctionator's price and TSM's minimum buyout both exist and
@@ -52,10 +65,77 @@ local function StaleDays()
     return LazyProf.Constants and LazyProf.Constants.PRICE_STALE_DAYS or 3
 end
 
-ProfitPrices.MARKET_ORDER = { "auctionatorToday", "tsmMinBuyout", "auctionatorOlder" }
+-- "1970-01-02" from a day number (days since 1970-01-01, UTC), by the civil
+-- calendar: no time zone can move it.
+local function DayText(day)
+    local z = day + 719468
+    local era = math.floor(z / 146097)
+    local doe = z - era * 146097
+    local yoe = math.floor((doe - math.floor(doe / 1460) + math.floor(doe / 36524) - math.floor(doe / 146096)) / 365)
+    local doy = doe - (365 * yoe + math.floor(yoe / 4) - math.floor(yoe / 100))
+    local mp = math.floor((5 * doy + 2) / 153)
+    local d = doy - math.floor((153 * mp + 2) / 5) + 1
+    local m = mp < 10 and mp + 3 or mp - 9
+    local y = yoe + era * 400 + (m <= 2 and 1 or 0)
+    return string.format("%04d-%02d-%02d", y, m, d)
+end
+ProfitPrices.DayText = DayText
+
+local function YourPrices()
+    local db = LazyProf.db
+    local global = db and db.global
+    if not global then return nil end
+    global.profitYourPrices = global.profitYourPrices or {}
+    return global.profitYourPrices
+end
+
+function ProfitPrices:HouseKey()
+    local charStore = LazyProf.CharStore
+    local visited = charStore and charStore:Get().profitHouse
+    if visited then return visited end
+    local client = LazyProf.Client
+    return client and client.AuctionHouseKey and client:AuctionHouseKey(false) or nil
+end
+
+function ProfitPrices:Yours(itemId)
+    local house = self:HouseKey()
+    local all = house and YourPrices()
+    local entry = all and all[house] and all[house][itemId]
+    if entry and entry.price and entry.price >= 1 then
+        return { price = entry.price, day = entry.day }
+    end
+    return nil
+end
+
+function ProfitPrices:SetYours(itemId, copper)
+    local house = self:HouseKey()
+    local all = YourPrices()
+    if not (house and all) then return false, "noHouse" end
+    if copper ~= nil and not (type(copper) == "number" and copper >= 1) then
+        return false, "notPositive"
+    end
+    if copper == nil then
+        if all[house] then
+            all[house][itemId] = nil
+            if next(all[house]) == nil then all[house] = nil end
+        end
+    else
+        all[house] = all[house] or {}
+        all[house][itemId] = { price = copper, day = math.floor(LazyProf.Client:Now() / 86400) }
+    end
+    self:BeginRun()
+    return true
+end
+
+ProfitPrices.MARKET_ORDER = { "yours", "auctionatorToday", "tsmMinBuyout", "auctionatorOlder" }
 
 -- name -> function(itemId) -> price, ageDays | nil, label (nil price: no answer)
 ProfitPrices.READERS = {
+    yours = function(itemId)
+        local mine = ProfitPrices:Yours(itemId)
+        if not mine then return nil end
+        return mine.price, 0, "your price, typed " .. (mine.day and DayText(mine.day) or "on a day not known")
+    end,
     auctionatorToday = function(itemId)
         local price, ageDays = Auctionator(itemId)
         if price and ageDays == 0 then return price, 0, "Auctionator, today" end
@@ -99,7 +179,12 @@ local function ReadMarket(itemId)
         local reader = ProfitPrices.READERS[name]
         if reader then
             local price, ageDays, label = reader(itemId)
-            if price and price > 0 then
+            if price and price > 0 and name == "yours" then
+                -- The player's own price: of today, never disputed.
+                local info = Info("market", price, label, 0, false, false)
+                info.yours = true
+                return info
+            elseif price and price > 0 then
                 -- An Auctionator price nobody knows the age of is not today's.
                 local tooOld = (ageDays ~= nil and ageDays >= StaleDays())
                     or (name == "auctionatorOlder" and ageDays == nil)

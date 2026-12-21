@@ -88,7 +88,19 @@ function LazyProf:OnEnable()
     -- Register events
     self:RegisterEvent("BAG_UPDATE", "OnBagUpdate")
     self:RegisterEvent("GET_ITEM_INFO_RECEIVED", "OnItemInfoReceived")
+    self:RegisterEvent("AUCTION_HOUSE_SHOW", "OnAuctionHouseShown")
     self:RegisterEvent("AUCTION_HOUSE_CLOSED", "OnAuctionHouseClosed")
+end
+
+-- At an auction house: note whose house it is (the auctioneer's faction, not
+-- the player's), so the profit view reads the player's own prices of that
+-- house. Nothing is planned here.
+function LazyProf:OnAuctionHouseShown()
+    if not (self.Client and self.Client.AuctionHouseKey and self.CharStore) then return end
+    self.CharStore:Get().profitHouse = self.Client:AuctionHouseKey(true)
+    if self.Profit and self.Profit.Invalidate then
+        self.Profit:Invalidate()
+    end
 end
 
 -- Leaving the auction house: a scan may just have run there, so fresh
