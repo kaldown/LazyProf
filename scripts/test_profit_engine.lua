@@ -1293,4 +1293,125 @@ T.section("batch: a maker at two places", function()
         "case " .. tostring(wrongMore))
 end)
 
+---------------------------------------------------------------------------
+-- Layout and totals
+---------------------------------------------------------------------------
+-- The leggings as in the owner's report: 16 Thick Leather at 4s 99c, 2 Wildvine at
+-- 33c, 2 Cured Thick Hide made from Thick Hide at 6s 91c and Deeprock Salt at 2s 83c.
+local PASTE_PRICES = { [4304] = market(499), [8153] = market(33), [8171] = market(691), [8150] = market(283) }
+local function PasteLeggings(stock, crafts, minLeave)
+    return JudgeOne(LEGGINGS, { prices = PASTE_PRICES, facts = LEGGINGS_FACTS, minLeave = minLeave or 0,
+        recipes = { [10572] = LEGGINGS, [10482] = HIDE }, stock = stock, crafts = crafts })
+end
+
+-- A text of a table with sorted keys; a table met again on the way is written once.
+local function Serialise(value, seen)
+    if type(value) ~= "table" then return tostring(value) end
+    seen = seen or {}
+    if seen[value] then return "@" .. seen[value] end
+    seen.n = (seen.n or 0) + 1
+    seen[value] = seen.n
+    local keys = {}
+    for k in pairs(value) do keys[#keys + 1] = k end
+    table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+    local out = {}
+    for _, k in ipairs(keys) do out[#out + 1] = tostring(k) .. "=" .. Serialise(value[k], seen) end
+    return "{" .. table.concat(out, ",") .. "}"
+end
+
+T.section("layout and totals", function()
+    local row = PasteLeggings(nil, nil, 1000)
+    local L = row.layout
+    T.check("layout: leggings, one entry a reagent in reagent order", L ~= nil and #L == 3 and L[1].itemId == 4304
+        and L[2].itemId == 8172 and L[3].itemId == 8153)
+    local tl, hide, vine = L[1], L[2], L[3]
+    T.check("layout: leggings, Thick Leather bought at the auction house", FracIs(tl.units, 16, 1)
+        and tl.how == "buy" and tl.kind == "market" and tl.price == 499 and tl.info ~= nil and tl.depth == 1
+        and tl.parts == nil and tl.maker == nil)
+    T.check("layout: leggings, Cured Thick Hide made", hide.how == "make" and hide.maker == HIDE
+        and hide.maker.id == 10482 and FracIs(hide.units, 2, 1) and hide.kind == nil and hide.each == 974
+        and hide.depth == 1 and hide.have == 0, tostring(hide.each))
+    local p1, p2 = hide.parts and hide.parts[1], hide.parts and hide.parts[2]
+    T.check("layout: leggings, the hide from 2 Thick Hide and 2 Deeprock Salt", #hide.parts == 2
+        and p1.itemId == 8171 and FracIs(p1.units, 2, 1) and p1.how == "buy" and p1.price == 691 and p1.depth == 2
+        and p2.itemId == 8150 and FracIs(p2.units, 2, 1) and p2.how == "buy" and p2.price == 283 and p2.depth == 2)
+    T.check("layout: leggings, Wildvine bought", FracIs(vine.units, 2, 1) and vine.how == "buy" and vine.price == 33)
+    T.check("layout: a bought entry is the row's item", tl.item == Item(row, 4304) and p1.item == Item(row, 8171)
+        and p2.item == Item(row, 8150) and vine.item == Item(row, 8153) and hide.item == nil)
+    T.check("layout: its pay at most is the row's", tl.item.payAll ~= nil and tl.item.payAll == Item(row, 4304).payAll
+        and p2.item.paySingle == Item(row, 8150).paySingle and tl.item.never == Item(row, 4304).never)
+    T.check("layout: a made entry is the row's made reagent", hide.made == row.made[1] and hide.made.itemId == 8172
+        and hide.made.orBuy ~= nil and hide.made.orBuy == row.made[1].orBuy)
+    T.eq("layout: a made entry says what is owned of it", PasteLeggings({ [8172] = 3 }).layout[2].have, 3)
+
+    -- T sells for 500 and takes one R; R is made two at a time from one L at 401
+    local TR, RR = Recipe(1, 900, 1, { { 901, 1 } }), Recipe(2, 901, 2, { { 902, 1 } }, { needs = { "Anvil" } })
+    local yrow = JudgeOne(TR, { prices = { [902] = market(401) }, facts = { [900] = { sell = 500, bind = 0 } },
+        recipes = { [1] = TR, [2] = RR } })
+    local y = yrow.layout[1]
+    T.check("layout: yield divides the units", y.how == "make" and FracIs(y.units, 1, 1)
+        and FracIs(y.parts[1].units, 1, 2) and y.parts[1].itemId == 902 and y.each == 201, tostring(y.each))
+    T.check("layout: needs of the maker", y.needs == RR.needs and y.parts[1].needs == nil)
+
+    -- one 60 directly and two inside 61: one item of the row at both places
+    local J, M = Recipe(3, 100, 1, { { 60, 1 }, { 61, 1 } }), Recipe(4, 61, 1, { { 60, 2 } })
+    local twice = JudgeOne(J, { prices = { [60] = market(10) }, facts = { [100] = { sell = 500, bind = 0 } },
+        recipes = { [3] = J, [4] = M } })
+    local direct, inner = twice.layout[1], twice.layout[2].parts[1]
+    T.check("layout: an item at two places, its own units and one item", FracIs(direct.units, 1, 1)
+        and FracIs(inner.units, 2, 1) and direct.item == inner.item and direct.item == Item(twice, 60)
+        and FracIs(direct.item.units, 3, 1))
+
+    local B = Recipe(5, 100, 1, { { 50, 2 }, { 51, 1 } })
+    local brow = JudgeOne(B, { prices = { [51] = market(100) }, stock = { [50] = 10 },
+        facts = { [100] = { sell = 1000, bind = 0 }, [50] = { sell = 25, bind = 1 } } })
+    local b = brow.layout[1]
+    T.check("layout: bound reagent", b.how == "bound" and b.kind == "bound" and b.price == 25
+        and FracIs(b.units, 2, 1) and b.item == Item(brow, 50) and b.item.have == 10 and brow.layout[2].how == "buy")
+
+    local none = JudgeOne(B, { facts = { [100] = { sell = 1000, bind = 0 } } })
+    T.check("layout: an unjudged row says what is missing", none.group == "unjudged" and none.layout ~= nil
+        and none.layout[2].how == "missing" and none.layout[2].item == nil and none.tree == nil)
+    local odd = JudgeOne(Recipe(6, 100, 1, { { 51, 1 } }, { odd = "no item" }), {})
+    T.check("layout: odd rows have none", odd.group == "unjudged" and odd.layout == nil and odd.tree == nil)
+
+    -- the function changes nothing it is given
+    local cases = { row, yrow, twice, brow, none, (JudgeOne(LEGGINGS, { prices = LEGGINGS_PRICES,
+        facts = LEGGINGS_FACTS })) }
+    local same = true
+    for _, r in ipairs(cases) do
+        local tree = r.tree or E.Tree(r.recipe, Ctx({ prices = PASTE_PRICES, facts = LEGGINGS_FACTS }))
+        local others = {}
+        for k, v in pairs(r) do if k ~= "layout" then others[k] = v end end
+        local before = Serialise({ tree, others })
+        local again = E.Layout(r.recipe, tree, r.items, r.made, { [8172] = 1 })
+        same = same and again ~= nil and Serialise({ tree, others }) == before
+    end
+    T.check("layout: every other row field is what it was", same)
+
+    -- totals for any number of crafts
+    local STOCK = { [4304] = 100, [8150] = 18 }
+    local judged = PasteLeggings(STOCK, 10)
+    local t = E.RowTotals(judged, 10, STOCK)
+    T.eq("totals for any number: the same as a judgement of ten crafts", Differs(t, judged.totals, {}), nil)
+    T.check("totals for any number: the owner's ten crafts", NeedText(t, 4304) == "160 / 100 / 60"
+        and NeedText(t, 8153) == "20 / 0 / 20" and NeedText(t, 8171) == "20 / 0 / 20"
+        and NeedText(t, 8150) == "20 / 18 / 2" and MakesText(t, 8172) == "20 left 0" and t.spendNow == 44986,
+        NeedText(t, 4304) .. ", " .. NeedText(t, 8150) .. ", " .. tostring(t.spendNow))
+    T.check("totals for any number: another number", E.RowTotals(judged, 3, STOCK).crafts == 3
+        and E.RowTotals(judged, 3, STOCK).spendNow == 0 + 0 + 6 * 33 + 6 * 691 + 0)
+    T.check("totals for any number: none without a cost", E.RowTotals(none, 10, {}) == nil
+        and E.RowTotals(odd, 10, {}) == nil)
+
+    -- what n crafts leave
+    T.check("crafts leave: the leggings", row.S == 11585 and row.C == 9998 and row.batch == 1, tostring(row.C))
+    T.eq("crafts leave: ten leggings", E.CraftsLeave(row, 10), 15870)
+    T.eq("crafts leave: one craft gives none", E.CraftsLeave(row, 1), nil)
+    T.eq("crafts leave: none without a cost", E.CraftsLeave(none, 10), nil)
+    -- T sells for 500, one R made two at a time from one L at 401: a batch of two
+    T.check("crafts leave: a batch of two", yrow.batch == 2 and E.CraftsLeave(yrow, 3) == nil
+        and E.CraftsLeave(yrow, 4) == 4 * 500 - math.ceil(4 * (yrow.F_b + yrow.M_b) / 2)
+        and E.CraftsLeave(yrow, 4) == 1198, tostring(E.CraftsLeave(yrow, 4)))
+end)
+
 T.finish()

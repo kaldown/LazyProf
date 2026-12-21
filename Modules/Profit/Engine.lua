@@ -10,6 +10,9 @@
 --   E.Cost(tree)   -> { batch, F_b, M_b } (nil while something is missing)
 --   E.Need(R, tree, crafts, stock) -> { items, makes, short }
 --   E.StockCrafts(R, tree, stock)  -> crafts with nothing to buy
+--   E.Layout(R, tree, items, made, stock) -> how each reagent is got (row.layout)
+--   E.RowTotals(row, crafts, stock) -> need, have, to buy for that many crafts
+--   E.CraftsLeave(row, n) -> what n crafts leave, or nil
 --   E.Judge(ctx)   -> { rows, groups = { earns, falls, unjudged, never }, counts }
 --
 -- ctx = { mode = "vendor" | "auction", minLeave, cutPercent, staleDays,
@@ -60,6 +63,23 @@
 --   boundCrafts  a recipe with a reagent that cannot be bought holds for this many
 --                crafts only, in whole batches (the cost is true for those alone);
 --                with too little of it for one batch it is not judged.
+--
+-- How each reagent is got (every row but an odd one; the text report reads none of it):
+--   layout       one entry per reagent of the recipe, in reagent order:
+--                { itemId, units (fraction a craft), how = "buy"|"bound"|"make"|"missing",
+--                  kind = "fixed"|"market"|"bound"|nil, price, info, depth (1..MAX_DEPTH + 1),
+--                  item   (buy, bound, an old price: the row's `items` entry of that item, where
+--                          have and the pay-at-most figures are; one entry an item, also when it
+--                          sits at two places: each place has its own `units`),
+--                  maker, needs (the maker's tools), each (cost of one unit made, whole copper,
+--                  rounded up), made (the row's `made` entry, where `orBuy` is), have (owned
+--                  units of the made item), parts (entries of the maker's reagents; a part's
+--                  units = units / maker.qmin * its count)   -- the last six for make only }
+--   tree         the tree the row was judged on; only on rows with a cost.
+--   E.RowTotals(row, crafts, stock)  the `totals` below for any number of crafts; nil
+--                for a row without `tree`.
+--   E.CraftsLeave(row, n)  n * S - ceil(n * (F_b + M_b) / batch): what n crafts leave
+--                together, only for n of at least 2 that is a whole number of batches.
 --
 -- Sources that disagree: `leavesDearer` is what a craft leaves with every reagent of
 -- `disputed` at the higher of its two prices (the same make-or-buy choices); nil when
@@ -519,6 +539,57 @@ local function BoundCrafts(R, tree, stock)
 end
 
 ---------------------------------------------------------------------------
+-- How each reagent is got, and what a number of crafts leaves
+---------------------------------------------------------------------------
+local function CeilFrac(f) return math.ceil(f.n / f.d) end
+
+-- The layout of a row from the choices of its tree (see the header). It writes
+-- nothing into what it is given.
+function E.Layout(R, tree, items, made, stock)
+    local byItem, byMaker = {}, {}
+    for _, item in ipairs(items) do byItem[item.itemId] = item end
+    for _, m in ipairs(made) do byMaker[m.itemId .. ":" .. m.maker.id] = m end
+
+    local function Entry(itemId, option, units, depth)
+        local entry = { itemId = itemId, units = units, how = option.how, depth = depth }
+        if option.how == "make" then
+            local maker = option.maker
+            entry.maker, entry.needs = maker, maker.needs
+            entry.each = CeilFrac(E.Add(option.fixed, option.market))
+            entry.made = byMaker[itemId .. ":" .. maker.id]
+            entry.have = stock[itemId] or 0
+            entry.parts = {}
+            local crafts = E.Mul(units, Frac(1, maker.qmin))
+            for i, part in ipairs(option.parts) do
+                entry.parts[i] = Entry(maker.reagents[i].itemId, part.option,
+                                       E.Mul(crafts, Frac(part.count, 1)), depth + 1)
+            end
+        else
+            entry.kind = option.how == "bound" and "bound" or option.kind
+            entry.price, entry.info, entry.item = option.price, option.info, byItem[itemId]
+        end
+        return entry
+    end
+
+    local layout = {}
+    for i, reagent in ipairs(R.reagents or {}) do
+        layout[i] = Entry(reagent.itemId, tree.choices[i], Frac(reagent.count, 1), 1)
+    end
+    return layout
+end
+
+function E.RowTotals(row, crafts, stock)
+    if not row.tree then return nil end
+    return Totals(row.recipe, row.tree, crafts, stock)
+end
+
+function E.CraftsLeave(row, n)
+    local batch = row.batch
+    if not (row.tree and batch and n >= 2 and n % batch == 0) then return nil end
+    return n * row.S - math.ceil(n * (row.F_b + row.M_b) / batch)
+end
+
+---------------------------------------------------------------------------
 -- Judging: pay at most, groups, reasons
 ---------------------------------------------------------------------------
 -- "Leaves at least" steps of the counts (copper).
@@ -638,6 +709,7 @@ local function JudgeRecipe(R, ctx)
     for i, made in ipairs(tree.made) do
         row.made[i] = { itemId = made.itemId, maker = made.maker, units = made.units }
     end
+    row.layout = E.Layout(R, tree, row.items, row.made, ctx.stock)
     row.stockCrafts = E.StockCrafts(R, tree, ctx.stock)
 
     row.reason = reason
@@ -648,14 +720,14 @@ local function JudgeRecipe(R, ctx)
 
     local Z, cost = ctx.minLeave, E.Cost(tree)
     local batch, F_b, M_b = cost.batch, cost.F_b, cost.M_b
-    row.batch, row.F_b, row.M_b = batch, F_b, M_b
+    row.batch, row.F_b, row.M_b, row.tree = batch, F_b, M_b, tree
     row.S_b, row.Z_b = batch * row.S, batch * Z
     row.C = math.ceil((F_b + M_b) / batch)
     row.leaves = row.S - row.C
     Dispute(row, tree)
     if batch > 1 then row.tags.batch = batch end
     row.boundCrafts = BoundCrafts(R, tree, ctx.stock)
-    if ctx.crafts then row.totals = Totals(R, tree, ctx.crafts, ctx.stock) end
+    if ctx.crafts then row.totals = E.RowTotals(row, ctx.crafts, ctx.stock) end
 
     local kept = 100 - ctx.cutPercent
     if M_b * kept > row.S_b * 100 then
