@@ -6,6 +6,8 @@
 --   Widgets.OneLineWidth(fontString)          width of its text on one line
 --   Widgets.Coins(text)                       "65g 49s" -> text with coin icons
 --   Widgets.BOX_STYLES, Widgets.CreateBox(parent, style)
+--                                             styles current, plain, gap, learn,
+--                                             ready, well, potential, warn
 --   Widgets.CreateBadge(parent, size)         badge:Set(text, "current" | "plain")
 --   Widgets.CreateButton(parent, text, onClick), Widgets.SetButton(button, text, pressed)
 --   Widgets.CreateTextButton(parent)          button:Set(text, "down" | "up" | nil)
@@ -105,6 +107,9 @@ Widgets.BOX_STYLES = {
     learn   = { fill = { 1, 0.75, 0.30, 0.10 },    edge = { 1, 0.75, 0.30, 0.60 } },
     ready   = { fill = { 0.40, 1, 0.40, 0.08 },    edge = { 0.40, 1, 0.40, 0.50 } },
     well    = { fill = { 0, 0, 0, 0.28 },          edge = { 0.30, 0.27, 0.20, 1 } },
+    -- An outcome that holds only if the auction sale happens.
+    potential = { fill = { 0.10, 0.25, 0.45, 0.30 }, edge = { 0.40, 0.70, 1, 1 } },
+    warn    = { fill = { 0.40, 0.22, 0.02, 0.30 }, edge = { 1, 0.55, 0.10, 1 } },
 }
 
 local BOX_BACKDROP = {

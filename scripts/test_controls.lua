@@ -339,6 +339,53 @@ for _, family in ipairs({ "forever", "classic" }) do
         T.eq(p .. "Select does not call back", table.concat(picked, ","), "3")
         T.eq(p .. "Select moves the selection", frame.selectedTab, 2)
 
+        -- Today's anchors, as the window gets them with no Show call.
+        local today = {}
+        for i = 1, 3 do today[i] = table.concat(ui.tabAnchors["TestWindowTab" .. i], ";") end
+        T.eq(p .. "tab 1 at the frame's bottom left", today[1], "TOPLEFT TestWindow BOTTOMLEFT 11 2")
+        if family == "classic" then
+            T.eq(p .. "tab 2 beside tab 1", today[2], "LEFT TestWindowTab1 RIGHT -16 0")
+        end
+
+        -- A strip of chosen tabs, in a chosen order.
+        local numTabsCalls = ui.tabCalls.setNumTabs
+        local next = family == "forever" and "TOPLEFT %s TOPRIGHT 3 0" or "LEFT %s RIGHT -16 0"
+        tabs:Show({ 3, 2 })
+        T.check(p .. "Show: a tab not asked for is hidden", tabs.buttons[1].shown == false)
+        T.check(p .. "Show: the others are shown", tabs.buttons[2].shown and tabs.buttons[3].shown)
+        T.eq(p .. "Show: the first asked for sits where tab 1 sat",
+            table.concat(ui.tabAnchors.TestWindowTab3, ";"), "TOPLEFT TestWindow BOTTOMLEFT 11 2")
+        T.eq(p .. "Show: the next beside it",
+            table.concat(ui.tabAnchors.TestWindowTab2, ";"), next:format("TestWindowTab3"))
+        T.eq(p .. "Show: the stock helper is not asked to anchor again", ui.tabCalls.setNumTabs, numTabsCalls)
+        T.eq(p .. "Show: the tab count stays", frame.numTabs, 3)
+        local before = {}
+        for i = 1, 3 do
+            before[i] = table.concat(ui.tabAnchors["TestWindowTab" .. i], ";") .. tostring(tabs.buttons[i].shown)
+        end
+        tabs:Select(1)
+        for i = 1, 3 do
+            T.eq(p .. "Select of a hidden tab changes no tab " .. i,
+                table.concat(ui.tabAnchors["TestWindowTab" .. i], ";") .. tostring(tabs.buttons[i].shown), before[i])
+        end
+        tabs:Select(3)
+        T.eq(p .. "Select of a shown tab still selects", frame.selectedTab, 3)
+        T.eq(p .. "and moves no anchor", table.concat(ui.tabAnchors.TestWindowTab2, ";"), next:format("TestWindowTab3"))
+        tabs:Show({ 1, 2, 3 })
+        for i = 1, 3 do
+            T.check(p .. "Show all: tab " .. i .. " shown", tabs.buttons[i].shown == true)
+        end
+        T.eq(p .. "Show all: tab 1 where it was", table.concat(ui.tabAnchors.TestWindowTab1, ";"), today[1])
+        T.eq(p .. "Show all: tab 2 beside tab 1", table.concat(ui.tabAnchors.TestWindowTab2, ";"),
+            next:format("TestWindowTab1"))
+        T.eq(p .. "Show all: tab 3 beside tab 2", table.concat(ui.tabAnchors.TestWindowTab3, ";"),
+            next:format("TestWindowTab2"))
+        if family == "classic" then
+            for i = 1, 3 do
+                T.eq(p .. "Show all: tab " .. i .. " as today", table.concat(ui.tabAnchors["TestWindowTab" .. i], ";"), today[i])
+            end
+        end
+
         -- A client without the stock helpers must not error (Classic branch).
         if family == "classic" then
             _G.PanelTemplates_SetTab, _G.PanelTemplates_TabResize = nil, nil
@@ -407,6 +454,62 @@ T.section("controls", function()
     T.eq("group: pressed art back after the button is shown again", group.buttons.fastest.Left.texture, "Interface\\Buttons\\UI-Panel-Button-Down")
     ui.fire(group.buttons.cheapest, "OnMouseUp")
     T.eq("group: an unselected button keeps the normal art", group.buttons.cheapest.Left.texture, "Interface\\Buttons\\UI-Panel-Button-Up")
+
+    -- Amount input: any text (an amount like "1g 50s"), committed on Enter
+    -- only, kept when the callback says so.
+    local amounts, accept = {}, true
+    local amount = W.CreateAmountInput(parent, "TestAmount", 90, function(text)
+        amounts[#amounts + 1] = text
+        return accept
+    end)
+    T.eq("amount: stock input box", amount.template, "InputBoxTemplate")
+    T.eq("amount: named", amount.name, "TestAmount")
+    T.check("amount: any characters, no auto focus", amount.numeric ~= true and amount.autoFocus == false)
+    T.eq("amount: sixteen letters", amount.maxLetters, 16)
+    T.eq("amount: its width", amount.width, 90)
+    amount:SetValueText("10s")
+    T.eq("amount: shows its text", amount.text, "10s")
+    T.eq("amount: and gives it back", amount:GetValueText(), "10s")
+    amount.focused = true
+    amount.text = "1g 50s"
+    ui.fire(amount, "OnEnterPressed")
+    T.eq("amount: Enter hands the text over", table.concat(amounts, ","), "1g 50s")
+    T.eq("amount: a true answer keeps it", amount.text, "1g 50s")
+    T.eq("amount: as its value", amount:GetValueText(), "1g 50s")
+    T.check("amount: focus dropped", amount.focused == false)
+    T.eq("amount: losing focus after Enter commits nothing more", #amounts, 1)
+    accept = false
+    amount.focused = true
+    amount.text = "lots"
+    ui.fire(amount, "OnEnterPressed")
+    T.eq("amount: a refused text was handed over", amounts[2], "lots")
+    T.eq("amount: a refused text gives the old one back", amount.text, "1g 50s")
+    T.eq("amount: and the value stays", amount:GetValueText(), "1g 50s")
+    accept = true
+    amount.focused = true
+    amount.text = "3s"
+    ui.fire(amount, "OnEscapePressed")
+    T.eq("amount: Escape puts the old text back", amount.text, "1g 50s")
+    T.eq("amount: and commits nothing", #amounts, 2)
+    T.check("amount: and gives the keyboard up", amount.focused == false)
+    amount.focused = true
+    amount.text = "3s"
+    ui.fire(amount, "OnEditFocusLost")
+    T.eq("amount: losing focus puts the old text back", amount.text, "1g 50s")
+    T.eq("amount: and commits nothing", #amounts, 2)
+    -- A redraw while the player types never overwrites the typing.
+    amount.focused = true
+    amount.text = "7"
+    amount:SetValueText("20s")
+    T.eq("amount: a redraw while typing leaves the text", amount.text, "7")
+    T.eq("amount: and leaves the value", amount:GetValueText(), "1g 50s")
+    amount:ClearFocus()
+    T.eq("amount: after the keyboard goes, the old text again", amount.text, "1g 50s")
+    amount:SetValueText("20s")
+    T.eq("amount: a redraw without focus sets the text", amount.text, "20s")
+    T.eq("amount: and the value", amount:GetValueText(), "20s")
+    amount:SetValueText(nil)
+    T.eq("amount: no text is an empty box", amount.text, "")
 
     -- Numeric input
     local commits = {}

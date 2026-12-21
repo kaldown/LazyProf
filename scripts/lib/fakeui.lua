@@ -13,6 +13,7 @@
 --   ui.release(button)               a mouse button is let go with no frame hearing of it
 --   ui.combat = true     what InCombatLockdown() reports
 --   ui.event("PLAYER_REGEN_DISABLED")   deliver an event to registered frames
+--   ui.tabAnchors[name]  a tab button's anchors as text (see newFrame)
 --
 -- Unknown CamelCase methods are no-ops; unknown lowercase fields stay nil, so
 -- `if frame.someChild then` behaves as in game.
@@ -27,7 +28,7 @@ end
 
 function M.install(opts)
     opts = opts or {}
-    local ui = { frames = {}, named = {}, combat = false, tooltip = nil, sounds = {}, timers = {} }
+    local ui = { frames = {}, named = {}, combat = false, tooltip = nil, sounds = {}, timers = {}, tabAnchors = {} }
 
     local function newRegion(kind, parent)
         local r = setmetatable({ kind = kind, parent = parent, points = {}, alpha = 1, shown = true },
@@ -260,6 +261,25 @@ function M.install(opts)
             local tabs = rawget(parent, "Tabs") or {}
             rawset(parent, "Tabs", tabs)
             tabs[#tabs + 1] = f
+        end
+        -- A tab button of either family keeps its anchors as text in
+        -- ui.tabAnchors[<name>] ("TOPLEFT TestWindow BOTTOMLEFT 11 2", the
+        -- frame anchored to by its name), cleared by ClearAllPoints; whether
+        -- it is shown is its own `shown`.
+        if (template == "PanelTabButtonTemplate" or template == "CharacterFrameTabButtonTemplate") and name then
+            ui.tabAnchors[name] = {}
+            local setPoint, clearAll = f.SetPoint, f.ClearAllPoints
+            function f:SetPoint(point, rel, relPoint, x, y)
+                setPoint(self, point, rel, relPoint, x, y)
+                local relName = type(rel) == "table" and (rel.name or "?") or tostring(rel)
+                local list = ui.tabAnchors[name]
+                list[#list + 1] = table.concat({ tostring(point), relName, tostring(relPoint),
+                    tostring(x), tostring(y) }, " ")
+            end
+            function f:ClearAllPoints()
+                clearAll(self)
+                ui.tabAnchors[name] = {}
+            end
         end
         if template == "UICheckButtonTemplate" then
             f.Text = newRegion("FontString", f)

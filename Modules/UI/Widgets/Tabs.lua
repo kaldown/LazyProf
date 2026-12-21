@@ -6,7 +6,23 @@
 --   tabs:Select(index)       show a tab as selected (does not call onSelect)
 --   tabs:GetSelected()
 --   tabs.buttons[index]
+--   tabs:Show(order)         show only the tabs whose indices `order` lists,
+--                            left to right in that order (e.g. { 3, 2 }); the
+--                            others are hidden. The first is put where tab 1
+--                            sits, each next one beside the one before it,
+--                            with the family's own anchor (below). Indices,
+--                            labels and onSelect do not change. Without a
+--                            call every tab shows as created.
 --   onSelect(index) runs when the player clicks a tab.
+--
+-- Show anchors by hand and never calls PanelTemplates_SetNumTabs again: that
+-- helper anchors tab i to tab i-1 by index (PanelTemplates_AnchorTabs,
+-- SharedUIPanelTemplates.lua:558-563) and would undo the order. Select stays
+-- safe after it: PanelTemplates_SetTab (:441) only stores frame.selectedTab
+-- and runs PanelTemplates_UpdateTabs (:454), which calls Select / Deselect /
+-- SetDisabledTabState on each tab (:611, :629, :653): they show or hide the
+-- tab's own art pieces and move its text, never the tab itself and never its
+-- anchor. Selecting a hidden tab therefore leaves it hidden.
 --
 -- The window must have a global name: the stock tab helpers find tab i as
 -- <FrameName>Tab<i>. The helpers keep the tab count and the selected tab in
@@ -57,15 +73,43 @@ local function MakeButtons(tabs, frame, labels, template)
     end
 end
 
+-- Where tab 1 sits under the window, on both families.
+local FIRST_ANCHOR = { "TOPLEFT", "BOTTOMLEFT", 11, 2 }
+
+function Tabs:Show(order)
+    local wanted = {}
+    for _, index in ipairs(order) do wanted[index] = true end
+    for index, button in ipairs(self.buttons) do
+        if not wanted[index] then button:Hide() end
+    end
+    local previous
+    for _, index in ipairs(order) do
+        local button = self.buttons[index]
+        if button then
+            button:ClearAllPoints()
+            if previous then
+                local a = self.nextAnchor
+                button:SetPoint(a[1], previous, a[2], a[3], a[4])
+            else
+                button:SetPoint(FIRST_ANCHOR[1], self.frame, FIRST_ANCHOR[2], FIRST_ANCHOR[3], FIRST_ANCHOR[4])
+            end
+            button:Show()
+            previous = button
+        end
+    end
+end
+
 -- Forever -----------------------------------------------------------------
 
 local ForeverTabs = setmetatable({}, { __index = Tabs })
 ForeverTabs.__index = ForeverTabs
+-- As PanelTemplates_AnchorTabs puts tab i beside tab i-1.
+ForeverTabs.nextAnchor = { "TOPLEFT", "TOPRIGHT", 3, 0 }
 
 local function CreateForever(frame, labels, onSelect)
     local tabs = setmetatable({ frame = frame, buttons = {}, onSelect = onSelect }, ForeverTabs)
     MakeButtons(tabs, frame, labels, "PanelTabButtonTemplate")
-    tabs.buttons[1]:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 11, 2)
+    tabs.buttons[1]:SetPoint(FIRST_ANCHOR[1], frame, FIRST_ANCHOR[2], FIRST_ANCHOR[3], FIRST_ANCHOR[4])
     PanelTemplates_SetNumTabs(frame, #labels)
     return tabs
 end
@@ -79,6 +123,7 @@ end
 
 local ClassicTabs = setmetatable({}, { __index = Tabs })
 ClassicTabs.__index = ClassicTabs
+ClassicTabs.nextAnchor = { "LEFT", "RIGHT", -16, 0 }
 
 local function CreateClassic(frame, labels, onSelect)
     local tabs = setmetatable({ frame = frame, buttons = {}, onSelect = onSelect }, ClassicTabs)
@@ -86,9 +131,10 @@ local function CreateClassic(frame, labels, onSelect)
     frame.numTabs = #labels
     for i, button in ipairs(tabs.buttons) do
         if i == 1 then
-            button:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 11, 2)
+            button:SetPoint(FIRST_ANCHOR[1], frame, FIRST_ANCHOR[2], FIRST_ANCHOR[3], FIRST_ANCHOR[4])
         else
-            button:SetPoint("LEFT", tabs.buttons[i - 1], "RIGHT", -16, 0)
+            local a = ClassicTabs.nextAnchor
+            button:SetPoint(a[1], tabs.buttons[i - 1], a[2], a[3], a[4])
         end
         if PanelTemplates_TabResize then
             PanelTemplates_TabResize(button, 0)

@@ -12,6 +12,7 @@
 --   Widgets.CreateResizeGrip(frame, onDone)
 --   Widgets.CreateButtonGroup(parent, options, onSelect)   options: { text, value, width, tooltip }
 --   Widgets.CreateNumericInput(parent, name, width, maxLetters, onCommit)
+--   Widgets.CreateAmountInput(parent, name, width, onCommit)   any text, e.g. "1g 50s"
 --   Widgets.CreateCheckbox(parent, name, label, onChange)
 --   Widgets.CreateSearchBox(parent, name, placeholder, onChange)
 local ADDON_NAME, LazyProf = ...
@@ -221,6 +222,51 @@ function Widgets.CreateNumericInput(parent, name, width, maxLetters, onCommit)
         input:SetValue(input.value)
     end)
     return input
+end
+
+-- A box for an amount the player types as text ("1g 50s"); the caller reads
+-- it. Returns the edit box itself, with:
+--   box:SetValueText(text)   the text shown; does nothing while the player
+--                            types in the box (a redraw never overwrites
+--                            typing)
+--   box:GetValueText()       the text last set or kept
+-- Enter calls onCommit(text): a true answer keeps the text, any other puts
+-- the old text back. Escape and losing the keyboard put the old text back.
+local AMOUNT_MAX_LETTERS = 16
+
+function Widgets.CreateAmountInput(parent, name, width, onCommit)
+    local box = CreateFrame("EditBox", name, parent, "InputBoxTemplate")
+    box:SetSize(width, 20)
+    box:SetAutoFocus(false)
+    box:SetMaxLetters(AMOUNT_MAX_LETTERS)
+    box.valueText = ""
+
+    function box:SetValueText(text)
+        if self:HasFocus() then return end
+        self.valueText = text or ""
+        self:SetText(self.valueText)
+    end
+
+    function box:GetValueText()
+        return self.valueText
+    end
+
+    box:SetScript("OnEnterPressed", function(self)
+        local typed = self:GetText() or ""
+        if onCommit(typed) then
+            self.valueText = typed
+        end
+        self:SetText(self.valueText)
+        self:ClearFocus()
+    end)
+    box:SetScript("OnEscapePressed", function(self)
+        self:SetText(self.valueText)
+        self:ClearFocus()
+    end)
+    box:SetScript("OnEditFocusLost", function(self)
+        self:SetText(self.valueText)
+    end)
+    return box
 end
 
 -- A check button with its own label (the template's label key differs
