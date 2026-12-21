@@ -1768,7 +1768,6 @@ function GuideWindow:RenderTab(toTop)
     self:AfterListRender()
 end
 
--- Select a tab. fromClick: the player chose it (remembered per character).
 -- Select a tab: it becomes the player's choice (chosenTab); the tab shown is
 -- the one that stands for it in the strip (ApplyTabs). At the cap Profit
 -- stands where Crafts stands below it: a click on Profit there keeps a choice

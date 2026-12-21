@@ -90,6 +90,17 @@ function LazyProf:OnEnable()
     self:RegisterEvent("GET_ITEM_INFO_RECEIVED", "OnItemInfoReceived")
     self:RegisterEvent("AUCTION_HOUSE_SHOW", "OnAuctionHouseShown")
     self:RegisterEvent("AUCTION_HOUSE_CLOSED", "OnAuctionHouseClosed")
+    self:WatchAuctionPrices()
+end
+
+-- The Profit tab beside the open auction house follows a scan or a search
+-- there: the auction addon says when its prices changed. Only the profit
+-- judgement listens; the leveling side takes new prices when the house
+-- closes. WoW Forever only, where the tab is.
+function LazyProf:WatchAuctionPrices()
+    local provider = self.PriceProviders and self.PriceProviders.auctionator
+    if self.ClientFamily ~= "forever" or not (provider and provider.Watch) then return end
+    provider:Watch(function() LazyProf:ProfitInputChanged("new auction prices") end)
 end
 
 -- At an auction house: note whose house it is (the auctioneer's faction, not
@@ -383,7 +394,7 @@ local function RecalcComing()
 end
 
 -- An input of the profit judgement that the leveling side does not plan by
--- (the auction house opened or closed, a vendor price this character pays):
+-- (the auction house opened or closed, new prices there, a vendor price this character pays):
 -- the judgement is dropped and, while the Profit tab shows, the window is
 -- drawn once again after 0.3 s (pending flag, first wins). No redraw of its
 -- own when a recalculation is on its way: that one drops the judgement and

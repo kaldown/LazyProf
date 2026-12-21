@@ -25,4 +25,14 @@ LazyProf.PriceProviders.auctionator = {
         end
         return price, nil, ageDays
     end,
+
+    -- Calls callback() each time Auctionator has saved new prices (a scan, a
+    -- search), through its public API; nothing where it has no such call.
+    Watch = function(self, callback)
+        if not self:IsAvailable() then return end
+        local api = Auctionator.API.v1
+        if api.RegisterForDBUpdate then
+            pcall(api.RegisterForDBUpdate, "LazyProf", callback)
+        end
+    end,
 }

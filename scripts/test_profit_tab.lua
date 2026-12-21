@@ -841,6 +841,46 @@ T.section("the auction house opened with another key", function()
     T.eq("the own price of the new house", plain(rowWithText(env.window, "16 Thick Leather").desc.cols[2]), "4s")
 end)
 
+-- The auction addon says its prices changed (its scan ended, a search was made).
+T.section("new auction prices while the auction house is open", function()
+    local watched, caller
+    local function Listen()     -- (loading the window clears the global)
+        _G.Auctionator = { API = { v1 = { RegisterForDBUpdate = function(id, fn) caller, watched = id, fn end } } }
+    end
+    local env = withEvents(load())
+    local provider = {}
+    assert(loadfile("Modules/Pricing/Providers/Auctionator.lua"))("LazyProf", provider)
+    env.addon.PriceProviders = provider.PriceProviders
+    Listen()
+    env.addon:WatchAuctionPrices()
+    T.check("asked to be told, under our name", caller == "LazyProf" and type(watched) == "function")
+    for _ = 1, 4 do watched() end
+    T.eq("nothing at once", counts(env), "judges=0 redraws=0 scans=0 planner=0")
+    settle(env)
+    T.eq("one judgement, one redraw, nothing planned", counts(env), "judges=1 redraws=1 scans=0 planner=0")
+
+    env = withEvents(load(), { below = true, tab = 2 })
+    env.addon.PriceProviders = provider.PriceProviders
+    Listen()
+    env.addon:WatchAuctionPrices()
+    watched()
+    settle(env)
+    T.eq("another tab shown: nothing", counts(env), "judges=0 redraws=0 scans=0 planner=0")
+
+    _G.Auctionator.API.v1.RegisterForDBUpdate = function() error("refused") end
+    T.check("a refusal is no error", pcall(env.addon.WatchAuctionPrices, env.addon))
+    _G.Auctionator.API.v1.RegisterForDBUpdate = nil
+    T.check("nor is an auction addon without the call", pcall(env.addon.WatchAuctionPrices, env.addon))
+    _G.Auctionator = nil
+    T.check("nor none at all", pcall(env.addon.WatchAuctionPrices, env.addon))
+    watched = nil
+    env.addon.ClientFamily = "classic"
+    _G.Auctionator = { API = { v1 = { RegisterForDBUpdate = function(_, fn) watched = fn end } } }
+    env.addon:WatchAuctionPrices()
+    T.check("not asked on Classic, where the tab is not", watched == nil)
+    _G.Auctionator = nil
+end)
+
 T.section("a craft that gains a skill point below the cap: one judgement", function()
     local env = withEvents(load(), { below = true, tab = 3 })
     env.addon:OnBagUpdate("BAG_UPDATE", 0)
