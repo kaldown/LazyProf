@@ -226,12 +226,16 @@ end
 
 -- A box for an amount the player types as text ("1g 50s"); the caller reads
 -- it. Returns the edit box itself, with:
---   box:SetValueText(text)   the text shown; does nothing while the player
---                            types in the box (a redraw never overwrites
---                            typing)
---   box:GetValueText()       the text last set or kept
--- Enter calls onCommit(text): a true answer keeps the text, any other puts
--- the old text back. Escape and losing the keyboard put the old text back.
+--   box:SetValueText(text)   the text to show. While the player types in the
+--                            box the typing is never overwritten: the text is
+--                            kept and shown when the box loses the keyboard
+--   box:GetValueText()       the value in force: the text last set or kept,
+--                            never the half-typed one
+-- Enter calls onCommit(text) (none given: kept). A true answer keeps the
+-- typed text, unless the commit itself set a text (a redraw with the view's
+-- form of it): that one is shown. Any other answer puts the value in force
+-- back. Escape and losing the keyboard put the value in force back, a text
+-- set while typing included.
 local AMOUNT_MAX_LETTERS = 16
 
 function Widgets.CreateAmountInput(parent, name, width, onCommit)
@@ -242,8 +246,11 @@ function Widgets.CreateAmountInput(parent, name, width, onCommit)
     box.valueText = ""
 
     function box:SetValueText(text)
-        if self:HasFocus() then return end
         self.valueText = text or ""
+        if self:HasFocus() then
+            self.valueSetWhileFocused = true
+            return
+        end
         self:SetText(self.valueText)
     end
 
@@ -253,17 +260,23 @@ function Widgets.CreateAmountInput(parent, name, width, onCommit)
 
     box:SetScript("OnEnterPressed", function(self)
         local typed = self:GetText() or ""
-        if onCommit(typed) then
+        self.valueSetWhileFocused = nil
+        local kept = true
+        if onCommit then kept = onCommit(typed) end
+        if kept and not self.valueSetWhileFocused then
             self.valueText = typed
         end
+        self.valueSetWhileFocused = nil
         self:SetText(self.valueText)
         self:ClearFocus()
     end)
     box:SetScript("OnEscapePressed", function(self)
+        self.valueSetWhileFocused = nil
         self:SetText(self.valueText)
         self:ClearFocus()
     end)
     box:SetScript("OnEditFocusLost", function(self)
+        self.valueSetWhileFocused = nil
         self:SetText(self.valueText)
     end)
     return box

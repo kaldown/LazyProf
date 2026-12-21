@@ -12,7 +12,10 @@
 --                            sits, each next one beside the one before it,
 --                            with the family's own anchor (below). Indices,
 --                            labels and onSelect do not change. Without a
---                            call every tab shows as created.
+--                            call every tab shows as created. An index given
+--                            twice counts once (the first time); one with no
+--                            button is skipped. Show does not change which
+--                            tab is selected: the caller selects a shown one.
 --   onSelect(index) runs when the player clicks a tab.
 --
 -- Show anchors by hand and never calls PanelTemplates_SetNumTabs again: that
@@ -77,25 +80,28 @@ end
 local FIRST_ANCHOR = { "TOPLEFT", "BOTTOMLEFT", 11, 2 }
 
 function Tabs:Show(order)
-    local wanted = {}
-    for _, index in ipairs(order) do wanted[index] = true end
+    local wanted, list = {}, {}
+    for _, index in ipairs(order) do
+        if not wanted[index] and self.buttons[index] then
+            wanted[index] = true
+            list[#list + 1] = index
+        end
+    end
     for index, button in ipairs(self.buttons) do
         if not wanted[index] then button:Hide() end
     end
     local previous
-    for _, index in ipairs(order) do
+    for _, index in ipairs(list) do
         local button = self.buttons[index]
-        if button then
-            button:ClearAllPoints()
-            if previous then
-                local a = self.nextAnchor
-                button:SetPoint(a[1], previous, a[2], a[3], a[4])
-            else
-                button:SetPoint(FIRST_ANCHOR[1], self.frame, FIRST_ANCHOR[2], FIRST_ANCHOR[3], FIRST_ANCHOR[4])
-            end
-            button:Show()
-            previous = button
+        button:ClearAllPoints()
+        if previous then
+            local a = self.nextAnchor
+            button:SetPoint(a[1], previous, a[2], a[3], a[4])
+        else
+            button:SetPoint(FIRST_ANCHOR[1], self.frame, FIRST_ANCHOR[2], FIRST_ANCHOR[3], FIRST_ANCHOR[4])
         end
+        button:Show()
+        previous = button
     end
 end
 

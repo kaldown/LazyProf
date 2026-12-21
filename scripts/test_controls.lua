@@ -371,6 +371,14 @@ for _, family in ipairs({ "forever", "classic" }) do
         tabs:Select(3)
         T.eq(p .. "Select of a shown tab still selects", frame.selectedTab, 3)
         T.eq(p .. "and moves no anchor", table.concat(ui.tabAnchors.TestWindowTab2, ";"), next:format("TestWindowTab3"))
+        -- An index given twice is taken once, the first time; one with no
+        -- button is skipped.
+        tabs:Show({ 2, 3, 2, 7 })
+        T.eq(p .. "Show: a repeated index is not anchored to itself",
+            table.concat(ui.tabAnchors.TestWindowTab2, ";"), "TOPLEFT TestWindow BOTTOMLEFT 11 2")
+        T.eq(p .. "Show: the next after it as given",
+            table.concat(ui.tabAnchors.TestWindowTab3, ";"), next:format("TestWindowTab2"))
+        T.check(p .. "Show: both shown", tabs.buttons[2].shown and tabs.buttons[3].shown)
         tabs:Show({ 1, 2, 3 })
         for i = 1, 3 do
             T.check(p .. "Show all: tab " .. i .. " shown", tabs.buttons[i].shown == true)
@@ -502,9 +510,45 @@ T.section("controls", function()
     amount.text = "7"
     amount:SetValueText("20s")
     T.eq("amount: a redraw while typing leaves the text", amount.text, "7")
-    T.eq("amount: and leaves the value", amount:GetValueText(), "1g 50s")
+    T.eq("amount: but its text is the value in force", amount:GetValueText(), "20s")
     amount:ClearFocus()
-    T.eq("amount: after the keyboard goes, the old text again", amount.text, "1g 50s")
+    T.eq("amount: after the keyboard goes, the redraw's text", amount.text, "20s")
+    amount.focused = true
+    amount.text = "9"
+    amount:SetValueText("30s")
+    ui.fire(amount, "OnEscapePressed")
+    T.eq("amount: Escape after a redraw shows the new value, not the stale one", amount.text, "30s")
+    accept = false
+    amount.focused = true
+    amount.text = "x"
+    amount:SetValueText("40s")
+    ui.fire(amount, "OnEnterPressed")
+    T.eq("amount: a refused commit after a redraw shows the redraw's text", amount.text, "40s")
+    accept = true
+    -- A kept commit that redraws: the view's text wins over the typed one.
+    local redraws = W.CreateAmountInput(parent, "TestAmountRedraw", 90, function(text)
+        if text == "1g50" then _G.TestAmountRedraw:SetValueText("1g 50s") end
+        return true
+    end)
+    redraws:SetValueText("10s")
+    redraws.focused = true
+    redraws:SetValueText("15s")   -- a redraw before Enter does not beat a kept commit
+    redraws.text = "1g50"
+    ui.fire(redraws, "OnEnterPressed")
+    T.eq("amount: a commit that redraws shows the view's text", redraws.text, "1g 50s")
+    T.eq("amount: as the value", redraws:GetValueText(), "1g 50s")
+    redraws.focused = true
+    redraws:SetValueText("15s")
+    redraws.text = "2s"
+    ui.fire(redraws, "OnEnterPressed")
+    T.eq("amount: a kept commit without a redraw keeps the typed text", redraws.text, "2s")
+    T.eq("amount: as the value too", redraws:GetValueText(), "2s")
+    -- No callback: Enter keeps the text, without an error.
+    local bare = W.CreateAmountInput(parent, "TestAmountBare", 90)
+    bare.focused = true
+    bare.text = "5s"
+    ui.fire(bare, "OnEnterPressed")
+    T.eq("amount: no callback keeps the text", bare.text, "5s")
     amount:SetValueText("20s")
     T.eq("amount: a redraw without focus sets the text", amount.text, "20s")
     T.eq("amount: and the value", amount:GetValueText(), "20s")
