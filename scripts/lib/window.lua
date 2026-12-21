@@ -75,6 +75,7 @@ local FILES = {
     "Modules/UI/Widgets/Slider.lua",
     "Modules/UI/Widgets/Tabs.lua",
     "Modules/UI/Widgets/RowList.lua",
+    "Modules/Profit/View.lua",
     "Modules/UI/GuideWindow.lua",
 }
 
