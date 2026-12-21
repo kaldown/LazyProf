@@ -407,7 +407,7 @@ end
 local VENDOR_WHY = {
     bound = "this item cannot be sold at auction",
     ["no auction price"] = "this item has no auction price",
-    ["too old"] = "this item's auction price is too old",
+    ["too old"] = "this item's auction price is too old, or of no known age",
     ["below vendor"] = "the auction house pays no more than a vendor",
 }
 
@@ -430,6 +430,10 @@ local function RoomLine(row, mode, Z, names)
             (row.boundCrafts and "it" or "the auction house") .. " does.", false
     end
     if row.group == "never" then
+        if row.S < Z then   -- whatever the reagents cost
+            return sale and "A sale at this listing cannot leave " .. Money(Z) .. ": it brings only " .. Money(row.S) .. "."
+                or "Cannot leave " .. Money(Z) .. " at any auction price: a vendor pays only " .. Money(row.S) .. ".", false
+        end
         return (sale and "A sale at this listing cannot leave " .. Money(Z) or
             "Cannot leave " .. Money(Z) .. " at any auction price") .. ": the reagents " ..
             (row.boundCrafts and "not from the auction house" or "with a fixed price") .. " alone cost " ..
@@ -609,7 +613,7 @@ local function CraftsRows(out, row, n, stock, ctx)
     end
     local leave = LazyProf.ProfitEngine.CraftsLeave(row, n)
     out[#out + 1] = { kind = "line", card = card,
-        color = ctx.sale and leave and (leave < 0 and RED or BLUE) or WHITE,
+        color = leave and (leave < 0 and RED or ctx.sale and BLUE) or WHITE,
         text = leave and (n .. " crafts leave " .. Money(leave) .. (ctx.sale and " if they sell" or "")) or "",
         right = "You spend now " .. Money(totals.spendNow), rightColor = WHITE }
 end
@@ -655,7 +659,7 @@ local function OpenCard(out, row, state, mode, Z, ui, names)
     if row.sellInstead then
         out[#out + 1] = Grey(card, "Reagents worth more than the craft: the auction reagents of one craft would " ..
             "sell for about " .. Money(row.sellInstead.reagents) .. " after the cut, if they sell (the crafted item " ..
-            "brings " .. Money(row.sellInstead.craft) .. ").")
+            "brings " .. Money(row.sellInstead.craft) .. (sale and " if it sells" or "") .. ").")
     end
     if row.disputed and row.leavesDearer then
         local list = {}

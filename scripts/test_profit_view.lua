@@ -1086,15 +1086,33 @@ T.section("an auction sale in words: what loses, how old the listing is, what is
     never.saleInfo = Listing("Auctionator, today", 0)
     T.check("a sale that can never leave Z", FindText(Card(never),
         "A sale at this listing cannot leave 10s: the reagents with a fixed price alone cost 9s.") ~= nil)
+    local poor = JudgedState({ 9001 }).result.rows[1]
+    poor.saleInfo, poor.S = Listing("Auctionator, today", 0), 900
+    T.check("a listing under Z: that is the reason", FindText(Card(poor),
+        "A sale at this listing cannot leave 10s: it brings only 9s.") ~= nil)
+    local more = JudgedState({ 10572 }).result.rows[1]
+    more.saleInfo, more.sellInstead = Listing("Auctionator, today", 0), { reagents = 9498, craft = 9017 }
+    T.check("what the craft brings is no sure thing", FindText(Card(more),
+        "if they sell (the crafted item brings 90s 17c if it sells).") ~= nil)
     local dearer = JudgedState({ 10572 }).result.rows[1]
     dearer.saleInfo, dearer.disputed, dearer.leavesDearer = Listing("Auctionator, today", 0), { 4304 }, 5
     T.check("the dearer price speaks of a sale", FindText(Card(dearer),
         "At the dearer price of Thick Leather a sale leaves 5c.") ~= nil)
 end)
 
+T.section("a vendor's price under what a craft must leave, and a loss of many crafts", function()
+    local state = JudgedState({ 9001 })
+    state.result.rows[1].S = 900
+    T.check("the reason is the vendor's price", FindText(V.Rows(state, {}, UI({ open = 9001 })),
+        "Cannot leave 10s at any auction price: a vendor pays only 9s.") ~= nil)
+    local cloak = JudgedState({ 10574 })
+    local leave = FindText(V.Rows(cloak, {}, UI({ open = 10574, crafts = { [10574] = 10 } })), "10 crafts leave")
+    T.eq("a loss is red", leave and (leave.text .. " " .. Color(leave.color)), "10 crafts leave -98s 10c " .. RED)
+end)
+
 T.section("at auction, a row sold to a vendor says why", function()
     local why = { bound = "this item cannot be sold at auction.", ["no auction price"] = "this item has no auction price.",
-        ["too old"] = "this item's auction price is too old.",
+        ["too old"] = "this item's auction price is too old, or of no known age.",
         ["below vendor"] = "the auction house pays no more than a vendor." }
     for note, text in pairs(why) do
         local row = JudgedState({ 10572 }).result.rows[1]
