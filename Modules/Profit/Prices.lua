@@ -10,7 +10,8 @@
 --   ProfitPrices:Sources()         { auctionator = bool, tsm = bool }
 --
 -- PriceInfo = { kind = "fixed" | "market" | "none", price = copper | nil,
---               source = text, ageDays = n | nil, tooOld = bool, disagree = bool }
+--               source = text, ageDays = n | nil, tooOld = bool, disagree = bool,
+--               dearer = copper | nil }
 --
 -- Fixed: this character's own merchant record (VendorMemory keeps it under
 -- CharStore), else the highest of TSM's, Auctionator's and the shipped list's
@@ -18,7 +19,7 @@
 -- Market: the first reader of MARKET_ORDER that answers. An Auctionator price
 -- whose age is not known is not today's: it comes after TSM and is too old.
 -- `disagree`: Auctionator's price and TSM's minimum buyout both exist and
--- differ by more than PriceManager.DISAGREE_RATIO.
+-- differ by more than PriceManager.DISAGREE_RATIO; `dearer` is then the higher.
 local ADDON_NAME, LazyProf = ...
 
 local ProfitPrices = {}
@@ -87,10 +88,12 @@ local function Info(kind, price, source, ageDays, tooOld, disagree)
 end
 
 local function ReadMarket(itemId)
-    local disagree = false
+    local disagree, dearer = false, nil
     local pm = LazyProf.PriceManager
     if pm and pm.Disagree then
-        disagree = pm.Disagree((Auctionator(itemId)), TsmMinBuyout(itemId))
+        local auctionator, tsm = Auctionator(itemId), TsmMinBuyout(itemId)
+        disagree = pm.Disagree(auctionator, tsm)
+        if disagree then dearer = math.max(auctionator, tsm) end
     end
     for _, name in ipairs(ProfitPrices.MARKET_ORDER) do
         local reader = ProfitPrices.READERS[name]
@@ -100,7 +103,9 @@ local function ReadMarket(itemId)
                 -- An Auctionator price nobody knows the age of is not today's.
                 local tooOld = (ageDays ~= nil and ageDays >= StaleDays())
                     or (name == "auctionatorOlder" and ageDays == nil)
-                return Info("market", price, label, ageDays, tooOld, disagree)
+                local info = Info("market", price, label, ageDays, tooOld, disagree)
+                info.dearer = dearer
+                return info
             end
         end
     end

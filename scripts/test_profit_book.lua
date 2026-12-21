@@ -22,6 +22,7 @@ g.profitBooks = nil
 
 local calls, build, count, line, now, known = 0, "1.60.1.71037", 3, "leatherworking", 1000, { [10572] = true }
 local nilBook = false
+local cooling, asked = {}, {}   -- what the game says of a recipe's cooldown; the recipes asked for alone
 local ranks = { leatherworking = 250, tailoring = 1, alchemy = 1 }
 local function bookFor(key)
     return { key = key, count = count, ms = 4, cooldownCalls = { recipe = true, spell = false }, recipes = {
@@ -34,6 +35,7 @@ end
 LazyProf.Client = {
     RecipeBook = function() calls = calls + 1; if nilBook then return nil end; return bookFor(line) end,
     RecipeCount = function() return count end,
+    RecipeCooldown = function(_, id) asked[#asked + 1] = id; return cooling[id] end,
     BuildString = function() return build end,
     GetLine = function() return line end,
     KnownRecipeIds = function() return known end,
@@ -81,6 +83,54 @@ T.section("capture", function()
     local none, how5 = Book:Capture("tailoring")
     T.check("capture: window closed, nothing saved gives nil", none == nil and how5 == nil)
     LazyProf.Client.RecipeCount = function() return count end
+end)
+
+T.section("cooldowns", function()
+    local recipes = g.profitBooks.leatherworking.recipes
+    local before = calls
+    recipes[10572].cooldown, recipes[10573].cooldown = false, false
+    cooling = { [10572] = "recipe", [10573] = "spell" }
+    asked = {}
+    Book:Capture("leatherworking")
+    T.check("cooldowns: a saved book asks again and switches it on", calls == before
+        and recipes[10572].cooldown == true and recipes[10572].cooldownBy == "recipe")
+    T.check("cooldowns: only for the recipes the character knows", #asked == 1 and asked[1] == 10572
+        and recipes[10573].cooldown == false)
+    cooling = {}
+    Book:Capture("leatherworking")
+    T.check("cooldowns: never switched off", recipes[10572].cooldown == true and recipes[10572].cooldownBy == "recipe")
+
+    -- Read again because the list grew, while the recipe is ready: still known.
+    count = 6
+    Book:Capture("leatherworking")
+    local again = g.profitBooks.leatherworking.recipes
+    T.check("cooldowns: kept when the list is read again", again ~= recipes and again[10572].cooldown == true
+        and again[10572].cooldownBy == "recipe" and not again[10573].cooldown)
+    -- Another build may have taken the cooldown away: what the game says now counts.
+    build = "1.60.1.99998"
+    Book:Capture("leatherworking")
+    T.check("cooldowns: not carried into another build", not g.profitBooks.leatherworking.recipes[10572].cooldown)
+
+    cooling = { [10572] = "spell" }
+    line = "tailoring"
+    Book:Capture("leatherworking")
+    T.check("cooldowns: not asked while the window shows another profession",
+        not g.profitBooks.leatherworking.recipes[10572].cooldown)
+    line, cooling = "leatherworking", {}
+end)
+
+T.section("reader version", function()
+    local saved = Book:Capture("leatherworking")
+    T.check("version: a book of this reader is used", saved.version == 1 and Book:Current(saved) == true)
+    local before = calls
+    for name, version in pairs({ ["without a version"] = false, ["of another version"] = 99 }) do
+        g.profitBooks.leatherworking.version = version or nil
+        T.check("version: a book " .. name .. " is not used", Book:Current(g.profitBooks.leatherworking) == false)
+        local _, how = Book:Capture("leatherworking")
+        before = before + 1
+        T.check("version: a book " .. name .. " is read again", calls == before and how and how.read == true
+            and g.profitBooks.leatherworking.version == 1)
+    end
 end)
 
 T.section("learned", function()

@@ -97,9 +97,12 @@ T.section("sale", function()
 
     local a = E.Sale(LEGGINGS, LeggingsCtx({ mode = "auction", market = { [8212] = market(15000) } }))
     T.check("sale: auction above vendor", a.S == 14250 and a.vendorS == 11585 and a.note == nil, a.S)
+    T.check("sale: the auction price that counts comes with its source", a.info and a.info.price == 15000
+        and a.info.source == "auction" and s.info == nil)
 
     local b = E.Sale(LEGGINGS, LeggingsCtx({ mode = "auction", market = { [8212] = market(12000) } }))
     T.check("sale: auction below vendor counts the vendor", b.S == 11585 and b.note == "below vendor", b.note)
+    T.check("sale: no auction source where the vendor's price counts", b.info == nil)
 
     local c = E.Sale(LEGGINGS, LeggingsCtx({ mode = "auction", market = { [8212] = market(15000) },
         facts = { [8212] = { sell = 11585, bind = 1 } } }))
@@ -301,6 +304,26 @@ T.section("yield", function()
         recipes = { [3] = T2, [4] = R2 } }))
     local c2 = E.Cost(t2)
     T.check("yield: batch over a yield of 3", c2.batch == 3 and c2.M_b == 700 and c2.F_b == 63)
+
+    -- a maker that gives 2 to 6: only the 2 are sure
+    local T3 = Recipe(5, 920, 1, { { 921, 3 } })
+    local R3 = Recipe(6, 921, 2, { { 922, 1 } }, { qmax = 6 })
+    local row = E.Judge(Ctx({ prices = { [922] = market(100) }, facts = { [920] = { sell = 500, bind = 0 } },
+        recipes = { [5] = T3, [6] = R3 }, judge = { 5 }, crafts = 2 })).rows[1]
+    T.check("yield: a maker with a range counts its lowest: cost", row.C == 150 and row.leaves == 350, row.C)
+    T.check("yield: a maker with a range counts its lowest: units and batch", row.batch == 2
+        and FracIs(row.items[1].units, 3, 2), row.items[1].units.n .. "/" .. row.items[1].units.d)
+    T.check("yield: a maker with a range counts its lowest: totals", row.totals.items[922].buy == 3
+        and row.totals.makes[921].crafts == 3 and row.totals.makes[921].leftover == 0 and row.totals.spendNow == 300,
+        row.totals.items[922].buy)
+    -- made at 50 each for the sure 2; six would make it 17
+    local dear = E.Tree(T3, Ctx({ prices = { [922] = market(100), [921] = market(40) }, recipes = { [5] = T3, [6] = R3 } }))
+    T.check("yield: a maker with a range counts its lowest: make or buy", #dear.made == 0 and E.Cost(dear).M_b == 120,
+        E.Cost(dear).M_b)
+    -- 3 from a maker of 2 to 4 that takes 2: whole units already in one craft, whole crafts only in two
+    local R4 = Recipe(7, 921, 2, { { 922, 2 } }, { qmax = 4 })
+    local two = E.Cost(E.Tree(T3, Ctx({ prices = { [922] = market(100) }, recipes = { [5] = T3, [7] = R4 } })))
+    T.check("yield: a maker with a range counts its lowest: whole crafts", two.batch == 2 and two.M_b == 600, two.batch)
 end)
 
 T.section("bound and missing", function()
@@ -320,6 +343,11 @@ T.section("bound and missing", function()
     local t4 = E.Tree(J2, Ctx({ prices = { [51] = market(10), [52] = market(10, 4), [53] = market(5) } }))
     T.check("missing: a price too old names its age", t4.missing and t4.missing.kind == "old"
         and t4.missing.itemId == 52 and t4.missing.days == 4)
+
+    local ageless = market(10); ageless.ageDays, ageless.tooOld = nil, true
+    local ta = E.Tree(J2, Ctx({ prices = { [51] = market(10), [52] = ageless, [53] = market(5) } }))
+    T.check("missing: a price of no known age marked too old is not used", ta.missing and ta.missing.kind == "old"
+        and ta.missing.itemId == 52 and ta.missing.days == nil and E.Cost(ta) == nil)
 
     local t5 = E.Tree(J2, Ctx({ prices = { [51] = market(10), [53] = market(5) }, facts = { [53] = false } }))
     T.check("missing: a reagent still loading comes before a missing price", t5.missing
@@ -348,6 +376,12 @@ T.section("bound and missing", function()
 
     local oddJ = Recipe(3, 100, 1, { { 51, 1 } }, { odd = "not an item" })
     local t6 = E.Tree(oddJ, Ctx({}))
+    local uncounted = Recipe(10, 100, nil, { { 51, 1 } }, { odd = "no count" })
+    local ur = E.Judge(Ctx({ prices = { [51] = market(10) }, facts = { [100] = { sell = 500, bind = 0 } },
+        recipes = { [10] = uncounted }, judge = { 10 } })).rows[1]
+    T.check("missing: a recipe without an item count is never judged", ur.group == "unjudged" and ur.reason.kind == "odd"
+        and ur.reason.odd == "no count" and ur.leaves == nil)
+
     T.check("missing: odd recipe", t6.missing and t6.missing.kind == "odd" and t6.missing.odd == "not an item")
 
     -- a source price with a fraction of a copper is rounded up before it counts
@@ -661,6 +695,7 @@ T.section("auction mode", function()
     end
     T.check("auction mode: a crafted item with no vendor value and no auction price",
         ReasonIs(Auction(nil), "noPrice", 100), ReasonText(Auction(nil)))
+    T.check("auction mode: that reason says it is the crafted item", Auction(nil).reason.crafted == true)
     T.check("auction mode: the same with a 3-day-old price", ReasonIs(Auction(market(900, 3)), "old", 100, 3),
         ReasonText(Auction(market(900, 3))))
     T.check("auction mode: the same when bound", ReasonIs(Auction(market(900), 0, 1), "noVendor", 100),
@@ -669,9 +704,48 @@ T.section("auction mode", function()
     local sold = Auction(market(1000), 200)
     T.check("auction mode: judged by the price after the cut", sold.group == "earns" and sold.S == 950
         and sold.vendorS == 200 and sold.leaves == 850 and sold.saleNote == nil)
+    T.check("auction mode: the row carries the source of that price", sold.saleInfo and sold.saleInfo.price == 1000)
     local vendor = Auction(market(900, 3), 200)
     T.check("auction mode: an old price leaves the vendor's", vendor.group == "earns" and vendor.S == 200
-        and vendor.saleNote == "too old")
+        and vendor.saleNote == "too old" and vendor.saleInfo == nil)
+end)
+
+T.section("sources disagree on a reagent", function()
+    local function Disputed(price, dearer)
+        local info = market(price); info.disagree, info.dearer = true, dearer
+        return info
+    end
+    local function Row(prices, extra)
+        extra = extra or {}
+        return JudgeOne(LEGGINGS, { prices = prices, facts = LEGGINGS_FACTS, minLeave = extra.minLeave or 2000,
+                                    recipes = extra.recipes })
+    end
+    local plain = Row(LEGGINGS_PRICES)
+    T.check("disagree: nothing on a row whose sources agree", plain.leavesDearer == nil and plain.disputed == nil)
+
+    -- 16 x 700 + 2500 + 100 = 13800 against 11585
+    local row = Row({ [4304] = Disputed(350, 700), [8172] = market(1250), [8153] = market(50) })
+    T.eq("disagree: what is left at the dearer price", row.leavesDearer, -2215)
+    T.eq("disagree: names the reagent", table.concat(row.disputed, ","), "4304")
+    T.check("disagree: no other figure and not the group changes", row.group == plain.group and row.C == plain.C
+        and row.leaves == plain.leaves and row.leavesAtPay == plain.leavesAtPay and row.room == plain.room
+        and Figures(row, "payAll") == Figures(plain, "payAll") and Figures(row, "never") == Figures(plain, "never")
+        and Figures(row, "paySingle") == Figures(plain, "paySingle"))
+
+    -- the wildvine's dearer price has a fraction of a copper: 101 each
+    local both = Row({ [4304] = Disputed(350, 700), [8172] = Disputed(1250, 1250), [8153] = Disputed(50, 100.5) })
+    T.check("disagree: every reagent with a dearer price together", both.leavesDearer == -2317
+        and table.concat(both.disputed, ",") == "4304,8153", both.leavesDearer)
+    local used = Row({ [4304] = Disputed(350, 350), [8172] = market(1250), [8153] = market(50) })
+    T.check("disagree: nothing when the price used is the dearer one", used.leavesDearer == nil and used.disputed == nil)
+
+    -- 3 at a time: 7/3 crafts at 200 = 466.67 a craft, rounded up
+    local J = Recipe(3, 910, 1, { { 911, 7 } })
+    local M = Recipe(4, 911, 3, { { 913, 1 } })
+    local made = JudgeOne(J, { recipes = { [3] = J, [4] = M }, prices = { [913] = Disputed(100, 200) },
+                               facts = { [910] = { sell = 1000, bind = 0 } } })
+    T.check("disagree: over the whole batch, the cost rounded up", made.batch == 3 and made.leaves == 766
+        and made.leavesDearer == 533, made.leavesDearer)
 end)
 
 T.section("sort", function()
@@ -763,6 +837,11 @@ T.section("or buy it: a reagent made at two costs", function()
         local m4 = Made(row, 4)
         T.check("two costs, " .. name .. ': no "or buy it" figure', row.group == "earns" and m4 ~= nil
             and m4.orBuy == nil and Made(row, 2).orBuy == 900, m4 and m4.orBuy)
+        -- one 5 is bought at 900, ten are made at 100
+        T.check("made and bought, " .. name .. ': no "or buy it" figure', Item(row, 5) and Made(row, 5)
+            and Made(row, 5).orBuy == nil, Made(row, 5) and Made(row, 5).orBuy)
+        T.check("made and bought, " .. name .. ": the bought unit's own figure holds",
+            2000 - (1 * Item(row, 5).payAll + 10 * Item(row, 6).payAll) >= 100 and Item(row, 5).payAll == 900)
     end
 
     -- both ways at a vendor's prices: only the fixed parts differ

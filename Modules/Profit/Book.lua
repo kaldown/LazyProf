@@ -4,23 +4,30 @@
 --
 --   ProfitBook:Capture(profKey)   saved, how: reads the game when the window shows
 --                                 profKey and the saved book is missing or out of
---                                 date (another build or recipe count)
+--                                 date (another build, reader version or recipe
+--                                 count); a book that stands is only asked for
+--                                 cooldowns it does not know of yet
 --   ProfitBook:Has(profKey)       whether this character has the profession now
 --   ProfitBook:Learned(profKey)   { [recipeId] = true }; empty for a profession
 --                                 this character does not have (any more)
 --   ProfitBook:Current(saved)     whether a saved book is of the running game build
+--                                 and of this reader
 --   ProfitBook:Last()             the profession read last by this character
 --   ProfitBook:All()              { [profKey] = saved }
 --   ProfitBook:ReagentSet()       { [itemId] = true } over every saved book
 --
 -- Saved shape: db.global.profitBooks[profKey] =
---   { build, count, savedAt, recipes = { [id] = recipe without `learned` },
+--   { version, build, count, savedAt, recipes = { [id] = recipe without `learned` },
 --     cooldownCalls = { recipe, spell } (which calls the client had at that read) }.
 -- The planner's own map db.char.learnedRecipes is only read, never written.
 local ADDON_NAME, LazyProf = ...
 
 local ProfitBook = {}
 LazyProf.ProfitBook = ProfitBook
+
+-- The reader's version, saved with each book: a book of another one is read again.
+-- Raise it when the reader (Client:RecipeBook, or Capture below) changes what it reads.
+local BOOK_VERSION = 1
 
 local function Books()
     local global = LazyProf.db and LazyProf.db.global
@@ -37,6 +44,22 @@ local function ShowsProfession(profKey)
     return Client:GetLine() == profKey
 end
 
+local function SetCooldown(recipe, by)
+    recipe.cooldown, recipe.cooldownBy = true, by
+end
+
+-- The game may tell of a cooldown only while the recipe is cooling down, so the
+-- recipes this character knows are asked again. "None" is no news: a cooldown
+-- once told stays.
+local function LearnCooldowns(saved, profKey)
+    local Client = LazyProf.Client
+    for id in pairs(Client:KnownRecipeIds(profKey)) do
+        local recipe = saved.recipes[id]
+        local by = recipe and not recipe.cooldown and Client:RecipeCooldown(id)
+        if by then SetCooldown(recipe, by) end
+    end
+end
+
 function ProfitBook:Capture(profKey)
     local Client = LazyProf.Client
     local books = Books()
@@ -45,8 +68,9 @@ function ProfitBook:Capture(profKey)
     local count = Client:RecipeCount()
     if not count or not ShowsProfession(profKey) then return saved, nil end
 
-    local build = Client:BuildString()
-    if saved and saved.build == build and saved.count == count then
+    local current = saved ~= nil and self:Current(saved)
+    if current and saved.count == count then
+        LearnCooldowns(saved, profKey)
         LazyProf.CharStore:Get().profitLast = profKey
         return saved, { saved = true, savedAt = saved.savedAt }
     end
@@ -61,10 +85,12 @@ function ProfitBook:Capture(profKey)
         for k, v in pairs(recipe) do
             if k ~= "learned" then copy[k] = v end
         end
+        local before = current and saved.recipes[id]
+        if before and before.cooldown and not copy.cooldown then SetCooldown(copy, before.cooldownBy) end
         recipes[id] = copy
     end
-    saved = { build = build, count = book.count or count, savedAt = Client:Now(), recipes = recipes,
-              cooldownCalls = book.cooldownCalls }
+    saved = { version = BOOK_VERSION, build = Client:BuildString(), count = book.count or count,
+              savedAt = Client:Now(), recipes = recipes, cooldownCalls = book.cooldownCalls }
     books[profKey] = saved
     LazyProf.CharStore:Get().profitLast = profKey
     return saved, { read = true, ms = book.ms }
@@ -77,7 +103,7 @@ function ProfitBook:Has(profKey)
 end
 
 function ProfitBook:Current(saved)
-    return saved.build == LazyProf.Client:BuildString()
+    return saved.version == BOOK_VERSION and saved.build == LazyProf.Client:BuildString()
 end
 
 function ProfitBook:Learned(profKey)

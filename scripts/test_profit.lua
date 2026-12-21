@@ -61,6 +61,7 @@ local function Setup()
     env.age = {}
     env.facts = { [LEGGINGS] = { sell = 11585, bind = 2 } }
     env.requests = {}
+    env.cooling = {}   -- [recipeId] = the call that tells of a cooldown now
     env.names = DeepCopy(NAMES)
     env.build = "1.60.1.71139"
     env.ranks = { leatherworking = 250, tailoring = 100 }   -- the professions this character has
@@ -82,6 +83,7 @@ local function Setup()
             return { key = env.line, count = Count(Listed()), ms = 12.4, recipes = DeepCopy(Listed()),
                      cooldownCalls = { recipe = true, spell = false } }
         end,
+        RecipeCooldown = function(_, id) return env.cooling[id] end,
         KnownRecipeIds = function()
             local known = {}
             for id, r in pairs(Listed() or {}) do if r.learned then known[id] = true end end
@@ -144,6 +146,9 @@ T.section("args", function()
     shows("args: 2g3s4c", "2g3s4c", "vendor", 20304, nil)
     shows("args: 0", "0", "vendor", 0, nil)
     shows("args: 150 is copper", "150", "vendor", 150, nil)
+    shows("args: 1g 50s in two words", "1g 50s", "vendor", 15000, nil)
+    shows("args: three coins in three words, others between", "2g auction 3s x5 4c", "auction", 20304, 5)
+    shows("args: a smaller coin after two in one word", "1g50s 20c", "vendor", 15020, nil)
     env.addon.db.profile.profit = { minLeave = 700, mode = "auction" }
     shows("args: the profile's own values", "", "auction", 700, nil)
     shows("args: vendor over the profile", "vendor", "vendor", 700, nil)
@@ -151,6 +156,12 @@ T.section("args", function()
         local o, err = Parse("auction " .. word)
         T.check("args: not understood: " .. word,
             o == nil and err == "diag profit: did not understand '" .. word .. "'" .. USAGE, err)
+    end
+    for input, word in pairs({ ["20s 30s"] = "30s", ["20s 1g"] = "1g", ["150 20s"] = "20s", ["20s 150"] = "150",
+            ["150 200"] = "200", ["0 0"] = "0", ["1g20c 50s"] = "50s", ["1g 50s 20s"] = "20s" }) do
+        local o, err = Parse(input)
+        T.check("args: two amounts that are not one: " .. input,
+            o == nil and err == "diag profit: did not understand '" .. word .. "'" .. USAGE, err or Dump(o))
     end
 end)
 
@@ -164,7 +175,7 @@ T.section("run, window open", function()
         "prices: Auctionator=yes TSM=no; auction prices of today from Auctionator: 3 of the 3 reagents of these recipes that have an auction price",
         "pay at most: from the prices shown here; the figures of one recipe belong together",
         "  buying all: holds when every auction reagent is bought at or under its figure; if only this one is missing: the rest at the prices shown; never above, buying all: past it the craft loses money",
-        "  leaves A to B: A when every reagent costs its buying-all figure, B at the prices shown; room: how much all prices together may rise (or must fall, with a minus)",
+        "  leaves A to B: A when every reagent costs its buying-all figure, B at the prices shown; room: how much all auction prices together may rise (or must fall, with a minus)",
         "  owned reagents count at the price shown, not as free",
         "recipes that leave at least, at the prices shown: 0c 1, 5s 1, 10s 1, 20s 1, 50s 0",
         "== Earns today (1) ==",
@@ -225,6 +236,8 @@ T.section("run, window closed", function()
 
     env.addon.db.global.profitBooks.leatherworking.cooldownCalls = nil
     env.run("20s")
+    T.check("run: and the head says cooldowns are not known", env.has("cooldowns not known: the game offers no call "
+        .. "for them; a recipe with a cooldown may be used to make a reagent"))
     T.check("run: a book that did not note the cooldown calls says ?",
         env.has("with a cooldown: 0 (calls: GetRecipeCooldown=? GetSpellBaseCooldown=?)"))
 
@@ -232,7 +245,7 @@ T.section("run, window closed", function()
     env.build = "1.60.1.80000"
     env.run("20s")
     T.check("run: a shown book of another build gives one line and no window", env.text == nil and #env.printed == 1
-        and env.printed[1] == "diag profit: the recipes of leatherworking were read under another game version"
+        and env.printed[1] == "diag profit: the recipes of leatherworking were read by another game or addon version"
             .. " - open its window, then run it again.", env.printed[1])
     env.open = true
     local list = env.addon.Client.RecipeBook
@@ -334,10 +347,30 @@ T.section("what this character cannot use", function()
     T.check("maker: once learned it is used", env.has("  makes 2 x Cured Thick Hide with Cured Thick Hide; or buy it for at most 4s 56c")
         and env.text:find("Wild Leather Leggings: costs 63s ", 1, true) ~= nil, env.text)
 
+    -- The book was read while the recipe was ready; now the game tells its cooldown.
+    env.cooling[10482] = "recipe"
+    env.run("20s")
+    T.check("cooldown: told later, it makes no reagent any more", env.has(LEGGINGS_20S)
+        and not env.text:find("  makes ", 1, true), env.text)
+    T.check("cooldown: named with the call that told", env.has("  Cured Thick Hide (recipe)")
+        and env.has("with a cooldown: 1 (calls: GetRecipeCooldown=yes GetSpellBaseCooldown=no)"))
+    env.cooling = {}
+    env.known("leatherworking", { 10572, 10482 })
+    env.open = false
+    env.run("20s")
+    T.check("cooldown: kept for the closed window", env.has(LEGGINGS_20S) and env.has("  Cured Thick Hide (recipe)"), env.text)
+
+    -- The names stand in order, whether learned or not.
+    env = Setup()
+    env.window.leatherworking[10482].cooldown, env.window.leatherworking[10482].cooldownBy = true, "spell"
+    env.window.leatherworking[7] = Recipe(7, "Another", 700, { { SALT, 1 } }, { cooldown = true, cooldownBy = "charges" })
+    env.run("20s")
+    T.check("cooldown: names sorted, not learned ones too", env.has("  Another (charges), Cured Thick Hide (spell)"), env.text)
+
     -- The recipe stands in the book of another profession, read by another character.
     env = Setup()
     env.auction[RAW_HIDE], env.auction[SALT] = 200, 100
-    env.addon.db.global.profitBooks = { tailoring = { build = "1.60.1.71139", count = 1, savedAt = 1, recipes = {
+    env.addon.db.global.profitBooks = { tailoring = { version = 1, build = "1.60.1.71139", count = 1, savedAt = 1, recipes = {
         [10482] = Recipe(10482, "Cured Thick Hide", HIDE, { { RAW_HIDE, 1 }, { SALT, 1 } }, { learned = false }) } } }
     env.addon.db.global.profitBooks.tailoring.recipes[10482].learned = nil
     env.window.leatherworking[10482] = nil
@@ -362,17 +395,21 @@ T.section("what this character cannot use", function()
     -- Tailoring's book is of another game build.
     env.ranks.tailoring = 100
     env.run("20s")
-    local OLD = "  not used, read under another game version: tailoring - open their windows and run the command again"
-    T.check("other build: no line while every book is of this one", not env.text:find("another game version", 1, true))
+    local OLD = "  not used, read by another game or addon version: tailoring - open their windows and run the command again"
+    T.check("other build: no line while every book is of this one", not env.text:find("another game or addon version", 1, true))
     env.addon.db.global.profitBooks.tailoring.build = "1.60.1.71037"
     env.run("20s")
     T.check("other build: makes no reagent", env.has(LEGGINGS_20S) and not env.text:find("  makes ", 1, true), env.text)
     T.check("other build: named under the books line", env.lines[3]:find("^books saved: leatherworking, tailoring ") ~= nil
         and env.lines[4] == OLD, env.lines[4])
+    env.addon.db.global.profitBooks.tailoring.build = "1.60.1.71139"
+    env.addon.db.global.profitBooks.tailoring.version = nil
+    env.run("20s")
+    T.check("other reader version: treated the same", env.has(LEGGINGS_20S) and env.lines[4] == OLD, env.lines[4])
     env.ranks.tailoring = nil
     env.run("20s")
     T.check("other build: a profession this character lacks has no window to open",
-        not env.text:find("another game version", 1, true))
+        not env.text:find("another game or addon version", 1, true))
 
     -- Salt was seen at a merchant by another character only.
     env = Setup()
@@ -426,8 +463,28 @@ T.section("auction", function()
     env.auction[LEGGINGS] = 15000
     env.run("auction 20s")
     T.check("auction: 5% cut, and what the vendor would leave", env.text:find(
-        "Wild Leather Leggings: costs 82s sells for 1g 42s 50c", 1, true) ~= nil
-        and env.text:find("(if it does not sell: a vendor pays 1g 15s 85c, leaves 33s 85c)", 1, true) ~= nil, env.text)
+        "Wild Leather Leggings: costs 82s sells for 1g 42s 50c (Auctionator, today) leaves 20s 16c to 60s 50c", 1, true) ~= nil
+        and env.text:find("(if it does not sell: a vendor pays 1g 15s 85c, leaves -6s 49c to 33s 85c, "
+            .. "and the auction deposit is lost)", 1, true) ~= nil, env.text)
+    if arg and arg[1] == "show" then print(env.text) end
+
+    env = Setup()
+    env.facts[LEGGINGS] = { sell = 0, bind = 2 }
+    env.run("auction 20s")
+    T.check("auction: no price for the crafted item", env.has("Wild Leather Leggings: cannot be judged - no auction price "
+        .. "for Wild Leather Leggings, and no vendor buys it: scan the auction house"), env.text)
+end)
+
+T.section("sources disagree", function()
+    local env = Setup()
+    env.auction[LEATHER], env.age[LEATHER] = 700, 1
+    _G.TSM_API = { GetCustomPriceValue = function(source, item)
+        if source == "DBMinBuyout" and item == "i:" .. LEATHER then return 350 end
+    end }
+    env.run("20s")
+    T.check("disagree: the first line says what the dearer price leaves", env.has(LEGGINGS_20S
+        .. ", sources disagree on Thick Leather: at the dearer price it leaves -22s 15c"), env.text)
+    _G.TSM_API = nil
 end)
 
 T.section("nothing is written", function()

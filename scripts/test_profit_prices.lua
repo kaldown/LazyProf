@@ -193,11 +193,19 @@ T.section("market", function()
     tsm.DBMinBuyout[ITEM] = 200
     info = Prices:Lookup(ITEM)
     T.check("market: sources disagree", info.price == 100 and info.disagree == true, show(info))
+    T.eq("market: the dearer of the two is kept", info.dearer, 200)
+    reset()
+    aucPrice[ITEM], aucAge[ITEM] = 700, 1
+    tsm.DBMinBuyout[ITEM] = 350
+    info = Prices:Lookup(ITEM)
+    T.check("market: also when the dearer one is Auctionator's of yesterday", info.price == 350 and info.dearer == 700,
+        tostring(info.dearer))
     reset()
     aucPrice[ITEM], aucAge[ITEM] = 100, 0
     tsm.DBMinBuyout[ITEM] = 150
     info = Prices:Lookup(ITEM)
     T.check("market: sources within 1.5x agree", info.price == 100 and info.disagree == false, show(info))
+    T.check("market: then no dearer price", info.dearer == nil, tostring(info.dearer))
 end)
 
 T.section("market of a crafted item", function()

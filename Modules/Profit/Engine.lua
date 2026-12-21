@@ -5,7 +5,7 @@
 -- addon; everything arrives in `ctx`.
 --
 --   E.Frac(n, d), E.Add(a, b), E.Mul(a, b), E.Lcm(a, b)   exact fractions { n, d }
---   E.Sale(R, ctx) -> { S, vendorS, note, disagree, loading }
+--   E.Sale(R, ctx) -> { S, vendorS, note, disagree, loading, info }
 --   E.Tree(R, ctx) -> { leaves, made, mixed, choices, missing }
 --   E.Cost(tree)   -> { batch, F_b, M_b } (nil while something is missing)
 --   E.Need(R, tree, crafts, stock) -> { items, makes, short }
@@ -38,7 +38,8 @@
 --   paySingle   only this one missing: every other reagent at today's price.
 --   never       the buying-all figure at Z = 0.
 --   orBuy       a made reagent bought instead of made, beside the payAll figures;
---               none when the reagent is made at more than one cost.
+--               none when the reagent is made at more than one cost, or bought in
+--               another place of the tree.
 -- They are rounded down, costs are rounded up.
 --
 -- Stock: owned units move no cost and no pay-at-most figure; they answer other
@@ -47,10 +48,16 @@
 --   stockCrafts  crafts the stock is enough for, with nothing to buy.
 --   totals       with ctx.crafts: need, have and to buy for that many crafts, and
 --                what leaves the purse now. Fewer crafts than a batch can cost more
---                each than `C` says: a made reagent comes in whole crafts.
+--                each than `C` says: a made reagent comes in whole crafts. Where one
+--                maker serves two depths of a tree, what is to buy (`spendNow`) can
+--                exceed `C` times the crafts even for whole batches.
 --   boundCrafts  a recipe with a reagent that cannot be bought holds for this many
 --                crafts only, in whole batches (the cost is true for those alone);
 --                with too little of it for one batch it is not judged.
+--
+-- Sources that disagree: `leavesDearer` is what a craft leaves with every reagent of
+-- `disputed` at the higher of its two prices (the same make-or-buy choices); nil when
+-- the prices used are not the lower ones. It moves no other figure, group or order.
 --
 -- Groups: `earns` (leaves Z today), `falls` (would at lower market prices),
 -- `never` (the fixed part alone is too dear), `unjudged` (one reason; no cost,
@@ -146,7 +153,7 @@ function E.Sale(R, ctx)
         result.note = "below vendor"
         return result
     end
-    result.S = auctionS
+    result.S, result.info = auctionS, info
     result.disagree = info.disagree and true or false   -- only where this price counts
     return result
 end
@@ -289,7 +296,8 @@ end
 -- One entry per item and maker. The same reagent can be made at two costs in one
 -- tree (the depth cap or the no-circle rule buys below it in one place and makes
 -- in another), so its parts are the average over all its units. An average is no
--- price to buy some of the units at: such an item is noted in tree.mixed.
+-- price to buy some of the units at: such an item is noted in tree.mixed, and so is
+-- one that is made in one place and bought (or bound) in another (E.Tree).
 local function AddMade(tree, state, itemId, option, units)
     local byMaker, first = state.made, state.cost[itemId]
     if not first then
@@ -342,6 +350,9 @@ function E.Tree(R, ctx)
         local option = Option(ctx, reagent.itemId, 1, path)
         tree.choices[#tree.choices + 1] = option   -- one per reagent, in order
         Walk(tree, state, reagent.itemId, option, Frac(reagent.count, 1))
+    end
+    for _, made in ipairs(tree.made) do
+        if state.leaves[made.itemId] then tree.mixed[made.itemId] = true end
     end
     return tree
 end
@@ -500,7 +511,7 @@ local GROUP_ORDER = { "earns", "falls", "unjudged", "never" }
 -- is absent or too old may be the reason; else nobody pays for the item.
 local function NoSaleReason(R, ctx, sale)
     if sale.note == "no auction price" then
-        return { kind = "noPrice", itemId = R.output }
+        return { kind = "noPrice", itemId = R.output, crafted = true }
     end
     if sale.note == "too old" then
         return { kind = "old", itemId = R.output, days = ctx.market(R.output).ageDays }
@@ -549,6 +560,22 @@ local function PayAtMost(row, tree, ctx)
     end
 end
 
+-- What a craft leaves with every disagreeing reagent at the dearer of its two
+-- prices, and which reagents those are.
+local function Dispute(row, tree)
+    local cost, disputed = row.F_b + row.M_b, {}
+    for _, leaf in ipairs(tree.leaves) do
+        local info = leaf.info
+        local dearer = leaf.kind == "market" and info.disagree and info.dearer and math.ceil(info.dearer)
+        if dearer and dearer > leaf.price then
+            cost = cost + BatchUnits(leaf.units, row.batch) * (dearer - leaf.price)
+            disputed[#disputed + 1] = leaf.itemId
+        end
+    end
+    if #disputed == 0 then return end
+    row.disputed, row.leavesDearer = disputed, row.S - math.ceil(cost / row.batch)
+end
+
 local function JudgeRecipe(R, ctx)
     local row = { recipe = R, items = {}, made = {} }
     row.tags = {
@@ -565,7 +592,7 @@ local function JudgeRecipe(R, ctx)
     end
 
     local sale, tree = E.Sale(R, ctx), E.Tree(R, ctx)
-    row.S, row.vendorS, row.saleNote = sale.S, sale.vendorS, sale.note
+    row.S, row.vendorS, row.saleNote, row.saleInfo = sale.S, sale.vendorS, sale.note, sale.info
     row.tags.disagree = sale.disagree
     for i, leaf in ipairs(tree.leaves) do
         row.items[i] = { itemId = leaf.itemId, units = leaf.units, kind = leaf.kind, info = leaf.info,
@@ -588,6 +615,7 @@ local function JudgeRecipe(R, ctx)
     row.S_b, row.Z_b = batch * row.S, batch * Z
     row.C = math.ceil((F_b + M_b) / batch)
     row.leaves = row.S - row.C
+    Dispute(row, tree)
     if batch > 1 then row.tags.batch = batch end
     row.boundCrafts = BoundCrafts(R, tree, ctx.stock)
     if ctx.crafts then row.totals = Totals(R, tree, ctx.crafts, ctx.stock) end

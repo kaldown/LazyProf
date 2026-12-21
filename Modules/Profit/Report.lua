@@ -8,10 +8,11 @@
 --
 -- head = { profession, mode = "vendor" | "auction", minLeave, crafts,
 --          book = { build, count, learned, ms, savedAt }, books = { name, ... },
---          oldBooks = { name, ... } (saved under another game build, not used),
+--          oldBooks = { name, ... } (of another game build or reader, not used),
 --          sources = { auctionator, tsm }, todayCount, marketCount, bagsOnly,
 --          loading, cooldownCalls = { recipe, spell }, names(itemId) -> s,
---          facts = { withOutput, several, range, cooldown, notItem, has10482,
+--          facts = { withOutput, several, range, cooldown,
+--                    cooldowns = { { name, by }, ... }, notItem, has10482,
 --                    row10572, boundMet = { { itemId, bind } } } }
 --
 -- A line never suggests a profit the figures do not hold: an unjudged recipe
@@ -77,6 +78,9 @@ end
 
 local REASONS = {
     noPrice = function(r, head)
+        if r.crafted then
+            return "no auction price for " .. head.names(r.itemId) .. ", and no vendor buys it: scan the auction house"
+        end
         return "no price for " .. head.names(r.itemId) .. ": scan the auction house, or open the merchant that sells it"
     end,
     old = function(r, head)
@@ -92,6 +96,7 @@ local REASONS = {
         return "data for " .. head.names(r.itemId) .. " still loading: run the command again"
     end,
     odd = function(r)
+        if r.odd == "a reagent to choose" then return "needs a reagent you choose, so its cost is not known" end
         return "needs something that is not an item, or gives no item count (" .. tostring(r.odd) .. ")"
     end,
     noVendor = function() return "sells to no vendor" end,
@@ -126,11 +131,17 @@ local function HeadLines(result, head, out)
     end
 
     if head.oldBooks and #head.oldBooks > 0 then
-        out[#out + 1] = "  not used, read under another game version: " .. table.concat(head.oldBooks, ", ") ..
+        out[#out + 1] = "  not used, read by another game or addon version: " .. table.concat(head.oldBooks, ", ") ..
             " - open their windows and run the command again"
     end
     if book.learned == 0 then
         out[#out + 1] = "no learned recipe known: open the profession window and run the command again"
+    end
+
+    local calls = head.cooldownCalls or {}
+    if not calls.recipe and not calls.spell then
+        out[#out + 1] = "cooldowns not known: the game offers no call for them; " ..
+            "a recipe with a cooldown may be used to make a reagent"
     end
 
     if not head.sources.auctionator and not head.sources.tsm then
@@ -151,7 +162,7 @@ local function HeadLines(result, head, out)
         "if only this one is missing: the rest at the prices shown; " ..
         "never above, buying all: past it the craft loses money"
     out[#out + 1] = "  leaves A to B: A when every reagent costs its buying-all figure, B at the prices shown; " ..
-        "room: how much all prices together may rise (or must fall, with a minus)"
+        "room: how much all auction prices together may rise (or must fall, with a minus)"
     out[#out + 1] = "  owned reagents count at the price shown, not as free"
 
     local counts = {}
@@ -177,9 +188,22 @@ local SALE_NOTES = {
     ["below vendor"] = "pays at least as much as the auction house",
 }
 
+-- What the vendor pays leaves when an auction sale fails: at the buying-all
+-- figures (when the row has them) and at the prices shown.
+local function UnsoldText(row)
+    local vendorS = row.vendorS or 0
+    local leaves = Money(vendorS - row.C)
+    if row.leavesAtPay then
+        leaves = Money(vendorS - (row.S - row.leavesAtPay)) .. " to " .. leaves
+    end
+    return " (if it does not sell: a vendor pays " .. Money(vendorS) .. ", leaves " .. leaves ..
+        ", and the auction deposit is lost)"
+end
+
 local function RowLine(row, head)
     local name = row.recipe.name
     local line = name .. ": costs " .. Money(row.C) .. " sells for " .. Money(row.S)
+    if row.saleInfo then line = line .. " (" .. row.saleInfo.source .. ")" end
     if row.M_b == 0 then
         line = line .. " leaves " .. Money(row.leaves) ..
             " - every reagent has a fixed price, nothing to pay at most"
@@ -191,15 +215,17 @@ local function RowLine(row, head)
     end
     if head.mode == "auction" then
         if row.saleNote == nil then
-            local vendorS = row.vendorS or 0
-            line = line .. " (if it does not sell: a vendor pays " .. Money(vendorS) ..
-                ", leaves " .. Money(vendorS - row.C) .. ")"
+            line = line .. UnsoldText(row)
         else
             line = line .. " (sold to a vendor: " ..
                 (SALE_NOTES[row.saleNote] or row.saleNote) .. ")"
         end
     end
     if row.tags.disagree then line = line .. ", sources disagree on the sale price" end
+    if row.leavesDearer then
+        line = line .. ", sources disagree on " .. Names(head, row.disputed) ..
+            ": at the dearer price it leaves " .. Money(row.leavesDearer)
+    end
     return line
 end
 
@@ -341,6 +367,9 @@ local function FactsLines(head, out)
     local calls = head.cooldownCalls or {}
     out[#out + 1] = "with a cooldown: " .. f.cooldown .. " (calls: GetRecipeCooldown=" ..
         YesNoUnknown(calls.recipe) .. " " .. SPELL_CALL .. "=" .. YesNoUnknown(calls.spell) .. ")"
+    local cooldowns = {}
+    for i, c in ipairs(f.cooldowns or {}) do cooldowns[i] = c.name .. " (" .. (c.by or "?") .. ")" end
+    if #cooldowns > 0 then out[#out + 1] = "  " .. table.concat(cooldowns, ", ") end
     out[#out + 1] = "with a non-item reagent: " .. f.notItem
     out[#out + 1] = "Cured Thick Hide (10482) in the book: " .. YesNo(f.has10482)
     local r = f.row10572

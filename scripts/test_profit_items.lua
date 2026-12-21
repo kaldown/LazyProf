@@ -45,6 +45,15 @@ T.section("items", function()
     Items:BeginRun()
     T.check("items: BeginRun resets the count", Items:LoadingCount() == 0)
 
+    -- The adapter gives nothing for an item whose data has no sell value.
+    reset()
+    Items:Facts(6666)
+    T.check("items: without a known sell value nothing is saved", LazyProf.db.global.profitItems.items[6666] == nil
+        and Items:LoadingCount() == 1)
+    facts[6666] = { sell = 40, bind = 0 }
+    local late = Items:Facts(6666)
+    T.check("items: and it is asked again", late and late.sell == 40 and calls == 2)
+
     T.check("items: bound kinds", Items.Bound({ bind = 1 }) and Items.Bound({ bind = 4 })
         and Items.Bound({ bind = 7 }) and Items.Bound({ bind = 8 }) and Items.Bound({ bind = 9 })
         and not Items.Bound({ bind = 0 }) and not Items.Bound({ bind = 2 }) and not Items.Bound({ bind = 3 }))

@@ -96,7 +96,7 @@ T.section("head", function()
     T.eq("head: line 3", lines[3], "prices: Auctionator=yes TSM=no; auction prices of today from Auctionator: 3 of the 4 reagents of these recipes that have an auction price")
     T.eq("head: pay at most line", lines[4], "pay at most: from the prices shown here; the figures of one recipe belong together")
     T.eq("head: legend 1", lines[5], "  buying all: holds when every auction reagent is bought at or under its figure; if only this one is missing: the rest at the prices shown; never above, buying all: past it the craft loses money")
-    T.eq("head: legend 2", lines[6], "  leaves A to B: A when every reagent costs its buying-all figure, B at the prices shown; room: how much all prices together may rise (or must fall, with a minus)")
+    T.eq("head: legend 2", lines[6], "  leaves A to B: A when every reagent costs its buying-all figure, B at the prices shown; room: how much all auction prices together may rise (or must fall, with a minus)")
     T.eq("head: legend 3", lines[7], "  owned reagents count at the price shown, not as free")
     T.eq("head: counts", lines[8], "recipes that leave at least, at the prices shown: 0c 5, 5s 4, 10s 3, 20s 2, 50s 1")
     T.eq("head: with crafts", R.Lines(Result(), Head({ crafts = 10 }))[1],
@@ -108,9 +108,17 @@ T.section("head", function()
         "books saved: Alchemy, Leatherworking - reagents are made only through learned recipes of these; open a profession and run the command to add its book"))
     local old = R.Lines(Result(), Head({ books = { "Alchemy", "Cooking" }, oldBooks = { "Alchemy", "Cooking" } }))
     T.eq("head: books of another build follow the books line", old[4],
-        "  not used, read under another game version: Alchemy, Cooking - open their windows and run the command again")
+        "  not used, read by another game or addon version: Alchemy, Cooking - open their windows and run the command again")
     T.check("head: no such line without one", not Contains(R.Lines(Result(), Head({ books = { "Alchemy" }, oldBooks = {} })),
-        "another game version"))
+        "another game or addon version"))
+    local NO_COOLDOWNS = "cooldowns not known: the game offers no call for them; a recipe with a cooldown may be used to make a reagent"
+    T.check("head: a cooldown call the game has: no line", not Contains(lines, "cooldowns not known"))
+    T.check("head: the other call alone: no line", not Contains(R.Lines(Result(),
+        Head({ cooldownCalls = { recipe = false, spell = true } })), "cooldowns not known"))
+    T.check("head: neither cooldown call", Has(R.Lines(Result(), Head({ cooldownCalls = { recipe = false, spell = false } })),
+        NO_COOLDOWNS))
+    local unnoted = Head(); unnoted.cooldownCalls = nil
+    T.check("head: calls nobody noted count as not known", Has(R.Lines(Result(), unnoted), NO_COOLDOWNS))
     local none = R.Lines(Result(), Head({ book = { build = "71037", count = 434, learned = 0, ms = 12 } }))
     T.eq("head: no learned recipe known", none[3],
         "no learned recipe known: open the profession window and run the command again")
@@ -148,6 +156,11 @@ T.section("earns row", function()
     dis.items[1].info.disagree = true
     T.check("item line: sources disagree is marked",
         Contains(R.Lines(Result({ earns = { dis } }), Head()), "(Auctionator, today) market, sources disagree | pay at most"))
+
+    local dear = LeggingsRow({ leavesDearer = -2215, disputed = { 4304, 8153 } })
+    T.check("earns row: ends with what is left at the dearer price", Has(R.Lines(Result({ earns = { dear } }), Head()),
+        "Wild Leather Leggings: costs 82s sells for 1g 15s 85c leaves 20s 3c to 33s 85c room +16%"
+        .. ", sources disagree on Thick Leather, Wildvine: at the dearer price it leaves -22s 15c"))
 
     local noInfo = LeggingsRow()
     noInfo.items[1].info = nil
@@ -277,6 +290,10 @@ T.section("unjudged", function()
     end
     T.check("unjudged: no price", Has(One({ kind = "noPrice", itemId = 4304 }),
         "X: cannot be judged - no price for Thick Leather: scan the auction house, or open the merchant that sells it"))
+    T.check("unjudged: no price for the crafted item", Has(One({ kind = "noPrice", itemId = 8212, crafted = true }),
+        "X: cannot be judged - no auction price for Wild Leather Leggings, and no vendor buys it: scan the auction house"))
+    T.check("unjudged: a reagent to choose", Has(One({ kind = "odd", odd = "a reagent to choose" }),
+        "X: cannot be judged - needs a reagent you choose, so its cost is not known"))
     T.check("unjudged: old", Has(One({ kind = "old", itemId = 4304, days = 5 }),
         "X: cannot be judged - price of Thick Leather is 5 days old: scan the auction house"))
     T.check("unjudged: old, no age", Has(One({ kind = "old", itemId = 4304 }),
@@ -299,17 +316,25 @@ T.section("never", function()
 end)
 
 T.section("auction mode", function()
-    local row = LeggingsRow({ S = 14250, vendorS = 11585, leaves = 6050, leavesAtPay = 5000 })
+    local row = LeggingsRow({ S = 14250, vendorS = 11585, leaves = 6050, leavesAtPay = 2003,
+        saleInfo = { kind = "market", source = "Auctionator, 2 days old", ageDays = 2 } })
     local lines = R.Lines(Result({ earns = { row } }), Head({ mode = "auction" }))
     T.check("auction mode: potential titles and the vendor outcome",
         Has(lines, "== Earns today, auction sales are potential (1) ==")
         and Has(lines, "== Earns when prices fall, auction sales are potential (0) ==")
-        and Contains(lines, "(if it does not sell: a vendor pays 1g 15s 85c, leaves 33s 85c)"))
+        and Contains(lines, "leaves 20s 3c to 60s 50c room +16% (if it does not sell: a vendor pays 1g 15s 85c, "
+            .. "leaves -6s 62c to 33s 85c, and the auction deposit is lost)"))
+    T.check("auction mode: the sale price says its source and age",
+        Contains(lines, "sells for 1g 42s 50c (Auctionator, 2 days old) leaves"))
+    local allFixed = LeggingsRow({ S = 14250, vendorS = 11585, M_b = 0, F_b = 8200, leaves = 6050, items = {} })
+    allFixed.leavesAtPay, allFixed.room = nil, nil
+    T.check("auction mode: without buying-all figures one amount", Contains(R.Lines(Result({ earns = { allFixed } }),
+        Head({ mode = "auction" })), "a vendor pays 1g 15s 85c, leaves 33s 85c, and the auction deposit is lost)"))
     T.check("auction mode: head line", Contains(lines, "sell to auction: potential - counts the lowest listed price"))
     T.check("auction mode: head says auction", lines[1]:find("sell to=auction", 1, true) ~= nil)
-    local loss = LeggingsRow({ S = 14250, vendorS = 5000 })
+    local loss = LeggingsRow({ S = 14250, vendorS = 5000, leaves = 6050, leavesAtPay = 2003 })
     T.check("auction mode: the vendor outcome may be a loss",
-        Contains(R.Lines(Result({ earns = { loss } }), Head({ mode = "auction" })), "a vendor pays 50s, leaves -32s)"))
+        Contains(R.Lines(Result({ earns = { loss } }), Head({ mode = "auction" })), "a vendor pays 50s, leaves -72s 47c to -32s, and the auction deposit is lost)"))
     for note, text in pairs({ bound = "this item cannot be sold at auction", ["no auction price"] = "no auction price",
             ["too old"] = "the auction price is too old", ["below vendor"] = "pays at least as much as the auction house" }) do
         local vend = LeggingsRow({ saleNote = note })
@@ -328,6 +353,13 @@ T.section("book facts", function()
         and Has(lines, "Cured Thick Hide (10482) in the book: yes")
         and Has(lines, "Wild Leather Leggings (10572): output=8212 count=1-1 reagents=16 x 4304, 2 x 8172 cooldown=no learned=yes")
         and Has(lines, "bound reagents met: 500=1"))
+    T.check("book facts: no names without a cooldown list", not Contains(lines, "(spell)"))
+    local named = Head()
+    named.facts.cooldowns = { { name = "Mooncloth", by = "spell" }, { name = "Transmute: Arcanite", by = "recipe" }, { name = "Old" } }
+    local nl = R.Lines(Result(), named)
+    T.check("book facts: names each recipe with a cooldown and the call that told",
+        nl[(Index(nl, "with a cooldown: 3 (calls: GetRecipeCooldown=yes GetSpellBaseCooldown=no)") or 0) + 1]
+            == "  Mooncloth (spell), Transmute: Arcanite (recipe), Old (?)")
     local unknown = Head()
     unknown.cooldownCalls = nil
     unknown.facts.row10572.reagents[2].count = nil

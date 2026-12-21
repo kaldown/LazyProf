@@ -71,8 +71,10 @@ LazyProf.defaults = {
         trainers = {},
         trainerFees = {},
         -- Recipe book of each profession as the client described it
-        -- (Modules/Profit/Book.lua) and the owner's own price per item
+        -- (Modules/Profit/Book.lua)
         profitBooks = {},
+        -- What a vendor pays for an item and how it binds, for one game build:
+        -- { build, items = { [itemId] = { sell, bind } } } (Modules/Profit/Items.lua)
         profitItems = {},
     },
     char = {

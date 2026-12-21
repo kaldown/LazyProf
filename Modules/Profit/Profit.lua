@@ -1,5 +1,5 @@
 -- Modules/Profit/Profit.lua
--- /lp diag profit (WoW Forever): puts the saved recipe books, today's prices,
+-- /lp diag profit (WoW Forever): puts the saved recipe books, the current prices,
 -- the item facts and the owned stock into the profit engine and shows its
 -- report as text in the copyable window.
 --
@@ -20,30 +20,39 @@ local MAX_CRAFTS = 10000
 -- Spells the owner checks in game (the "Book facts" of the report).
 local THICK_HIDE_RECIPE, LEGGINGS_RECIPE = 10482, 10572
 
--- One word as copper: "150" (copper), "20s", "1g50s"; nil for anything else.
+-- One word as copper: "150" (copper), "20s", "1g50s"; nil for anything else. Then
+-- the value of its largest and its smallest coin: a word goes on with the amount
+-- before it when its largest coin is below that one's smallest ("1g 50s"). A plain
+-- number goes on with nothing and nothing goes on with it.
 local function Amount(word)
-    if word:find("^%d+$") then return tonumber(word) end
+    if word:find("^%d+$") then return tonumber(word), math.huge, 0 end
     local copper, rest = 0, word
+    local largest, smallest
     for _, coin in ipairs({ { "g", 10000 }, { "s", 100 }, { "c", 1 } }) do
         local number, after = rest:match("^(%d+)" .. coin[1] .. "(.*)$")
-        if number then copper, rest = copper + tonumber(number) * coin[2], after end
+        if number then
+            copper, rest = copper + tonumber(number) * coin[2], after
+            largest, smallest = largest or coin[2], coin[2]
+        end
     end
     if rest ~= "" or word == "" then return nil end
-    return copper
+    return copper, largest, smallest
 end
 
 function Profit.ParseArgs(s)
     local defaults = LazyProf.db.profile.profit
     local opts = { mode = defaults.mode, minLeave = defaults.minLeave }
+    local lastCoin   -- the smallest coin of the amount given so far
     for word in (s or ""):gmatch("%S+") do
         local crafts = tonumber(word:match("^x(%d+)$"))
-        local amount = Amount(word)
+        local amount, largest, smallest = Amount(word)
         if word == "auction" or word == "vendor" then
             opts.mode = word
         elseif crafts and crafts >= 1 and crafts <= MAX_CRAFTS then
             opts.crafts = crafts
-        elseif amount then
-            opts.minLeave = amount
+        elseif amount and (lastCoin == nil or largest < lastCoin) then
+            opts.minLeave = (lastCoin and opts.minLeave or 0) + amount
+            lastCoin = smallest
         else
             return nil, "diag profit: did not understand '" .. word ..
                 "'. Use: /lp diag profit [auction] [x<N>] [<amount> such as 20s or 1g50s]"
@@ -66,8 +75,8 @@ local function ShownBook()
 end
 
 -- Every recipe of the saved books with this character's own `learned`. A book of
--- another game build is left out: a changed recipe would make a reagent at a cost
--- that is not true. New tables on every run: the engine keeps its index of makers
+-- another game build or reader is left out: a changed recipe would make a reagent
+-- at a cost that is not true. New tables on every run: the engine keeps its index of makers
 -- per table, and the saved book must not learn who knows what.
 local function AllRecipes()
     local recipes = {}
@@ -134,20 +143,27 @@ local function CountPrices(itemIds)
 end
 
 local function BookFacts(book, recipes, reagentIds, met)
-    local facts = { withOutput = 0, several = 0, range = 0, cooldown = 0, notItem = 0, boundMet = {},
+    local facts = { withOutput = 0, several = 0, range = 0, cooldown = 0, cooldowns = {}, notItem = 0, boundMet = {},
                     has10482 = book.recipes[THICK_HIDE_RECIPE] ~= nil,
                     row10572 = book.recipes[LEGGINGS_RECIPE] and recipes[LEGGINGS_RECIPE] }
     local function Count(field, holds)
         if holds then facts[field] = facts[field] + 1 end
     end
-    for _, recipe in pairs(book.recipes) do
+    for id, recipe in pairs(book.recipes) do
         local qmin, qmax = recipe.qmin or 0, recipe.qmax or 0
         Count("withOutput", recipe.output)
         Count("several", qmin > 1)
         Count("range", qmin > 0 and qmax > qmin)
         Count("cooldown", recipe.cooldown)
+        if recipe.cooldown then
+            facts.cooldowns[#facts.cooldowns + 1] = { id = id, name = recipes[id].name, by = recipe.cooldownBy }
+        end
         Count("notItem", recipe.odd == "not an item")
     end
+    table.sort(facts.cooldowns, function(a, b)
+        if a.name ~= b.name then return a.name < b.name end
+        return a.id < b.id
+    end)
     for _, itemId in ipairs(reagentIds) do
         local item = met[itemId]
         if item and LazyProf.ProfitItems.Bound(item) then
@@ -158,7 +174,7 @@ local function BookFacts(book, recipes, reagentIds, met)
 end
 
 -- The professions with a saved book, and those of them this character has whose
--- book is of another game build (only their windows can be opened).
+-- book is of another game build or reader (only their windows can be opened).
 local function SavedBooks()
     local Book = LazyProf.ProfitBook
     local keys, old = {}, {}
@@ -266,7 +282,7 @@ function Profit:RunDiagnostic(args)
     end
     if not LazyProf.ProfitBook:Current(book) then
         LazyProf:Print("diag profit: the recipes of " .. profKey ..
-            " were read under another game version - open its window, then run it again.")
+            " were read by another game or addon version - open its window, then run it again.")
         return
     end
     local lines = Report(profKey, book, how, opts)
