@@ -115,10 +115,15 @@ end
 -- recalculation debounce coalesces that. Planning is not recalculated here
 -- (that would reset its view while shopping); it uses the new prices the
 -- next time a profession is loaded into it.
+-- The profit judgement reads the same auction data: it is dropped, and the
+-- Profit tab, when it shows, is drawn again (ProfitInputChanged; one redraw
+-- for the two events of a close, none of its own when the recalculation
+-- above comes, which draws the window itself).
 function LazyProf:OnAuctionHouseClosed()
     if self.PriceManager then
         self.PriceManager:OnAuctionHouseVisited()
     end
+    self:ProfitInputChanged("auction house closed")
     if self.Client and self.Client:IsOpen() then
         self:ScheduleRecalculation("auction house closed")
     end
@@ -129,7 +134,13 @@ end
 -- to go.
 -- A crafted item the Crafts tab shows a question mark for (its icon) only
 -- needs the window redrawn (ScheduleIconRedraw).
+-- The profit judgement: while items of its last run were loading, any item's
+-- data may be one of them, so the judgement is dropped (a counter bump, also
+-- with the Profit tab not shown); when the Profit tab shows, one batched
+-- redraw (ScheduleIconRedraw) judges again. A reagent icon the Profit tab
+-- draws without its texture needs that redraw only. Never a recalculation.
 function LazyProf:OnItemInfoReceived(event, itemId, success)
+    self:ProfitItemInfo(itemId, success)
     local changed = false
     if self.SaleValue and self.SaleValue:OnItemInfo(itemId, success) then
         changed = true
@@ -258,6 +269,9 @@ function LazyProf:OnTradeSkillClose()
 end
 
 function LazyProf:OnBagUpdate()
+    -- The stock the profit judgement counted may have changed: dropped (a
+    -- counter bump, judged only when the Profit tab is drawn).
+    self:InvalidateProfit()
     -- PERFORMANCE FIX (GitHub Issue #3): Don't trigger full recalculation on bag changes.
     -- A change of stock never plans again by itself: the shown route stays and only its
     -- counts and the shopping list are redrawn (lightweight RefreshShoppingList()). The
@@ -265,7 +279,8 @@ function LazyProf:OnBagUpdate()
     -- skill changed, target / strategy / pin / setting changed, item info, auction house.
     -- DO NOT REVERT THIS to ScheduleRecalculation() - it causes severe FPS hitches
     -- during batch crafting as reported by users with both old and high-end hardware.
-    if self.Client:IsOpen() or (self.GuideWindow and self.GuideWindow:PlanningPath()) then
+    if self.Client:IsOpen() or (self.GuideWindow and self.GuideWindow:PlanningPath())
+            or self:ProfitTabShown() then
         self:ScheduleShoppingListRefresh()
     end
     -- At a merchant: a purchase may have arrived
@@ -285,6 +300,58 @@ function LazyProf:ScheduleRecalculation(reason)
         recalcPending = false
         LazyProf:Recalculate(reason)
     end)
+end
+
+-- The Profit tab (WoW Forever) ---------------------------------------------------
+-- Its figures come from one cached judgement (Profit:TabState); what changes
+-- an input of it drops the cache (Profit:Invalidate, a counter bump) and,
+-- when the Profit tab is the tab shown, asks for one redraw, which judges
+-- again. Nothing here plans a leveling path, and nothing judges while the
+-- Profit tab is not shown (it is judged when it is drawn next).
+
+-- Is the Profit tab the tab the window shows?
+function LazyProf:ProfitTabShown()
+    local window = self.GuideWindow
+    return (window and window.ProfitShown and window:ProfitShown()) and true or false
+end
+
+function LazyProf:InvalidateProfit()
+    if self.Profit and self.Profit.Invalidate then
+        self.Profit:Invalidate()
+    end
+end
+
+-- An input of the profit judgement that the leveling side does not plan by
+-- (the auction data after a visit, a vendor price this character pays):
+-- the judgement is dropped and, while the Profit tab shows, the window is
+-- drawn once again after 0.3 s (pending flag, first wins). No redraw of its
+-- own when a recalculation is on its way: that one drops the judgement and
+-- draws the window itself, so the profit is judged once.
+local profitRedrawPending = false
+function LazyProf:ProfitInputChanged(reason)
+    self:InvalidateProfit()
+    if profitRedrawPending or not self:ProfitTabShown() then return end
+    profitRedrawPending = true
+    C_Timer.After(0.3, function()
+        profitRedrawPending = false
+        if recalcPending or not LazyProf:ProfitTabShown() then return end
+        LazyProf:Debug("ui", "profit tab: redrawn (" .. tostring(reason) .. ")")
+        LazyProf.GuideWindow:Refresh()
+    end)
+end
+
+-- Item data arrived (OnItemInfoReceived).
+function LazyProf:ProfitItemInfo(itemId, success)
+    local items = self.ProfitItems
+    local loading = (items and items.LoadingCount and items:LoadingCount() > 0) and true or false
+    if loading then
+        self:InvalidateProfit()
+    end
+    if not self:ProfitTabShown() then return end
+    local window = self.GuideWindow
+    if loading or (success and window.ProfitWaitsForIcon and window:ProfitWaitsForIcon(itemId)) then
+        self:ScheduleIconRedraw()
+    end
 end
 
 -- Coalesced recalculation for streaming item-info.
@@ -392,7 +459,16 @@ function LazyProf:RefreshShoppingList()
         live = nil
     end
     local planning = window and window:PlanningPath() or nil
+    -- The Profit tab counts the same stock: its judgement is dropped and the
+    -- window drawn again, also when there is no leveling path to refresh.
+    local profit = self:ProfitTabShown()
+    if profit then
+        self:InvalidateProfit()
+    end
     if not (live or planning) then
+        if profit then
+            window:Refresh()
+        end
         return
     end
 
@@ -412,6 +488,9 @@ function LazyProf:RefreshShoppingList()
 end
 
 function LazyProf:Recalculate(reason)
+    -- A profession opened, a skill-up, a setting: the profit judgement is
+    -- dropped too (judged again when the Profit tab is drawn).
+    self:InvalidateProfit()
     -- The first full recalculation after login: a "no price" cached before
     -- the auction addons had their data is asked again.
     if not self.unpricedExpired then

@@ -516,4 +516,221 @@ T.section("a notice instead of a list", function()
     T.check("the notice line", #env.window.list.rows == 1 and env.window.list.rows[1].desc.kind == "line")
 end)
 
+-- What judges again and what only redraws ---------------------------------------------
+--
+-- Core/Init.lua's event handlers loaded over the window: every input of the
+-- judgement, fired with the Profit tab shown at the cap (no leveling path) and
+-- below it (a path shown), counting judgements, redraws, the leveling side's
+-- stock scans and the planner's entry points.
+local function withEvents(env, opts)
+    opts = opts or {}
+    local addon = env.addon
+    _G.LibStub = function() return { NewAddon = function(_, a) return a end } end
+    _G.GetBuildInfo = function() return "1.60.1", "70938", "", 16001 end
+    _G.strlower = string.lower
+    assert(loadfile("Core/Init.lua"))("LazyProf", addon)
+    env.planner, env.scans, env.redraws, env.levelRefresh = 0, 0, 0, 0
+    env.loading = 0
+    local P = addon.Pathfinder
+    P.Calculate = function()
+        env.planner = env.planner + 1
+        P.currentPath = env.levelPath
+        return env.levelPath
+    end
+    P.PlanRoutes = function() env.planner = env.planner + 1 end
+    local plan = P.CalculateForProfession
+    P.CalculateForProfession = function(...)
+        env.planner = env.planner + 1
+        return plan(...)
+    end
+    addon.Inventory.InvalidateCache = function() end
+    local scan = addon.Inventory.ScanAll
+    addon.Inventory.ScanAll = function(...)
+        env.scans = env.scans + 1
+        return scan(...)
+    end
+    addon.ProfitItems = { LoadingCount = function() return env.loading end }
+    addon.SaleValue.OnItemInfo = function() return false end
+    addon.PriceManager.OnAuctionHouseVisited = function() end
+    local render = env.window.Render
+    env.window.Render = function(...)
+        env.redraws = env.redraws + 1
+        return render(...)
+    end
+    if opts.below then
+        env.addon.Client.GetLine = function() return env.line, 250, 300 end
+        env.levelPath = W.path({ actualSkill = 250, currentSkill = 250 })
+        P.currentPath = env.levelPath
+        env.window:Update(env.levelPath)
+        if opts.tab then env.ui.fire(env.window.tabs.buttons[opts.tab], "OnClick") end
+    else
+        env.levelPath = W.path({ steps = {}, gaps = {}, totalCost = 0, nothingLeft = true,
+            actualSkill = 300, currentSkill = 300 })
+        if opts.tab then env.ui.fire(env.window.tabs.buttons[opts.tab], "OnClick") end
+    end
+    env.judges, env.redraws, env.scans, env.planner = 0, 0, 0, 0
+    return env
+end
+
+local function counts(env)
+    return string.format("judges=%d redraws=%d scans=%d planner=%d",
+        env.judges, env.redraws, env.scans, env.planner)
+end
+
+local function settle(env)
+    for _ = 1, 5 do env.ui.runTimers() end
+end
+
+T.section("events at the cap, the Profit tab shown", function()
+    local env = withEvents(load())
+    local addon, window = env.addon, env.window
+    T.eq("the Profit tab shown", window.tab, "profit")
+
+    addon:OnBagUpdate("BAG_UPDATE", 0)
+    T.eq("bag change: nothing at once", counts(env), "judges=0 redraws=0 scans=0 planner=0")
+    for _ = 1, 4 do addon:OnBagUpdate("BAG_UPDATE", 1) end
+    settle(env)
+    T.eq("bag changes: one judgement, one redraw, no leveling scan", counts(env),
+        "judges=1 redraws=1 scans=0 planner=0")
+
+    env.judges, env.redraws = 0, 0
+    addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 12345, true)
+    settle(env)
+    T.eq("an item nothing waits for: nothing", counts(env), "judges=0 redraws=0 scans=0 planner=0")
+    addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 4304, true)
+    settle(env)
+    T.eq("a reagent whose icon waits: a redraw only", counts(env), "judges=0 redraws=1 scans=0 planner=0")
+    env.redraws = 0
+    env.loading = 2
+    for _ = 1, 3 do addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 12345, true) end
+    settle(env)
+    T.eq("items loading: one judgement, one redraw", counts(env), "judges=1 redraws=1 scans=0 planner=0")
+    env.loading = 0
+
+    env.judges, env.redraws = 0, 0
+    env.open = false
+    addon:OnAuctionHouseClosed()
+    addon:OnAuctionHouseClosed()
+    settle(env)
+    T.eq("auction house closed, profession window closed: one judgement", counts(env),
+        "judges=1 redraws=1 scans=0 planner=0")
+    env.open = true
+    env.judges, env.redraws = 0, 0
+    addon:OnAuctionHouseClosed()
+    addon:OnAuctionHouseClosed()
+    settle(env)
+    T.eq("auction house closed, profession open: the leveling recalculation as today, one judgement",
+        counts(env), "judges=1 redraws=1 scans=0 planner=1")
+
+    env.judges, env.redraws, env.planner = 0, 0, 0
+    addon:ProfitInputChanged("vendor price")
+    settle(env)
+    T.eq("a profit input alone: one judgement, one redraw", counts(env), "judges=1 redraws=1 scans=0 planner=0")
+    env.judges, env.redraws = 0, 0
+    addon:ProfitInputChanged("vendor price")
+    addon:ScheduleRecalculation("vendor price seen")
+    settle(env)
+    T.eq("with a recalculation on its way: it redraws, one judgement", counts(env),
+        "judges=1 redraws=1 scans=0 planner=1")
+
+    env.judges, env.redraws, env.planner = 0, 0, 0
+    addon.ProfitTab:CommitPrice(window, 4304, "4s 50c")
+    settle(env)
+    T.eq("own price: one judgement", env.judges, 1)
+    env.judges = 0
+    addon.ProfitTab:OnSort(window, "return")
+    addon.ProfitTab:OnMaxCost(window, "5g")
+    addon.ProfitTab:OnRow(window, 10574)
+    settle(env)
+    T.eq("sort, cost amount, row click: no judgement", env.judges, 0)
+    T.eq("no planner call from any of them", env.planner, 0)
+
+    env.judges, env.redraws = 0, 0
+    window.frame:Hide()
+    addon:OnBagUpdate("BAG_UPDATE", 0)
+    addon:ProfitInputChanged("vendor price")
+    settle(env)
+    T.eq("window hidden: nothing judged", env.judges, 0)
+    window.frame:Show()
+    T.eq("shown again: judged once", env.judges, 1)
+
+    env.judges = 0
+    addon:Recalculate("skill changed")
+    T.eq("a recalculation judges again", env.judges, 1)
+    env.addon.Profit:Invalidate()
+    env.judges = 0
+    window:OnProfitOption()
+    T.eq("the option: a redraw (judged when the cache is gone)", env.judges, 1)
+    env.judges = 0
+    window:OnProfitOption()
+    T.eq("the option again: the cache answers", env.judges, 0)
+end)
+
+T.section("events below the cap", function()
+    -- The leveling side alone (Crafts tab): what it does today.
+    local base = withEvents(load(), { below = true })
+    T.eq("Crafts shown", base.window.tab, "path")
+    base.addon:OnBagUpdate("BAG_UPDATE", 0)
+    settle(base)
+    T.eq("bag change, Crafts: the leveling refresh, no judgement", counts(base),
+        "judges=0 redraws=1 scans=1 planner=0")
+    base.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 4304, true)
+    base.loading = 1
+    base.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 4305, true)
+    settle(base)
+    T.eq("item data, Crafts: nothing judged", base.judges, 0)
+    T.eq("an icon redraw only where the Crafts tab waits (none here)", base.redraws, 1)
+    base.redraws = 0
+    base.ui.fire(base.window.tabs.buttons[3], "OnClick")
+    T.eq("Profit chosen: the changes seen while it was not shown judge once", base.judges, 1)
+
+    local env = withEvents(load(), { below = true, tab = 3 })
+    T.eq("Profit shown below the cap", env.window.tab, "profit")
+    env.addon:OnBagUpdate("BAG_UPDATE", 0)
+    env.addon:OnBagUpdate("BAG_UPDATE", 1)
+    settle(env)
+    T.eq("bag change: the leveling refresh as today and one judgement", counts(env),
+        "judges=1 redraws=1 scans=1 planner=0")
+    env.judges, env.redraws, env.scans = 0, 0, 0
+    env.loading = 1
+    env.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 12345, true)
+    settle(env)
+    T.eq("item data loading: one judgement, no planner", counts(env), "judges=1 redraws=1 scans=0 planner=0")
+    env.loading = 0
+    env.judges, env.redraws = 0, 0
+    env.addon.ProfitTab:CommitPrice(env.window, 4304, "4s")
+    env.addon.ProfitTab:OnSort(env.window, "return")
+    env.addon.ProfitTab:OnRow(env.window, 10574)
+    settle(env)
+    T.eq("own price, sort, row click: no planner call", env.planner, 0)
+    T.eq("one judgement, for the price", env.judges, 1)
+end)
+
+T.section("the Profit tab not shown at the cap: nothing judges", function()
+    local env = withEvents(load(), { tab = 2 })
+    T.eq("Shopping shown", env.window.tab, "shopping")
+    env.addon:OnBagUpdate("BAG_UPDATE", 0)
+    env.loading = 1
+    env.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 4304, true)
+    env.addon:OnAuctionHouseClosed()
+    env.open = false
+    env.addon:OnAuctionHouseClosed()
+    env.addon:ProfitInputChanged("vendor price")
+    env.open = true
+    settle(env)
+    T.eq("no judgement", env.judges, 0)
+    T.eq("no planner call but the auction house's recalculation", env.planner, 1)
+end)
+
+T.section("the option off: every event as today", function()
+    local env = withEvents(load({ view = false }))
+    env.addon:OnBagUpdate("BAG_UPDATE", 0)
+    env.loading = 1
+    env.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 4304, true)
+    env.addon:ProfitInputChanged("vendor price")
+    settle(env)
+    T.eq("bag change at the cap without a path: no refresh, no judgement", counts(env),
+        "judges=0 redraws=0 scans=0 planner=0")
+end)
+
 T.finish()

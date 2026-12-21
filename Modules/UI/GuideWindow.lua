@@ -1536,6 +1536,28 @@ function GuideWindow:WaitsForIcon(itemId)
     return false
 end
 
+-- Is the Profit tab the tab shown, in a window on screen? (A hidden window
+-- asks for the Profit tab's state again when it shows.)
+function GuideWindow:ProfitShown()
+    if not (self.frame and self.frame:IsShown() and self.tab == "profit") then return false end
+    return self:ProfitProfession() ~= nil
+end
+
+-- Does the Profit tab show `itemId` (a reagent row or chip) without its icon
+-- (the item's data had not arrived when it was drawn)? Then its arrival is
+-- worth a redraw, never a judgement of its own (LazyProf:ProfitItemInfo).
+function GuideWindow:ProfitWaitsForIcon(itemId)
+    if not (self.list and self:ProfitShown()) then return false end
+    for _, row in ipairs(self.list.rows or {}) do
+        local desc = row.desc or {}
+        if desc.itemId == itemId and not desc.icon then return true end
+        for _, chip in ipairs(desc.chips or {}) do
+            if chip.itemId == itemId and not chip.icon then return true end
+        end
+    end
+    return false
+end
+
 -- Drawing ------------------------------------------------------------------------
 
 -- Put the target the shown path was planned for on the slider and in the

@@ -111,6 +111,64 @@ T.section("this character's record", function()
     T.eq("merchant record: the first character still has it", mine()[VIAL], 21)
 end)
 
+-- A price this character pays that differs from its record drops the profit
+-- judgement (LazyProf:ProfitInputChanged), once per merchant visit; the
+-- account-wide memory and the price chain answer the same with or without it.
+T.section("this character's record and the profit judgement", function()
+    local function copy(t) local c = {} for k, v in pairs(t or {}) do c[k] = v end return c end
+    local startAll, startMine = copy(LazyProf.db.global.vendorPrices), copy(CharStore:Get().vendorPrices)
+    local inputs = {}
+    LazyProf.ProfitInputChanged = function(_, reason) inputs[#inputs + 1] = reason end
+    local function visit(items)
+        local before = #inputs
+        local changed = Memory:Record(items)
+        return #inputs - before, changed
+    end
+    local n = visit({ item(THREAD, 120), item(DYE, 350), item(VIAL, 101, { bundle = 5 }) })
+    T.eq("a visit that changes nothing drops nothing", n, 0)
+    n = visit({ item(THREAD, 130), item(DYE, 360) })
+    T.eq("two changed prices: dropped once", n, 1)
+    T.eq("with a reason", inputs[#inputs], "vendor price seen")
+    n = visit({ item(VIAL, 106, { bundle = 5 }) })
+    T.eq("a bundle whose unit price this character pays changes: dropped", n, 1)
+    T.eq("... though the account-wide unit price is the same", Memory:Get(VIAL), 21)
+    n = visit({ item(SALT, 500, { stock = 3 }), item(SWORD, 5000), item(INK, 0, { extendedCost = true }) })
+    T.eq("nothing recorded: nothing dropped", n, 0)
+
+    -- The same visits without the profit view: the same answers.
+    local function snapshot()
+        local out = {}
+        for _, id in ipairs({ THREAD, DYE, SALT, INK, VIAL }) do
+            PM.cache[id], PM.marketCache[id] = nil, nil
+            local info = PM:GetPriceInfo(id) or {}
+            out[#out + 1] = id .. "=" .. tostring(Memory:Get(id)) .. "/" .. tostring(info.price) .. "/" .. tostring(info.source)
+        end
+        return table.concat(out, " ")
+    end
+    local visits = { { item(THREAD, 140), item(DYE, 360) }, { item(VIAL, 111, { bundle = 5 }) } }
+    local beforeAll, beforeMine = copy(LazyProf.db.global.vendorPrices), copy(CharStore:Get().vendorPrices)
+    local withProfit, changedWith = {}, {}
+    for i, v in ipairs(visits) do
+        local _, changed = visit(v)
+        changedWith[i] = table.concat(changed, ",")
+    end
+    withProfit = snapshot()
+    local mineWith = copy(CharStore:Get().vendorPrices)
+    LazyProf.db.global.vendorPrices = copy(beforeAll)
+    CharStore:Get().vendorPrices = copy(beforeMine)
+    LazyProf.ProfitInputChanged = nil
+    local changedWithout = {}
+    for i, v in ipairs(visits) do changedWithout[i] = table.concat(Memory:Record(v), ",") end
+    T.eq("the changed ids, without the profit view", table.concat(changedWithout, ";"), table.concat(changedWith, ";"))
+    T.eq("the memory and the price chain, without the profit view", snapshot(), withProfit)
+    local same = true
+    for k, v in pairs(mineWith) do if CharStore:Get().vendorPrices[k] ~= v then same = false end end
+    T.check("this character's record, without the profit view", same)
+    LazyProf.db.global.vendorPrices = startAll
+    CharStore:Get().vendorPrices = startMine
+    for _, id in ipairs({ THREAD, DYE, SALT, INK, VIAL }) do PM.cache[id], PM.marketCache[id] = nil, nil end
+end)
+
 T.section("provider order", function()
     T.check("the vendor provider is always available", Vendor:IsAvailable() == true)
     local price, detail = Vendor:GetPrice(THREAD)

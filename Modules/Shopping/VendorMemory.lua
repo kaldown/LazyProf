@@ -17,6 +17,8 @@
 -- its own reputation discount included. The profit view reads only that one.
 -- Its unit price of a bundle is rounded up (a cost is never shown low), and
 -- it also takes the reagents of the saved profit books (ProfitBook:ReagentSet).
+-- A visit that changes this record drops the profit judgement
+-- (LazyProf:ProfitInputChanged); nothing else follows from it.
 local ADDON_NAME, LazyProf = ...
 
 local VendorMemory = {}
@@ -61,13 +63,16 @@ function VendorMemory:Record(items)
         char.vendorPrices = char.vendorPrices or {}
         mine = char.vendorPrices
     end
+    local mineChanged = false
     for _, item in ipairs(items or {}) do
         local unlimited = type(item.stock) == "number" and item.stock < 0
         local forGold = not item.extendedCost and type(item.price) == "number" and item.price > 0
         local bundle = (item.bundle and item.bundle > 0) and item.bundle or 1
         if mine and item.itemId and unlimited and forGold
                 and (reagents[item.itemId] or bookReagents[item.itemId]) then
-            mine[item.itemId] = math.floor((item.price + bundle - 1) / bundle)
+            local paid = math.floor((item.price + bundle - 1) / bundle)
+            if mine[item.itemId] ~= paid then mineChanged = true end
+            mine[item.itemId] = paid
         end
         if item.itemId and reagents[item.itemId] and unlimited and forGold then
             local unitPrice = math.max(1, math.floor(item.price / bundle + 0.5))
@@ -78,6 +83,11 @@ function VendorMemory:Record(items)
                 if pm and pm.Forget then pm:Forget(item.itemId) end
             end
         end
+    end
+    -- The profit view reads this character's record: a price that differs
+    -- from it drops the profit judgement (once per visit).
+    if mineChanged and LazyProf.ProfitInputChanged then
+        LazyProf:ProfitInputChanged("vendor price seen")
     end
     return changed
 end
