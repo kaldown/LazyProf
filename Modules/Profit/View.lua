@@ -42,7 +42,8 @@
 --       list, or only the unjudged fold); nil rows when nothing stands above the list.
 --
 --   V.Rows(state, prefs, ui) -> RowList descriptors of the list (state "ok"; prefs as
---       for Arrange). ui = { open = recipeId | nil, folds = { lose, over, unjudged = bool },
+--       for Arrange, but the mode is head.mode, how the result was judged; prefs.mode
+--       only when the head has none). ui = { open = recipeId | nil, folds = { lose, over, unjudged = bool },
 --       crafts = { [recipeId] = n }, houseKey = key | nil, names(itemId) -> s (else
 --       head.names), icon(itemId) -> texture | nil (reagent rows and chips; none without),
 --       onRow(recipeId) (a recipe row's click), onFold(name) ("lose" | "over" |
@@ -64,10 +65,17 @@
 --       ui.open's row is the open card's head ("costs C today ...", cardStyle
 --       "current") followed, in the same card, by the room line, the reagent table
 --       (head + cols "profit" from row.layout; the stock of an item only at its
---       first place), the two grey lines (only with pay columns), Crafts (line with
---       input, chips from E.RowTotals(row, n, state.stock), "then make", "short:",
---       "N crafts leave X" | "" with "You spend now X" at the right), "Never above",
---       the sell-instead and the dearer-price lines.
+--       first place; Today "no price" without one, a market price a day old or more
+--       with its age "Nd" in orange; a fixed price "fixed price" in both pay cells),
+--       the two grey lines (only with pay columns), Crafts (line with input; then
+--       E.RowTotals(row, n, state.stock) alone: a chip per item with units to buy,
+--       a ticked chip per item its owned units cover, a "then make" line per maker
+--       with crafts, and "N crafts leave X" | "" with "You spend now X" at the right;
+--       when n is above what the stock of a bound reagent covers, only the orange
+--       "only N crafts: <reagent> cannot be bought (you have H)"; a row unjudged for
+--       such a reagent says it with 0), "Never above", the sell-instead and the
+--       dearer-price lines. A row whose data is loading says so without the
+--       report's "run the command again".
 local ADDON_NAME, LazyProf = ...
 
 local V = {}
@@ -300,6 +308,10 @@ local UNJUDGED_WHY = {
     bound = "a reagent cannot be bought", loading = "their data is loading", odd = "the game lists them oddly",
 }
 
+-- The shared reason text of loading data asks to run the command again; the tab has none.
+local LOADING_CARD = "Its data is still loading; the list follows by itself."
+local LOADING_SUB = "its data is still loading"
+
 local function Report() return LazyProf.ProfitReport end
 local function Money(copper) return Report().Money(copper) end
 
@@ -357,6 +369,8 @@ local function RecipeRow(row, mode, Z, ui, open, names)
     if judged then
         desc.sub = CostLine(row, mode, open)
         desc.outcomes = Outcomes(row, mode, Z)
+    elseif row.reason and row.reason.kind == "loading" then
+        desc.sub = LOADING_SUB
     elseif row.reason then
         desc.sub = Report().ReasonText(row.reason, { names = names })
     end
@@ -374,6 +388,7 @@ local function RoomLine(row, Z, names)
     local R = Report()
     if row.group == "unjudged" then
         if not row.reason then return nil, false end
+        if row.reason.kind == "loading" then return LOADING_CARD, false end
         return Capital(R.ReasonText(row.reason, { names = names })) .. ".", false
     end
     if row.M_b == 0 then
@@ -400,7 +415,7 @@ local function MarketMark(info)
     if not info then return nil end
     if info.yours then return GOLD_CODE .. "yours|r" end
     if info.source and info.source:find("^TSM") then return "TSM" end   -- no field tells TSM apart
-    if info.ageDays and info.ageDays >= 1 and info.ageDays <= 2 then
+    if info.ageDays and info.ageDays >= 1 then
         return ORANGE_CODE .. info.ageDays .. "d|r"
     end
 end
@@ -436,9 +451,11 @@ local function EntryRows(out, entry, ctx)
         if pay and orBuy then desc.cols[3], desc.colSubs[3] = R.Fig(orBuy), "if bought" end
     elseif entry.how == "bound" then
         desc.cols[2] = "from your stock only"
+    elseif entry.how == "missing" and not entry.price then
+        desc.cols[2] = "no price"   -- a price too old comes below with its age
     elseif entry.kind == "fixed" then
         desc.cols[2], desc.colSubs[2] = Money(entry.price), "vendor"
-        if pay then desc.cols[3] = "fixed price" end
+        if pay then desc.cols[3], desc.cols[4] = "fixed price", "fixed price" end
     elseif entry.kind == "market" then
         local item, info = entry.item or {}, entry.info
         desc.cols[2], desc.colSubs[2] = Money(entry.price), MarketMark(info)
@@ -462,7 +479,54 @@ local function EntryRows(out, entry, ctx)
     end
 end
 
--- Chips and lines of what n crafts take.
+-- "only N crafts: A cannot be bought (you have H), nor B (you have H2)": the bound
+-- reagents the stock covers fewest crafts of first.
+local function OnlyLine(card, crafts, bound, names)
+    table.sort(bound, function(a, b)
+        if a.covers ~= b.covers then return a.covers < b.covers end
+        return a.itemId < b.itemId
+    end)
+    local parts = {}
+    for i, b in ipairs(bound) do
+        parts[i] = names(b.itemId) .. (i == 1 and " cannot be bought" or "") .. " (you have " .. b.have .. ")"
+    end
+    return Grey(card, "only " .. crafts .. (crafts == 1 and " craft: " or " crafts: ") ..
+        table.concat(parts, ", nor "), ORANGE)
+end
+
+-- The bound reagents of a row with the crafts each one's stock covers.
+local function BoundItems(row)
+    local list = {}
+    for _, item in ipairs(row.items or {}) do
+        if item.kind == "bound" then
+            list[#list + 1] = { itemId = item.itemId, have = item.have,
+                covers = math.floor(item.have * item.units.d / item.units.n) }
+        end
+    end
+    return list
+end
+
+-- The first make place of each item in the layout, and the items in the order
+-- they first appear there.
+local function LayoutOrder(layout)
+    local order, makers, seen = {}, {}, {}
+    local function Walk(entry)
+        if not seen[entry.itemId] then
+            seen[entry.itemId] = true
+            order[#order + 1] = entry.itemId
+        end
+        if entry.how == "make" and not makers[entry.itemId] then makers[entry.itemId] = entry end
+        for _, part in ipairs(entry.parts or {}) do Walk(part) end
+    end
+    for _, entry in ipairs(layout or {}) do Walk(entry) end
+    return order, makers
+end
+
+-- Chips and lines of what n crafts take: a rendering of E.RowTotals alone. Every
+-- item with units to buy has a chip ("buy M"); an item fully covered by owned stock
+-- (totals' `have`: owned units only, never what an earlier craft left over) has a
+-- ticked chip; every maker with crafts has a "then make" line. When the stock of a
+-- bound reagent does not cover the crafts, nothing is added up: one orange line.
 local function CraftsRows(out, row, n, stock, ctx)
     local card, ui, id = ctx.card, ctx.ui, row.recipe.id
     out[#out + 1] = { kind = "line", card = card, text = "Crafts", after = "you buy:",
@@ -470,43 +534,37 @@ local function CraftsRows(out, row, n, stock, ctx)
     local totals = LazyProf.ProfitEngine.RowTotals(row, n, stock or {})
     if not totals then return end
 
-    local chips, makes, seen, short = {}, {}, {}, {}
-    for _, itemId in ipairs(totals.short) do short[itemId] = true end
-    local function Walk(entry)
-        local itemId = entry.itemId
-        local t = totals.items[itemId]
-        if t and not seen[itemId] then
-            seen[itemId] = true
-            local make = entry.how == "make" and totals.makes[itemId]
-            if make and make.crafts > 0 then
-                makes[#makes + 1] = { entry = entry, crafts = make.crafts }
-            elseif not short[itemId] then
-                local chip = { text = t.need .. " " .. ctx.names(itemId), itemId = itemId,
-                    icon = ui.icon and ui.icon(itemId) or nil }
-                if t.buy > 0 then chip.tag = "buy " .. t.buy else chip.check = true end
-                chips[#chips + 1] = chip
-            end
-        end
-        for _, part in ipairs(entry.parts or {}) do Walk(part) end
+    local bound = row.boundCrafts
+    if (bound and n > bound.crafts) or #totals.short > 0 then
+        out[#out + 1] = OnlyLine(card, bound and bound.crafts or 0, BoundItems(row), ctx.names)
+        return
     end
-    for _, entry in ipairs(row.layout or {}) do Walk(entry) end
+
+    local order, makers = LayoutOrder(row.layout)
+    local chips = {}
+    for _, itemId in ipairs(order) do
+        local t = totals.items[itemId]
+        if t and (t.buy > 0 or (t.need > 0 and t.have >= t.need)) then
+            local chip = { text = t.need .. " " .. ctx.names(itemId), itemId = itemId,
+                icon = ui.icon and ui.icon(itemId) or nil }
+            if t.buy > 0 then chip.tag = "buy " .. t.buy else chip.check = true end
+            chips[#chips + 1] = chip
+        end
+    end
     if #chips > 0 then out[#out + 1] = { kind = "chips", card = card, chips = chips } end
 
-    for _, m in ipairs(makes) do
-        local maker = m.entry.maker
-        local units = m.crafts * (maker.qmin or 1)
-        local text = "then make " .. units .. " " .. ctx.names(m.entry.itemId)
-        local needs = m.entry.needs and #m.entry.needs > 0 and table.concat(m.entry.needs, ", ")
-        if m.crafts ~= units or needs then
-            text = text .. " (" .. m.crafts .. (m.crafts == 1 and " craft" or " crafts") ..
-                (needs and (", at a " .. needs) or "") .. ")"
+    for _, itemId in ipairs(order) do
+        local make, entry = totals.makes[itemId], makers[itemId]
+        if make and make.crafts > 0 and entry then
+            local units = make.crafts * (entry.maker.qmin or 1)
+            local text = "then make " .. units .. " " .. ctx.names(itemId)
+            local needs = entry.needs and #entry.needs > 0 and table.concat(entry.needs, ", ")
+            if make.crafts ~= units or needs then
+                text = text .. " (" .. make.crafts .. (make.crafts == 1 and " craft" or " crafts") ..
+                    (needs and (", at a " .. needs) or "") .. ")"
+            end
+            out[#out + 1] = Grey(card, text, WHITE)
         end
-        out[#out + 1] = Grey(card, text, WHITE)
-    end
-    if #totals.short > 0 then
-        local list = {}
-        for i, itemId in ipairs(totals.short) do list[i] = ctx.names(itemId) end
-        out[#out + 1] = Grey(card, "short: " .. table.concat(list, ", ") .. " (from your stock only)", ORANGE)
     end
     local leave = LazyProf.ProfitEngine.CraftsLeave(row, n)
     out[#out + 1] = { kind = "line", card = card, color = WHITE,
@@ -532,7 +590,11 @@ local function OpenCard(out, row, state, mode, Z, ui, names)
         end
     end
 
-    if row.tree then
+    if row.group == "unjudged" and row.reason and row.reason.kind == "bound" then
+        local itemId = row.reason.itemId
+        out[#out + 1] = OnlyLine(card, 0, { { itemId = itemId, have = (state.stock or {})[itemId] or 0, covers = 0 } },
+            names)
+    elseif row.tree then
         CraftsRows(out, row, (ui.crafts or {})[row.recipe.id] or 1, state.stock,
             { card = card, names = names, ui = ui })
     end
@@ -584,7 +646,7 @@ end
 function V.Rows(state, prefs, ui)
     prefs, ui = prefs or {}, ui or {}
     local head = state.head or {}
-    local mode = prefs.mode or head.mode or "vendor"
+    local mode = head.mode or prefs.mode or "vendor"   -- how the result was judged
     local Z = head.minLeave or 0
     local names = ui.names or head.names or function(itemId) return "item " .. itemId end
     local arranged = V.Arrange(state.result or {}, { sort = SortOf(prefs, mode), mode = mode, maxCost = prefs.maxCost })

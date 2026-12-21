@@ -506,7 +506,8 @@ local function Today(p) return PInfo("market", p, "Auctionator, today", 0) end
 local function Vendor(p) return PInfo("fixed", p, "vendor (list)", nil) end
 local NAMES = { [4304] = "Thick Leather", [8172] = "Cured Thick Hide", [8153] = "Wildvine", [8171] = "Thick Hide",
     [8150] = "Deeprock Salt", [9101] = "Fixed Thread", [9102] = "Auction Dye", [9103] = "Bound Rune",
-    [9104] = "Sold Dye" }
+    [9104] = "Sold Dye", [9401] = "Soul Shard", [9701] = "Deep Dye", [9702] = "Deep Leather",
+    [9703] = "Item A", [9704] = "Item B", [9705] = "Item C" }
 local function NameOf(id) return NAMES[id] or ("item " .. id) end
 local function Rec(id, name, output, reagents, extra)
     local r = { id = id, name = name, learned = true, output = output, qmin = 1, qmax = 1, reagents = {} }
@@ -528,17 +529,22 @@ local PRICES = { [4304] = Today(499), [8153] = Today(33), [8171] = Today(691), [
 local SELL = { [8212] = 11585, [8211] = 8002, [8214] = 9017, [9201] = 1500, [9202] = 2000 }
 local PASTE_STOCK = { [4304] = 100, [8150] = 18 }
 
+-- opts.bound = { [itemId] = true } (cannot be bought), opts.loading = { [itemId] = true }
 local function JudgedState(judge, opts)
     opts = opts or {}
     local stock = opts.stock or PASTE_STOCK
     local prices = opts.prices or PRICES
+    local boundIds, loading = opts.bound or {}, opts.loading or {}
     local result = E.Judge({
         mode = "vendor", minLeave = 1000, cutPercent = 5, staleDays = 3,
         recipes = RECIPES, judge = judge,
         price = function(id) return prices[id] or { kind = "none", source = "none" } end,
         market = function() return { kind = "none", source = "none" } end,
-        facts = function(id) return { sell = SELL[id] or 0, bind = 0 } end,
-        bound = function() return false end,
+        facts = function(id)
+            if loading[id] then return nil end
+            return { sell = SELL[id] or 0, bind = boundIds[id] and 1 or 0 }
+        end,
+        bound = function(f) return f ~= nil and f.bind == 1 end,
         stock = stock,
     })
     local head = { mode = "vendor", minLeave = 1000, book = { learned = #judge }, loading = 0, names = NameOf,
@@ -698,7 +704,7 @@ T.section("a row that can never leave Z, and one of fixed prices only", function
     -- with pay columns a fixed reagent says so
     local s2 = JudgedState({ 9001 }, { prices = { [9101] = Vendor(100), [9102] = Today(50) } })
     rows = V.Rows(s2, { sort = "leaves", mode = "vendor" }, UI({ open = 9001 }))
-    T.eq("fixed price cell", Cells(Find(rows, "cols", "1 Fixed Thread")), "0 | 1s | fixed price | ")
+    T.eq("fixed price cells", Cells(Find(rows, "cols", "1 Fixed Thread")), "0 | 1s | fixed price | fixed price")
 end)
 
 T.section("Today: age, TSM, your own price, the cell button", function()
@@ -757,7 +763,7 @@ T.section("closed rows, auction (paste 4)", function()
         { tags = { disagree = false, needs = { "Sewing Machine" }, batch = 2 } })
     local legs = Row("Wild Leather Leggings", 1587, 9998, 11585)
     legs.saleInfo = nil
-    local cheap = Row("White Leather Jerkin", 774, 597, 650)
+    local cheap = Row("Made-up Jerkin", 774, 597, 650)   -- made up: an unsold gain
     local state = OkState({ red, black, legs, cheap }, { mode = "auction" })
     state.head.minLeave = 1000
     local rows = V.Rows(state, { sort = "leaves", mode = "auction" }, UI())
@@ -773,10 +779,14 @@ T.section("closed rows, auction (paste 4)", function()
     local l = Find(rows, "recipe", "Wild Leather Leggings")
     T.eq("vendor-sold row in auction mode", #l.outcomes .. " " .. Outcome(l.outcomes[1]), "1 leaves 15s 87c / a craft, sure")
     T.eq("vendor-sold row line 2", l.sub, "costs 99s 98c - returns 15% - a vendor pays 1g 15s 85c")
-    local w = Find(rows, "recipe", "White Leather Jerkin")
+    local w = Find(rows, "recipe", "Made-up Jerkin")
     T.eq("under Z if it sells", Outcome(w.outcomes[1]), "if it sells 7s 74c / under 10s")
     T.eq("if not, a gain", Outcome(w.outcomes[2]), "if not +53c / nil")
     T.eq("if not green", Color(w.outcomes[2].color), GREENC)
+    -- the mode is how the state was judged, whatever prefs say
+    rows = V.Rows(state, { sort = "leaves", mode = "vendor" }, UI())
+    r = Find(rows, "recipe", "Red Dragonscale Breastplate")
+    T.eq("auction-judged rows stay auction", #r.outcomes .. " " .. r.outcomes[1].caption, "2 if it sells")
 end)
 
 T.section("tags", function()
@@ -840,6 +850,7 @@ T.section("an unjudged row opened", function()
     local _, at = Find(rows, "recipe", "Wild Leather Leggings")
     T.eq("reason line", rows[at + 1] and rows[at + 1].text,
         "No price for Cured Thick Hide: scan the auction house, or open the merchant that sells it.")
+    T.eq("no price in Today", Find(rows, "cols", "2 Cured Thick Hide").cols[2], "no price")
     T.check("no crafts box", Find(rows, "line", "Crafts") == nil)
 end)
 
@@ -864,6 +875,134 @@ T.section("a batch of two: crafts leave only for whole batches", function()
     end)
     RECIPES = saved
     if not ok then error(err) end
+end)
+
+-- The sum over the buy chips of units to buy times the price the engine used.
+local function ChipSpend(rows, row)
+    local price = {}
+    for _, item in ipairs(row.items) do price[item.itemId] = item.price end
+    local sum, n = 0, 0
+    for _, r in ipairs(rows) do
+        if r.kind == "chips" then
+            for _, chip in ipairs(r.chips) do
+                local buy = chip.tag and tonumber(chip.tag:match("^buy (%d+)$"))
+                if buy then sum, n = sum + buy * price[chip.itemId], n + 1 end
+            end
+        end
+    end
+    return sum, n
+end
+local function RowOf(state, id)
+    for _, row in ipairs(state.result.rows) do if row.recipe.id == id then return row end end
+end
+local function WithRecipes(more, fn)
+    local recipes = {}
+    for k, v in pairs(RECIPES) do recipes[k] = v end
+    for k, v in pairs(more) do recipes[k] = v end
+    local saved = RECIPES
+    RECIPES = recipes
+    local ok, err = pcall(fn)
+    RECIPES = saved
+    if not ok then error(err) end
+end
+local function Spend(rows)
+    local r = FindText(rows, "You spend now")
+    if r then return r.right end
+    for _, row in ipairs(rows) do
+        if row.right and tostring(row.right):find("You spend now", 1, true) then return row.right end
+    end
+end
+
+T.section("the chips add up to what is spent now", function()
+    local state = JudgedState({ 10572 })
+    local rows = V.Rows(state, {}, UI({ open = 10572, crafts = { [10572] = 10 } }))
+    local row = RowOf(state, 10572)
+    local sum, n = ChipSpend(rows, row)
+    T.eq("leggings, report 3: chips sum to spend now", sum, E.RowTotals(row, 10, PASTE_STOCK).spendNow)
+    T.eq("four buy chips", n, 4)
+
+    -- Deep Dye made at the top and bought four levels down (inside Item C, made
+    -- three levels deep); all made up.
+    WithRecipes({
+        [9510] = Rec(9510, "Deep Dye", 9701, { { 9702, 1 } }),
+        [9511] = Rec(9511, "Item A", 9703, { { 9704, 1 } }),
+        [9512] = Rec(9512, "Item B", 9704, { { 9705, 1 } }),
+        [9513] = Rec(9513, "Item C", 9705, { { 9701, 1 } }),
+        [9514] = Rec(9514, "Deep Coat", 9601, { { 9701, 1 }, { 9703, 1 } }),
+    }, function()
+        SELL[9601] = 100000
+        local prices = { [9701] = Today(5000), [9702] = Today(100) }
+        local s = JudgedState({ 9514 }, { prices = prices, stock = {} })
+        local coat = RowOf(s, 9514)
+        T.eq("the coat is judged", coat.group, "earns")
+        local out = V.Rows(s, {}, UI({ open = 9514 }))
+        local chips
+        for _, r in ipairs(out) do if r.kind == "chips" then chips = r end end
+        local list = {}
+        for i, c in ipairs(chips.chips) do list[i] = c.text .. " [" .. tostring(c.tag) .. "]" end
+        T.eq("mixed: the bought dye has its chip", table.concat(list, ", "), "2 Deep Dye [buy 1], 1 Deep Leather [buy 1]")
+        T.check("mixed: the made dye has its line", Find(out, "line", "then make 1 Deep Dye") ~= nil)
+        T.check("three levels deep: Item C made", Find(out, "line", "then make 1 Item C") ~= nil
+            and Find(out, "line", "then make 1 Item A") ~= nil and Find(out, "line", "then make 1 Item B") ~= nil)
+        T.eq("Item C sits three levels deep", Find(out, "cols", "1 Item C").indent, 2)
+        local sum2 = ChipSpend(out, coat)
+        T.eq("mixed: chips sum to spend now", sum2, E.RowTotals(coat, 1, {}).spendNow)
+        T.eq("mixed: spend shown", Spend(out), "You spend now 51s")
+    end)
+end)
+
+T.section("a bound reagent the stock does not cover", function()
+    WithRecipes({
+        [9520] = Rec(9520, "Shard Belt", 9620, { { 9401, 1 }, { 4304, 2 } }),
+        [9521] = Rec(9521, "Rune Belt", 9621, { { 9401, 1 }, { 9103, 2 }, { 4304, 2 } }),
+    }, function()
+        SELL[9620], SELL[9621], SELL[9401], SELL[9103] = 5000, 5000, 10, 10
+        local boundIds = { [9401] = true, [9103] = true }
+        local s = JudgedState({ 9520 }, { bound = boundIds, stock = { [9401] = 2, [4304] = 0 } })
+        local rows = V.Rows(s, {}, UI({ open = 9520, crafts = { [9520] = 10 } }))
+        T.check("the only line", Find(rows, "line", "only 2 crafts: Soul Shard cannot be bought (you have 2)") ~= nil)
+        T.check("no chips", (function() for _, r in ipairs(rows) do if r.kind == "chips" then return false end end return true end)())
+        T.check("no crafts leave, no spend", FindText(rows, "crafts leave") == nil and Spend(rows) == nil)
+        T.check("the Crafts box stays", Find(rows, "line", "Crafts") ~= nil)
+
+        rows = V.Rows(s, {}, UI({ open = 9520, crafts = { [9520] = 2 } }))
+        T.check("two crafts: no only line", FindText(rows, "only ") == nil)
+        T.eq("two crafts: leave", (FindText(rows, "crafts leave") or {}).text, "2 crafts leave 79s 84c")
+        T.eq("two crafts: spend", Spend(rows), "You spend now 19s 96c")
+        local sum = ChipSpend(rows, RowOf(s, 9520))
+        T.eq("two crafts: chips sum to spend", sum, 1996)
+
+        local none = JudgedState({ 9520 }, { bound = boundIds, stock = { [9401] = 0 } })
+        rows = V.Rows(none, {}, UI({ open = 9520, folds = { unjudged = true } }))
+        T.check("no stock: only 0 crafts", Find(rows, "line", "only 0 crafts: Soul Shard cannot be bought (you have 0)") ~= nil)
+
+        local two = JudgedState({ 9521 }, { bound = boundIds, stock = { [9401] = 2, [9103] = 6 } })
+        rows = V.Rows(two, {}, UI({ open = 9521, crafts = { [9521] = 5 } }))
+        T.check("two bound reagents, fewest first",
+            Find(rows, "line", "only 2 crafts: Soul Shard cannot be bought (you have 2), nor Bound Rune (you have 6)") ~= nil,
+            (FindText(rows, "only ") or {}).text)
+    end)
+end)
+
+T.section("old prices, loading data", function()
+    local prices = {}
+    for k, v in pairs(PRICES) do prices[k] = v end
+    prices[4304] = PInfo("market", 499, "Auctionator, 3 days old", 3)
+    local s = JudgedState({ 10572 }, { prices = prices })
+    T.eq("a three-day price is not judged", RowOf(s, 10572).group, "unjudged")
+    local rows = V.Rows(s, {}, UI({ open = 10572, folds = { unjudged = true } }))
+    T.eq("an old price shows its age", Find(rows, "cols", "16 Thick Leather").colSubs[2], "|cffff80003d|r")
+    prices[4304] = PRICES[4304]
+    prices[8150] = PInfo("market", 283, "Auctionator, 1 day old", 1)
+    rows = V.Rows(JudgedState({ 10572 }, { prices = prices }), {}, UI({ open = 10572 }))
+    T.eq("one day", Find(rows, "cols", "2 Deeprock Salt").colSubs[2], "|cffff80001d|r")
+
+    local l = JudgedState({ 10572 }, { loading = { [8212] = true } })
+    rows = V.Rows(l, {}, UI({ open = 10572, folds = { unjudged = true } }))
+    local legs, at = Find(rows, "recipe", "Wild Leather Leggings")
+    T.eq("loading row", legs.sub, "its data is still loading")
+    T.eq("loading card", rows[at + 1].text, "Its data is still loading; the list follows by itself.")
+    T.check("no command named", FindText(rows, "command") == nil)
 end)
 
 T.finish()
