@@ -62,11 +62,11 @@ In this order; a view with nothing to show is skipped, and the report says so
 | `shopping-hover` | The tooltip of the first Shopping row that has one. |
 | `shopping-bottom` | The end of the Shopping tab (only when the list scrolls). |
 | `crafts-more`, `shopping-more` | Both tabs with More options. |
-| `profit` | The Profit tab as found (only where it is shown: the option on, a profession the character has). The Crafts scenes above are skipped at the profession's cap, where there is no Crafts tab. |
+| `profit` | The Profit tab as found (only where it is shown: the option on, a profession the character has). The Crafts scenes above are skipped at the profession's cap, where there is no Crafts tab. Where the Profit tab does not exist (the option off, another client) the `profit*` scenes leave no line in the report. |
 | `profit-open-2` | The second row of the list opened. |
 | `profit-folds` | Every fold of the list opened ("lose money", "cost over", "cannot be judged"). |
 | `profit-return` | The list ordered by return (put back afterwards). |
-| `profit-auction` | "Sell to" set to auction (put back afterwards; the list is judged again each way). Skipped when it is already auction. |
+| `profit-auction` | "Sell to" set to auction (put back afterwards; the list is judged again each way). For a player who already sells at auction the scene sets vendor and is named `profit-vendor`. |
 | `profit-price-box` | The price box opened over the first Today cell that is a button, nothing typed. Skipped without one. |
 | `profit-bottom` | The end of the Profit list (only when it scrolls). |
 | `probe-panel` | The probe's own panel, after the walk. |

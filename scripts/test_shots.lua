@@ -745,7 +745,7 @@ local PSTOCK = { [4304] = 100, [8150] = 18 }
 
 -- A walk environment with the Profit tab on. atCap: Tailoring 300 of 300 (Crafts is
 -- not there); else 150 of 300. noHouse: no auction-house key (no price can be typed).
-local function profitEnv(atCap, noHouse)
+local function profitEnv(atCap, noHouse, noWindow)
     local env = setup({ profit = true })
     local addon = env.addon
     addon.Client.GetLine = function() return "tailoring", atCap and 300 or 150, 300 end
@@ -775,13 +775,15 @@ local function profitEnv(atCap, noHouse)
             todayCount = 4, marketCount = 4, yoursCount = 0 }
         return result, head, PSTOCK
     end
-    if atCap then
+    if noWindow then
+        env.window.list = nil
+    elseif atCap then
         env.window:Update(W.path({ steps = {}, gaps = {}, totalCost = 0, nothingLeft = true,
             actualSkill = 300, currentSkill = 300 }))
     else
         live(env)
     end
-    env.window.list.frame.scrollRange = 0
+    if env.window.list then env.window.list.frame.scrollRange = 0 end
     return env
 end
 
@@ -814,11 +816,11 @@ T.section("the Profit tab at the cap: its scenes, and the Crafts scenes are skip
     T.check("so does the Crafts bottom", text:find("\ncrafts-bottom: skipped\n", 1, true) ~= nil)
     T.check("no screenshot of Profit under a Crafts name", (scene(run, "crafts") or "") == "")
     local head = scene(run, "profit") or ""
-    T.check("the head line", head:find("\nprofit head: 6 recipes you know | ", 1, true) ~= nil
-        or head:find("profit head: ", 1, true) ~= nil, head)
-    T.check("the head line names mode, Z, sort and max",
-        head:find("| mode=vendor Z=10s sort=leaves max=none\n", 1, true) ~= nil, head)
-    T.check("the title line", head:find("profit title: Your recipes - ", 1, true) ~= nil, head)
+    T.check("the head line, whole", head:find("\nprofit head: 4 recipes you know | Prices: Auctionator, today"
+        .. " | mode=vendor Z=10s sort=leaves max=none\n", 1, true) ~= nil, head)
+    T.check("the title line, whole", head:find("\nprofit title: Your recipes - most profitable first | 3 earn - 1 lose\n", 1, true) ~= nil, head)
+    T.check("a recipe row, whole", head:find("\n  [1] recipe h=62 | Wild Leather Leggings | costs 99s 98c today - returns 15%"
+        .. " - a vendor pays 1g 15s 85c | leaves 15s 87c (a craft, sure) | tags none  (opened)\n", 1, true) ~= nil, head)
     T.check("a recipe row", head:find("recipe h=%d+ | Wild Leather ") ~= nil, head)
     T.check("a recipe row has tags", head:find("| tags ", 1, true) ~= nil, head)
     T.check("the opened row is marked", head:find("(opened)", 1, true) ~= nil, head)
@@ -909,15 +911,106 @@ T.section("without an auction-house key the price box scene is skipped", functio
     T.check("the other Profit scenes were shot", names(_G.LPShotsDB.run):find("profit-auction", 1, true) ~= nil)
 end)
 
-T.section("with the option off the scenes are the old ones", function()
+T.section("with the option off the report has no Profit line at all", function()
     local env = profitEnv(false)
     env.addon.db.profile.profit.view = false
     env.window:Render()
     env.walk:Start({})
     T.check("the walk ends", drive(env))
+    local run = _G.LPShotsDB.run
+    T.eq("the old list of scenes", names(run),
+        "as-found,crafts,crafts-open-1,crafts-open-2,crafts-hover,recipe-details,shopping,crafts-more,shopping-more")
+    T.check("no line mentions Profit", report(run):lower():find("profit", 1, true) == nil, report(run))
+end)
+
+-- Run until the screenshot of scene `name` is asked for (not answered yet).
+local function driveTo(env, name)
+    for _ = 1, 400 do
+        if not env.walk.running then return false end
+        env.ui.runTimers()
+        if env.pending then
+            env.pending = false
+            local last = env.walk.run.shots[#env.walk.run.shots]
+            if last and last.name == name then return true end
+            env.ui.event("SCREENSHOT_SUCCEEDED")
+        end
+    end
+    return false
+end
+
+T.section("a walk stopped right after a scene that changed Sort by or Sell to puts them back", function()
+    local env = profitEnv(true)
+    env.window:SelectTab("path")
+    env.addon.CharStore:Get().lastTab = "shopping"
+    env.walk:Start({})
+    T.check("fixture: stopped at the return scene", driveTo(env, "profit-return"))
+    T.eq("fixture: the order was changed", env.addon.db.profile.profit.sort, "return")
+    env.ui.event("PLAYER_REGEN_DISABLED")
+    T.check("the walk stopped", not env.walk.running)
+    T.eq("Sort by is back", env.addon.db.profile.profit.sort, "leaves")
+    T.eq("the choice of tab is back", env.window.chosenTab, "path")
+    T.eq("the remembered tab is back", env.addon.CharStore:Get().lastTab, "shopping")
+
+    env = profitEnv(true)
+    env.walk:Start({})
+    T.check("fixture: stopped at the auction scene", driveTo(env, "profit-auction"))
+    T.eq("fixture: the mode was changed", env.addon.db.profile.profit.mode, "auction")
+    env.ui.event("PLAYER_REGEN_DISABLED")
+    T.eq("Sell to is back", env.addon.db.profile.profit.mode, "vendor")
+    T.check("no judgement of the other mode is kept", env.addon.Profit:TabState("tailoring").head.mode == "vendor")
+end)
+
+T.section("when a redraw fails the settings are back all the same", function()
+    local env = profitEnv(true)
+    env.window:SelectTab("path")
+    env.addon.CharStore:Get().lastTab = "shopping"
+    env.walk:Start({})
+    T.check("fixture: stopped at the auction scene", driveTo(env, "profit-auction"))
+    env.addon.db.profile.profit.sort = "return"     -- (both settings changed when it stops)
+    env.window.Render = function() error("boom") end
+    env.window.RenderTab = function() error("boom") end
+    env.ui.event("PLAYER_REGEN_DISABLED")
+    T.check("the walk stopped", not env.walk.running)
+    T.eq("Sell to is back", env.addon.db.profile.profit.mode, "vendor")
+    T.eq("Sort by is back", env.addon.db.profile.profit.sort, "leaves")
+    T.eq("the choice of tab is back", env.window.chosenTab, "path")
+    T.eq("the remembered tab is back", env.addon.CharStore:Get().lastTab, "shopping")
+    T.check("the report says a step failed", report(_G.LPShotsDB.run):find("restore failed", 1, true) ~= nil)
+end)
+
+T.section("planning another profession: each profession's Profit state is put back", function()
+    local env = profitEnv(true, false, true)
+    env.playerSkill = 143
+    local a = { open = 111, opened = true, folds = { lose = true }, crafts = { [111] = 4 } }
+    local b = { open = 222, opened = true, folds = {}, crafts = {} }
+    env.window.profitUis = { tailoring = a, alchemy = b }
+    env.window.profitUi, env.window.profitUiKey = a, "tailoring"
+    local function state(ui)
+        local f = {}
+        for k in pairs(ui.folds) do f[#f + 1] = k end
+        table.sort(f)
+        return tostring(ui.open) .. "|" .. tostring(ui.opened) .. "|" .. table.concat(f, ",") .. "|" .. tostring(ui.crafts[111])
+    end
+    local sa, sb = state(a), state(b)
+    T.check("the walk starts", env.walk:Start({}))
+    T.eq("planning is on the other profession", env.window.planning and env.window.planning.profKey, "alchemy")
+    T.check("the walk ends", drive(env))
+    T.check("the Profit scenes were shot", names(_G.LPShotsDB.run):find("profit-return", 1, true) ~= nil, names(_G.LPShotsDB.run))
+    T.eq("the first profession's state", state(env.window.profitUis.tailoring), sa)
+    T.eq("the planned profession's state", state(env.window.profitUis.alchemy), sb)
+end)
+
+T.section("a player who sells at auction gets the vendor scene, not a skipped one", function()
+    local env = profitEnv(true)
+    env.addon.db.profile.profit.mode = "auction"
+    env.window:Render()
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
     local list = names(_G.LPShotsDB.run)
-    T.check("no Profit scene shot", list:find("profit", 1, true) == nil, list)
-    T.check("the report says they were skipped", report(_G.LPShotsDB.run):find("\nprofit: skipped\n", 1, true) ~= nil)
+    T.check("profit-vendor shot", list:find("profit-vendor", 1, true) ~= nil, list)
+    T.check("no profit-auction", list:find("profit-auction", 1, true) == nil, list)
+    T.check("the report says vendor", (scene(_G.LPShotsDB.run, "profit-vendor") or ""):find("mode=vendor", 1, true) ~= nil)
+    T.eq("auction is back", env.addon.db.profile.profit.mode, "auction")
 end)
 
 T.finish()
