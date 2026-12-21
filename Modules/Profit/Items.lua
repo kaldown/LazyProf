@@ -6,6 +6,8 @@
 --   ProfitItems:BeginRun()       empty the set of items still loading
 --   ProfitItems:Facts(itemId)    { sell = copper, bind = n } | nil (loading)
 --   ProfitItems:LoadingCount()   how many items of this run are still loading
+--   ProfitItems:IsLoading(itemId) whether this run found that item loading
+--   ProfitItems:LoadingIds()     those items, as a list (sorted)
 --   ProfitItems.Bound(facts)     true when the item cannot be bought at auction
 --
 -- Saved shape: db.global.profitItems = { build = s, items = { [itemId] = { sell, bind } } }
@@ -55,6 +57,17 @@ function ProfitItems:LoadingCount()
     local n = 0
     for _ in pairs(loading) do n = n + 1 end
     return n
+end
+
+function ProfitItems:IsLoading(itemId)
+    return loading[itemId] == true
+end
+
+function ProfitItems:LoadingIds()
+    local ids = {}
+    for itemId in pairs(loading) do ids[#ids + 1] = itemId end
+    table.sort(ids)
+    return ids
 end
 
 function ProfitItems.Bound(facts)

@@ -7,8 +7,10 @@
 --   Profit.ParseArgs(s)            { mode, minLeave, crafts } | nil, what to say
 --   Profit:RunDiagnostic(args)     the command
 --   Profit.Judgement(...)          the judgement as data (report and window)
+--   Profit.NameReader(met)         names(itemId), nameless list, waiting set
 --   Profit:Invalidate(), Profit:TabState(profKey, opts)   the Profit tab's
 --                                  state, judged once per changed input
+--   Profit:ItemArrived(itemId, success), Profit:Defer()   (see the tab's state)
 --
 -- The arguments hold for one run. A run changes no setting and nothing of the
 -- planner's; it saves only what the profit view keeps for itself: the recipe
@@ -215,22 +217,31 @@ local function SavedBooks()
     return keys, old
 end
 
--- Item names, each asked once a run. `nameless` takes the items without a name
--- yet that the facts do not already wait for; their data is asked for.
+-- Item names. A name found is kept; a missing one is asked again at every call
+-- (the window's redraw then shows it once its data is there) and stands as
+-- "item N" meanwhile. `nameless` takes the items without a name yet that the
+-- facts do not already wait for, each once; their data is asked for once.
+-- `waiting` holds the same items as a set (head.namelessSet): Profit:ItemArrived
+-- takes an item out of it when its data comes.
 local function NameReader(met)
-    local names, nameless = {}, {}
+    local names, nameless, waiting, asked = {}, {}, {}, {}
     return function(itemId)
-        if not names[itemId] then
-            local name = LazyProf.Client:GetItemInfo(itemId)
-            if not name and met[itemId] ~= false then
-                nameless[#nameless + 1] = itemId
-                LazyProf.Client:ItemFacts(itemId)
-            end
-            names[itemId] = name or ("item " .. itemId)
+        if names[itemId] then return names[itemId] end
+        local name = LazyProf.Client:GetItemInfo(itemId)
+        if name then
+            names[itemId] = name
+            return name
         end
-        return names[itemId]
-    end, nameless
+        if met[itemId] ~= false and not asked[itemId] then
+            asked[itemId] = true
+            nameless[#nameless + 1] = itemId
+            waiting[itemId] = true
+            LazyProf.Client:ItemFacts(itemId)
+        end
+        return "item " .. itemId
+    end, nameless, waiting
 end
+Profit.NameReader = NameReader
 
 -- The judgement of a profession's learned recipes as data: the engine's result,
 -- the head the report and the window read, and the stock it counted with (the
@@ -265,7 +276,7 @@ function Profit.Judgement(profKey, book, how, opts)
     local reagentIds = ReagentIds(judge, recipes)
     local today, market, yours = CountPrices(reagentIds)
     local books, oldBooks = SavedBooks()
-    local names, nameless = NameReader(met)
+    local names, nameless, waiting = NameReader(met)
     local head = {
         profession = profKey,
         mode = opts.mode,
@@ -289,6 +300,7 @@ function Profit.Judgement(profKey, book, how, opts)
         cooldownCalls = book.cooldownCalls,
         names = names,
         nameless = nameless,
+        namelessSet = waiting,
         facts = BookFacts(book, recipes, reagentIds, met),
     }
     return result, head, stock
@@ -321,13 +333,42 @@ end
 --   { kind = "oldBook", profKey }   a book of another game build or reader
 --   { kind = "error", message }     anything that went wrong inside, as text
 -- An "ok" state is kept while its key holds (see InputsKey) and no Invalidate
--- came: callers are ProfitPrices:SetYours, ProfitBook's cooldown notes and
--- LazyProf:OnAuctionHouseShown.
+-- came. Callers: ProfitPrices:SetYours, ProfitBook's cooldown notes, the
+-- merchant record of this character's vendor prices (VendorMemory:Record, through
+-- LazyProf:ProfitInputChanged) and the Profit tab block of Core/Init.lua
+-- (auction house shown and closed, bag changes, Recalculate; item data through
+-- Profit:ItemArrived below).
+--
+--   Profit:ItemArrived(itemId, success)  item data came: true (and the state
+--       dropped) when the kept judgement waited for that item - its facts were
+--       loading in that run or its name was missing - and the data arrived.
+--       The item is no longer waited for either way, so an item the game does
+--       not serve (success false) drops nothing, and one arrival drops at most once.
+--   Profit:Defer()   a redraw before a recalculation that is on its way (which
+--       drops the state again and draws the window itself) answers with the
+--       kept state, if its key holds, instead of judging twice. Any Invalidate
+--       after it ends that.
 local generation = 0
-local kept   -- { key, state }
+local deferred = nil   -- the generation Defer let the kept state answer for
+local kept   -- { key, generation, state }; state.waits: items the judgement waited for
 
 function Profit:Invalidate()
     generation = generation + 1
+end
+
+function Profit:Defer()
+    deferred = generation
+end
+
+function Profit:ItemArrived(itemId, success)
+    local state = kept and kept.state
+    if not (state and state.kind == "ok") then return false end
+    local waits, names = state.waits or {}, state.head and state.head.namelessSet or {}
+    if not (waits[itemId] or names[itemId]) then return false end
+    waits[itemId], names[itemId] = nil, nil
+    if not success then return false end
+    self:Invalidate()
+    return true
 end
 
 -- The book of profKey: read from the window when it shows this character's own
@@ -346,7 +387,7 @@ end
 -- come by (the head's "read in N ms"), and the day the prices count as today.
 local function InputsKey(profKey, opts, book, how)
     local Book, Client = LazyProf.ProfitBook, LazyProf.Client
-    local parts = { profKey, opts.mode, tostring(opts.minLeave), generation,
+    local parts = { profKey, opts.mode, tostring(opts.minLeave),
                     tostring(book.savedAt), tostring(book.count), tostring(how and how.ms),
                     tostring(Client.Now and math.floor(Client:Now() / 86400)) }
     local all, keys = Book:All(), {}
@@ -384,14 +425,20 @@ local function State(profKey, opts)
     if not LazyProf.ProfitBook:Current(book) then return { kind = "oldBook", profKey = profKey } end
 
     local key = InputsKey(profKey, opts, book, how)
-    if kept and kept.key == key then return kept.state end
+    if kept and kept.key == key and (kept.generation == generation or deferred == generation) then
+        return kept.state
+    end
 
     local started = Clock()
     local result, head, stock = Profit.Judgement(profKey, book, how, { mode = opts.mode, minLeave = opts.minLeave })
     local stopped = Clock()
     local ms = started and stopped and stopped - started or nil
-    local state = { kind = "ok", result = result, head = head, stock = stock, profKey = profKey, ms = ms }
-    kept = { key = key, state = state }
+    local waits = {}
+    local Items = LazyProf.ProfitItems
+    for _, itemId in ipairs((Items and Items.LoadingIds) and Items:LoadingIds() or {}) do waits[itemId] = true end
+    local state = { kind = "ok", result = result, head = head, stock = stock, profKey = profKey, ms = ms,
+                    waits = waits }
+    kept = { key = key, generation = generation, state = state }
     LazyProf:Debug("ui", string.format("profit tab: judged %d recipes in %s ms",
         head.book.learned, ms and string.format("%.0f", ms) or "?"))
     return state

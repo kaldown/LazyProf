@@ -788,6 +788,42 @@ T.section("tab state: a price of your own or an auction house visit judges again
     T.eq("yours: at the auction house judged again", calls.n, 4)
 end)
 
+T.section("tab state: item data the judgement waits for", function()
+    local env = Setup()
+    local Profit = env.addon.Profit
+    local calls = CountJudge(env)
+    env.names[LEATHER] = nil
+    env.facts[WILDVINE] = false
+    Profit:TabState("leatherworking")   -- the book read from the window, then saved:
+    local s = Profit:TabState("leatherworking")
+    T.eq("waits: judged", calls.n, 2)
+    calls.n = 1
+    T.eq("waits: the name read lazily stands in", s.head.names(LEATHER), "item " .. LEATHER)
+    T.check("waits: the nameless item is waited for", s.head.namelessSet[LEATHER] == true)
+    T.check("waits: the loading item is waited for", s.waits[WILDVINE] == true)
+    env.names[LEATHER] = "Thick Leather"
+    T.eq("waits: a missing name is asked again, no judgement needed", s.head.names(LEATHER), "Thick Leather")
+    T.eq("waits: an item nobody waits for drops nothing", Profit:ItemArrived(99999, true), false)
+    T.eq("waits: a failed answer drops nothing", Profit:ItemArrived(WILDVINE, false), false)
+    T.eq("waits: ... and is no longer waited for", Profit:ItemArrived(WILDVINE, true), false)
+    T.check("waits: kept", Profit:TabState("leatherworking") == s and calls.n == 1, calls.n)
+    T.eq("waits: the name's data arrived: dropped", Profit:ItemArrived(LEATHER, true), true)
+    T.eq("waits: once", Profit:ItemArrived(LEATHER, true), false)
+    s = Profit:TabState("leatherworking")
+    T.eq("waits: judged again", calls.n, 2)
+
+    Profit:Invalidate()
+    Profit:Defer()
+    T.check("defer: the kept state answers", Profit:TabState("leatherworking") == s and calls.n == 2, calls.n)
+    Profit:Invalidate()
+    Profit:TabState("leatherworking")
+    T.eq("defer: ends with the next Invalidate", calls.n, 3)
+    Profit:Invalidate()
+    Profit:Defer()
+    Profit:TabState("leatherworking", { mode = "auction" })
+    T.eq("defer: another key still judges", calls.n, 4)
+end)
+
 T.section("tab state: what the tab shows instead of rows", function()
     local env = Setup()
     local Profit = env.addon.Profit

@@ -104,9 +104,9 @@ function LazyProf:OnAuctionHouseShown()
         return
     end
     self.CharStore:Get().profitHouse = house
-    if self.Profit and self.Profit.Invalidate then
-        self.Profit:Invalidate()
-    end
+    -- The own prices shown may be another house's: judged again, and a Profit
+    -- tab on screen drawn again.
+    self:ProfitInputChanged("auction house shown")
 end
 
 -- Leaving the auction house: a scan may just have run there, so fresh
@@ -134,13 +134,9 @@ end
 -- to go.
 -- A crafted item the Crafts tab shows a question mark for (its icon) only
 -- needs the window redrawn (ScheduleIconRedraw).
--- The profit judgement: while items of its last run were loading, any item's
--- data may be one of them, so the judgement is dropped (a counter bump, also
--- with the Profit tab not shown); when the Profit tab shows, one batched
--- redraw (ScheduleIconRedraw) judges again. A reagent icon the Profit tab
--- draws without its texture needs that redraw only. Never a recalculation.
+-- The profit judgement: dropped only for an item it waited for whose data came
+-- (LazyProf:ProfitItemInfo); never a recalculation for it.
 function LazyProf:OnItemInfoReceived(event, itemId, success)
-    self:ProfitItemInfo(itemId, success)
     local changed = false
     if self.SaleValue and self.SaleValue:OnItemInfo(itemId, success) then
         changed = true
@@ -153,6 +149,7 @@ function LazyProf:OnItemInfoReceived(event, itemId, success)
         -- redraw (the recalculation above draws the window anyway).
         self:ScheduleIconRedraw()
     end
+    self:ProfitItemInfo(itemId, success)
 end
 
 function LazyProf:SlashCommand(input)
@@ -302,58 +299,6 @@ function LazyProf:ScheduleRecalculation(reason)
     end)
 end
 
--- The Profit tab (WoW Forever) ---------------------------------------------------
--- Its figures come from one cached judgement (Profit:TabState); what changes
--- an input of it drops the cache (Profit:Invalidate, a counter bump) and,
--- when the Profit tab is the tab shown, asks for one redraw, which judges
--- again. Nothing here plans a leveling path, and nothing judges while the
--- Profit tab is not shown (it is judged when it is drawn next).
-
--- Is the Profit tab the tab the window shows?
-function LazyProf:ProfitTabShown()
-    local window = self.GuideWindow
-    return (window and window.ProfitShown and window:ProfitShown()) and true or false
-end
-
-function LazyProf:InvalidateProfit()
-    if self.Profit and self.Profit.Invalidate then
-        self.Profit:Invalidate()
-    end
-end
-
--- An input of the profit judgement that the leveling side does not plan by
--- (the auction data after a visit, a vendor price this character pays):
--- the judgement is dropped and, while the Profit tab shows, the window is
--- drawn once again after 0.3 s (pending flag, first wins). No redraw of its
--- own when a recalculation is on its way: that one drops the judgement and
--- draws the window itself, so the profit is judged once.
-local profitRedrawPending = false
-function LazyProf:ProfitInputChanged(reason)
-    self:InvalidateProfit()
-    if profitRedrawPending or not self:ProfitTabShown() then return end
-    profitRedrawPending = true
-    C_Timer.After(0.3, function()
-        profitRedrawPending = false
-        if recalcPending or not LazyProf:ProfitTabShown() then return end
-        LazyProf:Debug("ui", "profit tab: redrawn (" .. tostring(reason) .. ")")
-        LazyProf.GuideWindow:Refresh()
-    end)
-end
-
--- Item data arrived (OnItemInfoReceived).
-function LazyProf:ProfitItemInfo(itemId, success)
-    local items = self.ProfitItems
-    local loading = (items and items.LoadingCount and items:LoadingCount() > 0) and true or false
-    if loading then
-        self:InvalidateProfit()
-    end
-    if not self:ProfitTabShown() then return end
-    local window = self.GuideWindow
-    if loading or (success and window.ProfitWaitsForIcon and window:ProfitWaitsForIcon(itemId)) then
-        self:ScheduleIconRedraw()
-    end
-end
-
 -- Coalesced recalculation for streaming item-info.
 -- On the first open of a profession, hundreds of reagents are not yet in the
 -- client item cache, so GetItemInfo returns nil and PriceManager "floors" them.
@@ -368,7 +313,7 @@ local ITEMINFO_MAX_WAIT = 3.0
 
 -- A trailing debounce: `fire` runs once requests have been quiet for `quiet`
 -- seconds, or `maxWait` seconds after the first request of a stream. Returns
--- the function that makes a request.
+-- the function that makes a request, and one that says whether a fire is due.
 local function TrailingDebounce(quiet, maxWait, fire)
     local token = 0
     local deadline = nil
@@ -390,10 +335,10 @@ local function TrailingDebounce(quiet, maxWait, fire)
             deadline = nil
             fire()
         end)
-    end
+    end, function() return deadline ~= nil end
 end
 
-local itemInfoRecalc = TrailingDebounce(ITEMINFO_QUIET, ITEMINFO_MAX_WAIT, function()
+local itemInfoRecalc, itemInfoRecalcPending = TrailingDebounce(ITEMINFO_QUIET, ITEMINFO_MAX_WAIT, function()
     LazyProf:Recalculate("item info settled")
 end)
 function LazyProf:ScheduleItemInfoRecalc()
@@ -410,6 +355,65 @@ local iconRedraw = TrailingDebounce(ITEMINFO_QUIET, ITEMINFO_MAX_WAIT, function(
 end)
 function LazyProf:ScheduleIconRedraw()
     iconRedraw()
+end
+
+-- The Profit tab (WoW Forever) ---------------------------------------------------
+-- Its figures come from one cached judgement (Profit:TabState); what changes
+-- an input of it drops the cache (Profit:Invalidate, a counter bump) and,
+-- when the Profit tab is the tab shown, asks for one redraw, which judges
+-- again. Nothing here plans a leveling path, and nothing judges while the
+-- Profit tab is not shown (it is judged when it is drawn next).
+
+-- Is the Profit tab the tab the window shows?
+function LazyProf:ProfitTabShown()
+    local window = self.GuideWindow
+    return (window and window.ProfitShown and window:ProfitShown()) and true or false
+end
+
+function LazyProf:InvalidateProfit()
+    if self.Profit and self.Profit.Invalidate then
+        self.Profit:Invalidate()
+    end
+end
+
+-- Is a recalculation on its way (the debounced one, or the one item data
+-- schedules)? It drops the judgement and draws the window itself.
+local function RecalcComing()
+    return recalcPending or itemInfoRecalcPending()
+end
+
+-- An input of the profit judgement that the leveling side does not plan by
+-- (the auction house opened or closed, a vendor price this character pays):
+-- the judgement is dropped and, while the Profit tab shows, the window is
+-- drawn once again after 0.3 s (pending flag, first wins). No redraw of its
+-- own when a recalculation is on its way: that one drops the judgement and
+-- draws the window itself, so the profit is judged once.
+local profitRedrawPending = false
+function LazyProf:ProfitInputChanged(reason)
+    self:InvalidateProfit()
+    if profitRedrawPending or not self:ProfitTabShown() then return end
+    profitRedrawPending = true
+    C_Timer.After(0.3, function()
+        profitRedrawPending = false
+        if RecalcComing() or not LazyProf:ProfitTabShown() then return end
+        LazyProf:Debug("ui", "profit tab: redrawn (" .. tostring(reason) .. ")")
+        LazyProf.GuideWindow:Refresh()
+    end)
+end
+
+-- Item data arrived (OnItemInfoReceived, after the leveling side's part):
+-- the judgement is dropped only when it waited for that item and the data came
+-- (Profit:ItemArrived); then, or when a reagent icon of the Profit tab waits
+-- for it, one batched redraw while the Profit tab shows - left to the
+-- recalculation when one is on its way.
+function LazyProf:ProfitItemInfo(itemId, success)
+    local profit = self.Profit
+    local arrived = (profit and profit.ItemArrived and profit:ItemArrived(itemId, success)) and true or false
+    if RecalcComing() or not self:ProfitTabShown() then return end
+    local window = self.GuideWindow
+    if arrived or (success and window.ProfitWaitsForIcon and window:ProfitWaitsForIcon(itemId)) then
+        self:ScheduleIconRedraw()
+    end
 end
 
 -- A crafted item whose data never arrives stops counting as "still loading"
@@ -459,14 +463,15 @@ function LazyProf:RefreshShoppingList()
         live = nil
     end
     local planning = window and window:PlanningPath() or nil
-    -- The Profit tab counts the same stock: its judgement is dropped and the
-    -- window drawn again, also when there is no leveling path to refresh.
+    -- The Profit tab counts the same stock (OnBagUpdate dropped its judgement):
+    -- drawn again, also when there is no leveling path to refresh. A
+    -- recalculation on its way judges and draws it: this redraw leaves it to that.
     local profit = self:ProfitTabShown()
-    if profit then
-        self:InvalidateProfit()
+    if profit and RecalcComing() and self.Profit and self.Profit.Defer then
+        self.Profit:Defer()
     end
     if not (live or planning) then
-        if profit then
+        if profit and not RecalcComing() then
             window:Refresh()
         end
         return

@@ -15,7 +15,8 @@ local W = require("scripts.lib.window")
 local fakeui = require("scripts.lib.fakeui")
 local T = require("scripts.lib.check").new()
 
-local PROFIT_FILES = { "Modules/Profit/Report.lua", "Modules/Profit/Engine.lua", "Modules/Profit/Profit.lua" }
+local PROFIT_FILES = { "Modules/Profit/Report.lua", "Modules/Profit/Engine.lua", "Modules/Profit/Items.lua",
+    "Modules/Profit/Profit.lua" }
 
 -- The recipes and prices of the reports (as in test_profit_view) -------------------
 
@@ -74,18 +75,34 @@ local function load(opts)
         end,
     }
     local E = addon.ProfitEngine
+    -- env.realItems: item ids whose facts are asked of the real ProfitItems, and
+    -- the names then read by the real name reader (env.itemNames through the client).
     addon.Profit.Judgement = function(profKey, _, _, o)
         env.judges = env.judges + 1
+        local names, nameless, waiting = NameOf, {}, nil
+        if env.realItems then
+            local Items = addon.ProfitItems
+            Items:BeginRun()
+            local met = {}
+            for _, id in ipairs(env.realItems) do met[id] = Items:Facts(id) or false end
+            names, nameless, waiting = addon.Profit.NameReader(met)
+        end
+        local function PriceOf(id)
+            local house = addon.CharStore:Get().profitHouse
+            local own = env.yoursAt and house and env.yoursAt[house]
+            return (own and own[id]) or (env.prices or PRICES)[id] or { kind = "none", source = "none" }
+        end
         local result = E.Judge({
             mode = o.mode, minLeave = o.minLeave, cutPercent = 5, staleDays = 3,
             recipes = RECIPES, judge = JUDGE,
-            price = function(id) return PRICES[id] or { kind = "none", source = "none" } end,
+            price = PriceOf,
             market = function() return { kind = "none", source = "none" } end,
             facts = function(id) return { sell = SELL[id] or 0, bind = 0 } end,
             bound = function() return false end,
             stock = STOCK,
         })
-        local head = { mode = o.mode, minLeave = o.minLeave, book = { learned = #JUDGE }, loading = 0, names = NameOf,
+        local head = { mode = o.mode, minLeave = o.minLeave, book = { learned = #JUDGE }, loading = 0, names = names,
+            nameless = nameless, namelessSet = waiting,
             sources = { auctionator = true }, todayCount = 4, marketCount = 4, yoursCount = 0 }
         return result, head, STOCK
     end
@@ -530,7 +547,6 @@ local function withEvents(env, opts)
     _G.strlower = string.lower
     assert(loadfile("Core/Init.lua"))("LazyProf", addon)
     env.planner, env.scans, env.redraws, env.levelRefresh = 0, 0, 0, 0
-    env.loading = 0
     local P = addon.Pathfinder
     P.Calculate = function()
         env.planner = env.planner + 1
@@ -549,7 +565,17 @@ local function withEvents(env, opts)
         env.scans = env.scans + 1
         return scan(...)
     end
-    addon.ProfitItems = { LoadingCount = function() return env.loading end }
+    if not opts.realItems then
+        addon.ProfitItems = { LoadingCount = function() return #(env.loadingIds or {}) end,
+            LoadingIds = function() return env.loadingIds or {} end }
+    end
+    env.factsAsked, env.itemFacts, env.itemNames = {}, {}, {}
+    addon.Client.ItemFacts = function(_, id)
+        env.factsAsked[id] = (env.factsAsked[id] or 0) + 1
+        return env.itemFacts[id]
+    end
+    addon.Client.GetItemInfo = function(_, id) return env.itemNames[id] end
+    addon.Client.AuctionHouseKey = function() return env.newHouse end
     addon.SaleValue.OnItemInfo = function() return false end
     addon.PriceManager.OnAuctionHouseVisited = function() end
     local render = env.window.Render
@@ -600,12 +626,15 @@ T.section("events at the cap, the Profit tab shown", function()
     addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 4304, true)
     settle(env)
     T.eq("a reagent whose icon waits: a redraw only", counts(env), "judges=0 redraws=1 scans=0 planner=0")
-    env.redraws = 0
-    env.loading = 2
+    env.loadingIds = { 12345, 12346 }
+    addon.Profit:Invalidate()
+    window:Render()
+    env.judges, env.redraws = 0, 0
     for _ = 1, 3 do addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 12345, true) end
     settle(env)
-    T.eq("items loading: one judgement, one redraw", counts(env), "judges=1 redraws=1 scans=0 planner=0")
-    env.loading = 0
+    T.eq("an item the judgement waits for, three events: one judgement, one redraw", counts(env),
+        "judges=1 redraws=1 scans=0 planner=0")
+    env.loadingIds = nil
 
     env.judges, env.redraws = 0, 0
     env.open = false
@@ -675,7 +704,6 @@ T.section("events below the cap", function()
     T.eq("bag change, Crafts: the leveling refresh, no judgement", counts(base),
         "judges=0 redraws=1 scans=1 planner=0")
     base.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 4304, true)
-    base.loading = 1
     base.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 4305, true)
     settle(base)
     T.eq("item data, Crafts: nothing judged", base.judges, 0)
@@ -691,12 +719,14 @@ T.section("events below the cap", function()
     settle(env)
     T.eq("bag change: the leveling refresh as today and one judgement", counts(env),
         "judges=1 redraws=1 scans=1 planner=0")
+    env.loadingIds = { 12345 }
+    env.addon.Profit:Invalidate()
+    env.window:Render()
     env.judges, env.redraws, env.scans = 0, 0, 0
-    env.loading = 1
     env.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 12345, true)
     settle(env)
-    T.eq("item data loading: one judgement, no planner", counts(env), "judges=1 redraws=1 scans=0 planner=0")
-    env.loading = 0
+    T.eq("item data waited for: one judgement, no planner", counts(env), "judges=1 redraws=1 scans=0 planner=0")
+    env.loadingIds = nil
     env.judges, env.redraws = 0, 0
     env.addon.ProfitTab:CommitPrice(env.window, 4304, "4s")
     env.addon.ProfitTab:OnSort(env.window, "return")
@@ -710,7 +740,6 @@ T.section("the Profit tab not shown at the cap: nothing judges", function()
     local env = withEvents(load(), { tab = 2 })
     T.eq("Shopping shown", env.window.tab, "shopping")
     env.addon:OnBagUpdate("BAG_UPDATE", 0)
-    env.loading = 1
     env.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 4304, true)
     env.addon:OnAuctionHouseClosed()
     env.open = false
@@ -725,12 +754,105 @@ end)
 T.section("the option off: every event as today", function()
     local env = withEvents(load({ view = false }))
     env.addon:OnBagUpdate("BAG_UPDATE", 0)
-    env.loading = 1
     env.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 4304, true)
     env.addon:ProfitInputChanged("vendor price")
     settle(env)
     T.eq("bag change at the cap without a path: no refresh, no judgement", counts(env),
         "judges=0 redraws=0 scans=0 planner=0")
+end)
+
+T.section("item data: only what the kept judgement waits for, and only when it arrived", function()
+    local FAIL, LATE = 9101, 9102
+    local env = load()
+    env.realItems = { FAIL, LATE }
+    env = withEvents(env, { realItems = true })
+    for id, name in pairs(NAMES) do env.itemNames[id] = name end
+    env.addon.Profit:Invalidate()
+    env.window:Render()
+    T.eq("judged with two items loading", env.addon.ProfitItems:LoadingCount(), 2)
+    env.judges, env.redraws = 0, 0
+    for i = 1, 25 do
+        env.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 50000 + i, true)
+        env.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", FAIL, false)
+    end
+    settle(env)
+    T.eq("50 events of unrelated items and of an item never served: no judgement", env.judges, 0)
+    T.eq("... and no redraw", env.redraws, 0)
+    env.itemFacts[LATE] = { sell = 100, bind = 0 }
+    env.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", LATE, true)
+    env.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 50001, true)
+    settle(env)
+    T.eq("the item waited for arrives: one judgement", env.judges, 1)
+    env.judges = 0
+    for i = 1, 10 do env.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", FAIL, false) end
+    env.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", LATE, true)
+    settle(env)
+    T.eq("after it: the failing item and the answered one judge nothing", env.judges, 0)
+end)
+
+T.section("a name that arrives after the judgement, nothing loading", function()
+    local env = load()
+    env.realItems = {}
+    env = withEvents(env, { realItems = true })
+    for id, name in pairs(NAMES) do if id ~= 4304 and id ~= 9102 then env.itemNames[id] = name end end
+    env.prices = {}
+    for id, info in pairs(PRICES) do env.prices[id] = info end
+    env.prices[9102] = nil   -- the Never Cloak cannot be judged: "no price for <Auction Dye>"
+    env.addon.Profit:Invalidate()
+    env.window:Render()
+    T.eq("nothing loading", env.addon.ProfitItems:LoadingCount(), 0)
+    T.check("the chip without the name", (chipsText(env.window) or ""):find("16 item 4304", 1, true) ~= nil,
+        chipsText(env.window))
+    local function reasonText()
+        for _, row in ipairs(env.window.list.rows) do
+            local d = row.desc
+            for _, field in ipairs({ "sub", "text" }) do
+                if type(d[field]) == "string" and d[field]:find("9102", 1, true) then return d[field] end
+                if type(d[field]) == "string" and d[field]:find("Auction Dye", 1, true) then return d[field] end
+            end
+        end
+    end
+    for _, row in ipairs(env.window.list.rows) do
+        if row.desc.kind == "group" and row.desc.fold then env.addon.ProfitTab:OnFold(env.window, row.desc.fold) end
+    end
+    T.check("a reason line names the item by number", (reasonText() or ""):find("item 9102", 1, true) ~= nil,
+        tostring((reasonText())))
+    env.judges, env.redraws = 0, 0
+    env.itemNames[4304], env.itemNames[9102] = "Thick Leather", "Auction Dye"
+    env.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 4304, true)
+    env.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 9102, true)
+    settle(env)
+    T.eq("one judgement for the two names", env.judges, 1)
+    T.check("the chip names it", (chipsText(env.window) or ""):find("16 Thick Leather", 1, true) ~= nil,
+        chipsText(env.window))
+    T.check("the reason line names it", (reasonText() or ""):find("Auction Dye", 1, true) ~= nil,
+        tostring((reasonText())))
+end)
+
+T.section("the auction house opened with another key", function()
+    local env = withEvents(load())
+    env.yoursAt = { ["eu-pvp Horde"] = { [4304] = { kind = "market", price = 400, source = "yours", yours = true,
+        ageDays = 0, tooOld = false, disagree = false } } }
+    T.eq("today's price before", plain(rowWithText(env.window, "16 Thick Leather").desc.cols[2]), "4s 99c")
+    env.newHouse = "eu-pvp Horde"
+    env.addon:OnAuctionHouseShown()
+    settle(env)
+    T.eq("one judgement, one redraw", env.judges .. "/" .. env.redraws, "1/1")
+    T.eq("the own price of the new house", plain(rowWithText(env.window, "16 Thick Leather").desc.cols[2]), "4s")
+end)
+
+T.section("a craft that gains a skill point below the cap: one judgement", function()
+    local env = withEvents(load(), { below = true, tab = 3 })
+    env.addon:OnBagUpdate("BAG_UPDATE", 0)
+    env.addon:ScheduleRecalculation("skill changed")
+    settle(env)
+    T.eq("one judgement", env.judges, 1)
+    T.eq("the leveling side as today: one scan, one plan", env.scans .. "/" .. env.planner, "1/1")
+    env.judges = 0
+    env.addon:OnBagUpdate("BAG_UPDATE", 0)
+    env.addon:ScheduleItemInfoRecalc()
+    settle(env)
+    T.eq("with the item-data recalculation on its way: one judgement", env.judges, 1)
 end)
 
 T.finish()
