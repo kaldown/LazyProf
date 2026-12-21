@@ -581,22 +581,61 @@ T.section("your price", function()
     env.run("20s")
     T.check("yours: the report shows the own price with its label", env.text:find(
         "  16 x Thick Leather at 3s 60c (your price, typed 1970-01-01) market |", 1, true) ~= nil, env.text)
-    T.check("yours: counted as of today", env.has("prices: Auctionator=yes TSM=no; auction prices of today from "
-        .. "Auctionator: 3 of the 3 reagents of these recipes that have an auction price"), env.text)
+    T.check("yours: counted apart from Auctionator", env.has("prices: Auctionator=yes TSM=no; auction prices of today from "
+        .. "Auctionator: 2 of the 3 reagents of these recipes that have an auction price; your own prices: 1"), env.text)
 
     local addon = env.addon
     _G.LibStub = function() return { NewAddon = function(_, a) return a end } end
     assert(loadfile("Core/Init.lua"))("LazyProf", addon)
     addon.Print = function(_, msg) env.printed[#env.printed + 1] = msg end
     addon.ShowDiagnosticOutput = function(_, text) env.text = text end
-    local init = io.open("Core/Init.lua"):read("*a")
-    T.check("yours: AUCTION_HOUSE_SHOW is registered", init:find('self:RegisterEvent("AUCTION_HOUSE_SHOW", "OnAuctionHouseShown")', 1, true) ~= nil)
     T.eq("yours: AUCTION_HOUSE_SHOW is handled", addon.OnAuctionHouseShown ~= nil, true)
     addon:OnAuctionHouseShown()
     T.eq("yours: the auctioneer's house is noted", addon.CharStore:Get().profitHouse, "eu-pvp Horde")
+    local debugs = {}
+    addon.Debug = function(_, category, msg) debugs[#debugs + 1] = category .. ": " .. msg end
+    local key = addon.Client.AuctionHouseKey
+    addon.Client.AuctionHouseKey = function() return nil end
+    addon:OnAuctionHouseShown()
+    T.eq("yours: a house not known keeps the one noted", addon.CharStore:Get().profitHouse, "eu-pvp Horde")
+    T.check("yours: and says so in one debug line", #debugs == 1 and debugs[1]:find("^pricing: ") ~= nil, debugs[1])
+    addon.Client.AuctionHouseKey = key
     env.run("20s")
     T.check("yours: the Horde house does not see the Alliance price", env.text:find(
         "  16 x Thick Leather at 3s 50c (Auctionator, today) market |", 1, true) ~= nil, env.text)
+end)
+
+T.section("your price is a price to buy at, never a sale price", function()
+    local env = Setup()
+    env.addon.db.global.profitYourPrices = {}
+    env.addon.Client.AuctionHouseKey = function() return "eu-pvp Alliance" end
+    env.window.leatherworking[10482].learned = true
+    env.auction[RAW_HIDE], env.auction[SALT] = 300, 20
+    env.facts[HIDE] = { sell = 0, bind = 0 }
+    T.check("sale side: set", env.addon.ProfitPrices:SetYours(HIDE, 300) == true)
+    env.run("auction 0c")
+    if arg and arg[1] == "show" then print(env.text) end
+    T.check("sale side: Cured Thick Hide sells at its market price, not the typed one",
+        env.text:find("Cured Thick Hide: costs 3s 20c sells for 11s 87c (Auctionator, today)", 1, true) ~= nil, env.text)
+    T.check("sale side: as a reagent it costs the typed price",
+        env.text:find("  2 x Cured Thick Hide at 3s (your price, typed 1970-01-01)", 1, true) ~= nil, env.text)
+
+    -- Too old and disputed as its market source says.
+    env.age[HIDE] = 5
+    _G.TSM_API = { GetCustomPriceValue = function(source, item)
+        if source == "DBMinBuyout" and item == "i:" .. HIDE then return 5000 end
+    end }
+    env.run("auction 0c")
+    if arg and arg[1] == "show" then print(env.text) end
+    local Prices = env.addon.ProfitPrices
+    local sale, buy = Prices:Market(HIDE), Prices:Lookup(HIDE)
+    T.check("sale side: the market reading keeps its source, age and dispute",
+        sale.yours == nil and sale.price == 5000 and sale.disagree == true and sale.dearer == 5000, sale.source)
+    T.check("sale side: the cost reading is the typed price, not disputed",
+        buy.yours == true and buy.price == 300 and buy.disagree == false and buy.tooOld == false, buy.source)
+    T.check("sale side: no sale at the typed price in the report",
+        env.text:find("Cured Thick Hide: costs [^\n]* sells for 2s 85c", 1) == nil, env.text)
+    _G.TSM_API = nil
 end)
 
 T.finish()

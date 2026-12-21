@@ -151,18 +151,20 @@ local function ReagentIds(judge, recipes)
     return ids
 end
 
--- How many of the items have an auction price, and how many of those are
--- Auctionator's of today (no other source tells the age).
+-- How many of the items have an auction-side price to buy at (own prices
+-- included), how many of those are Auctionator's of today (no other source
+-- tells the age), and how many are the player's own.
 local function CountPrices(itemIds)
-    local today, market = 0, 0
+    local today, market, yours = 0, 0, 0
     for _, itemId in ipairs(itemIds) do
-        local info = LazyProf.ProfitPrices:Market(itemId)
+        local info = LazyProf.ProfitPrices:BuyMarket(itemId)
         if info.kind == "market" then
             market = market + 1
-            if info.ageDays == 0 then today = today + 1 end
+            if info.yours then yours = yours + 1
+            elseif info.ageDays == 0 then today = today + 1 end
         end
     end
-    return today, market
+    return today, market, yours
 end
 
 local function BookFacts(book, recipes, reagentIds, met)
@@ -253,7 +255,7 @@ local function Report(profKey, book, how, opts)
     })
 
     local reagentIds = ReagentIds(judge, recipes)
-    local today, market = CountPrices(reagentIds)
+    local today, market, yours = CountPrices(reagentIds)
     local books, oldBooks = SavedBooks()
     local names, nameless = NameReader(met)
     local head = {
@@ -273,6 +275,7 @@ local function Report(profKey, book, how, opts)
         sources = Prices:Sources(),
         todayCount = today,
         marketCount = market,
+        yoursCount = yours,
         bagsOnly = (stockMeta or {}).bagsOnly,
         loading = Items:LoadingCount(),
         cooldownCalls = book.cooldownCalls,

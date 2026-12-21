@@ -9,7 +9,9 @@
 -- head = { profession, mode = "vendor" | "auction", minLeave, crafts,
 --          book = { build, count, learned, ms, savedAt }, books = { name, ... },
 --          oldBooks = { name, ... } (of another game build or reader, not used),
---          sources = { auctionator, tsm }, todayCount, marketCount, bagsOnly,
+--          sources = { auctionator, tsm }, todayCount (Auctionator's of today, own
+--          prices not among them), marketCount (reagents with an auction-side
+--          price, own prices included), yoursCount (own prices, 0 or nil: none), bagsOnly,
 --          loading, cooldownCalls = { recipe, spell }, names(itemId) -> s,
 --          facts = { withOutput, several, range, cooldown,
 --                    cooldowns = { { name, by }, ... }, notItem, has10482,
@@ -167,7 +169,8 @@ local function HeadLines(result, head, out)
     else
         out[#out + 1] = "prices: Auctionator=" .. YesNo(head.sources.auctionator) .. " TSM=" ..
             YesNo(head.sources.tsm) .. "; auction prices of today from Auctionator: " .. head.todayCount ..
-            " of the " .. head.marketCount .. " reagents of these recipes that have an auction price"
+            " of the " .. head.marketCount .. " reagents of these recipes that have an auction price" ..
+            (((head.yoursCount or 0) > 0) and ("; your own prices: " .. head.yoursCount) or "")
     end
     if (head.loading or 0) > 0 then
         out[#out + 1] = "items or names loading: " .. head.loading .. " - run the command again in a moment"

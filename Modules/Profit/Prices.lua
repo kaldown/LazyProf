@@ -4,9 +4,11 @@
 -- average (TSM DBMarket, region values) and never a stand-in.
 --
 --   ProfitPrices:BeginRun()        forget what the last run read
---   ProfitPrices:Lookup(itemId)    PriceInfo of a reagent: fixed first, else market
---   ProfitPrices:Market(itemId)    PriceInfo from the auction readers only
---                                  (what a crafted item sells for at auction)
+--   ProfitPrices:Lookup(itemId)    PriceInfo of a reagent to buy: fixed first, else BuyMarket
+--   ProfitPrices:BuyMarket(itemId) PriceInfo of a reagent from the auction side, the
+--                                  player's own price first (cost side only)
+--   ProfitPrices:Market(itemId)    PriceInfo from the auction readers only, never the
+--                                  player's own price (what a crafted item sells for)
 --   ProfitPrices:Sources()         { auctionator = bool, tsm = bool }
 --   ProfitPrices:HouseKey()        the auction house own prices belong to: the one
 --                                  visited last (CharStore profitHouse), else the
@@ -26,9 +28,11 @@
 -- vendor price. The account-wide merchant memory is never read here.
 -- Your price: db.global.profitYourPrices[houseKey][itemId] = { price, day }
 -- (day = floor(Client:Now() / 86400), the day it was typed). Read only here:
--- the leveling planner's price chain never sees it. It is the first market
--- reader, counts as of today, is never too old and never disputed; a vendor's
--- fixed price still wins over it.
+-- the leveling planner's price chain never sees it. It is a price to BUY a
+-- reagent at: the first reader of MARKET_ORDER for Lookup / BuyMarket only,
+-- never for Market (a sale price is never what the player typed). It counts as
+-- of today, is never too old and never disputed; a vendor's fixed price still
+-- wins over it.
 -- Market: the first reader of MARKET_ORDER that answers. An Auctionator price
 -- whose age is not known is not today's: it comes after TSM and is too old.
 -- `disagree`: Auctionator's price and TSM's minimum buyout both exist and
@@ -39,6 +43,7 @@ local ProfitPrices = {}
 LazyProf.ProfitPrices = ProfitPrices
 
 local memo = {}         -- [itemId] = PriceInfo from Lookup, for one run
+local buyMemo = {}      -- [itemId] = PriceInfo from BuyMarket, for one run
 local marketMemo = {}   -- [itemId] = PriceInfo from Market, for one run
 
 local function Provider(name)
@@ -81,6 +86,12 @@ local function DayText(day)
 end
 ProfitPrices.DayText = DayText
 
+-- A whole, finite number of copper, at least 1.
+local function Copper(value)
+    return type(value) == "number" and value == value and value >= 1 and value < math.huge
+        and value == math.floor(value)
+end
+
 local function YourPrices()
     local db = LazyProf.db
     local global = db and db.global
@@ -100,9 +111,11 @@ end
 function ProfitPrices:Yours(itemId)
     local house = self:HouseKey()
     local all = house and YourPrices()
-    local entry = all and all[house] and all[house][itemId]
-    if entry and entry.price and entry.price >= 1 then
-        return { price = entry.price, day = entry.day }
+    local houseTable = all and all[house]
+    local entry = type(houseTable) == "table" and houseTable[itemId] or nil
+    -- A hand-edited file may hold anything: only a whole number of copper counts.
+    if type(entry) == "table" and Copper(entry.price) then
+        return { price = entry.price, day = type(entry.day) == "number" and entry.day or nil }
     end
     return nil
 end
@@ -111,7 +124,7 @@ function ProfitPrices:SetYours(itemId, copper)
     local house = self:HouseKey()
     local all = YourPrices()
     if not (house and all) then return false, "noHouse" end
-    if copper ~= nil and not (type(copper) == "number" and copper >= 1) then
+    if copper ~= nil and not Copper(copper) then
         return false, "notPositive"
     end
     if copper == nil then
@@ -159,6 +172,7 @@ ProfitPrices.READERS = {
 
 function ProfitPrices:BeginRun()
     memo = {}
+    buyMemo = {}
     marketMemo = {}
 end
 
@@ -167,7 +181,8 @@ local function Info(kind, price, source, ageDays, tooOld, disagree)
              tooOld = tooOld and true or false, disagree = disagree and true or false }
 end
 
-local function ReadMarket(itemId)
+-- withYours: the player's own price is read (cost side only).
+local function ReadMarket(itemId, withYours)
     local disagree, dearer = false, nil
     local pm = LazyProf.PriceManager
     if pm and pm.Disagree then
@@ -177,7 +192,7 @@ local function ReadMarket(itemId)
     end
     for _, name in ipairs(ProfitPrices.MARKET_ORDER) do
         local reader = ProfitPrices.READERS[name]
-        if reader then
+        if reader and (withYours or name ~= "yours") then
             local price, ageDays, label = reader(itemId)
             if price and price > 0 and name == "yours" then
                 -- The player's own price: of today, never disputed.
@@ -224,8 +239,17 @@ end
 function ProfitPrices:Market(itemId)
     local info = marketMemo[itemId]
     if not info then
-        info = ReadMarket(itemId)
+        info = ReadMarket(itemId, false)
         marketMemo[itemId] = info
+    end
+    return info
+end
+
+function ProfitPrices:BuyMarket(itemId)
+    local info = buyMemo[itemId]
+    if not info then
+        info = ReadMarket(itemId, true)
+        buyMemo[itemId] = info
     end
     return info
 end
@@ -233,7 +257,7 @@ end
 function ProfitPrices:Lookup(itemId)
     local info = memo[itemId]
     if not info then
-        info = ReadFixed(itemId) or self:Market(itemId)
+        info = ReadFixed(itemId) or self:BuyMarket(itemId)
         memo[itemId] = info
     end
     return info

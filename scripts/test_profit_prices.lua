@@ -278,7 +278,7 @@ T.section("your price", function()
     T.check("yours: first among auction prices (350 over Auctionator 300)",
         info.kind == "market" and info.price == 350 and info.source == "your price, typed 1970-01-02"
             and info.ageDays == 0 and info.yours == true and info.tooOld == false, show(info))
-    T.check("yours: Market reads it too", Prices:Market(LEATHER).price == 350)
+    T.check("yours: Market (a sale price) does not read it", Prices:Market(LEATHER).price == 300)
 
     T.eq("yours: day text of a leap day", Prices.DayText(11016), "2000-02-29")
     T.eq("yours: day text of today", Prices.DayText(20808), "2026-12-21")
@@ -319,6 +319,13 @@ T.section("your price", function()
     T.check("yours: change", Prices:SetYours(LEATHER, 400) == true)
     T.eq("yours: a change is seen at once", Prices:Lookup(LEATHER).price, 400)
 
+    -- Cost side only: Market (the sale price) never reads it.
+    Prices:BeginRun()
+    T.eq("yours: Market is the auction price", Prices:Market(LEATHER).price, 300)
+    T.check("yours: Market is not yours", Prices:Market(LEATHER).yours == nil)
+    T.eq("yours: BuyMarket is yours", Prices:BuyMarket(LEATHER).price, 400)
+    T.eq("yours: Lookup is yours", Prices:Lookup(LEATHER).price, 400)
+
     -- Refused.
     local ok, why = Prices:SetYours(LEATHER, 0)
     T.check("yours: 0 refused", ok == false and why == "notPositive", tostring(why))
@@ -326,7 +333,30 @@ T.section("your price", function()
     T.check("yours: -5 refused", ok == false and why == "notPositive", tostring(why))
     ok, why = Prices:SetYours(LEATHER, 0.5)
     T.check("yours: under a copper refused", ok == false and why == "notPositive", tostring(why))
+    for _, bad in ipairs({ { "huge", math.huge }, { "NaN", 0 / 0 }, { "1.5", 1.5 }, { "text", "350" } }) do
+        ok, why = Prices:SetYours(LEATHER, bad[2])
+        T.check("yours: " .. bad[1] .. " refused", ok == false and why == "notPositive", tostring(why))
+    end
     T.eq("yours: unchanged after a refusal", Prices:Yours(LEATHER).price, 400)
+    -- A hand-edited file.
+    local saved = prices()[HOUSE][LEATHER]
+    for _, bad in ipairs({ { "text price", { price = "350", day = 1 } }, { "not a table", 350 },
+                           { "NaN price", { price = 0 / 0, day = 1 } }, { "day as text", { price = 350, day = "x" } } }) do
+        prices()[HOUSE][LEATHER] = bad[2]
+        Prices:BeginRun()
+        local okRead, mineRead = pcall(Prices.Yours, Prices, LEATHER)
+        local okLookup, infoRead = pcall(Prices.Lookup, Prices, LEATHER)
+        T.check("yours: hand-edited " .. bad[1] .. " gives no error", okRead and okLookup, tostring(mineRead))
+        if bad[1] == "day as text" then
+            T.check("yours: hand-edited day as text keeps the price", mineRead and mineRead.price == 350
+                and infoRead.source == "your price, typed on a day not known", infoRead and infoRead.source)
+        else
+            T.check("yours: hand-edited " .. bad[1] .. " is no price", mineRead == nil and infoRead.price == 300,
+                tostring(infoRead and infoRead.price))
+        end
+    end
+    prices()[HOUSE][LEATHER] = saved
+    Prices:BeginRun()
 
     -- Cleared.
     T.check("yours: clear", Prices:SetYours(LEATHER, nil) == true)

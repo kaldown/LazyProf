@@ -97,7 +97,13 @@ end
 -- house. Nothing is planned here.
 function LazyProf:OnAuctionHouseShown()
     if not (self.Client and self.Client.AuctionHouseKey and self.CharStore) then return end
-    self.CharStore:Get().profitHouse = self.Client:AuctionHouseKey(true)
+    local house = self.Client:AuctionHouseKey(true)
+    if not house then
+        -- Keep the house known before rather than forget it.
+        self:Debug("pricing", "auction house shown, but its key is not known; own prices stay with the house noted before")
+        return
+    end
+    self.CharStore:Get().profitHouse = house
     if self.Profit and self.Profit.Invalidate then
         self.Profit:Invalidate()
     end
