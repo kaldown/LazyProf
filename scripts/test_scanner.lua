@@ -485,6 +485,47 @@ T.section("profit settings", function()
     end
 end)
 
+-- The real AceDB (Libs/Ace3) merges the real defaults into a saved profile and
+-- resets the database the way "Reset All Settings" does.
+T.section("profit settings against the real saved-settings library", function()
+    local savedLibStub, savedDb, savedRecalc = _G.LibStub, LazyProf.db, LazyProf.Recalculate
+    _G.GetLocale = function() return "enUS" end
+    _G.UnitNameUnmodified = function() return "Tester" end
+    _G.GetNormalizedRealmName = function() return "Realm" end
+    _G.GetCurrentRegion = function() return 1 end
+    _G.strlenutf8 = function(x) return #x end
+    _G.GetCurrentRegionName = function() return "US" end
+    _G.UnitName = function() return "Tester" end
+    _G.GetRealmName = function() return "Realm" end
+    _G.UnitClass = function() return "Warrior", "WARRIOR" end
+    _G.UnitRace = function() return "Human", "Human" end
+    _G.UnitFactionGroup = function() return "Alliance" end
+    _G.LibStub = nil
+    for _, f in ipairs({ "Libs/Ace3/LibStub/LibStub.lua", "Libs/Ace3/CallbackHandler-1.0/CallbackHandler-1.0.lua",
+            "Libs/Ace3/AceDB-3.0/AceDB-3.0.lua" }) do
+        assert(loadfile(f))("x", {})
+    end
+    local sv = {
+        profileKeys = { ["Tester - Realm"] = "Default" },
+        profiles = { Default = { profit = { minLeave = 2500, mode = "auction" } } },
+        global = { profitYourPrices = { a = { [100] = 5 } }, profitBooks = { leatherworking = { count = 3 } } },
+    }
+    _G.LazyProfDB = sv
+    local db = _G.LibStub("AceDB-3.0"):New("LazyProfDB", LazyProf.defaults, true)
+    local p = db.profile.profit
+    T.check("a saved profile keeps minLeave and mode", p.minLeave == 2500 and p.mode == "auction", p.minLeave)
+    T.check("and gains view and sort, with no maxCost", p.view == false and p.sort == "leaves" and p.maxCost == nil)
+    T.check("the saved account data is there before the reset",
+        db.global.profitYourPrices.a and db.global.profitBooks.leatherworking)
+    LazyProf.db = db
+    LazyProf.Recalculate = function() end
+    if LazyProf.ResetSettings then LazyProf:ResetSettings() else db:ResetDB() end
+    T.check("the reset empties the own prices and the read lists",
+        next(db.global.profitYourPrices) == nil and next(db.global.profitBooks) == nil)
+    T.check("the reset brings the profit defaults back", db.profile.profit.minLeave == 1000 and db.profile.profit.mode == "vendor")
+    LazyProf.db, LazyProf.Recalculate, _G.LibStub = savedDb, savedRecalc, savedLibStub
+end)
+
 T.section("options", function()
     fresh()
     local stockOptions = LazyProf.options.args.display.args
