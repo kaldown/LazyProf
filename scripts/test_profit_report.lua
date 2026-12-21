@@ -1,0 +1,344 @@
+-- scripts/test_profit_report.lua
+--
+-- The profit report: result rows of the engine turned into text lines. The
+-- report is pure and is loaded here with an empty addon table. Most checks use
+-- rows built by hand; one runs the real engine on the leggings so a renamed
+-- field cannot pass unnoticed.
+--
+-- Run from the addon root:  lua5.1 scripts/test_profit_report.lua
+
+package.path = "./?.lua;" .. package.path
+local T = require("scripts.lib.check").new()
+
+local LazyProf = {}
+loadfile("Modules/Profit/Engine.lua")("LazyProf", LazyProf)
+loadfile("Modules/Profit/Report.lua")("LazyProf", LazyProf)
+local E, R = LazyProf.ProfitEngine, LazyProf.ProfitReport
+
+local NAMES = {
+    [4304] = "Thick Leather", [8172] = "Cured Thick Hide", [8153] = "Wildvine", [8171] = "Thick Hide",
+    [8150] = "Salt", [8212] = "Wild Leather Leggings", [500] = "Soulbound Gem",
+}
+local function names(id) return NAMES[id] or ("item " .. id) end
+
+local function Head(extra)
+    local head = {
+        profession = "Leatherworking", mode = "vendor", minLeave = 2000,
+        book = { build = "71037", count = 434, learned = 74, ms = 12 },
+        books = {}, sources = { auctionator = true, tsm = false }, todayCount = 3, marketCount = 4,
+        bagsOnly = false, loading = 0, cooldownCalls = { recipe = true, spell = false },
+        names = names,
+        facts = { withOutput = 400, several = 96, range = 5, cooldown = 3, notItem = 2, has10482 = true,
+                  row10572 = { output = 8212, qmin = 1, qmax = 1, cooldown = false, learned = true,
+                               reagents = { { itemId = 4304, count = 16 }, { itemId = 8172, count = 2 } } },
+                  boundMet = { { itemId = 500, bind = 1 } } },
+    }
+    for k, v in pairs(extra or {}) do head[k] = v end
+    return head
+end
+
+local function Has(lines, text)
+    for _, l in ipairs(lines) do if l == text then return true end end
+    return false
+end
+local function Contains(lines, part)
+    for _, l in ipairs(lines) do if l:find(part, 1, true) then return true end end
+    return false
+end
+local function Index(lines, text)
+    for i, l in ipairs(lines) do if l == text then return i end end
+end
+
+local function Result(groups, counts)
+    local g = { earns = {}, falls = {}, unjudged = {}, never = {} }
+    for k, v in pairs(groups or {}) do g[k] = v end
+    return { rows = {}, groups = g, counts = counts or { [0] = 5, [500] = 4, [1000] = 3, [2000] = 2, [5000] = 1 } }
+end
+
+local function Item(itemId, units, kind, price, extra)
+    local item = { itemId = itemId, units = { n = units, d = 1 }, kind = kind, price = price, have = 0,
+                   info = { kind = kind, source = kind == "fixed" and "vendor" or "auctionator", ageDays = 0,
+                            disagree = false } }
+    for k, v in pairs(extra or {}) do item[k] = v end
+    return item
+end
+
+-- The leggings at Z = 2000 (what the engine gives for the owner's prices)
+local function LeggingsRow(extra)
+    local row = {
+        recipe = { id = 10572, name = "Wild Leather Leggings" }, group = "earns",
+        S = 11585, vendorS = 11585, C = 8200, leaves = 3385, leavesAtPay = 2003, room = 1.169,
+        batch = 1, F_b = 0, M_b = 8200, tags = { disagree = false }, stockCrafts = 0,
+        items = {
+            Item(4304, 16, "market", 350, { payAll = 409, paySingle = 436, never = 494 }),
+            Item(8153, 2, "market", 50, { payAll = 7, paySingle = 8, never = 7 }),
+        },
+        made = {},
+    }
+    for k, v in pairs(extra or {}) do row[k] = v end
+    return row
+end
+
+T.section("money", function()
+    T.eq("money: gold silver copper", R.Money(11585), "1g 15s 85c")
+    T.eq("money: zero", R.Money(0), "0c")
+    T.eq("money: zero parts dropped", R.Money(8200), "82s")
+    T.eq("money: negative", R.Money(-8200), "-82s")
+    T.eq("money: gold and copper", R.Money(10005), "1g 5c")
+end)
+
+T.section("head", function()
+    local lines = R.Lines(Result(), Head())
+    T.eq("head: line 1", lines[1], "diag profit: Leatherworking sell to=vendor a craft must leave at least 20s")
+    T.eq("head: line 2 read", lines[2], "book: build 71037 recipes=434 learned=74 read in 12 ms")
+    local saved = R.Lines(Result(), Head({ book = { build = "71037", count = 434, learned = 74, savedAt = "2026-12-20" } }))
+    T.eq("head: line 2 saved", saved[2], "book: build 71037 recipes=434 learned=74 saved book of 2026-12-20")
+    T.eq("head: line 3", lines[3], "prices: Auctionator=yes TSM=no Auctionator prices of today: 3 of 4 reagents")
+    T.eq("head: pay at most line", lines[4], "pay at most: from today's prices; the figures of one recipe belong together")
+    T.eq("head: counts", lines[5], "leave at least today: 0c 5, 5s 4, 10s 3, 20s 2, 50s 1")
+    T.eq("head: with crafts", R.Lines(Result(), Head({ crafts = 10 }))[1],
+        "diag profit: Leatherworking sell to=vendor a craft must leave at least 20s crafts=10")
+    T.check("head: no loading line when nothing loads", not Contains(lines, "items loading"))
+    T.check("head: loading line", Has(R.Lines(Result(), Head({ loading = 3 })),
+        "items loading: 3 - run the command again in a moment"))
+    T.check("head: saved books line", Has(R.Lines(Result(), Head({ books = { "Alchemy", "Leatherworking" } })),
+        "books saved: Alchemy, Leatherworking - reagents are made only through learned recipes of these; open a profession and run the command to add its book"))
+    T.check("head: no price addon", Has(R.Lines(Result(), Head({ sources = { auctionator = false, tsm = false } })),
+        "prices: no price addon found - install Auctionator or TSM"))
+    T.check("stock: bags only line", Has(R.Lines(Result(), Head({ bagsOnly = true })),
+        "stock: bags only - install Syndicator to count the bank and alts"))
+    T.check("head: no auction line in vendor mode", not Contains(lines, "sell to auction"))
+end)
+
+T.section("earns row", function()
+    local lines = R.Lines(Result({ earns = { LeggingsRow() } }), Head())
+    T.check("earns row: leggings at Z=2000",
+        Has(lines, "Wild Leather Leggings: costs 82s sells for 1g 15s 85c leaves 20s 3c to 33s 85c room +16%"))
+    T.check("item line: pay at most buying all 4s 9c | if only this one is missing 4s 36c | never above, buying all, 4s 94c",
+        Contains(lines, "pay at most buying all 4s 9c | if only this one is missing 4s 36c | never above, buying all, 4s 94c"))
+    T.check("item line: whole", Has(lines, "  16 x Thick Leather today 3s 50c (auctionator, today) market | pay at most buying all 4s 9c | if only this one is missing 4s 36c | never above, buying all, 4s 94c | have 0"))
+    T.check("earns row: title", Has(lines, "== Earns today (1) =="))
+    T.check("wording: no limit", not Contains(lines, "limit"))
+
+    local row = LeggingsRow()
+    row.items[2].paySingle = 0
+    row.items[2].payAll = -3
+    local l2 = R.Lines(Result({ earns = { row } }), Head())
+    T.check("single at or below 0 shows -", Contains(l2, "if only this one is missing - |"))
+    T.check("pay at most below 0 shows -", Contains(l2, "buying all - | if only"))
+
+    local dis = LeggingsRow()
+    dis.items[1].info.disagree = true
+    T.check("item line: sources disagree is marked",
+        Contains(R.Lines(Result({ earns = { dis } }), Head()), "(auctionator, today) sources disagree market"))
+
+    local noInfo = LeggingsRow()
+    noInfo.items[1].info = nil
+    T.check("item line: no info", Contains(R.Lines(Result({ earns = { noInfo } }), Head()), "today 3s 50c market"))
+
+    local old = LeggingsRow()
+    old.items[1].info.ageDays = 2
+    T.check("item line: age shown", Contains(R.Lines(Result({ earns = { old } }), Head()), "(auctionator, 2 days old)"))
+end)
+
+T.section("falls row", function()
+    local row = LeggingsRow({ group = "falls", leaves = 500, room = 0.9, above = { 4304 } })
+    local lines = R.Lines(Result({ falls = { row } }), Head())
+    T.check("falls row: room below zero", Has(lines, "Wild Leather Leggings: costs 82s sells for 1g 15s 85c leaves 5s room -10%"))
+    T.check("falls row names the reagents above their pay at most", Has(lines, "  above pay at most: Thick Leather"))
+    T.check("falls row: title", Has(lines, "== Earns when prices fall (1) =="))
+end)
+
+T.section("all fixed", function()
+    local row = LeggingsRow({ M_b = 0, F_b = 8200, room = nil, leavesAtPay = nil,
+        items = { Item(8150, 2, "fixed", 100) } })
+    local lines = R.Lines(Result({ earns = { row } }), Head())
+    T.check("all fixed: says so, no room",
+        Has(lines, "Wild Leather Leggings: costs 82s sells for 1g 15s 85c leaves 33s 85c - every reagent has a fixed price, nothing to pay at most"))
+    T.check("fixed and bound item lines have no pay-at-most figures",
+        Has(lines, "  2 x Salt today 1s (vendor) fixed | have 0"))
+    local gem = Item(500, 1, "bound", 300)
+    gem.info = nil
+    local b = LeggingsRow({ items = { gem } })
+    T.check("bound item line has no figures",
+        Has(R.Lines(Result({ earns = { b } }), Head()), "  1 x Soulbound Gem today 3s bound | have 0"))
+end)
+
+T.section("made items, units", function()
+    local row = LeggingsRow({
+        items = { Item(4304, 1, "market", 350, { payAll = 400, paySingle = 410, never = 450 }) },
+        made = {
+            { itemId = 8172, maker = { name = "Cured Thick Hide" }, units = { n = 2, d = 1 }, orBuy = 1500 },
+            { itemId = 8171, maker = { name = "Thick Hide maker" }, units = { n = 1, d = 4 } },
+        },
+    })
+    row.items[1].units = { n = 1, d = 4 }
+    local lines = R.Lines(Result({ earns = { row } }), Head())
+    T.check("made: with orBuy", Has(lines, "  makes 2 x Cured Thick Hide with Cured Thick Hide; or buy it for at most 15s"))
+    T.check("made: without orBuy", Has(lines, "  makes 1/4 x Thick Hide with Thick Hide maker"))
+    T.check("units: fraction", Contains(lines, "  1/4 x Thick Leather today"))
+end)
+
+T.section("stock", function()
+    local row = LeggingsRow({ stockCrafts = 3, boundCrafts = { crafts = 4, items = { 500 } } })
+    local lines = R.Lines(Result({ earns = { row } }), Head())
+    T.check("stock: enough for", Has(lines, "  stock: enough for 3 crafts"))
+    T.check("bound: holds for n crafts only",
+        Has(lines, "  holds for 4 crafts only: Soulbound Gem cannot be bought, only what you have counts"))
+    local none = R.Lines(Result({ earns = { LeggingsRow() } }), Head())
+    T.check("stock: no line at 0", not Contains(none, "stock: enough"))
+end)
+
+T.section("totals", function()
+    local row = LeggingsRow({
+        batch = 2, tags = { disagree = false, batch = 2 },
+        boundCrafts = { crafts = 4, items = { 500 } },
+        items = { Item(4304, 16, "market", 350, { have = 8, payAll = 409, paySingle = 436, never = 494 }),
+                  Item(500, 1, "bound", 300, { have = 1 }) },
+        made = { { itemId = 8172, maker = { name = "Cured Thick Hide" }, units = { n = 2, d = 1 } } },
+        totals = { crafts = 5, spendNow = 24500,
+                   items = { [4304] = { need = 80, have = 8, buy = 72 }, [500] = { need = 5, have = 1, buy = 0 },
+                             [8172] = { need = 10, have = 0, buy = 0 } },
+                   makes = { [8172] = { crafts = 10, leftover = 3 } }, short = { 500 } },
+    })
+    local lines = R.Lines(Result({ earns = { row } }), Head())
+    T.check("totals: item", Has(lines, "  for 5 crafts: Thick Leather need 80 have 8 to buy 72"))
+    T.check("totals: bound item has no to buy", Has(lines, "  for 5 crafts: Soulbound Gem need 5 have 1"))
+    T.check("totals: made item", Has(lines, "  for 5 crafts: Cured Thick Hide need 10 have 0 to make 10 crafts of Cured Thick Hide"))
+    T.check("totals: spend now says without", Has(lines, "  You spend now: 2g 45s, without Soulbound Gem"))
+    T.check("totals: cannot be bought", Has(lines, "  cannot be bought: Soulbound Gem"))
+    T.check("totals: left over", Has(lines, "  left over: 3 x Cured Thick Hide"))
+    T.check("totals: figures do not hold",
+        Has(lines, "  the figures of a craft do not hold for 5 crafts: what you hold lasts for 4 crafts; a made reagent comes in whole crafts, so the cost of a craft holds for multiples of 2"))
+    T.check("tags: batch", Has(lines, "  tags: figures hold for crafts in multiples of 2"))
+
+    local ok = LeggingsRow({ totals = { crafts = 3, spendNow = 100, items = {}, makes = {}, short = {} } })
+    local l2 = R.Lines(Result({ earns = { ok } }), Head())
+    T.check("totals: plain spend now", Has(l2, "  You spend now: 1s"))
+    T.check("totals: no warning when the figures hold", not Contains(l2, "do not hold"))
+    T.check("totals: an item missing from the totals prints nothing", not Contains(l2, "for 3 crafts: Thick"))
+end)
+
+T.section("sell instead", function()
+    local row = LeggingsRow({ sellInstead = { reagents = 12000, craft = 11585 } })
+    row.items[1].have = 4
+    T.check("sell instead: printed with a market reagent owned",
+        Has(R.Lines(Result({ earns = { row } }), Head()),
+            "  your reagents sell for more at auction: about 1g 20s a craft after the cut, if they sell (the crafted item brings 1g 15s 85c)"))
+    local none = LeggingsRow({ sellInstead = { reagents = 12000, craft = 11585 } })
+    T.check("sell instead: printed only with a market reagent owned",
+        not Contains(R.Lines(Result({ earns = { none } }), Head()), "sell for more at auction"))
+end)
+
+T.section("tags", function()
+    local row = LeggingsRow({ tags = { disagree = true, cooldown = true, range = { 1, 2 }, needs = { "Anvil", "Forge" } } })
+    T.check("tags: all", Has(R.Lines(Result({ earns = { row } }), Head({ mode = "auction" })),
+        "  tags: cooldown, makes 1-2, sources disagree on the sale price, needs: Anvil, Forge"))
+end)
+
+T.section("unjudged", function()
+    local function Row(reason) return { recipe = { id = 1, name = "X" }, group = "unjudged", reason = reason, items = {}, made = {},
+                                        tags = {}, stockCrafts = 2 } end
+    local function One(reason)
+        return R.Lines(Result({ unjudged = { Row(reason) } }), Head())
+    end
+    T.check("unjudged: no price", Has(One({ kind = "noPrice", itemId = 4304 }),
+        "X: cannot be judged - no price for Thick Leather: scan the auction house, or open the merchant that sells it"))
+    T.check("unjudged: old", Has(One({ kind = "old", itemId = 4304, days = 5 }),
+        "X: cannot be judged - price of Thick Leather is 5 days old: scan the auction house"))
+    T.check("unjudged: old, no age", Has(One({ kind = "old", itemId = 4304 }),
+        "X: cannot be judged - price of Thick Leather has no known age: scan the auction house"))
+    T.check("unjudged: bound", Has(One({ kind = "bound", itemId = 500 }),
+        "X: cannot be judged - Soulbound Gem cannot be bought and you have too few of it"))
+    T.check("unjudged: loading", Has(One({ kind = "loading", itemId = 4304 }),
+        "X: cannot be judged - data for Thick Leather still loading: run the command again"))
+    T.check("unjudged: odd", Has(One({ kind = "odd", odd = "no count" }),
+        "X: cannot be judged - needs something that is not an item, or gives no item count (no count)"))
+    T.check("unjudged: no vendor", Has(One({ kind = "noVendor", itemId = 8212 }), "X: cannot be judged - sells to no vendor"))
+    T.check("unjudged: no stock line", not Contains(One({ kind = "noVendor", itemId = 8212 }), "stock"))
+    T.check("unjudged: title", Has(One({ kind = "noVendor", itemId = 8212 }), "== Cannot be judged (1) =="))
+end)
+
+T.section("never", function()
+    local lines = R.Lines(Result({ never = { { recipe = { id = 2, name = "Dear Thing" }, group = "never", items = {}, made = {}, tags = {} } } }), Head())
+    T.check("never: one line per recipe name", Has(lines, "== Never leaves 20s (1) ==") and Has(lines, "Dear Thing"))
+    T.eq("never: nothing after the name but the facts", lines[Index(lines, "Dear Thing") + 1], "== Book facts (to confirm in game) ==")
+end)
+
+T.section("auction mode", function()
+    local row = LeggingsRow({ S = 14250, vendorS = 11585, leaves = 6050, leavesAtPay = 5000 })
+    local lines = R.Lines(Result({ earns = { row } }), Head({ mode = "auction" }))
+    T.check("auction mode: potential titles and the vendor outcome",
+        Has(lines, "== Earns today, potential (1) ==") and Has(lines, "== Earns when prices fall, potential (0) ==")
+        and Contains(lines, "(if it does not sell: a vendor pays 1g 15s 85c, leaves 33s 85c)"))
+    T.check("auction mode: head line", Contains(lines, "sell to auction: potential - counts the lowest listed price"))
+    T.check("auction mode: head says auction", lines[1]:find("sell to=auction", 1, true) ~= nil)
+    local loss = LeggingsRow({ S = 14250, vendorS = 5000 })
+    T.check("auction mode: the vendor outcome may be a loss",
+        Contains(R.Lines(Result({ earns = { loss } }), Head({ mode = "auction" })), "a vendor pays 50s, leaves -32s)"))
+    local vend = LeggingsRow({ saleNote = "below vendor" })
+    T.check("auction mode: vendor price counted says why",
+        Contains(R.Lines(Result({ earns = { vend } }), Head({ mode = "auction" })), "(sold to a vendor: below vendor)"))
+end)
+
+T.section("book facts", function()
+    local lines = R.Lines(Result(), Head())
+    T.check("book facts block", Has(lines, "== Book facts (to confirm in game) ==")
+        and Has(lines, "recipes with an output item: 400") and Has(lines, "making several a craft: 96")
+        and Has(lines, "with a range: 5")
+        and Has(lines, "with a cooldown: 3 (calls: GetRecipeCooldown=yes GetSpellBaseCooldown=no)")
+        and Has(lines, "with a non-item reagent: 2")
+        and Has(lines, "Cured Thick Hide (10482) in the book: yes")
+        and Has(lines, "Wild Leather Leggings (10572): output=8212 count=1-1 reagents=16 x 4304, 2 x 8172 cooldown=no learned=yes")
+        and Has(lines, "bound reagents met: 500=1"))
+    local f = Head(); f.facts.row10572 = nil; f.facts.boundMet = {}; f.facts.has10482 = false
+    local l2 = R.Lines(Result(), f)
+    T.check("book facts: absent", Has(l2, "Wild Leather Leggings (10572): not in the book") and Has(l2, "bound reagents met: none")
+        and Has(l2, "Cured Thick Hide (10482) in the book: no"))
+end)
+
+T.section("whole report", function()
+    local lines = R.Lines(Result({ earns = { LeggingsRow({ stockCrafts = 2 }) },
+        unjudged = { { recipe = { id = 1, name = "X" }, group = "unjudged", reason = { kind = "noVendor", itemId = 1 },
+                       items = {}, made = {}, tags = {} } } }), Head({ mode = "auction", bagsOnly = true,
+                       books = { "Alchemy" }, loading = 1 }))
+    local bad, limit
+    for _, l in ipairs(lines) do
+        if l:find("[\128-\255]") then bad = l end
+        if l:lower():find("limit", 1, true) then limit = l end
+    end
+    T.check("ascii only: every line", bad == nil, bad)
+    T.check("wording: no \"limit\" anywhere", limit == nil, limit)
+end)
+
+-- The real engine on the leggings: the report reads the fields the engine writes.
+T.section("end to end", function()
+    local NONE = { kind = "none", source = "none", tooOld = false, disagree = false }
+    local function market(p) return { kind = "market", price = p, source = "auctionator", ageDays = 0, tooOld = false, disagree = false } end
+    local prices = { [4304] = market(350), [8172] = market(1250), [8153] = market(50) }
+    local LEGGINGS = { id = 10572, name = "Wild Leather Leggings", learned = true, output = 8212, qmin = 1, qmax = 1,
+                       reagents = { { itemId = 4304, count = 16 }, { itemId = 8172, count = 2 }, { itemId = 8153, count = 2 } } }
+    local ctx = {
+        mode = "vendor", minLeave = 2000, cutPercent = 5, staleDays = 3,
+        recipes = { [10572] = LEGGINGS }, judge = { 10572 },
+        price = function(id) return prices[id] or NONE end,
+        market = function() return NONE end,
+        facts = function(id) return { sell = id == 8212 and 11585 or 0, bind = 0 } end,
+        bound = function() return false end,
+        stock = {}, crafts = nil,
+    }
+    local result = E.Judge(ctx)
+    local lines = R.Lines(result, Head())
+    T.check("end to end: the earns row",
+        Has(lines, "Wild Leather Leggings: costs 82s sells for 1g 15s 85c leaves 20s 3c to 33s 85c room +16%"))
+    T.check("end to end: the item line",
+        Has(lines, "  16 x Thick Leather today 3s 50c (auctionator, today) market | pay at most buying all 4s 9c | if only this one is missing 4s 36c | never above, buying all, 4s 94c | have 0"))
+
+    ctx.crafts, ctx.stock = 3, { [4304] = 10 }
+    local with = R.Lines(E.Judge(ctx), Head({ crafts = 3 }))
+    T.check("end to end: totals", Has(with, "  for 3 crafts: Thick Leather need 48 have 10 to buy 38"))
+    T.check("end to end: spend now", Has(with, "  You spend now: 2g 11s"), table.concat(with, "\n"))
+    for _, l in ipairs(with) do if l:find("[\128-\255]") or l:find("nil", 1, true) then T.check("end to end: clean line", false, l) end end
+end)
+
+T.finish()
