@@ -6,6 +6,9 @@
 --   Profit.ParseAmount(text)       copper | nil, why (an amount as typed)
 --   Profit.ParseArgs(s)            { mode, minLeave, crafts } | nil, what to say
 --   Profit:RunDiagnostic(args)     the command
+--   Profit.Judgement(...)          the judgement as data (report and window)
+--   Profit:Invalidate(), Profit:TabState(profKey, opts)   the Profit tab's
+--                                  state, judged once per changed input
 --
 -- The arguments hold for one run. A run changes no setting and nothing of the
 -- planner's; it saves only what the profit view keeps for itself: the recipe
@@ -229,8 +232,13 @@ local function NameReader(met)
     end, nameless
 end
 
--- The report as lines of text.
-local function Report(profKey, book, how, opts)
+-- The judgement of a profession's learned recipes as data: the engine's result,
+-- the head the report and the window read, and the stock it counted with (the
+-- table given to the engine as ctx.stock). opts = { mode, minLeave, crafts }
+-- (crafts only for the report; the window works its totals out per row).
+-- head.names is read lazily: an item without a name yet that the facts do not
+-- already wait for is added to head.nameless when its name is asked for.
+function Profit.Judgement(profKey, book, how, opts)
     local Prices, Items, Constants = LazyProf.ProfitPrices, LazyProf.ProfitItems, LazyProf.Constants
     Prices:BeginRun()
     Items:BeginRun()
@@ -280,15 +288,109 @@ local function Report(profKey, book, how, opts)
         loading = Items:LoadingCount(),
         cooldownCalls = book.cooldownCalls,
         names = names,
+        nameless = nameless,
         facts = BookFacts(book, recipes, reagentIds, met),
     }
+    return result, head, stock
+end
+
+-- The report as lines of text.
+local function Report(profKey, book, how, opts)
+    local result, head = Profit.Judgement(profKey, book, how, opts)
     local lines = LazyProf.ProfitReport.Lines(result, head)
-    if #nameless > 0 then
+    if #head.nameless > 0 then
         -- Only the written lines tell which names were missing; the count stands above them.
-        head.loading = head.loading + #nameless
+        head.loading = head.loading + #head.nameless
         lines = LazyProf.ProfitReport.Lines(result, head)
     end
     return lines
+end
+
+-- The Profit tab's state ------------------------------------------------------
+--
+--   Profit:Invalidate()             something that changes a figure happened
+--   Profit:TabState(profKey, opts)  state (opts = { mode, minLeave }, each
+--                                   defaulting to profile.profit)
+--
+-- States:
+--   { kind = "ok", result, head, stock, profKey, ms }   ms: time of the judgement
+--                                                       (nil without a clock)
+--   { kind = "notice", key = "selfFound" | "noAddon" }   Pathfinder:Requirement's
+--                                                       checks; text: Text.RequirementNotice
+--   { kind = "noBook", profKey }    no saved book: its window was never opened
+--   { kind = "oldBook", profKey }   a book of another game build or reader
+--   { kind = "error", message }     anything that went wrong inside, as text
+-- An "ok" state is kept until the profession, mode, amount, the shown book's
+-- savedAt or count, or the generation (Invalidate) changes.
+local generation = 0
+local kept   -- { key, state }
+
+function Profit:Invalidate()
+    generation = generation + 1
+end
+
+-- A price of the player's own changes what a craft costs.
+do
+    local Prices = LazyProf.ProfitPrices
+    local setYours = Prices and Prices.SetYours
+    if setYours then
+        function Prices:SetYours(...)
+            local ok, why = setYours(self, ...)
+            if ok then Profit:Invalidate() end
+            return ok, why
+        end
+    end
+end
+
+-- The book of profKey: read from the window when it shows this character's own
+-- list of that profession, else the saved one.
+local function TabBook(profKey)
+    local Client, Book = LazyProf.Client, LazyProf.ProfitBook
+    if Client:IsOpen() and Client:GetLine() == profKey then
+        return Book:Capture(profKey)
+    end
+    return Book:All()[profKey], nil
+end
+
+local function Clock()
+    local clock = _G.debugprofilestop
+    return clock and clock() or nil
+end
+
+local function State(profKey, opts)
+    local notice = LazyProf.Pathfinder:Requirement({}, 0, 0)
+    if notice == "selfFound" or notice == "noAddon" then
+        return { kind = "notice", key = notice }
+    end
+    local book, how = TabBook(profKey)
+    if not book then return { kind = "noBook", profKey = profKey } end
+    if not LazyProf.ProfitBook:Current(book) then return { kind = "oldBook", profKey = profKey } end
+
+    local key = table.concat({ profKey, opts.mode, tostring(opts.minLeave), generation,
+                               tostring(book.savedAt), tostring(book.count) }, "\031")
+    if kept and kept.key == key then return kept.state end
+
+    local started = Clock()
+    local result, head, stock = Profit.Judgement(profKey, book, how, { mode = opts.mode, minLeave = opts.minLeave })
+    local stopped = Clock()
+    local ms = started and stopped and stopped - started or nil
+    local state = { kind = "ok", result = result, head = head, stock = stock, profKey = profKey, ms = ms }
+    kept = { key = key, state = state }
+    LazyProf:Debug("ui", string.format("profit tab: judged %d recipes in %s ms",
+        head.book.learned, ms and string.format("%.0f", ms) or "?"))
+    return state
+end
+
+function Profit:TabState(profKey, opts)
+    local defaults = LazyProf.db.profile.profit
+    opts = { mode = (opts and opts.mode) or defaults.mode,
+             minLeave = (opts and opts.minLeave) or defaults.minLeave }
+    local ok, state = pcall(State, profKey, opts)
+    if not ok then
+        kept = nil
+        return { kind = "error", message = tostring(state) }
+    end
+    return state
 end
 
 function Profit:RunDiagnostic(args)

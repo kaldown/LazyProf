@@ -50,6 +50,7 @@ local function Setup()
         "Modules/Shopping/VendorMemory.lua",
         "Modules/Pricing/Providers/TSM.lua", "Modules/Pricing/Providers/Auctionator.lua",
         "Modules/Pricing/Providers/Vendor.lua", "Modules/Pricing/PriceManager.lua",
+        "Modules/Pathfinder/Pathfinder.lua",
         "Modules/Profit/Book.lua", "Modules/Profit/Prices.lua", "Modules/Profit/Items.lua",
         "Modules/Profit/Engine.lua", "Modules/Profit/Report.lua", "Modules/Profit/Profit.lua",
     })
@@ -636,6 +637,118 @@ T.section("your price is a price to buy at, never a sale price", function()
     T.check("sale side: no sale at the typed price in the report",
         env.text:find("Cured Thick Hide: costs [^\n]* sells for 2s 85c", 1) == nil, env.text)
     _G.TSM_API = nil
+end)
+
+-- The window's view of the same judgement: worked out once per changed input.
+local function CountJudge(env)
+    local E = env.addon.ProfitEngine
+    local judge = E.Judge
+    local calls = { n = 0 }
+    E.Judge = function(ctx) calls.n = calls.n + 1; calls.ctx = ctx; return judge(ctx) end
+    return calls
+end
+
+T.section("tab state: one judgement until something changes", function()
+    local env = Setup()
+    local Profit = env.addon.Profit
+    local calls = CountJudge(env)
+    local debugs = {}
+    env.addon.Debug = function(_, category, msg) debugs[#debugs + 1] = category .. ": " .. msg end
+    local ticks = 0
+    _G.debugprofilestop = function() ticks = ticks + 3.25; return ticks end
+
+    local s = Profit:TabState("leatherworking")
+    T.eq("tab: ok", s.kind, "ok")
+    T.eq("tab: profession", s.profKey, "leatherworking")
+    T.check("tab: rows and head", type(s.result) == "table" and s.head and s.head.profession == "leatherworking", Dump(s.head and s.head.profession))
+    T.check("tab: stock is the one judged with", s.stock == env.stock and calls.ctx.stock == env.stock)
+    T.eq("tab: time of the judgement", s.ms, 3.25)
+    T.eq("tab: debug line", debugs[#debugs], "ui: profit tab: judged 1 recipes in 3 ms")
+    T.eq("tab: defaults from the profile", calls.ctx.mode .. " " .. calls.ctx.minLeave, "vendor 1000")
+    T.eq("tab: no crafts", calls.ctx.crafts, nil)
+    T.eq("tab: judged once", calls.n, 1)
+    T.check("tab: same inputs, same state", Profit:TabState("leatherworking") == s and calls.n == 1, calls.n)
+    T.check("tab: same with the window closed", (function() env.open = false; return Profit:TabState("leatherworking") == s end)() and calls.n == 1, calls.n)
+    env.open = true
+
+    Profit:TabState("leatherworking", { mode = "auction" })
+    T.eq("tab: another mode judges again", calls.n, 2)
+    T.eq("tab: with that mode", calls.ctx.mode, "auction")
+    Profit:TabState("leatherworking", { mode = "auction" })
+    T.eq("tab: and keeps it", calls.n, 2)
+    Profit:TabState("leatherworking", { mode = "auction", minLeave = 2000 })
+    T.eq("tab: another amount judges again", calls.n, 3)
+    T.eq("tab: with that amount", calls.ctx.minLeave, 2000)
+    Profit:Invalidate()
+    Profit:TabState("leatherworking", { mode = "auction", minLeave = 2000 })
+    T.eq("tab: Invalidate judges again", calls.n, 4)
+
+    -- A book read again (a recipe learned, a new build) is never the old judgement.
+    Profit:TabState("leatherworking")
+    T.eq("tab: back to the defaults", calls.n, 5)
+    env.window.leatherworking[10650] = Recipe(10650, "Dragonscale Gauntlets", 8347, { { LEATHER, 24 } })
+    s = Profit:TabState("leatherworking")
+    T.eq("tab: a book read again judges again", calls.n, 6)
+    T.eq("tab: on the new book", s.head.book.count, 3)
+    local saved = env.addon.db.global.profitBooks.leatherworking
+    env.open = false
+    Profit:TabState("leatherworking")
+    T.eq("tab: closed window, same book: kept", calls.n, 6)
+    saved.savedAt = saved.savedAt + 1
+    Profit:TabState("leatherworking")
+    T.eq("tab: a saved book of another time judges again", calls.n, 7)
+    _G.debugprofilestop = nil
+    s = Profit:TabState("leatherworking", { minLeave = 5 })
+    T.check("tab: no clock, still a state", s.kind == "ok" and s.ms == nil, Dump(s.ms))
+end)
+
+T.section("tab state: a price of your own or an auction house visit judges again", function()
+    local env = Setup()
+    local addon, Profit = env.addon, env.addon.Profit
+    addon.db.global.profitYourPrices = {}
+    addon.Client.AuctionHouseKey = function() return "eu-pvp Alliance" end
+    local calls = CountJudge(env)
+    Profit:TabState("leatherworking")
+    T.check("yours: set", addon.ProfitPrices:SetYours(LEATHER, 360) == true)
+    Profit:TabState("leatherworking")
+    T.eq("yours: the next state is a fresh judgement", calls.n, 2)
+    T.check("yours: a refused price changes nothing", addon.ProfitPrices:SetYours(LEATHER, -1) == false)
+    Profit:TabState("leatherworking")
+    T.eq("yours: kept after a refused price", calls.n, 2)
+    _G.LibStub = function() return { NewAddon = function(_, a) return a end } end
+    assert(loadfile("Core/Init.lua"))("LazyProf", addon)
+    addon:OnAuctionHouseShown()
+    Profit:TabState("leatherworking")
+    T.eq("yours: at the auction house judged again", calls.n, 3)
+end)
+
+T.section("tab state: what the tab shows instead of rows", function()
+    local env = Setup()
+    local Profit = env.addon.Profit
+    local calls = CountJudge(env)
+    T.eq("tab: no book of tailoring", Dump(Profit:TabState("tailoring")), Dump({ kind = "noBook", profKey = "tailoring" }))
+    Profit:TabState("leatherworking")
+    env.build = "1.60.1.71542"
+    env.open = false
+    T.eq("tab: a book of another build", Dump(Profit:TabState("leatherworking")), Dump({ kind = "oldBook", profKey = "leatherworking" }))
+    env.open = true
+    T.eq("tab: read again once its window is open", Profit:TabState("leatherworking").kind, "ok")
+
+    local auctionator = _G.Auctionator
+    _G.Auctionator = nil
+    T.eq("tab: no price addon", Dump(Profit:TabState("leatherworking")), Dump({ kind = "notice", key = "noAddon" }))
+    _G.Auctionator = auctionator
+    env.addon.Client.IsSelfFoundCharacter = function() return true end
+    T.eq("tab: Self-Found", Dump(Profit:TabState("leatherworking")), Dump({ kind = "notice", key = "selfFound" }))
+    env.addon.Client.IsSelfFoundCharacter = nil
+    T.eq("tab: and back", Profit:TabState("leatherworking").kind, "ok")
+
+    local n = calls.n
+    env.addon.ProfitEngine.Judge = function() error("broken engine") end
+    Profit:Invalidate()
+    local s = Profit:TabState("leatherworking")
+    T.check("tab: an error is a state with its message", s.kind == "error" and tostring(s.message):find("broken engine", 1, true) ~= nil, Dump(s))
+    T.check("tab: judging cost nothing more", calls.n == n)
 end)
 
 T.finish()
