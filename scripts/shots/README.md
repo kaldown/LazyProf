@@ -71,7 +71,7 @@ In this order; a view with nothing to show is skipped, and the report says so
 | `profit-cost` | A click on the column title "Cost": the list sorted by it (the sort is put back). |
 | `profit-auction` | "Sell to" set to auction (put back afterwards; the list is judged again each way). For a player who already sells at auction the scene sets vendor and is named `profit-vendor`. |
 | `profit-50` | 50 crafts of the chosen recipe: the number of the session alone, no button pressed. |
-| `profit-switch` | The Buy / Make switch of a reagent, its other part clicked: the first recipe that has one and is not in the shopping order (the chosen one, then the list from the top, at most 15, "need cheaper reagents" opened when it is reached). The report says what was clicked and whether the switch or the panel moved by it, in screen pixels (`switch: <reagent> Buy -> Make`, `switch moved: no` or `<n> px sideways, <m> px down`, `panel top moved: no` or `<n> px`; a minus is left or up): neither should. The choice is the session's alone and is put back. Skipped when no recipe has a switch. |
+| `profit-switch` | The Buy / Make switch of a reagent, its other part clicked once the view has settled: the first recipe that has one and is not in the shopping order (the chosen one, then the list from the top, at most 15, "need cheaper reagents" opened when it is reached). The report says what was clicked and whether the switch or the panel moved by it, in screen pixels (`switch: <reagent> Buy -> Make`, `switch moved: no` or `<n> px sideways, <m> px down`, `panel top moved: no` or `<n> px`; a minus is left or up; `not measured` when the client gives no places; `(NOT switched)` after a click that changed nothing): neither should. The choice is the session's alone and is put back. Skipped when no recipe has a switch. |
 | `profit-dear` | The first such recipe that also has another reagent of 1g or more: how much room the wide figures leave the name. The report says `switch below the name: yes` or `no`. Skipped when there is none. |
 | `profit-min-10s`, `profit-min-1g-2s-3c`, `profit-min-widest` | The walk types these amounts into the Min profit boxes, key by key. The report says whether what is saved is what was typed (`typed: ... ok` or `WRONG`), how long the slowest key took (`keys:`), whether the box kept the keyboard, whether the tab's own redraw came once the typing rested (`redrawn by the tab's timer: yes` or `NO (still waiting)`), the panel's max prices before and after (`: same` when they did not change), and whether a craft at the max prices leaves the amount. The player's own amount is put back. |
 | `profit-reached` | Min profit typed down to 0, so that recipes stand on top of the list; the same report lines. Skipped when nothing earns at all. The player's own amount is put back. |
@@ -122,7 +122,8 @@ Per view, under `== NN scene ==`:
 - On the Profit tab: `profit head: sell to=<mode> | min profit=<amount> | order=<column>` and
   `profit titles: <title (its small line)> | ...`, `[sorted]` on the sorted one, then `list: <n> on
   top` (recipes that leave Min profit) or `list: nothing reaches Min profit, fold open by itself`
-  (`opened by hand`, `closed by hand`, or that no recipe would with cheaper reagents); a recipe row reads `entry | <name> | x<number in
+  (`opened by hand`, `closed by hand`, or that no recipe would with cheaper reagents), or
+  `list: loading, nothing on top yet`; a recipe row reads `entry | <name> | x<number in
   the shopping order> | <cost> | ...` (a star after the name when its tooltip has notes, `(chosen)`
   on the chosen one, `(opened)` on an opened fold). After the list the panel under it:
   `chosen: <name> | x<number> | <note> | [<button>]`, `chosen sum: <caption> | <amount> | <note>` per

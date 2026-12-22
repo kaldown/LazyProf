@@ -1127,25 +1127,33 @@ end) end)
 
 -- Where the switches and the panel stand, as the client would say it (two screen pixels a
 -- unit); moved: how many units right and down the click on a switch puts them, or nil.
-local function placed(env, moved, panelMoved)
-    local window, clicked = env.window, false
+-- settles: after a redraw everything stands elsewhere until the next frame.
+local function placed(env, moved, panelMoved, settles)
+    local window, clicked, settled = env.window, false, true
     local function put(frame, left, top)
         frame.left, frame.top = left, top
         frame.GetEffectiveScale = function() return 2 * 768 / 1440 end
     end
     local function all()
         local by = clicked and moved or { 0, 0 }
+        local off = settled and 0 or 7
         for _, row in ipairs(window.profitPanel.list.rows) do
-            if row.switch then put(row.switch, 100 + by[1], 300 - by[2]) end
+            if row.switch then put(row.switch, 100 + by[1] + off, 300 - by[2] - off) end
         end
-        put(window.profitPanel, 10, 400 - (clicked and panelMoved or 0))
+        put(window.profitPanel, 10, 400 - (clicked and panelMoved or 0) - off)
     end
-    local render, onWay = window.RenderTab, env.addon.ProfitTab.OnWay
-    window.RenderTab = function(...)
-        clicked = false
+    local render, onWay = window.RenderList, env.addon.ProfitTab.OnWay   -- (every redraw ends in it)
+    window.RenderList = function(...)
+        clicked, settled = false, not settles
         local result = render(...)
         all()
         return result
+    end
+    local run = env.ui.runTimers
+    env.ui.runTimers = function()
+        settled = true
+        all()
+        return run()
     end
     env.addon.ProfitTab.OnWay = function(...)
         onWay(...)
@@ -1164,8 +1172,7 @@ T.section("the walk clicks a switch and measures what moves", function() withSwi
     local run = _G.LPShotsDB.run
     T.eq("scenes shot, in order", names(run), "as-found," .. SWITCH_SCENES .. "," .. ADDED_SCENES)
     local text = scene(run, "profit-switch") or ""
-    T.check("which part was clicked", text:find("\nswitch: item 8172 Buy -> Make\n", 1, true) ~= nil
-        or text:find("^switch: item 8172 Make %-> Buy\n") ~= nil, text)
+    T.check("which part was clicked", text:find("^switch: item 8172 Make %-> Buy\n") ~= nil, text)
     T.check("the switch stood still", text:find("\nswitch moved: no\n", 1, true) ~= nil, text)
     T.check("so did the panel", text:find("\npanel top moved: no\n", 1, true) ~= nil, text)
     T.check("the picture shows the other way", text:find("| item 8172 {BUY|Make} |", 1, true) ~= nil, text)
@@ -1182,6 +1189,43 @@ T.section("the walk clicks a switch and measures what moves", function() withSwi
     T.check("how far the switch moved", text:find("\nswitch moved: -6 px sideways, 22 px down\n", 1, true) ~= nil, text)
     T.check("how far the panel moved", text:find("\npanel top moved: 8 px\n", 1, true) ~= nil, text)
 end) end)
+
+T.section("the switch is measured once the view has settled", function() withSwitch(function()
+    local env = profitEnv(true)
+    placed(env, nil, nil, true)
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local text = scene(_G.LPShotsDB.run, "profit-switch") or ""
+    T.check("what settled before the click is not its doing",
+        text:find("\nswitch moved: no\npanel top moved: no\n", 1, true) ~= nil, text)
+end) end)
+
+T.section("a switch that does nothing, and places that are not known", function() withSwitch(function()
+    local env = profitEnv(true)   -- (the fake UI gives no places)
+    env.addon.ProfitTab.OnWay = function() end
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local text = scene(_G.LPShotsDB.run, "profit-switch") or ""
+    T.check("said", text:find("^switch: item 8172 Make %-> Buy %(NOT switched%)\n") ~= nil, text)
+    T.check("not measured", text:find("\nswitch moved: not measured\npanel top moved: not measured\n", 1, true) ~= nil, text)
+end) end)
+
+T.section("nothing on top while items are loading", function()
+    local env = profitEnv(true)
+    env.addon.db.profile.profit.minLeave = 2000
+    local judge = env.addon.Profit.Judgement
+    env.addon.Profit.Judgement = function(...)
+        local result, head, stock = judge(...)
+        head.loading = 1
+        return result, head, stock
+    end
+    env.window:Render()
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local text = scene(_G.LPShotsDB.run, "profit") or ""
+    T.check("the list says loading", text:find("\nlist: loading, nothing on top yet\n", 1, true) ~= nil, text)
+    T.check("and nothing of Min profit", text:find("nothing reaches", 1, true) == nil, text)
+end)
 
 T.section("cut short on the recipe the player has chosen: the switch as it was", function() withSwitch(function()
     local env = profitEnv(true)

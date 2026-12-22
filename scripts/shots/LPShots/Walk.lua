@@ -683,33 +683,37 @@ local function ChooseSwitch(self, also)
 end
 
 -- The part of a switch that is not in use, clicked as the player would. The
--- report says how far the switch and the panel moved by it, once the view has
--- settled: they should not.
+-- report says how far the switch and the panel moved by it: they should not.
+-- Clicked and measured only once the view has settled, or what the client
+-- still places after the recipe was chosen would read as the click's doing.
+-- (The tab draws a switch's click at once.)
 SCENES[#SCENES + 1] = { name = "profit-switch", setup = function(self)
     if not ChooseSwitch(self) then return false, nil, "no recipe with a Buy / Make switch" end
-    local row = SwitchRows(self.window)[1]
-    local to = row.desc.switch.way == "make" and "buy" or "make"
-    local left, top = Corner(row.switch)
-    local _, panelTop = Corner(self.window.profitPanel)
-    self.switched = { itemId = row.desc.itemId, name = Plain(row.desc.text), to = to,
-        left = left, top = top, panelTop = panelTop }
-    return RunScript(row.switch[to], "OnClick", "LeftButton")
+    return true
 end, late = function(self)
-    local was, now = self.switched, nil
-    for _, row in ipairs(SwitchRows(self.window)) do
-        if row.desc.itemId == was.itemId then now = row end
+    local window = self.window
+    local row = SwitchRows(window)[1]
+    if not row then return false, "the switch is gone" end
+    local itemId, to = row.desc.itemId, row.desc.switch.way == "make" and "buy" or "make"
+    local line = "switch: " .. Plain(row.desc.text) .. (to == "make" and " Buy -> Make" or " Make -> Buy")
+    local left, top = Corner(row.switch)
+    local _, panelTop = Corner(window.profitPanel)
+    RunScript(row.switch[to], "OnClick", "LeftButton")
+
+    local now
+    for _, other in ipairs(SwitchRows(window)) do
+        if other.desc.itemId == itemId then now = other end
     end
-    local line = "switch: " .. was.name .. (was.to == "make" and " Buy -> Make" or " Make -> Buy")
-    if not (now and now.desc.switch.way == was.to) then line = line .. " (NOT switched)" end
+    if not (now and now.desc.switch.way == to) then line = line .. " (NOT switched)" end
     local moved, panelMoved = "not measured", "not measured"
-    local left, top = Corner(now and now.switch)
-    if left and was.left then
-        local x, y = Round(left - was.left), Round(was.top - top)
+    local newLeft, newTop = Corner(now and now.switch)
+    if left and newLeft then
+        local x, y = Round(newLeft - left), Round(top - newTop)
         moved = (x == 0 and y == 0) and "no" or string.format("%d px sideways, %d px down", x, y)
     end
-    local _, panelTop = Corner(self.window.profitPanel)
-    if panelTop and was.panelTop then
-        local y = Round(was.panelTop - panelTop)
+    local _, newPanelTop = Corner(window.profitPanel)
+    if panelTop and newPanelTop then
+        local y = Round(panelTop - newPanelTop)
         panelMoved = y == 0 and "no" or y .. " px"
     end
     self.sceneLines = { line, "switch moved: " .. moved, "panel top moved: " .. panelMoved }
@@ -973,10 +977,13 @@ end
 
 -- The Profit tab's list in a few words, from the rows drawn: how many recipes
 -- leave Min profit, or that none does and how the fold of those that need
--- cheaper reagents came to be as it is.
+-- cheaper reagents came to be as it is. While items are loading nothing is said
+-- of Min profit, as in the list itself.
 local function ListState(window)
     local count = OnTop(window)
     if count > 0 then return count .. " on top" end
+    local head = window.profitState and window.profitState.head
+    if head and (head.loading or 0) > 0 then return "loading, nothing on top yet" end
     local nothing, fold = false, "no recipe would with cheaper reagents"
     for _, row in ipairs(Rows(window)) do
         local d = row.desc or {}
