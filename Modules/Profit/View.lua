@@ -83,7 +83,7 @@
 --       Red: above the max with units to buy.
 --       Max price: the lowest over ctx.plans for what is bought; for what is only made, what
 --       it would be bought ready, in a dimmer gold beside a grey price ("-" when buying is
---       not offered); "vendor" when bought there.
+--       not offered, or costs more than that now); "vendor" when bought there.
 --   V.Panel(state, row, ui) -> panel                 the chosen recipe
 --       ui = { n, ways = { [itemId] = way }, order, priceOf, houseKey, icon, names, onWay,
 --       onPrice, recipeOf (optional: V.RecipeReader's; without it a changed recipe of a made
@@ -884,6 +884,10 @@ function V.Reagents(picks, ways, sum, ctx)
         end
 
         local max, by = MaxOf(place)
+        -- (What is made costs too much ready-made: a max under its price would ask for a
+        -- price nobody sells at. It shows once buying it is worth it as well.)
+        local price = made and type(max) == "number" and ctx.priceOf(itemId)
+        if price and max < price then max, by = nil, nil end
         desc.cols[4] = type(max) == "number" and Money(max) or max or "-"
         desc.colColors[4] = type(max) == "number" and (made and DIM_GOLD or GOLD) or GREY
         desc.max = type(max) == "number" and max or nil

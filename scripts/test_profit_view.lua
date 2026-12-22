@@ -449,12 +449,13 @@ T.section("make or buy, and the prices he can type", function()
     T.eq("make: the table", TableText(panel.rows), table.concat({
         "Thick Leather: 103 | OK | [5s 4c] | 76c",
         "Wildvine: 0 | 2 | [1s 87c] | 28c",
-        "Cured Thick Hide {Buy|MAKE}: 0 | make 2 | [17s 50c] | 1s 48c",
+        "Cured Thick Hide {Buy|MAKE}: 0 | make 2 | [17s 50c] | -",
         "  Thick Hide: 0 | 2 | [6s 84c] | 1s 4c",
         "  Deeprock Salt: 18 | OK | [2s 90c] | 44c" }, "\n"))
     T.eq("make: nothing to buy, nothing red", Colors(panel.rows[1]), "none, " .. WHITE .. ", " .. GOLD)
     T.eq("make: too dear", Colors(panel.rows[2]), "none, " .. RED .. ", " .. GOLD)
-    T.eq("make: what is made is grey, its max dim", Colors(panel.rows[3]), GREYED .. ", " .. GREYED .. ", " .. DIM)
+    T.eq("make: what is made is grey, too dear to buy: no max", Colors(panel.rows[3]), GREYED .. ", " .. GREYED .. ", " .. GREYED)
+    T.eq("make: worth buying as well: a dim max", Colors(PanelOf(nil, LEGGINGS).rows[3]), GREYED .. ", " .. GREYED .. ", " .. DIM)
     T.eq("make: its material as any reagent", Colors(panel.rows[4]), "none, " .. RED .. ", " .. GOLD)
     for _, row in ipairs(panel.rows) do
         T.check("make: no button in Buy, no dimmed row: " .. row.text, row.colButtons[2] == nil and row.alpha == nil)
@@ -521,6 +522,25 @@ T.section("make or buy, and the prices he can type", function()
     T.eq("title: the order's", MaxTip(true),
         "The most to pay for one, so that a craft still leaves the Min profit it was added with.")
     T.eq("title: the panel's", panel.titles[5].tooltip[1], MaxTip())
+end)
+
+T.section("what is made asks for no price nobody sells at", function()
+    -- the owner's walk of 2026-12-22, 18:29: hides made for 8s 69c, ready-made at 14s 83c
+    local world = { prices = { [4304] = World.market(510), [8153] = World.market(42), [8171] = World.market(619),
+        [8150] = World.market(250), [HIDE] = World.market(1483) } }
+    local function Hide(ready, over)
+        world.prices[HIDE] = ready and World.market(ready)
+        over = over or {}
+        over.n = 1
+        return PanelOf(world, LEGGINGS, over).rows[3]
+    end
+    T.eq("dearer than it may cost: no max", RowText(Hide(1483)), "Cured Thick Hide {Buy|MAKE}: 0 | make 2 | 14s 83c | -")
+    T.eq("grey, and no figure", Color(Hide(1483).colColors[4]) .. " " .. tostring(Hide(1483).max), GREY .. " nil")
+    T.eq("at a price it may cost: the max", Hide(921).cols[4], "9s 21c")
+    T.eq("a copper more: none", Hide(922).cols[4], "-")
+    T.eq("nobody sells it: none", Hide(false).cols[4], "-")
+    T.eq("switched to buying: his choice, so the max shows", RowText(Hide(1483, { ways = { [HIDE] = "buy" } })),
+        "Cured Thick Hide {BUY|Make}: 0 | 2 | 14s 83c | 9s 21c")
 end)
 
 T.section("a material that is itself made", function()
@@ -1096,8 +1116,9 @@ T.section("list: no recipe asks for a price under today's, in every world above"
             if panel.button.enabled and not reaches then bad.add = bad.add + 1 end
             if reaches then
                 seen.rows = seen.rows + 1
+                -- (Every row with a figure: also what the stock covers, and what is made.)
                 for _, line in ipairs(panel.rows) do
-                    if line.max and line.toBuy and line.toBuy > 0 and select(2, World.priceNow(world.ctx)(line.itemId)) == "market" then
+                    if line.max and line.price then
                         seen.max = seen.max + 1
                         if line.max < line.price then bad.under = bad.under + 1 end
                     end
