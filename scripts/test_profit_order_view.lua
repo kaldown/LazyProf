@@ -181,6 +181,16 @@ T.section("recipes that cannot be costed", function()
     T.eq("maker changed: counts and max prices of the plans saved", Column(data.rows, 2) .. "; " .. Column(data.rows, 4),
         "937, 140, make 120, 120, 102; " .. MAXES)
 
+    -- a cooldown noted after they were added, and no hide to buy
+    hide = World.recipe(10482, HIDE, 1, { { 8171, 1 }, { 8150, 1 } }, { name = "Cured Thick Hide", cooldown = true })
+    data = Drawn(Both(), { recipes = { hide }, prices = { [HIDE] = false } })
+    T.eq("maker on a cooldown: every recipe with it", PickText(data.picks),
+        "Wild Leather Leggings x50 !recipe changed: update it on the Profit tab; "
+        .. "Wild Leather Vest x20 !recipe changed: update it on the Profit tab")
+    T.eq("maker on a cooldown: no sum", BoxText(data.cost), NO_SUM)
+    T.eq("maker on a cooldown: counts and max prices of the plans saved", Column(data.rows, 2) .. "; "
+        .. Column(data.rows, 4), "937, 140, make 120, 120, 102; " .. MAXES)
+
     data = Drawn(Both(), { prices = { [8153] = false } })
     T.eq("no price: every recipe that needs it", data.picks[1].sub .. ", " .. data.picks[2].sub,
         "no price for Wildvine, no price for Wildvine")

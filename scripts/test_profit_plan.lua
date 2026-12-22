@@ -484,8 +484,20 @@ T.section("plan and recipe", function()
     T.eq("fits: not when the maker yields more", P.Fits(plan, World.LEGGINGS,
         With(Recipe(10482, 8172, 2, { { 8171, 1 }, { 8150, 1 } }))), false)
     T.eq("fits: not when the maker is gone", P.Fits(plan, World.LEGGINGS, function() end), false)
+    local function Hide(extra) return With(Recipe(10482, 8172, 1, { { 8171, 1 }, { 8150, 1 } }, extra)) end
+    T.eq("fits: the maker as it was", P.Fits(plan, World.LEGGINGS, Hide()), true)
+    T.eq("fits: not when the maker has a cooldown now", P.Fits(plan, World.LEGGINGS, Hide({ cooldown = true })), false)
+    T.eq("fits: not when the maker cannot be read any more", P.Fits(plan, World.LEGGINGS, Hide({ odd = "no count" })), false)
+    T.eq("fits: not when he unlearned the maker", P.Fits(plan, World.LEGGINGS, Hide({ learned = false })), false)
+    T.eq("fits: a saved book does not say who learned it", P.Fits(plan, World.LEGGINGS, function()
+        return { id = 10482, output = 8172, qmin = 1, reagents = World.HIDE.reagents } end), true)
+    T.eq("fits: without the recipes a cooldown is not looked at", P.Fits(plan, World.LEGGINGS, nil), true)
     local bought = Saved(plan)
     bought.nodes[3].way = "buy"
+    T.eq("fits: a cooldown counts also while it is bought", P.Fits(bought, World.LEGGINGS, Hide({ cooldown = true })), false)
+    local _, today = World.judge({ recipes = { Hide({ cooldown = true })(10482) } })
+    T.eq("fits: the plan of now, only bought, does", P.Fits(P.Build(today[10572], World.STOCK), World.LEGGINGS,
+        Hide({ cooldown = true })), true)
     T.eq("fits: the maker of a way not taken counts too", P.Fits(bought, World.LEGGINGS, dearer), false)
 
     local top, mid, low = Recipe(1, 90, 1, { { 50, 1 } }), Recipe(2, 50, 1, { { 51, 1 } }), Recipe(3, 51, 1, { { 52, 2 } })
@@ -494,6 +506,8 @@ T.section("plan and recipe", function()
     T.eq("fits: two levels down", P.Fits(deep, top, With(mid, low)), true)
     T.eq("fits: not when the lower maker changed", P.Fits(deep, top, With(mid, Recipe(3, 51, 1, { { 52, 3 } }))), false)
     T.eq("fits: not when the lower maker is gone", P.Fits(deep, top, With(mid)), false)
+    T.eq("fits: not when the lower maker has a cooldown", P.Fits(deep, top,
+        With(mid, Recipe(3, 51, 1, { { 52, 2 } }, { cooldown = true }))), false)
 end)
 
 ---------------------------------------------------------------------------
@@ -507,7 +521,8 @@ local function Random(from, to)
 end
 
 -- Items 1 to 9 are reagents (some from a vendor, some without a price, some
--- soulbound), 1 to 5 can be made from later ones, up to two makers each; 21 to 23
+-- soulbound), 1 to 5 can be made from later ones, up to two makers each, of which a few
+-- have a cooldown or were read wrong; 21 to 23
 -- are sold. One world in six has prices of many gold; `top` sets the highest price,
 -- `most` the highest yield and count.
 local function RandomWorld(top, most)
@@ -534,7 +549,10 @@ local function RandomWorld(top, most)
         return id
     end
     for item = 1, 5 do
-        for _ = 1, Random(0, 2) do Add(item, item + 1, Random(1, most or 3)) end
+        for _ = 1, Random(0, 2) do
+            local maker, kind = recipes[Add(item, item + 1, Random(1, most or 3))], Random(1, 12)
+            if kind == 1 then maker.cooldown = true elseif kind == 2 then maker.odd = "no count" end
+        end
     end
     for item = 21, 23 do
         facts[item] = { sell = Random(200, 10 * top), bind = 0 }
@@ -609,9 +627,9 @@ end
 
 T.section("random worlds", function()
     local seen = { rows = 0, otherWay = 0, mixes = 0, orders = 0, switches = 0, unkept = 0, made = 0, soulbound = 0,
-        figures = 0, unbuyable = 0 }
+        figures = 0, unbuyable = 0, makers = 0 }
     local bad = { walk = 0, cost = 0, batch = 0, promise = 0, noMax = 0, leftover = 0, order = 0, total = 0,
-                  moved = 0, short = 0, saved = 0, figure = 0, fits = 0 }
+                  moved = 0, short = 0, saved = 0, figure = 0, fits = 0, refused = 0 }
     local function Bad(what, wrong) if wrong then bad[what] = bad[what] + 1 end end
 
     -- (b) the promise for one recipe, every mix of the ways its plan offers
@@ -633,6 +651,20 @@ T.section("random worlds", function()
             local pick = Pick(row, 1, ctx.stock)
             local plan = pick.plan
             Bad("fits", plan and not P.Fits(plan, row.recipe, function(id) return ctx.recipes[id] end))
+            -- and no longer once one of its makers can make nothing
+            local function Refused(nodes)
+                for _, node in ipairs(nodes) do
+                    if node.make then
+                        seen.makers = seen.makers + 1
+                        local out = setmetatable({ [seen.makers % 2 == 0 and "cooldown" or "odd"] = true },
+                            { __index = ctx.recipes[node.make.id] })
+                        Bad("refused", P.Fits(plan, row.recipe, function(id)
+                            return id == node.make.id and out or ctx.recipes[id] end))
+                        Refused(node.make.parts)
+                    end
+                end
+            end
+            Refused(plan and plan.nodes or {})
             if row.group == "earns" or row.group == "falls" then
                 seen.rows = seen.rows + 1
                 Bad("saved", not P.Same(plan, Saved(plan)))
@@ -737,6 +769,8 @@ T.section("random worlds", function()
 
     local function None(name, what) T.eq("random: " .. name, bad[what], 0) end
     None("a plan of today fits the recipes of today", "fits")
+    None("no plan fits a maker on a cooldown or read wrong", "refused")
+    T.check("random: enough makers were tried", seen.makers > 5000, seen.makers)
     None("a reagent's max is the engine's", "figure")
     None("needs, owned and bought units are the engine's", "walk")
     None("a batch costs what the engine says", "cost")

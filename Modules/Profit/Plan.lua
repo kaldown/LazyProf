@@ -91,8 +91,9 @@
 -- P.Same: everything but the `way` of the recipe's own reagents (a scan can turn which one
 -- is cheaper and leave every figure as it was). P.Fits: the recipe still takes the reagents
 -- the plan was made for. With `recipeOf` so does every maker of the plan, at every depth and
--- also of a way not taken, and it still yields as much; one that recipeOf does not know (he
--- cannot make it any more) does not fit. Without it the makers are not looked at.
+-- also of a way not taken, it still yields as much, and the engine would still make with it;
+-- one that recipeOf does not know (he cannot make it any more) does not fit. Without it the
+-- makers are not looked at.
 local ADDON_NAME, LazyProf = ...
 
 local P = {}
@@ -453,6 +454,13 @@ function P.Same(planA, planB)
     return true
 end
 
+-- The engine's CanMake (Engine.lua) for a maker recipeOf answers with: a change there
+-- belongs here as well. An answer means that he knows the recipe; one from a saved book does
+-- not carry `learned`.
+local function CanMake(R)
+    return R.learned ~= false and not R.cooldown and not R.odd and type(R.qmin) == "number" and R.qmin >= 1
+end
+
 local function NodesFit(nodes, recipe, recipeOf)
     local reagents = recipe and recipe.reagents
     if not reagents or #reagents ~= #nodes then return false end
@@ -461,7 +469,8 @@ local function NodesFit(nodes, recipe, recipeOf)
         local make = recipeOf and node.make
         if make then
             local maker = recipeOf(make.id)
-            if not maker or maker.qmin ~= make.q or not NodesFit(make.parts, maker, recipeOf) then return false end
+            if not maker or not CanMake(maker) or maker.qmin ~= make.q
+                or not NodesFit(make.parts, maker, recipeOf) then return false end
         end
     end
     return true

@@ -441,6 +441,14 @@ T.section("panel: the recipe of a made reagent changed", function()
     panel = V.Panel(state, now[LEGGINGS], PanelUi(ctx, { order = order, recipeOf = V.RecipeReader(state) }))
     T.eq("maker changed: updated", ButtonText(panel) .. ", " .. tostring(panel.note), "In Shopping off nil, nil")
 
+    -- a cooldown noted since: the plan of now buys the hide
+    hide.cooldown = true
+    state, now, ctx = World.state({ recipes = { hide }, prices = { [HIDE] = World.market(3000) } })
+    panel = V.Panel(state, now[LEGGINGS], PanelUi(ctx, { order = order, recipeOf = V.RecipeReader(state) }))
+    T.eq("maker on a cooldown: the button and the note", ButtonText(panel) .. ", " .. tostring(panel.note),
+        "Update max prices on update, recipe changed: update max prices")
+    T.eq("maker on a cooldown: the plan of now", RowOf(panel.rows, "Cured Thick Hide").cols[2], "100")
+
     hide.learned = false
     T.eq("recipes: only the ones he knows", V.RecipeReader(state)(10482), nil)
     T.eq("recipes: one he knows", V.RecipeReader(state)(LEGGINGS), World.LEGGINGS)
