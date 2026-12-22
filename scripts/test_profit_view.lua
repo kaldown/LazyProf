@@ -471,7 +471,7 @@ local MADE_TABLE = table.concat({
 
 T.section("panel: 50 leggings", function()
     local panel, ui = PanelOf(nil, LEGGINGS)
-    T.eq("panel: the sums", BoxText(panel.cost), "Vendor pays 57g 92s 50c; Reagents 36g 75s (still to buy 32g 64s 28c); "
+    T.eq("panel: the sums", BoxText(panel.cost), "Vendor pays 57g 92s 50c; Reagents 36g 75s (to buy 32g 64s 28c); "
         .. "Profit 21g 17s 50c (at max prices 5g 2s 50c)")
     T.eq("panel: the reagents", TableText(panel.rows), MADE_TABLE)
     T.eq("panel: the button", ButtonText(panel), "Add 50 to Shopping on add")
@@ -507,7 +507,7 @@ T.section("panel: hides bought", function()
         "Cured Thick Hide: 0 | buy 100* | 9s 90c | 12s 19c",
         "  Thick Hide: 0 |  | 5s 68c | 8s 17c dim",
         "  Deeprock Salt: 18 |  | 2s 79c | 4s 1c dim" }, "\n"))
-    T.eq("bought: the sums", BoxText(panel.cost), "Vendor pays 57g 92s 50c; Reagents 38g 18s (still to buy 34g 57s 50c); "
+    T.eq("bought: the sums", BoxText(panel.cost), "Vendor pays 57g 92s 50c; Reagents 38g 18s (to buy 34g 57s 50c); "
         .. "Profit 19g 74s 50c (at max prices 5g 1s 50c)")
     T.check("bought: dimmed rows", panel.rows[4].alpha and panel.rows[4].alpha < 1 and not panel.rows[3].alpha)
     panel.rows[3].colButtons[2].onClick()
@@ -529,7 +529,7 @@ T.section("panel: the order's max prices", function()
     T.eq("order: also of the hide and its materials", RowOf(panel.rows, "Cured Thick Hide").cols[4] .. " "
         .. RowOf(panel.rows, "Thick Hide").cols[4] .. " " .. RowOf(panel.rows, "Deeprock Salt").cols[4], "11s 62c 7s 79c 3s 82c")
     T.eq("order: the sums are this recipe's, at the max prices of the table", BoxText(panel.cost),
-        "Vendor pays 57g 92s 50c; Reagents 36g 75s (still to buy 32g 64s 28c); Profit 21g 17s 50c (at max prices 7g 53s 50c)")
+        "Vendor pays 57g 92s 50c; Reagents 36g 75s (to buy 32g 64s 28c); Profit 21g 17s 50c (at max prices 7g 53s 50c)")
     -- the order's way, and a click that holds until the recipe is added
     panel = PanelOf(nil, LEGGINGS, { order = OrderOf({ [HIDE] = "buy" }, { rows[VEST], 20 }) })
     T.eq("order: its way", RowOf(panel.rows, "Cured Thick Hide").cols[2] .. " " .. panel.ways[HIDE], "buy 100 buy")
@@ -736,7 +736,8 @@ T.section("notes", function()
     disputed.disagree, disputed.dearer = true, 2000
     T.eq("note: prices disagree", Notes(Note(Special(nil, nil, { prices = { [51] = disputed } }))), "prices disagree")
     T.eq("note: reagents sell for more", Notes(Note(Special(nil, nil, { prices = { [51] = World.market(9000) } }))),
-        "reagents sell for more than the craft")
+        "Reagents bought at the auction house must get 56% cheaper for a craft to leave 10s. Vendor prices do not move.; "
+        .. "reagents sell for more than the craft")
     T.eq("note: under Min profit at any price", Notes(Note(Special(nil, nil, { minLeave = 6000 }))), "under Min profit at any price")
 
     local soul = Special({ cooldown = true }, { { 51, 1 }, { 60, 2 } }, { stock = { [60] = 7 } })
@@ -808,18 +809,18 @@ end)
 T.section("auction", function()
     local auction = { mode = "auction", sales = { [8212] = World.market(20000) } }
     local panel = PanelOf(auction, LEGGINGS)
-    T.eq("auction: the boxes", BoxText(panel.cost), "If sold 95g; Reagents 36g 75s (still to buy 32g 64s 28c); "
+    T.eq("auction: the boxes", BoxText(panel.cost), "If sold 95g; Reagents 36g 75s (to buy 32g 64s 28c); "
         .. "Profit 58g 25s (unsold 21g 17s 50c)")
     T.eq("auction: blue", Color(panel.cost.boxes[1].amountColor) .. ", " .. Color(panel.cost.boxes[3].amountColor), BLUE .. ", " .. BLUE)
     panel = PanelOf(auction, VEST, { n = 1 })
     T.eq("auction: a vendor pays more, a sure sum", BoxText(panel.cost) .. " " .. Color(panel.cost.boxes[3].amountColor),
-        "Vendor pays 80s 2c; Reagents 51s 3c (still to buy 6s 24c); Profit 28s 99c (at max prices 10s 5c) " .. GREEN)
+        "Vendor pays 80s 2c; Reagents 51s 3c (to buy 6s 24c); Profit 28s 99c (at max prices 10s 5c) " .. GREEN)
     local sum = { sale = 100, cost = 300, profit = -200, unsoldProfit = -250, stillToBuy = 0, short = {} }
     local cost = V.Boxes(sum, "auction", "Sells for")
     T.eq("auction: a loss red, the order's word", BoxText(cost) .. " " .. Color(cost.boxes[3].amountColor),
-        "Sells for 1s; Reagents 3s (still to buy 0c); Profit -2s (unsold -2s 50c) " .. RED)
+        "Sells for 1s; Reagents 3s (to buy 0c); Profit -2s (unsold -2s 50c) " .. RED)
     T.eq("boxes: nothing at max prices is left out", BoxText(V.Boxes({ sale = 300, cost = 100, profit = 200, stillToBuy = 5,
-        short = {} }, "vendor")), "Vendor pays 3s; Reagents 1s (still to buy 5c); Profit 2s")
+        short = {} }, "vendor")), "Vendor pays 3s; Reagents 1s (to buy 5c); Profit 2s")
     T.eq("boxes: no sum", BoxText(V.Boxes(nil, "auction")), "If sold -; Reagents -; Profit -")
     panel = PanelOf({ mode = "auction", scan = { now = os.time({ year = 2026, month = 12, day = 21, hour = 12 }), age = 0 },
         sales = { [8212] = World.market(20000, 1) } }, LEGGINGS)
@@ -1026,6 +1027,257 @@ T.section("random worlds: the table is the sum", function()
     T.check("random: enough was tried", seen.tables > 2500 and seen.several > 500 and seen.orders > 800
         and seen.behind > 1500 and seen.lower > 300 and seen.none > 20, seen.tables .. " " .. seen.several .. " "
         .. seen.orders .. " " .. seen.behind .. " " .. seen.lower .. " " .. seen.none)
+end)
+
+-- How far the prices are from Min profit ----------------------------------------------
+
+local function NoteOf(panel, starts)   -- the tooltip's line that starts so
+    for _, line in ipairs(panel.tooltip) do if line[1]:find(starts, 1, true) == 1 then return line[1] end end
+    return nil
+end
+local FAR = "Reagents bought at the auction house must get "
+local NEVER = "under Min profit at any price"
+local function BoxNote(panel, box) return panel.cost.boxes[box].notes[1] end
+
+T.section("cheaper: his prices, a craft to leave 1g", function()
+    local panel = PanelOf(HisPrices(10000), LEGGINGS, { n = 1 })
+    T.eq("make: the note", panel.note, "Reagents must get 85% cheaper to leave 1g")
+    T.eq("make: in full in the tooltip", NoteOf(panel, FAR),
+        FAR .. "85% cheaper for a craft to leave 1g. Vendor prices do not move.")
+    T.eq("make: the sums", BoxText(panel.cost), "Vendor pays 1g 15s 85c; Reagents 1g 3s 86c (to buy 17s 42c); "
+        .. "Profit 11s 99c (at max prices 1g 17c)")
+    panel = PanelOf(HisPrices(10000), LEGGINGS, { n = 1, ways = { [HIDE] = "buy" } })
+    T.eq("buy: the note is of the ways shown", panel.note, "Reagents must get 87% cheaper to leave 1g")
+    T.eq("buy: the sums", BoxText(panel.cost), "Vendor pays 1g 15s 85c; Reagents 1g 19s 38c (to buy 38s 74c); "
+        .. "Profit -3s 53c (at max prices 1g 17c)")
+    T.eq("the number of crafts changes nothing", PanelOf(HisPrices(10000), LEGGINGS).note,
+        "Reagents must get 85% cheaper to leave 1g")
+    T.eq("nor what he owns", PanelOf(HisPrices(10000, { stock = { [4304] = 9999, [8171] = 9999 } }), LEGGINGS).note,
+        "Reagents must get 85% cheaper to leave 1g")
+    T.eq("reached: no note", PanelOf(HisPrices(1000), LEGGINGS).note, nil)
+    T.check("reached with the hide made, not with it bought", PanelOf(HisPrices(1100), LEGGINGS).note == nil
+        and PanelOf(HisPrices(1100), LEGGINGS, { ways = { [HIDE] = "buy" } }).note == nil)
+
+    local list = V.List(World.state(HisPrices(10000)), {}, {})
+    T.eq("list: in the tooltip of its row", TipText(list[3].tooltip),
+        FAR .. "85% cheaper for a craft to leave 1g. Vendor prices do not move.")
+    T.check("list: no mark for it", list[3].text == "Wild Leather Leggings" and not list[3].mark)
+end)
+
+T.section("cheaper: the edges of the figure", function()
+    -- one reagent at `price`, what a vendor pays, and Min profit
+    local function Of(price, sell, minLeave, extra)
+        local o = { recipes = { World.recipe(1, 90, 1, { { 51, 1 } }) }, judge = { 1 }, stock = {}, minLeave = minLeave,
+            prices = { [51] = World.market(price) }, facts = { [90] = { sell = sell, bind = 0 } } }
+        for key, value in pairs(extra or {}) do o[key] = value end
+        local state, rows, ctx = World.state(o)
+        return V.Panel(state, rows[1], PanelUi(ctx, { n = 1 })), V.List(state, {}, { folds = { cheaper = true, never = true } })
+    end
+    T.eq("a copper short", Of(10000, 19999, 10000).note, "Reagents must get 1% cheaper to leave 1g")
+    T.eq("just there", Of(10000, 20000, 10000).note, nil)
+    T.eq("one percent to the copper", Of(10000, 19900, 10000).note, "Reagents must get 1% cheaper to leave 1g")
+    T.eq("a copper more", Of(10000, 19899, 10000).note, "Reagents must get 2% cheaper to leave 1g")
+    T.eq("99 percent", Of(10000, 10100, 10000).note, "Reagents must get 99% cheaper to leave 1g")
+    T.eq("half a percent left", Of(10000, 10050, 10000).note, "Reagents must get over 99% cheaper to leave 1g")
+    -- 490 of 500 too much: 98 percent to the copper
+    local panel, list = Of(500, 539, 529)
+    T.eq("an even figure is not rounded away", panel.note, "Reagents must get 98% cheaper to leave 5s 29c")
+    T.check("... nor in the list", TipText(list[#list].tooltip):find(" 98% ", 1, true) ~= nil, TipText(list[#list].tooltip))
+
+    T.eq("no Min profit", Of(10000, 5000, 0).note, "Reagents must get 50% cheaper to break even")
+    T.eq("no Min profit: in full", NoteOf(Of(10000, 5000, 0), FAR),
+        FAR .. "50% cheaper for a craft to break even. Vendor prices do not move.")
+    local sales = { mode = "auction", sales = { [90] = World.market(10000) } }   -- 9500 after the cut
+    T.eq("no Min profit, at auction", Of(19000, 5000, 0, sales).note,
+        "Reagents must get 50% cheaper to break even if it sells")
+end)
+
+T.section("cheaper: at auction", function()
+    local o = HisPrices(10000, { mode = "auction", sales = { [8212] = World.market(15000) } })   -- 14250 after the cut
+    local panel = PanelOf(o, LEGGINGS, { n = 1 })
+    T.eq("a sale is not sure", panel.cost.boxes[1].caption .. ": " .. panel.note,
+        "If sold: Reagents must get 60% cheaper to leave 1g if it sells")
+    T.eq("in full", NoteOf(panel, FAR), FAR .. "60% cheaper for a craft to leave 1g if it sells. Vendor prices do not move.")
+    o.sales[8212] = World.market(6000)
+    panel = PanelOf(o, LEGGINGS, { n = 1 })
+    T.eq("a vendor pays more: sure", panel.cost.boxes[1].caption .. ": " .. panel.note,
+        "Vendor pays: Reagents must get 85% cheaper to leave 1g")
+    T.check("the list says it the same way", not TipText(V.List(World.state(o), {}, {})[3].tooltip):find("sells", 1, true))
+end)
+
+T.section("cheaper: a recipe in the order", function()
+    local _, low = World.state(HisPrices(1000))
+    local _, high = World.state(HisPrices(10000))
+    local both = { [HIDE] = "make" }
+    local PERCENT = "Reagents must get 85% cheaper to leave 1g"
+    local function Of(row, over)
+        local ui = { order = OrderOf(over and over.ways or both, { row, 50, over and over.mode }), n = over and over.n }
+        local panel = PanelOf(HisPrices(10000), LEGGINGS, ui)
+        return ButtonText(panel) .. ": " .. tostring(NoteOf(panel, FAR) and panel.note)
+    end
+    T.eq("max prices of now", Of(high[LEGGINGS]), "In Shopping off nil: " .. PERCENT)
+    T.eq("another number", Of(high[LEGGINGS], { n = 30 }), "Set to 30 on count: " .. PERCENT)
+    T.eq("the order's way", Of(high[LEGGINGS], { ways = { [HIDE] = "buy" } }),
+        "In Shopping off nil: Reagents must get 87% cheaper to leave 1g")
+    T.eq("max prices of another Min profit", Of(low[LEGGINGS]), "Update max prices on update: nil")
+    T.eq("... not while another number is typed either", Of(low[LEGGINGS], { n = 30 }), "Set to 30 on count: nil")
+    T.eq("added to be sold another way", Of(high[LEGGINGS], { mode = "auction" }), "Update max prices on update: nil")
+
+    local old = P.Build(high[LEGGINGS], World.STOCK)
+    old.nodes[1].n = 18
+    local panel = PanelOf(HisPrices(10000), LEGGINGS, { order = OrderOf(both, { high[LEGGINGS], 50, nil, old }) })
+    T.check("a changed recipe", panel.note == "recipe changed: update max prices" and not NoteOf(panel, FAR))
+    local state, rows, ctx = World.state(HisPrices(10000))
+    panel = V.Panel(state, rows[LEGGINGS], PanelUi(ctx, { order = OrderOf(both, { high[LEGGINGS], 50 }), recipeOf = function(id)
+        if id == 10482 then return false, "Tailoring" end
+        return V.RecipeReader(state)(id)
+    end }))
+    T.check("a maker not read", panel.note == "open Tailoring once to check max prices" and not NoteOf(panel, FAR))
+end)
+
+T.section("cheaper: its place among the notes", function()
+    local now = os.time({ year = 2026, month = 12, day = 21, hour = 12 })
+    local PERCENT = "Reagents must get 85% cheaper to leave 1g"
+    local function Of(age, extra)
+        local o = HisPrices(10000, { scan = { now = now, age = 0 } })
+        o.prices[8171] = World.market(684, age)
+        for key, value in pairs(extra or {}) do o[key] = value end
+        return PanelOf(o, LEGGINGS, { n = 1 })
+    end
+    T.eq("a price two days old goes first", Of(2).note, "price of Thick Hide is from 19 Dec")
+    T.check("... and the percent is still told", NoteOf(Of(2), FAR))
+    local panel = Of(1)
+    T.eq("a price of yesterday goes after it", panel.note, PERCENT)
+    T.eq("... and is still told", panel.tooltip[3][1], "price of Thick Hide is from 20 Dec")
+    panel = PanelOf(HisPrices(10000, { prices = { [4304] = false } }), LEGGINGS)
+    T.check("no price: no percent", panel.note == "no price for Thick Leather" and not NoteOf(panel, FAR))
+
+    local soul = { recipes = { World.recipe(1, 90, 1, { { 51, 1 }, { 60, 2 } }, { cooldown = true }) }, judge = { 1 },
+        stock = { [60] = 7 }, minLeave = 4500, prices = { [51] = World.market(1000) },
+        facts = { [90] = { sell = 5000, bind = 0 }, [60] = { sell = 40, bind = 1 } }, names = { [51] = "Hide", [60] = "Soul" } }
+    panel = PanelOf(soul, 1, { n = 4 })
+    local texts = {}
+    for i = 2, #panel.tooltip do texts[#texts + 1] = panel.tooltip[i][1] end
+    -- (5000 - 4500 - 2 x 40 leaves 420 for a hide of 1000)
+    T.eq("after the crafts the stock allows, before the rest", table.concat(texts, "; "),
+        "only 3 crafts: Soul cannot be bought; " .. FAR .. "58% cheaper for a craft to leave 45s. Vendor prices do not move.; cooldown")
+end)
+
+T.section("cheaper: not for what never reaches it", function()
+    local panel = PanelOf(HisPrices(10000), VEST)
+    T.eq("never: the panel", panel.note .. ", " .. tostring(NoteOf(panel, FAR)), NEVER .. ", nil")
+    local copper = { recipes = { World.recipe(1, 90, 1, { { 51, 1 }, { 52, 1 } }) }, judge = { 1 },
+        prices = { [51] = World.market(10000), [52] = World.market(1) }, facts = { [90] = { sell = 9000, bind = 0 } } }
+    panel = PanelOf(copper, 1)
+    T.eq("under one copper: the panel", panel.note .. ", " .. tostring(NoteOf(panel, FAR)), NEVER .. ", nil")
+    local list = V.List(World.state(copper), {}, { folds = { never = true } })
+    T.eq("under one copper: its row says what the fold says", list[2].fold .. ": " .. list[3].tooltip[1][1], "never: " .. NEVER)
+    T.check("under one copper: no mark for it", not list[3].mark)
+end)
+
+T.section("cheaper: vendor prices, makers of two", function()
+    -- the thread is a vendor's: its 2 x 4050 stand still
+    local panel = PanelOf({ recipes = { World.recipe(1, 90, 1, { { 51, 10 }, { 53, 2 } }) }, judge = { 1 }, minLeave = 10000,
+        prices = { [51] = World.market(1000), [53] = World.fixed(4050) }, facts = { [90] = { sell = 21100, bind = 0 } } }, 1)
+    T.eq("a vendor's thread stands still", panel.note, "Reagents must get 70% cheaper to leave 1g")
+    -- a strap is half a craft of its maker: one craft of the recipe buys two hides and leaves a strap over
+    local straps = { recipes = { World.recipe(1, 90, 1, { { 50, 1 } }), World.recipe(2, 50, 2, { { 51, 1 } }) }, judge = { 1 },
+        stock = {}, minLeave = 1000, prices = { [51] = World.market(1000) }, facts = { [90] = { sell = 1200, bind = 0 } } }
+    panel = PanelOf(straps, 1, { n = 1 })
+    T.eq("two at a time: by the whole batch", panel.step .. " " .. panel.note, "2 Reagents must get 60% cheaper to leave 10s")
+end)
+
+T.section("cheaper: the engine's figure, in every world above", function()
+    local R = LazyProf.ProfitReport
+    local seen, bad = { own = 0, other = 0, fixed = 0, batch = 0 }, { room = 0, list = 0, silent = 0, enough = 0, less = 0 }
+    local first
+    local function Percent(text)
+        if not text then return nil end
+        return text:find("over 99%", 1, true) and 100 or tonumber(text:match("must get (%d+)%%"))
+    end
+    for _, world in ipairs(worlds) do
+        local state, tips = world.state, {}
+        for _, desc in ipairs(V.List(state, {}, { folds = { cheaper = true, never = true } })) do
+            if desc.recipeId then tips[desc.recipeId] = desc end
+        end
+        for _, row in ipairs(state.result.rows) do
+            if row.group == "falls" then
+                for _, way in ipairs({ "none", "buy", "make" }) do
+                    local ways = {}
+                    if way ~= "none" then for item in pairs(World.NAMES) do ways[item] = way end end
+                    for item = 1, 5 do ways[item] = way ~= "none" and way or nil end
+                    local panel = V.Panel(state, row, PanelUi(world.ctx, { n = 1, ways = ways }))
+                    local percent, own = Percent(NoteOf(panel, FAR)), true
+                    for _, node in ipairs(panel.plan and panel.plan.nodes or {}) do
+                        if P.Way(node, panel.ways) ~= node.way then own = false end
+                    end
+                    if panel.plan and panel.plan.can then
+                        if own then
+                            seen.own = seen.own + 1
+                            if row.F_b > 0 then seen.fixed = seen.fixed + 1 end
+                            if row.batch > 1 then seen.batch = seen.batch + 1 end
+                            -- (The report divides first: where the percent comes out even it can
+                            -- say one more. 10000 that must fall by 100: 2% there, 1% here.)
+                            local even = 100 * (row.M_b + row.F_b + row.Z_b - row.S_b) % row.M_b == 0
+                            local room = -R.PercentValue(row.room)
+                            if percent ~= room and not (even and percent == room - 1) then
+                                bad.room = bad.room + 1
+                                first = first or tostring(percent) .. " for " .. -R.PercentValue(row.room)
+                            end
+                            if Percent(TipText(tips[row.recipe.id].tooltip)) ~= percent then bad.list = bad.list + 1 end
+                        else
+                            seen.other = seen.other + 1
+                        end
+                        -- by the sums themselves: so much cheaper is enough, a percent less is not
+                        local priceOf, factor = World.priceNow(world.ctx), nil
+                        local function Leaves()
+                            local n = P.Batch(panel.plan, panel.ways)
+                            local sum = P.Sum({ { plan = panel.plan, n = n, sale = { S = row.S, vendorS = row.vendorS } } },
+                                panel.ways, nil, function(itemId)
+                                    local price, kind = priceOf(itemId)
+                                    if price and kind == "market" then price = price * factor end
+                                    return price, kind
+                                end)
+                            return sum.profit and sum.profit - n * state.head.minLeave
+                        end
+                        if percent then
+                            factor = (100 - percent) / 100
+                            if percent < 100 and Leaves() < -1e-6 then bad.enough = bad.enough + 1 end
+                            factor = (101 - percent) / 100
+                            if Leaves() > 1e-6 then bad.less = bad.less + 1 end
+                        else
+                            factor = 1
+                            if (Leaves() or 0) < 0 then bad.silent = bad.silent + 1 end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    T.eq("figure: the engine's with the engine's ways", bad.room .. " " .. tostring(first), "0 nil")
+    T.eq("figure: the list row's is the panel's", bad.list, 0)
+    T.eq("figure: always there when a craft leaves too little", bad.silent, 0)
+    T.eq("figure: so much cheaper is enough", bad.enough, 0)
+    T.eq("figure: a percent less is not", bad.less, 0)
+    T.check("figure: enough was tried", seen.own > 300 and seen.other > 50 and seen.fixed > 30 and seen.batch > 30,
+        seen.own .. " " .. seen.other .. " " .. seen.fixed .. " " .. seen.batch)
+end)
+
+T.section("the small sums: tooltips, colours, a plain profit box", function()
+    local panel = PanelOf(HisPrices(10000), LEGGINGS)
+    local toBuy, atMax = BoxNote(panel, 2), BoxNote(panel, 3)
+    T.eq("to buy", toBuy.label .. " / " .. toBuy.tooltip .. " / " .. Color(toBuy.amountColor),
+        "to buy / What the reagents you do not have yet cost at the prices shown. / none")
+    T.eq("at max prices, in the gold of its column", atMax.label .. " / " .. atMax.tooltip .. " / " .. Color(atMax.amountColor),
+        "at max prices / The profit if every reagent costs its max price. Pay at most the max prices and you keep at "
+        .. "least this. / " .. GOLD)
+    T.check("the panel's profit box is plain", panel.cost.boxes[3].strong and panel.cost.boxes[3].plain)
+    local unsold = BoxNote(PanelOf({ mode = "auction", sales = { [8212] = World.market(20000) } }, LEGGINGS), 3)
+    T.eq("unsold, no gold", unsold.label .. " / " .. unsold.tooltip .. " / " .. Color(unsold.amountColor),
+        "unsold / What the vendor's price leaves if it does not sell. / none")
+    local box = V.Boxes(panel.sum, "vendor", nil, 0).boxes[3]
+    T.check("plain only when asked for", box.strong and box.plain == nil)
+    T.check("plain without a sum too", V.Boxes(nil, "vendor", nil, 0, true).boxes[3].plain)
 end)
 
 T.section("the folds and the panels agree, in every world above", function()

@@ -114,6 +114,8 @@ local TITLES_HEIGHT = 31       -- the reagents' titles with a small line under t
 local STANDARD_REAGENTS = 6 * 22 + 8
 local STANDARD_PANEL = PART_GAP + HEAD_HEIGHT + NOTE_HEIGHT + PART_GAP + SUMS_HEIGHT + PART_GAP + TITLES_HEIGHT
     + STANDARD_REAGENTS + BUTTON_ROW + PART_GAP
+-- (Two of them repeat what other files draw; the tests hold them against the real thing.)
+ProfitTab.SUMS_HEIGHT, ProfitTab.TITLES_HEIGHT = SUMS_HEIGHT, TITLES_HEIGHT
 
 local QUESTION_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 local RED = { 1, 0.3, 0.3 }
@@ -325,6 +327,7 @@ local function BuildPanel(self, window)
     panel.craftLabel = Text(panel, "title", TEXT.craft)
     panel.stepper = Widgets.CreateStepper(panel, function(n) self:OnCount(window, n) end)
     panel.sums = Widgets.CreateSumBoxes(panel)
+    panel.sums:SetTooltipAnchor(window.frame)
     panel.titles = Widgets.CreateColumnTitles(panel, function() end)
     panel.list = Widgets.CreateRowList(panel, "LazyProfProfitReagents")
     panel.list:SetTooltipAnchor(window.frame)

@@ -102,9 +102,10 @@ local NO_SUM = "Vendor pays -; Reagents -; Profit -"
 
 T.section("50 leggings and 20 vests", function()
     local data, clicks = Drawn(Both())
-    T.eq("sums", BoxText(data.cost), "Vendor pays 73g 92s 90c; Reagents 46g 95s 60c (still to buy 42g 84s 88c); "
+    T.eq("sums", BoxText(data.cost), "Vendor pays 73g 92s 90c; Reagents 46g 95s 60c (to buy 42g 84s 88c); "
         .. "Profit 26g 97s 30c (at max prices 9g 54s 50c)")
     T.eq("sums: colours", BoxColors(data.cost), GREEN .. ", " .. GREEN)
+    T.check("sums: the profit in a plain box", data.cost.boxes[3].strong and data.cost.boxes[3].plain)
     T.eq("reagents", TableText(data.rows), PICTURE)
     T.eq("recipes", PickText(data.picks), "Wild Leather Leggings x50; Wild Leather Vest x20")
     T.eq("number for the tab", data.count, 2)
@@ -306,7 +307,7 @@ T.section("sold at auction", function()
     local order = OrderOf(rows, { [HIDE] = "make" }, { LEGGINGS, 50, "auction" }, { VEST, 20 })
     for _, mode in ipairs({ "vendor", "auction" }) do   -- whatever the Profit tab shows
         local data = Drawn(order, { mode = mode, sales = sales })
-        T.eq(mode .. ": the sums", BoxText(data.cost), "Sells for 111g 40c; Reagents 46g 95s 60c (still to buy 42g 84s 88c); "
+        T.eq(mode .. ": the sums", BoxText(data.cost), "Sells for 111g 40c; Reagents 46g 95s 60c (to buy 42g 84s 88c); "
             .. "Profit 64g 4s 80c (unsold 26g 97s 30c)")
         T.eq(mode .. ": blue", BoxColors(data.cost), BLUE .. ", " .. BLUE)
         T.eq(mode .. ": the tag", PickText(data.picks), "Wild Leather Leggings x50 [Auction]; Wild Leather Vest x20")
@@ -329,7 +330,7 @@ T.section("an auction recipe no vendor buys", function()
     end
     for _, mode in ipairs({ "auction", "vendor" }) do
         local data = In(mode)
-        T.eq(mode .. ": its sale", BoxText(data.cost), "Sells for 111g 40c; Reagents 46g 95s 60c (still to buy 42g 84s 88c); "
+        T.eq(mode .. ": its sale", BoxText(data.cost), "Sells for 111g 40c; Reagents 46g 95s 60c (to buy 42g 84s 88c); "
             .. "Profit 64g 4s 80c (unsold -30g 95s 20c)")
         T.eq(mode .. ": nothing to say", PickText(data.picks), "Wild Leather Leggings x50 [Auction]; Wild Leather Vest x20")
         T.eq(mode .. ": reagents", TableText(data.rows), PICTURE)
@@ -358,7 +359,7 @@ T.section("a listing that no longer counts", function()
         for _, mode in ipairs({ "auction", "vendor" }) do
             local data = Drawn(order, { mode = mode, sales = { [8212] = sale } })
             T.eq(name .. ", " .. mode .. ": what a vendor pays", BoxText(data.cost), "Sells for 73g 92s 90c; "
-                .. "Reagents 46g 95s 60c (still to buy 42g 84s 88c); Profit 26g 97s 30c (unsold 26g 97s 30c)")
+                .. "Reagents 46g 95s 60c (to buy 42g 84s 88c); Profit 26g 97s 30c (unsold 26g 97s 30c)")
             T.eq(name .. ", " .. mode .. ": nothing to say", data.picks[1].sub, nil)
         end
     end

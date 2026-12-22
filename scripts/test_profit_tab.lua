@@ -1079,6 +1079,53 @@ T.section("the smallest window, every combination", function()
     CheckLayout("the largest window", window)
 end)
 
+-- The panel's standard size counts on these two; both are drawn by other files.
+T.section("the sums and the titles are no taller than the room kept for them", function()
+    local env = load()
+    env.prices = { [8172] = Today(990) }
+    env.sales = { [8212] = Today(20000), [9203] = Today(1234567) }
+    local window, tab = env.window, env.addon.ProfitTab
+    local panel, tallest, notes = window.profitPanel, 0, {}
+    for _, mode in ipairs({ "vendor", "auction" }) do
+        env.addon.db.profile.profit.mode = mode
+        env.addon.Profit:Invalidate()
+        for _, size in ipairs({ { 460, 660 }, { 640, 900 } }) do
+            window.frame:SetSize(size[1], size[2])
+            window:Render()
+            for _, id in ipairs({ LEGGINGS, COAT }) do
+                tab:OnRow(window, id)
+                for _, n in ipairs({ 1, 9999 }) do
+                    tab:OnCount(window, n)
+                    for _, box in ipairs(panel.sums.boxes) do
+                        tallest = math.max(tallest, box.frame.height)
+                        for _, note in ipairs(box.notes) do
+                            if note.label.shown then notes[plain(note.label.text)] = true end
+                        end
+                    end
+                    T.check("titles: " .. mode .. " " .. id .. " x" .. n, panel.titles.height <= tab.TITLES_HEIGHT,
+                        panel.titles.height)
+                end
+            end
+        end
+    end
+    T.check("every small line was there", notes["to buy"] and notes["at max prices"] and notes["unsold"])
+    T.eq("the sums at their tallest", tallest, tab.SUMS_HEIGHT)
+end)
+
+T.section("the small sums explain themselves", function()
+    local env = load()
+    local boxes, tip = env.window.profitPanel.sums.boxes, env.ui.tooltip
+    env.ui.fire(boxes[2].notes[1].hover, "OnEnter")
+    T.eq("to buy", plain(boxes[2].notes[1].label.text) .. ": " .. tip:Text(),
+        "to buy: What the reagents you do not have yet cost at the prices shown.")
+    local beside
+    for _, point in ipairs(tip.points) do beside = beside or point[1] == "LEFT" and point[2] == env.window.frame end
+    T.check("beside the window", beside)
+    env.ui.fire(boxes[2].notes[1].hover, "OnLeave")
+    T.eq("the profit in a plain box, its amount large", boxes[3].frame.style .. " " .. boxes[3].amount.font,
+        boxes[1].frame.style .. " GameFontNormalLarge")
+end)
+
 T.section("the planning view", function()
     local env = load()
     env.playerSkill, env.playerCap = 300, 300

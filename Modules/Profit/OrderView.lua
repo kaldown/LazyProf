@@ -18,7 +18,7 @@
 --                 onCount(id, n), onRemove(id)
 --               stock, breakdown, scan, nameOf default to the state's. A state that is not
 --               "ok" has none of them, so there the caller hands them over; without
---                 stock       nothing is owned: every unit counts as still to buy
+--                 stock       nothing is owned: every unit counts as to buy
 --                 nameOf      items are called "item <id>"
 --                 breakdown   "Have" does not say where the units are
 --                 scan        "no scan" stands over the prices, none is marked as older
@@ -175,7 +175,7 @@ function OV.Build(order, state, ctx)
     return {
         count = count, picks = picks, titles = titles, titlesSorted = sorted, sum = sum,
         cost = V.Boxes(sum, auction and "auction" or "vendor", auction and "Sells for" or nil,
-            crafts * (state.head and state.head.minLeave or 0)),
+            crafts * (state.head and state.head.minLeave or 0), true),
         rows = V.Reagents(summed, ways, sum, ctx),
     }
 end

@@ -42,8 +42,12 @@
 --   V.ScanText(scan) -> "21 Dec 23:50" | "21 Dec" | "TSM" | "no scan"   (head.scan)
 --   V.DayText(now, ageDays) -> "21 Dec"              local time
 --   V.Notes(row, sum, plan, n, ctx) -> { text, ... } what to know, the most pressing first
---       ctx = { nameOf, scan, stock, ways, priceOf, loading, changed, unread }. A list row has
---       neither sum nor plan (n = 1): then the judged row's own figures speak.
+--       ctx = { nameOf, scan, stock (as judged with), ways, priceOf, loading, changed, unread,
+--       mode, minLeave, stale }. A list row has neither sum nor plan (n = 1): then the judged
+--       row's own figures speak. With minLeave, a "falls" row in reach says by how many percent
+--       its auction reagents must get cheaper together, in whole batches with nothing owned:
+--       for the ways shown, rounded up. Not when changed, unread or stale (the max prices
+--       shown are not those of now).
 --   V.WhyNoCost(reason, missing, ctx) -> { { text, long }, ... }   what a cost waits for:
 --       reason = a judged row's `reason` | nil, missing = P.Sum's list | nil, ctx = { nameOf,
 --       scan, priceOf (with `missing`), loading }. Nothing about crafts the stock limits.
@@ -56,10 +60,11 @@
 --       none for a state that is not "ok"
 --   V.LoadingReader(state, rows, priceOf) -> function(itemId) -> bool   whether an item's data
 --       is still on its way, as far as these judged rows wait for it
---   V.Boxes(sum, mode, saleCaption, wanted) -> cost  for CreateSumBoxes; keys sale, cost,
---       profit. `wanted`: copper all crafts together are to leave (under it the profit is
+--   V.Boxes(sum, mode, saleCaption, wanted, plain) -> cost  for CreateSumBoxes; keys sale,
+--       cost, profit. `wanted`: copper all crafts together are to leave (under it the profit is
 --       pale). "-" in all three without a sum, or when something that cannot be bought is
---       short. saleCaption nil: "Vendor pays" / "If sold".
+--       short. saleCaption nil: "Vendor pays" / "If sold". plain: no gold frame for the profit.
+--       The notes "to buy", "at max prices" and "unsold" carry a tooltip.
 --   V.ReagentColumns(scan) -> columns, sortedKey     titles of the reagent table
 --   V.Reagents(picks, ways, sum, ctx) -> rows        the reagent table of one recipe or an
 --       order; sum = P.Sum(picks, ways, ctx.stock, ctx.priceOf).
@@ -326,6 +331,57 @@ end
 -- in its tooltip. (After one search on a new day nearly every other price is of yesterday.)
 local MARK_DAYS = 2
 
+-- The recipe's plan as of now: what the panel shows and adds, and what the list asks.
+local function LivePlan(row, stock) return Plans().Build(row, stock) end
+
+-- [judged row] = whether its plan says Min profit is out of reach. A row belongs to one
+-- judgement and its stock, so the answer holds as long as the row: a redraw builds no plan.
+local outOfReach = setmetatable({}, { __mode = "k" })
+
+local function OutOfReach(row, stock)
+    local answer = outOfReach[row]
+    if answer == nil then
+        local plan = LivePlan(row, stock)
+        answer = plan ~= nil and not plan.can
+        outOfReach[row] = answer
+    end
+    return answer
+end
+
+-- By how many whole percent the auction-priced reagents must fall together so that a craft
+-- leaves Min profit, rounded up; nil when they need not, or when that is not known. With a
+-- plan for the ways shown, else for the engine's. All in whole copper: 100 is multiplied in
+-- before the one division, so a figure that comes out even is not rounded away from it.
+local function PercentCheaper(row, plan, ctx)
+    local market, short   -- a whole batch: what its auction units cost, what it leaves too little
+    if not plan then
+        market = row.M_b
+        short = market and market + row.F_b + row.Z_b - row.S_b
+    elseif ctx.priceOf then
+        local n = Plans().Batch(plan, ctx.ways)
+        local sum = Plans().Sum({ { plan = plan, n = n, sale = { S = row.S, vendorS = row.vendorS } } },
+            ctx.ways, nil, ctx.priceOf)
+        if sum.profit then
+            market, short = 0, n * ctx.minLeave - sum.profit
+            for itemId, item in pairs(sum.items) do
+                local price, kind = ctx.priceOf(itemId)
+                if item.buy > 0 and kind == "market" then market = market + item.buy * price end
+            end
+        end
+    end
+    if not market or market <= 0 or short <= 0 then return nil end
+    return math.ceil(100 * short / market)
+end
+
+-- -> text, long
+local function CheaperNote(percent, minLeave, auction)
+    local cheaper = (percent > 99 and "over 99%" or percent .. "%") .. " cheaper "
+    local goal = (minLeave > 0 and "leave " .. Money(minLeave) or "break even") .. (auction and " if it sells" or "")
+    return "Reagents must get " .. cheaper .. "to " .. goal,
+        "Reagents bought at the auction house must get " .. cheaper .. "for a craft to " .. goal
+            .. ". Vendor prices do not move."
+end
+
 -- The notes of V.Notes as { text, long, quiet }; `long` (or the text) is for tooltips.
 -- quiet: worth no dot in the list, for the row shows it already or it is true of most.
 local function CollectNotes(row, sum, plan, n, ctx)
@@ -337,8 +393,14 @@ local function CollectNotes(row, sum, plan, n, ctx)
         had[text] = true
         out[#out + 1] = { text = text, long = long, quiet = quiet }
     end
-    local function From(itemId, info)
-        Add(PriceDayNote(itemId, info, ctx), nil, info.ageDays < MARK_DAYS)
+    local dated = {}
+    local function From(itemId, info) dated[#dated + 1] = { itemId = itemId, info = info } end
+    local function AddDated(quiet)
+        for _, entry in ipairs(dated) do
+            if (entry.info.ageDays < MARK_DAYS) == quiet then
+                Add(PriceDayNote(entry.itemId, entry.info, ctx), nil, quiet)
+            end
+        end
     end
 
     -- First what he can act on, for only the first note is drawn. (A changed recipe cannot
@@ -353,7 +415,8 @@ local function CollectNotes(row, sum, plan, n, ctx)
     for _, reasonNote in ipairs(why) do Add(reasonNote.text, reasonNote.long) end
     if changed then Add(changed) end
 
-    -- prices that count, of an earlier day than the others
+    -- prices that count, of an earlier day than the others: the old ones here, those of
+    -- yesterday after what matters more
     if plan and ctx.priceOf then
         local walk = Plans().Walk({ { plan = plan, n = n } }, ctx.ways, nil)
         for _, itemId in ipairs(walk.order) do
@@ -370,6 +433,7 @@ local function CollectNotes(row, sum, plan, n, ctx)
         end
     end
     if row.group ~= "unjudged" and IsOlder(row.saleInfo, scan) then From(row.recipe.output, row.saleInfo) end
+    AddDated(false)
 
     -- crafts the stock allows
     local walked = plan
@@ -381,7 +445,20 @@ local function CollectNotes(row, sum, plan, n, ctx)
         if limit then Add(limit) end
     end
 
-    if row.group == "never" or (row.group ~= "unjudged" and plan and not plan.can) then
+    -- how far today's prices are from Min profit
+    local far = row.group == "falls" and OutOfReach(row, ctx.stock)
+    if row.group == "falls" and not far and ctx.minLeave and (not plan or plan.can)
+        and not (ctx.changed or ctx.unread or ctx.stale) then
+        local percent = PercentCheaper(row, plan, ctx)
+        if percent then
+            local text, long = CheaperNote(percent, ctx.minLeave, not SoldToVendor(row, ctx.mode))
+            Add(text, long, true)
+        end
+    end
+    AddDated(true)
+
+    if plan then far = row.group ~= "unjudged" and not plan.can end
+    if row.group == "never" or far then
         Add("under Min profit at any price", nil, true)
     end
     if sum then
@@ -431,23 +508,6 @@ local function InOrderOf(sort)
     end
 end
 
--- The recipe's plan as of now: what the panel shows and adds, and what the list asks.
-local function LivePlan(row, state) return Plans().Build(row, state.stock) end
-
--- [judged row] = whether its plan says Min profit is out of reach. A row belongs to one
--- judgement and its stock, so the answer holds as long as the row: a redraw builds no plan.
-local outOfReach = setmetatable({}, { __mode = "k" })
-
-local function OutOfReach(row, state)
-    local answer = outOfReach[row]
-    if answer == nil then
-        local plan = LivePlan(row, state)
-        answer = plan ~= nil and not plan.can
-        outOfReach[row] = answer
-    end
-    return answer
-end
-
 -- The rows by where they stand in the list, each part in its order: `top`, and the folds
 -- `cheaper`, `never` and `unjudged`. The engine's groups decide, but for a "falls" row
 -- that the panel would call out of reach.
@@ -459,7 +519,7 @@ local function Sections(state, sort)
             name = "unjudged"
         elseif row.group == "earns" then
             name = "top"
-        elseif row.group == "falls" and not OutOfReach(row, state) then
+        elseif row.group == "falls" and not OutOfReach(row, state.stock) then
             name = "cheaper"
         end
         local part = parts[name]
@@ -512,7 +572,8 @@ function V.List(state, prefs, ui)
     local head = state.head or {}
     local mode, Z = head.mode or prefs.mode or "vendor", head.minLeave or 0
     local _, sort = V.Columns(mode, prefs.sort)
-    local ctx = { nameOf = ui.names or head.names, scan = head.scan, stock = state.stock }
+    local ctx = { nameOf = ui.names or head.names, scan = head.scan, stock = state.stock,
+        mode = mode, minLeave = Z }
     local ordered = {}
     for _, pick in ipairs(ui.order and ui.order.picks or {}) do ordered[pick.id] = pick.n end
 
@@ -566,24 +627,32 @@ end
 
 -- The three boxes -------------------------------------------------------------------
 
-function V.Boxes(sum, mode, saleCaption, wanted)
+local TO_BUY_TIP = "What the reagents you do not have yet cost at the prices shown."
+local AT_MAX_TIP = "The profit if every reagent costs its max price. "
+    .. "Pay at most the max prices and you keep at least this."
+local UNSOLD_TIP = "What the vendor's price leaves if it does not sell."
+
+function V.Boxes(sum, mode, saleCaption, wanted, plain)
     local auction = mode == "auction"
     local sale = { key = "sale", caption = saleCaption or (auction and "If sold" or "Vendor pays"), notes = {} }
     local cost = { key = "cost", caption = "Reagents", notes = {} }
-    local profit = { key = "profit", caption = "Profit", strong = true, notes = {} }
+    local profit = { key = "profit", caption = "Profit", strong = true, plain = plain or nil, notes = {} }
     local boxes = { sale, cost, profit }
     -- (Crafts that cannot be made for want of something nobody sells have no sum.)
     if sum and sum.profit and #sum.short == 0 then
         sale.amount, sale.amountColor = Money(sum.sale), auction and BLUE or GREEN
         cost.amount, cost.amountColor = Money(sum.cost), WHITE
-        cost.notes[1] = { label = "still to buy", amount = Money(sum.stillToBuy) }
+        cost.notes[1] = { label = "to buy", amount = Money(sum.stillToBuy), tooltip = TO_BUY_TIP }
         profit.amount = Money(sum.profit)
         if auction then
             profit.amountColor = sum.profit < 0 and RED or BLUE
-            profit.notes[1] = { label = "unsold", amount = Money(sum.unsoldProfit) }
+            profit.notes[1] = { label = "unsold", amount = Money(sum.unsoldProfit), tooltip = UNSOLD_TIP }
         else
             profit.amountColor = SureColor(sum.profit, wanted or 0)
-            if sum.atMax then profit.notes[1] = { label = "at max prices", amount = Money(sum.atMax) } end
+            if sum.atMax then
+                profit.notes[1] = { label = "at max prices", amount = Money(sum.atMax), amountColor = GOLD,
+                    tooltip = AT_MAX_TIP }
+            end
         end
     else
         for _, box in ipairs(boxes) do box.amount, box.amountColor = "-", GREY end
@@ -940,7 +1009,7 @@ function V.Panel(state, row, ui)
     local P, head = Plans(), state.head or {}
     local id, n, mode = row.recipe.id, WholeCrafts(ui.n), head.mode or "vendor"
     local order = ui.order or { picks = {}, ways = {} }
-    local live = LivePlan(row, state)
+    local live = LivePlan(row, state.stock)
     local saved, others, recipeNames = nil, {}, { [id] = RecipeName(row.recipe) }
     for _, pick in ipairs(order.picks) do
         recipeNames[pick.id] = recipeNames[pick.id] or pick.name
@@ -952,6 +1021,8 @@ function V.Panel(state, row, ui)
         changed, unread = not fits and not owner, owner
     end
     local inOrder = saved ~= nil and not changed
+    -- the max prices saved are of another Min profit, other prices or another way to sell
+    local stale = inOrder and (saved.mode ~= mode or not P.Same(live, saved.plan))
 
     local plan = inOrder and saved.plan or live
     local ways
@@ -968,6 +1039,7 @@ function V.Panel(state, row, ui)
         ways = ways, priceOf = ui.priceOf, stock = state.stock, breakdown = state.breakdown, scan = head.scan,
         houseKey = ui.houseKey, nameOf = ui.names or head.names, icon = ui.icon, onWay = ui.onWay,
         onPrice = ui.onPrice, loading = V.LoadingReader(state, { row }, ui.priceOf), changed = changed, unread = unread,
+        mode = mode, minLeave = head.minLeave or 0, stale = stale,
         recipeName = function(recipeId) return recipeNames[recipeId] or "recipe " .. recipeId end,
     }
     local sum, rows, step = nil, {}, 1
@@ -994,7 +1066,7 @@ function V.Panel(state, row, ui)
         button = { text = "Update max prices", enabled = addable, action = "update" }
     elseif inOrder and n ~= saved.n then
         button = { text = "Set to " .. n, enabled = not short, action = "count" }
-    elseif inOrder and live and live.can and (saved.mode ~= mode or not P.Same(live, saved.plan)) then
+    elseif inOrder and live and live.can and stale then
         button = { text = "Update max prices", enabled = true, action = "update" }
     elseif inOrder then
         button = { text = "In Shopping", enabled = false }
@@ -1009,7 +1081,7 @@ function V.Panel(state, row, ui)
         id = id, itemId = output, icon = output and ui.icon and ui.icon(output) or nil, name = recipeNames[id],
         tooltip = NoteLines(notes, { { recipeNames[id] } }), note = notes[1] and notes[1].text or nil,
         n = n, step = step, mode = mode, inOrder = inOrder,
-        cost = V.Boxes(sum, toVendor and "vendor" or "auction", nil, n * (head.minLeave or 0)),
+        cost = V.Boxes(sum, toVendor and "vendor" or "auction", nil, n * (head.minLeave or 0), true),
         titles = titles, titlesSorted = sorted, rows = rows, button = button, plan = live, ways = ways, sum = sum,
     }
 end

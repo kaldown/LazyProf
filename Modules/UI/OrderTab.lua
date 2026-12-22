@@ -79,6 +79,7 @@ local function Head(window)
         head = CreateFrame("Frame", nil, window.body)
         head:Hide()
         head.sums = LazyProf.Widgets.CreateSumBoxes(head)
+        head.sums:SetTooltipAnchor(window.frame)
         window.orderHead = head
     end
     return head
