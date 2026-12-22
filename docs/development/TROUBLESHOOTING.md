@@ -373,8 +373,8 @@ or close it (a fold with nothing in it is not drawn):
 | Fold | Recipes in it |
 |------|---------------|
 | `N need cheaper reagents` | They would leave `Min profit` if their auction reagents were cheaper. Choose one to see how cheap. |
-| `N never reach 1g` (your `Min profit`; at 0 `N lose money at any price`) | They cannot reach `Min profit` at any auction price of their reagents. These are exactly the recipes whose panel says `under Min profit at any price`. It is judged with each reagent got the way, bought or made, that is cheaper today. |
-| `N without a price` | Something has no price that counts, so there are no figures. |
+| `N never reach 1g` (your `Min profit`; at 0 `N lose money at any price`) | They cannot reach `Min profit` at any auction price of their reagents. Their panel says `under Min profit at any price`; only a recipe in your order can differ, because its panel shows the plan saved with the order. It is judged with each reagent got the way, bought or made, that is cheaper today. |
+| `N without a price` | Recipes without figures: mostly a price is missing or too old, but also a reagent that cannot be bought and that you have too few of, or a crafted item no vendor buys. Hover the recipe: its tooltip names the reason. |
 
 When nothing reaches `Min profit`, a grey line says so and `need cheaper reagents` opens by itself;
 it closes by itself when a recipe reaches the amount. A fold you clicked stays as you left it until
@@ -385,7 +385,7 @@ you log out or reload.
 | `Nothing leaves 1g at today's prices.` | Some recipes would with cheaper reagents: they are in the open fold. At auction it ends `, even if it sells.` At `Min profit` 0 it reads `Nothing earns at today's prices.` |
 | `No recipe with prices can leave 5g.` | No auction price is low enough for any recipe: lower `Min profit`. At 0: `No recipe with prices can earn.` |
 | `N items are still loading; their recipes follow.` | The game has not sent the data of some items yet. |
-| `No recipe can be judged.` | None has all its prices: scan the auction house. |
+| `No recipe can be judged.` | Every recipe is in `without a price`. Open the fold and hover a recipe for its reason; a scan of the auction house mends missing and old auction prices, not the other reasons. |
 
 The list is as tall as its rows, up to what the chosen recipe under it needs, and scrolls beyond
 that. So the chosen recipe moves when a fold opens or `Min profit` changes, not when you choose
@@ -404,10 +404,12 @@ another recipe, change the number or switch between `Buy` and `Make`.
   `Buy` (the units still to get, or a tick), `Price` and `Max price`, both per unit. Under `Price`
   stands the time of the last price update, such as `22 Dec 23:50`.
 - A reagent you can buy or make has a switch after its name, `Buy` / `Make`; the lighter part is
-  the way in use, a click on the other part changes it. On `Make` the `Buy` column says `make N`,
-  and its materials stand under it with their own prices and max prices; its own price is then grey
-  and its max a darker gold: what it may cost ready-made. On `Buy` there are no materials. When the
-  name has too little room, the switch stands under it.
+  the way in use, a click on the other part changes it. On `Make` the `Buy` column says `make N`
+  (a tick when nothing is left to make), and its materials stand under it with their own prices and
+  max prices; its own price is then grey and its max a darker gold: what it may cost ready-made. On
+  `Buy` the materials go, except those still in use: in an order, a recipe that cannot get the
+  reagent the chosen way keeps its own way, with its materials. When the name has too little room,
+  the switch stands under it.
 - `Add N to Shopping` puts the recipe with this number into your order.
 
 **`Reagents must get 85% cheaper to leave 1g`** stands under the name of a recipe from the fold
