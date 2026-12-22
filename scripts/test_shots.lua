@@ -873,6 +873,33 @@ T.section("the Profit tab below the cap: all scenes, the Crafts ones too", funct
     T.eq("no own price", #env.yours, 0)
 end)
 
+T.section("a character with a profit order: the Shopping scenes show the leveling list", function()
+    local env = profitEnv(false)
+    local window = env.window
+    window:SelectTab("profit")
+    env.ui.fire(window.profitPanel.button, "OnClick")
+    window:SelectTab("shopping")
+    T.check("fixture: the order shown", window.orderShown and window.shoppingSource == "order")
+    env.walk:Start({})
+    local during = {}
+    local base = window.TabRows
+    window.TabRows = function(self)
+        if self.tab == "shopping" and env.walk.running then during[tostring(self.orderShown)] = true end
+        return base(self)
+    end
+    T.check("the walk ends", drive(env))
+    window.TabRows = base
+    T.check("the leveling list in every Shopping scene", during["false"] and not during["true"])
+    T.check("the order is back", window.tab == "shopping" and window.orderShown and window.shoppingView == "order")
+    T.eq("the merchant list too", window.shoppingSource, "order")
+
+    window.orderSwitch.group.buttons.leveling:GetScript("OnClick")(window.orderSwitch.group.buttons.leveling)
+    window:SelectTab("path")
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    T.eq("Leveling chosen: still chosen", window.shoppingView, "leveling")
+end)
+
 T.section("a Profit list that scrolls is also shot at its end", function()
     local env = profitEnv(true)
     env.window.list.frame.scrollRange = 90

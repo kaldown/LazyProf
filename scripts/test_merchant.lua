@@ -267,6 +267,42 @@ T.section("stops and combat", function()
     T.eq("the new price is remembered", env.addon.VendorMemory:Get(THREAD), 120)
 end)
 
+T.section("the profit order at the merchant", function()
+    local env = setup()
+    local addon, window, m = env.addon, env.window, env.merchant
+    -- (What the order holds and what is drawn of it: scripts/test_profit_order_tab.lua.)
+    local order = { { itemId = THREAD, name = "Thread", toBuy = 30 }, { itemId = 777, name = "Glass", toBuy = 5 } }
+    addon.OrderTab.MerchantRows = function(_, profKey)
+        env.askedFor = profKey
+        return order, "Leatherworking"
+    end
+    window:Update(W.path())
+    window:SelectTab("shopping")
+    env.openMerchant()
+    T.eq("the leveling list was shown: the path's", env.rowTexts()[1]:match("^[^|]+") ~= nil and env.panel.listName, "Tailoring")
+    local count = #env.panel.plan.entries
+    env.closeMerchant()
+
+    window.shoppingSource, window.orderProfKey = "order", "leatherworking"
+    window:OnProfessionClosed()
+    env.open = false
+    env.openMerchant()
+    T.eq("the order was shown: its list", env.panel.frame.title.text, "LazyProf: on your list - Leatherworking")
+    T.eq("asked for its profession", env.askedFor, "leatherworking")
+    T.eq("what this merchant sells of it", #env.panel.plan.entries, 1)
+    T.eq("how many", env.panel.plan.entries[1].itemId .. " x" .. env.panel.plan.entries[1].quantity, THREAD .. " x30")
+    env.panel:Buy(env.panel.plan.entries)
+    T.eq("bought with one click", m.bought[1], "2x20")
+    env.closeMerchant()
+
+    env.open = true
+    window:Update(W.path())
+    window:SelectTab("shopping")
+    env.openMerchant()
+    T.eq("the leveling list shown again: the path's", env.panel.listName, "Tailoring")
+    T.eq("as many as before", #env.panel.plan.entries, count)
+end)
+
 T.section("diag merchant", function()
     local env = setup()
     local addon = env.addon

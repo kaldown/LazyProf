@@ -112,7 +112,9 @@
 --   small grey plate after it), sub (an orange second line; the row grows
 --   with it), stepper = { value, step, onChange } (row.stepper, a
 --   Widgets.CreateStepper), action = { text, onClick } (a text button at the
---   right end, row.action). A cut name is in the tooltip, as on "entry". A render takes the
+--   right end, row.action), recipeId (whose number it is: a row reused for
+--   another recipe starts its stepper afresh). A cut name is in the tooltip,
+--   as on "entry". A render takes the
 --   keyboard from the stepper's box: a caller that draws again while the
 --   player may be typing reads row.stepper:Typing() before Render and calls
 --   ResumeTyping on the recipe's row after it.
@@ -1482,7 +1484,13 @@ KINDS.picked = {
             row.stepperSpec = desc.stepper
             stepper:ClearAllPoints()
             stepper:SetPoint("RIGHT", row, "TOPRIGHT", -right, middle)
-            stepper:Set(desc.stepper.value, desc.stepper.step)
+            -- (A reused row may stand for another recipe now.)
+            if row.stepperFor ~= desc.recipeId then
+                stepper:Reset(desc.stepper.value, desc.stepper.step)
+            else
+                stepper:Set(desc.stepper.value, desc.stepper.step)
+            end
+            row.stepperFor = desc.recipeId
             stepper:Show()
             right = right + stepper:GetWidth() + PICKED_STEPPER_GAP
         elseif row.stepper then

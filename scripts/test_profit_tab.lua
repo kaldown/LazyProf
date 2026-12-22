@@ -585,7 +585,21 @@ T.section("adding keeps the session's ways of items the recipe does not use", fu
     T.eq("two in the order", #order(env).picks, 2)
     T.eq("another item's way stays", window.profitUi.ways[77], "buy")
     T.eq("its own reagent's goes", window.profitUi.ways[8172], nil)
-    T.eq("a material's of it too", window.profitUi.ways[8171], nil)
+    T.eq("a material's stays: it was never the order's", window.profitUi.ways[8171], "buy")
+end)
+
+T.section("a refused price's line goes with the tab", function()
+    local env = load()
+    local window, list = env.window, env.window.profitPanel.list
+    env.ui.fire(reagent(window, "Thick Leather").colButtons[3], "OnClick")
+    list.editBox:HighlightText()
+    list.editBox:type("nonsense")
+    env.ui.fire(list.editBox, "OnEnterPressed")
+    T.check("fixture: refused", window.profitUi.priceError ~= nil)
+    window:SelectTab("shopping")
+    window:SelectTab("profit")
+    T.eq("left and come back: gone", window.profitUi.priceError, nil)
+    T.check("... from the list too", reagent(window, "Thick Leather") == list.rows[1])
 end)
 
 T.section("the clicked recipe stays in view", function()
@@ -1173,6 +1187,37 @@ T.section("the Profit tab not shown at the cap: nothing judges", function()
     settle(env)
     T.eq("no judgement", env.judges, 0)
     T.eq("no planner call but the auction house's recalculation", env.planner, 1)
+end)
+
+T.section("the shopping order shown: it follows like the Profit tab", function()
+    local env = load({ noItems = true })
+    press(env)                                          -- the leggings
+    env = withEvents(env, { tab = 2 })
+    T.check("fixture: the order shown", env.window.orderShown and env.window.orderCount == 1)
+    env.judges, env.redraws = 0, 0
+    for _ = 1, 5 do env.addon:OnBagUpdate("BAG_UPDATE", 0) end
+    T.eq("nothing at once", env.judges .. "/" .. env.redraws, "0/0")
+    settle(env)
+    T.eq("a burst of bag updates: one judgement, one redraw", env.judges .. "/" .. env.redraws, "1/1")
+    env.addon:ProfitInputChanged("vendor price")
+    settle(env)
+    T.eq("a new price: the same", env.judges .. "/" .. env.redraws, "2/2")
+    env.itemNames[8153] = "Wildvine"
+    env.itemIcons = { [8153] = "icon8153" }
+    for _ = 1, 3 do env.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 8153, true) end
+    settle(env)
+    T.eq("an icon only the order lacks: one redraw, no judgement", env.judges .. "/" .. env.redraws, "2/3")
+
+    env = load()
+    press(env)
+    env = withEvents(env, { below = true, tab = 2 })
+    T.check("fixture: the order shown below the cap", env.window.orderShown and env.window.orderSwitchShown)
+    env.judges, env.scans, env.planner = 0, 0, 0
+    env.addon:OnBagUpdate("BAG_UPDATE", 0)
+    env.addon:ScheduleRecalculation("skill changed")
+    settle(env)
+    T.eq("a craft with a skill point: one judgement, the leveling side as ever",
+        env.judges .. "/" .. env.scans .. "/" .. env.planner, "1/1/1")
 end)
 
 T.section("Classic: every event as today", function()

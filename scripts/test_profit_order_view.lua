@@ -240,6 +240,16 @@ T.section("states without a list", function()
     T.eq("error: no price known at all", Column(data.rows, 4) .. "; " .. BoxText(data.cost), MAXES .. "; " .. NO_SUM)
 end)
 
+T.section("no book to ask about the recipes", function()
+    local _, _, world = World.state()
+    for _, state in ipairs({ { kind = "noBook", profKey = "leatherworking" }, { kind = "error", message = "boom" } }) do
+        local data = OV.Build(Both(), state, { priceOf = World.priceNow(world), stock = world.stock })
+        T.eq(state.kind .. ": nothing said of them, their saved names", PickText(data.picks),
+            "Wild Leather Leggings x50; Wild Leather Vest x20")
+        T.eq(state.kind .. ": still no sum", BoxText(data.cost), NO_SUM)
+    end
+end)
+
 T.section("no names handed over", function()
     local _, _, world = World.state()
     local data = OV.Build(Both(), { kind = "error", message = "boom" }, { priceOf = World.priceNow(world),

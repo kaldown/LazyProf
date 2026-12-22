@@ -12,7 +12,8 @@
 --               houseKey, nameOf, icon, loading, onWay, onPrice), and
 --                 recipeOf(id) -> the game's recipe as the saved book has it | nil, also for
 --                               the makers of reagents: nil for one he does not know (for an
---                               "ok" state V.RecipeReader's)
+--                               "ok" state V.RecipeReader's). nil instead of a function: no
+--                               book could be read, so nothing is said about any recipe
 --                 onCount(id, n), onRemove(id)
 --               stock, breakdown, scan, nameOf default to the state's. A state that is not
 --               "ok" has none of them, so there the caller hands them over; without
@@ -68,6 +69,7 @@ end
 -- vendor's price. The two reasons are told apart only in a tab that sells at auction, so
 -- both read the same here.)
 local function SaleOf(pick, row, state, ctx)
+    if not ctx.recipeOf then return nil end   -- no book to ask: the state says why
     if not ctx.recipeOf(pick.id) or (state.kind == "ok" and not row) then return nil, "recipe not known" end
     if not IsCurrent(pick, ctx) then return nil, "recipe changed: update it on the Profit tab" end
     if not row then return nil end   -- nothing is judged: the state says why
@@ -125,7 +127,7 @@ end
 local function Filled(ctx, order, state, byId)
     local head, names, rows = state.head or {}, {}, {}
     for _, pick in ipairs(order.picks) do
-        local recipe = ctx.recipeOf(pick.id)
+        local recipe = ctx.recipeOf and ctx.recipeOf(pick.id)
         names[pick.id] = recipe and recipe.name or pick.name
         rows[#rows + 1] = byId[pick.id]
     end

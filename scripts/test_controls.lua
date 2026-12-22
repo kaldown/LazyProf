@@ -1569,6 +1569,22 @@ T.section("picked rows", function()
     T.check("picked: with the full name in the tooltip", ui.tooltip:Text():find("At All", 1, true) ~= nil, ui.tooltip:Text())
 end)
 
+T.section("a picked row that stands for another recipe", function()
+    local _, _, list = loadRows()
+    local function pick(id, value)
+        return { kind = "picked", recipeId = id, text = "Recipe " .. id, stepper = { value = value, step = 1,
+            onChange = function() end } }
+    end
+    list:Render({ pick(1, 50), pick(2, 20) })
+    local box = list.rows[1].stepper.box
+    box:SetFocus()
+    box:HighlightText()
+    box:erase()
+    list:Render({ pick(2, 20) })
+    T.eq("its own number, not what was left in the box", list.rows[1].stepper.box.text, "20")
+    T.eq("one row", #list.rows, 1)
+end)
+
 -- The money columns are as wide as what the render puts in them.
 T.section("fitted columns", function()
     local ui, W, list = loadRows()

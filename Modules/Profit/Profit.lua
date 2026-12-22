@@ -123,6 +123,24 @@ local function AllRecipes()
     return recipes
 end
 
+-- The recipes this character knows as the saved books have them, without a judgement:
+-- a function (id) -> the saved recipe (read only) | nil, over the books AllRecipes reads.
+-- nil when profKey's own book is missing, of another game build or of another reader:
+-- then nothing can be said about its recipes.
+function Profit.SavedRecipes(profKey)
+    local Book = LazyProf.ProfitBook
+    local books, learned = Book:All(), {}
+    if not (books[profKey] and Book:Current(books[profKey])) then return nil end
+    for key, book in pairs(books) do
+        if Book:Current(book) then learned[key] = Book:Learned(key) end
+    end
+    return function(id)
+        for key, ids in pairs(learned) do
+            if ids[id] and books[key].recipes[id] then return books[key].recipes[id] end
+        end
+    end
+end
+
 -- The learned recipes of a book, by id.
 local function LearnedIds(book, recipes)
     local ids = {}

@@ -2797,4 +2797,23 @@ T.section("profit tab: planning", function()
     T.check("the profession dropdown stays", window.planRow.shown)
 end)
 
+-- The Shopping tab's other list, the profit order (Modules/UI/OrderTab.lua), exists on
+-- WoW Forever only.
+T.section("profit order: Classic shows nothing of it", function()
+    local env = profitEnv("classic", 143, 300)
+    local window = env.window
+    window:Update(W.path())
+    window:SelectTab("shopping", true)
+    local rows, title = table.concat(W.rowTexts(window), "\n"), window.listTitle.title.text
+    env.addon.CharStore:Profession("tailoring").profitOrder = { version = 1, ways = {},
+        picks = { { id = 1, name = "Gloves", n = 5, mode = "vendor", at = 0, plan = { id = 1, nodes = {} } } } }
+    window.shoppingView = "order"
+    window:Render()
+    T.eq("the leveling rows", table.concat(W.rowTexts(window), "\n"), rows)
+    T.eq("their title", window.listTitle.title.text, title)
+    T.eq("the label", window.tabs.buttons[2].text, "Shopping")
+    T.check("no switch, no sums, nothing built", window.orderSwitch == nil and window.orderHead == nil)
+    T.check("the leveling top", window.targetRow.shown and window.costBlock.shown)
+end)
+
 T.finish()

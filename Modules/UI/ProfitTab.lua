@@ -53,6 +53,19 @@
 --                                new max prices (LazyProf.ProfitOrder)
 -- Typing survives every redraw: the stepper and the amount box are never hidden by one,
 -- and the price box is opened again as it was.
+--
+-- What the shopping order's reagent table (Modules/UI/OrderTab.lua) shares with the panel's:
+--   ProfitTab.PriceReader() -> function(itemId) -> price, kind, now   each item read once
+--   ProfitTab.PriceBox      the box of the player's own price, for any `ui` with the fields
+--                           editing, editingPlace, editingText, priceError and any row list:
+--     Keep(ui, list)            before the list is drawn: what is being typed
+--     Restore(ui, list, commit) after it: the box again as it was; commit(itemId, text)
+--     Open(ui, list, itemId, desc, commit, redraw)   a click on a price; redraw() is called
+--                               first when a refused price's line has to go
+--     Take(ui, itemId, text) -> bool   the text typed becomes the item's own price (empty:
+--                               none any more); false and ui.priceError when it is refused
+--     DropError(ui) -> bool     forget a refused price; was there one
+--     AddError(ui, rows)        its red line among the rows
 local ADDON_NAME, LazyProf = ...
 
 local ProfitTab = {}
@@ -108,6 +121,100 @@ local function NewUi() return { sel = nil, n = 1, last = 1, ways = {}, folds = {
 
 local function DropEditing(ui)
     ui.editing, ui.editingPlace, ui.editingText = nil, nil, nil
+end
+
+-- The box of the player's own price (see the header).
+local PriceBox = {}
+ProfitTab.PriceBox = PriceBox
+
+-- Every click and edit in a tab takes a refused price's line away with its redraw.
+function PriceBox.DropError(ui)
+    local had = ui.priceError ~= nil
+    ui.priceError = nil
+    return had
+end
+
+-- The line stands under the item it was typed for, else first.
+function PriceBox.AddError(ui, rows)
+    local refused = ui.priceError
+    if not refused then return end
+    local at = 1
+    for i, row in ipairs(rows) do
+        if row.itemId == refused.itemId then at = i + 1 break end
+    end
+    table.insert(rows, at, { kind = "line", text = refused.text, color = RED, wrap = true })
+end
+
+-- The row with the price box: the place-th one with that item and a price to type.
+local function PriceRow(list, itemId, place)
+    local seen = 0
+    for index, row in ipairs(list.rows) do
+        local button = row.desc.itemId == itemId and row.desc.colButtons and row.desc.colButtons[PRICE_COL]
+        if button and button.onClick then
+            seen = seen + 1
+            if seen == place then return index, row.desc end
+        end
+    end
+end
+
+local function OpenAt(list, index, desc, commit)
+    local itemId = desc.itemId
+    list:EditCell(index, PRICE_COL, desc.price and desc.cols[PRICE_COL] or "", function(text)
+        return commit(itemId, text)
+    end)
+end
+
+function PriceBox.Keep(ui, list)
+    if not ui.editing then return end
+    if list:EditingCell() then ui.editingText = list.editBox:Typing() else DropEditing(ui) end
+end
+
+function PriceBox.Restore(ui, list, commit)
+    if not ui.editing then return end
+    local index, desc = PriceRow(list, ui.editing, ui.editingPlace)
+    if not index then
+        DropEditing(ui)
+        return
+    end
+    OpenAt(list, index, desc, commit)
+    if ui.editingText then list.editBox:ResumeTyping(ui.editingText) end
+end
+
+-- desc: the row clicked, when the item has several.
+function PriceBox.Open(ui, list, itemId, desc, commit, redraw)
+    local place = 1
+    while true do
+        local index, found = PriceRow(list, itemId, place)
+        if not index then return end
+        if desc == nil or found == desc then
+            if PriceBox.DropError(ui) then
+                redraw()
+                index, found = PriceRow(list, itemId, place)
+            end
+            ui.editing, ui.editingPlace, ui.editingText = itemId, place, nil
+            OpenAt(list, index, found, commit)
+            return
+        end
+        place = place + 1
+    end
+end
+
+function PriceBox.Take(ui, itemId, text)
+    local Prices = LazyProf.ProfitPrices
+    DropEditing(ui)
+    PriceBox.DropError(ui)
+    if Trim(text) == "" then
+        Prices:SetYours(itemId, nil)
+        return true
+    end
+    local copper, why = LazyProf.Profit.ParseAmount(text)
+    if copper == 0 then copper, why = nil, TEXT.zeroPrice end
+    if not copper then
+        ui.priceError = { itemId = itemId, text = why }
+        return false
+    end
+    Prices:SetYours(itemId, copper)
+    return true
 end
 
 function ProfitTab:Ui(window)
@@ -216,7 +323,7 @@ end
 -- Filling ------------------------------------------------------------------------------
 
 -- The prices as the view asks for them, each item read once per redraw.
-local function PriceReader()
+function ProfitTab.PriceReader()
     local known = {}
     return function(itemId)
         local now = known[itemId]
@@ -247,15 +354,6 @@ local function Choose(ui, id, order)
     ui.priceError = nil
 end
 
--- The refused price's line under the item it was typed for, else first.
-local function AddPriceError(rows, refused)
-    local at = 1
-    for i, row in ipairs(rows) do
-        if row.itemId == refused.itemId then at = i + 1 break end
-    end
-    table.insert(rows, at, { kind = "line", text = refused.text, color = RED, wrap = true })
-end
-
 -- Put the chosen recipe into the panel: its number, its way or the order changed. Judges
 -- nothing. ProfitTab:Layout places it and draws its reagents.
 local function FillPanel(self, window, order)
@@ -271,15 +369,13 @@ local function FillPanel(self, window, order)
 
     local data = View().Panel(state, row, {
         -- (A recipe the order has goes by the order's ways alone.)
-        n = ui.n, ways = ordered and {} or ui.ways, order = order, priceOf = PriceReader(),
+        n = ui.n, ways = ordered and {} or ui.ways, order = order, priceOf = ProfitTab.PriceReader(),
         houseKey = LazyProf.ProfitPrices:HouseKey(), icon = Icon, recipeOf = View().RecipeReader(state),
         onWay = function(itemId, way) self:OnWay(window, itemId, way) end,
         onPrice = function(itemId, desc) self:OnPrice(window, itemId, desc) end,
     })
     ui.n = data.n
-    if ui.priceError then
-        AddPriceError(data.rows, ui.priceError)
-    end
+    PriceBox.AddError(ui, data.rows)
 
     local shownFor = window.profitUiKey .. ":" .. data.id
     local another = panel.shownFor ~= shownFor
@@ -371,46 +467,22 @@ local function PlaceListTitles(window, top)
         window.frame:GetWidth() - LIST_LEFT - LIST_RIGHT)
 end
 
--- The row with the price box: the ui.editingPlace-th one with that item and a price to type.
-local function PriceRow(list, itemId, place)
-    local seen = 0
-    for index, row in ipairs(list.rows) do
-        local button = row.desc.itemId == itemId and row.desc.colButtons and row.desc.colButtons[PRICE_COL]
-        if button and button.onClick then
-            seen = seen + 1
-            if seen == place then return index, row.desc end
-        end
-    end
-end
-
-local function OpenPriceBox(self, window, index, desc)
-    local list, itemId = window.profitPanel.list, desc.itemId
-    list:EditCell(index, PRICE_COL, desc.price and desc.cols[PRICE_COL] or "", function(text)
-        return self:CommitPrice(window, itemId, text)
-    end)
+local function Commit(self, window)
+    return function(itemId, text) return self:CommitPrice(window, itemId, text) end
 end
 
 -- Draw the panel's reagents `width` wide; a price being typed goes on where it was.
 local function RenderReagents(self, window, width)
     local panel, ui = window.profitPanel, window.profitUi
     local list, titles = panel.list, panel.titles
-    if ui.editing then
-        if list:EditingCell() then ui.editingText = list.editBox:Typing() else DropEditing(ui) end
-    end
+    PriceBox.Keep(ui, list)
     local natural, floor = titles:NaturalWidths(), {}
     for i = 2, #titles.columns do floor[i - 1] = natural[titles.columns[i].key] end
     list:SetColumnFloor("order", floor)
     list:SetWidth(width)
     list:Render(panel.data.rows, panel.toTop)
     panel.toTop = nil
-    if not ui.editing then return end
-    local index, desc = PriceRow(list, ui.editing, ui.editingPlace)
-    if not index then
-        DropEditing(ui)
-        return
-    end
-    OpenPriceBox(self, window, index, desc)
-    if ui.editingText then list.editBox:ResumeTyping(ui.editingText) end
+    PriceBox.Restore(ui, list, Commit(self, window))
 end
 
 -- Lay the panel out from its top; at most `most` high. -> its height
@@ -494,7 +566,9 @@ end
 function ProfitTab:HidePanel(window)
     local panel = window.profitPanel
     if not panel:IsShown() then return end
-    DropEditing(self:Ui(window))
+    local ui = self:Ui(window)
+    DropEditing(ui)
+    ui.priceError = nil
     panel.list:Render({})        -- (closes a price box)
     panel.shownFor = nil         -- (the next recipe's number is set afresh)
     panel:Hide()
@@ -547,22 +621,7 @@ local function ShowChosen(window)
     frame:SetVerticalScroll(scroll)
 end
 
--- Every click and edit in the tab takes a refused price's line away with its redraw.
--- -> was there one
-local function DropPriceError(window)
-    local ui = ProfitTab:Ui(window)
-    local had = ui.priceError ~= nil
-    ui.priceError = nil
-    return had
-end
-
--- The items of a plan, the materials of what is made included.
-local function EachItem(nodes, act)
-    for _, node in ipairs(nodes) do
-        act(node.item)
-        if node.make then EachItem(node.make.parts, act) end
-    end
-end
+local function DropPriceError(window) return PriceBox.DropError(ProfitTab:Ui(window)) end
 
 function ProfitTab:OnMode(window, mode)
     DropPriceError(window)
@@ -618,6 +677,7 @@ function ProfitTab:OnWay(window, itemId, way)
     if O:Find(profKey, ui.sel) then
         O:SetWay(profKey, itemId, way)
         ui.ways[itemId] = nil     -- the choice made last holds
+        window:OrderChanged()
     else
         ui.ways[itemId] = way
     end
@@ -635,7 +695,8 @@ function ProfitTab:OnButton(window)
             data.ways)
         if done then
             window.shoppingView = "order"
-            EachItem(data.plan.nodes, function(itemId) ui.ways[itemId] = nil end)   -- the order's now
+            -- The order's now. (Its own reagents only: their materials offer no choice.)
+            for _, node in ipairs(data.plan.nodes) do ui.ways[node.item] = nil end
         end
     elseif action == "count" then
         done = O:SetCount(profKey, data.id, data.n)
@@ -648,45 +709,18 @@ function ProfitTab:OnButton(window)
     end
     panel.stepper:Reset(data.n, data.step)   -- a number half typed was not the one taken
     Redraw(window)
+    window:OrderChanged()
 end
 
 -- A Price cell: a box over it holding the price shown there. desc: the row clicked, when
 -- the item has several.
 function ProfitTab:OnPrice(window, itemId, desc)
-    local ui, place = self:Ui(window), 1
-    while true do
-        local index, found = PriceRow(window.profitPanel.list, itemId, place)
-        if not index then return end
-        if desc == nil or found == desc then
-            if DropPriceError(window) then
-                RedrawPanel(self, window)
-                index, found = PriceRow(window.profitPanel.list, itemId, place)
-            end
-            ui.editing, ui.editingPlace, ui.editingText = itemId, place, nil
-            OpenPriceBox(self, window, index, found)
-            return
-        end
-        place = place + 1
-    end
+    PriceBox.Open(self:Ui(window), window.profitPanel.list, itemId, desc, Commit(self, window),
+        function() RedrawPanel(self, window) end)
 end
 
 function ProfitTab:CommitPrice(window, itemId, text)
-    local ui, Prices = self:Ui(window), LazyProf.ProfitPrices
-    DropEditing(ui)
-    DropPriceError(window)
-    if Trim(text) == "" then
-        Prices:SetYours(itemId, nil)
-        Redraw(window)
-        return true
-    end
-    local copper, why = LazyProf.Profit.ParseAmount(text)
-    if copper == 0 then copper, why = nil, TEXT.zeroPrice end
-    if not copper then
-        ui.priceError = { itemId = itemId, text = why }
-        Redraw(window)
-        return false
-    end
-    Prices:SetYours(itemId, copper)
+    local kept = PriceBox.Take(self:Ui(window), itemId, text)
     Redraw(window)
-    return true
+    return kept
 end

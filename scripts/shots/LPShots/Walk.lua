@@ -347,6 +347,7 @@ local function Base(self, tab, advanced)
     if (addon.db.profile.showAdvanced and true or false) ~= (advanced and true or false) then
         window:OnMoreOptions()
     end
+    window.shoppingView = "leveling"   -- (not a profit order the character may have)
     window:SelectTab(tab)
     return window.tab == tab
 end
@@ -698,7 +699,9 @@ local function Restore(self)
         local store = addon.CharStore and addon.CharStore:Get()
         if store then store.lastTab = before.lastTab end
     end)
-    Step(self, "choice of tab", function() window.chosenTab = before.chosenTab end)
+    Step(self, "choice of tab", function()
+        window.chosenTab, window.shoppingView = before.chosenTab, before.shoppingView
+    end)
     -- Then what is on screen.
     Step(self, "hover", function()
         if self.hovered then
@@ -753,6 +756,10 @@ local function Restore(self)
         else
             window.tab = before.tab
         end
+    end)
+    -- (Which list the merchant panel buys from: the one shown last before the walk.)
+    Step(self, "merchant list", function()
+        window.shoppingSource, window.orderProfKey = before.shoppingSource, before.orderProfKey
     end)
     Step(self, "Other recipes scroll", function()
         if before.otherScroll and other and other:ShownFrom() and other.list and other.list.frame then
@@ -963,6 +970,9 @@ function Walk:Start(opts)
     self.before = {
         tab = window.tab,
         chosenTab = window.chosenTab,
+        shoppingView = window.shoppingView,
+        shoppingSource = window.shoppingSource,
+        orderProfKey = window.orderProfKey,
         lastTab = addon.CharStore and addon.CharStore:Get().lastTab or nil,
         profitUis = ProfitUiSnapshot(window),
         profit = type(addon.db.profile.profit) == "table"

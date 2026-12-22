@@ -35,6 +35,10 @@
 --               that tab) and the titles over the list's columns; the chosen
 --               recipe (profitPanel) stands under the list
 --               (Modules/UI/ProfitTab.lua)
+--   orderSwitch Shopping tab below the cap, while the profit order has
+--               recipes: "Leveling" / "Profit order", first of all blocks
+--   orderHead   Shopping tab showing the profit order: its three sums
+--               (Modules/UI/OrderTab.lua)
 --   listTitle   the title over the list (Views.ListTitle) with a rule under
 --               it; hidden while there is none
 -- The list itself sits in a dark box (listBox) a little larger than it.
@@ -53,6 +57,10 @@
 -- cost, the line before the list, the More options switch and frame - is not
 -- shown on Profit, nor on Shopping at the cap. ShownTabs says which tabs show;
 -- Render applies it and moves a tab that is not shown to one that is.
+-- The Shopping tab shows one of two lists (ApplyOrder): the leveling path's,
+-- or the shopping order put together on the Profit tab. At the cap always the
+-- order; below it the one chosen (shoppingView) while the order has recipes.
+-- The tab's label carries the number of recipes ordered.
 -- The Other recipes panel beside the window (Modules/UI/OtherRecipes.lua)
 -- is told of every view drawn (it follows its run, or closes) and closes
 -- when the window closes or takes another profession's path.
@@ -167,6 +175,12 @@ GuideWindow.nextStep = nil    -- Views.NextStep of the view drawn last
 GuideWindow.listTitleShown = false   -- the title over the list is shown
 GuideWindow.shownTabs = nil   -- the tab keys of the strip as applied last (nil: Crafts, Shopping)
 GuideWindow.levelingTop = true   -- the leveling top is shown (see Layout)
+GuideWindow.shoppingView = nil   -- below the cap: "order" | "leveling" (nil: leveling), for the session
+GuideWindow.shoppingSource = nil -- what the Shopping tab showed last: "order" | "path" (merchant panel)
+GuideWindow.orderProfKey = nil   -- the profession of the order shown last (merchant panel)
+GuideWindow.orderShown = false   -- the Shopping tab shows the order
+GuideWindow.orderSwitchShown = false   -- "Leveling" / "Profit order" is there
+GuideWindow.orderCount = 0       -- recipes in the order of the profession shown
 
 function GuideWindow:Initialize()
     -- Frames are built the first time the window is shown.
@@ -326,12 +340,16 @@ function GuideWindow:BuildView(path, mode, plain)
     return view
 end
 
--- For the merchant panel: the shopping rows of the path the window showed
--- last (never the "Plan from skill 1" what-if) - the whole path's list -
+-- For the merchant panel: the vendor reagents of the shopping order when the
+-- Shopping tab showed that last, else the shopping rows of the path the window
+-- showed last (never the "Plan from skill 1" what-if) - the whole path's list -
 -- worked out from the stock as it is now.
 -- Returns the rows and a name for the list (the profession); nil when no
 -- path was shown this session.
 function GuideWindow:MerchantRows()
+    if self.shoppingSource == "order" then
+        return LazyProf.OrderTab:MerchantRows(self.orderProfKey)
+    end
     local path = self.shoppingPath
     if not path then return nil end
     path.inventory, path.sourceBreakdown, path.stockMeta = LazyProf.Inventory:ScanAll()
@@ -476,9 +494,55 @@ function GuideWindow:ApplyTabs()
     if self.tabs:GetSelected() ~= TabIndex(tab) then
         self.tabs:Select(TabIndex(tab))
     end
-    -- The leveling top: not on Profit, nor on Shopping at the cap.
-    self.levelingTop = not (tab == "profit" or (tab == "shopping" and not Contains(shown, "path")))
+    self:ApplyOrder()
+    -- The leveling top: not on Profit, nor on Shopping at the cap or with the order.
+    self.levelingTop = not (tab == "profit" or self.orderShown
+        or (tab == "shopping" and not Contains(shown, "path")))
     return shown
+end
+
+-- What the Shopping tab shows and what its label says, from the order of the
+-- profession shown. Asked at every redraw. Returns true when a part of the
+-- window came or went by it.
+function GuideWindow:ApplyOrder()
+    local key = LazyProf.Profit and LazyProf.OrderTab and self:ProfitProfession() or nil
+    local count = key and LazyProf.ProfitOrder:Count(key) or 0
+    local onShopping = key ~= nil and self.tab == "shopping"
+    local atCap = not Contains(self.shownTabs or { "path" }, "path")
+    local shown = onShopping and (atCap or (count > 0 and self.shoppingView == "order"))
+    local switch = onShopping and not atCap and count > 0
+    local changed = shown ~= self.orderShown or switch ~= self.orderSwitchShown
+    self.orderShown, self.orderSwitchShown, self.orderCount = shown, switch, count
+    local index = TabIndex("shopping")
+    local label = self.TABS[index].label
+    if count > 0 then label = string.format("%s (%d)", label, count) end
+    if label ~= (self.shoppingLabel or self.TABS[index].label) then
+        self.tabs:SetLabel(index, label)
+        self.shoppingLabel = label
+    end
+    return changed
+end
+
+-- The Shopping tab was drawn with `source` ("order" of profKey, or "path"):
+-- the merchant panel buys from what was shown last.
+local function ShoppingShown(self, source, profKey)
+    local other = source ~= (self.shoppingSource or "path") or (source == "order" and profKey ~= self.orderProfKey)
+    self.shoppingSource = source
+    if source == "order" then self.orderProfKey = profKey end
+    if other then self:RefreshMerchant() end
+end
+
+-- An open merchant panel works its list out again (at its next refresh, so
+-- several changes cost one).
+function GuideWindow:RefreshMerchant()
+    if LazyProf.MerchantPanel and LazyProf.Client:IsMerchantOpen() then
+        LazyProf.MerchantPanel:ScheduleRefresh()
+    end
+end
+
+-- The shopping order was changed by a click.
+function GuideWindow:OrderChanged()
+    if self.shoppingSource == "order" then self:RefreshMerchant() end
 end
 
 local function SellingText(mode)
@@ -802,6 +866,7 @@ function GuideWindow:Build()
     -- once ShownTabs asks for it (ApplyTabs).
     self.tabs.buttons[TabIndex("profit")]:Hide()
     self.shownTabs = nil
+    self.shoppingLabel = nil
     self.chosenTab = nil
 
     -- Docked and undocked keep a saved spot and size each.
@@ -1027,6 +1092,8 @@ function GuideWindow:Layout()
     self.status:SetShown(self.tab ~= "profit")
     advanced = advanced and top
     self.moreBtn:SetShown(path ~= nil and top)
+    -- (First, so that it stays where it is when it is clicked.)
+    if LazyProf.OrderTab then y = LazyProf.OrderTab:LayoutSwitch(self, y) end
     place(self.optionsFrame, advanced, advanced and self:LayoutOptions() or nil, MARGIN)
     place(self.planRow, self.mode == "planning")
     place(self.targetRow, path ~= nil and self.target ~= nil and top)
@@ -1044,6 +1111,7 @@ function GuideWindow:Layout()
             LazyProf.ProfitTab:Hide(self)
         end
     end
+    if LazyProf.OrderTab then y = LazyProf.OrderTab:Layout(self, y) end
     place(self.listTitle, self.listTitleShown)
 
     -- (The list's box starts LIST_GAP under the header.)
@@ -1305,22 +1373,25 @@ function GuideWindow:WaitsForIcon(itemId)
     return false
 end
 
--- Is the Profit tab the tab shown, in a window on screen? (A hidden window
--- asks for the Profit tab's state again when it shows.)
+-- Does a window on screen show the Profit tab, or the shopping order with a
+-- recipe in it: something that follows prices, stock and item data? (A hidden
+-- window asks for the state again when it shows.)
 function GuideWindow:ProfitShown()
-    if not (self.frame and self.frame:IsShown() and self.tab == "profit") then return false end
+    if not (self.frame and self.frame:IsShown()) then return false end
+    if self.tab ~= "profit" and not (self.orderShown and self.orderCount > 0) then return false end
     return self:ProfitProfession() ~= nil
 end
 
--- Does the Profit tab show `itemId` without its icon or its price (the item's
--- data had not arrived when it was drawn)? Then its arrival is worth a
--- redraw, never a judgement of its own (LazyProf:ProfitItemInfo).
+-- Does the Profit tab (or the shopping order) show `itemId` without its icon
+-- or its price (the item's data had not arrived when it was drawn)? Then its
+-- arrival is worth a redraw, never a judgement of its own (LazyProf:ProfitItemInfo).
 function GuideWindow:ProfitWaitsForIcon(itemId)
     if not (self.list and self:ProfitShown()) then return false end
     for _, row in ipairs(self.list.rows or {}) do
         local desc = row.desc or {}
         if desc.itemId == itemId and not desc.icon then return true end
     end
+    if self.orderShown then return LazyProf.OrderTab:WaitsFor(self, itemId) end
     return LazyProf.ProfitTab:WaitsFor(self, itemId)
 end
 
@@ -1393,12 +1464,16 @@ function GuideWindow:Render()
     local rows, title = self:TabRows()
     self:SetListTitle(title)
     self:Layout()
-    self.list:Render(rows)
-    self:AfterListRender()
+    self:RenderList(rows)
 end
 
--- After the list is drawn: the Profit tab's titles go over the columns it drew.
-function GuideWindow:AfterListRender()
+-- Draw the list. Before it the order's list keeps what is being typed in it,
+-- after it goes on; the Profit tab's titles go over the columns drawn.
+function GuideWindow:RenderList(rows, toTop)
+    local OrderTab = LazyProf.OrderTab
+    if OrderTab then OrderTab:BeforeRender(self) end
+    self.list:Render(rows, toTop)
+    if OrderTab then OrderTab:AfterRender(self) end
     if self.tab == "profit" and self.profitHeadShown and LazyProf.ProfitTab then
         LazyProf.ProfitTab:AfterRender(self)
     end
@@ -1487,6 +1562,11 @@ function GuideWindow:TabRows()
     if self.tab == "profit" then
         return self:ProfitRows()
     end
+    if self.orderShown then
+        local key = self:ProfitProfession()
+        ShoppingShown(self, "order", key)
+        return LazyProf.OrderTab:Rows(self, key), {}
+    end
     if not view.path then
         return { { kind = "line", height = 26, text = self.notice or "", color = { 0.8, 0.8, 0.8 }, wrap = true } },
             Views.ListTitle(view, self.tab)
@@ -1494,6 +1574,7 @@ function GuideWindow:TabRows()
     view.otherRecipesFrom = OtherRecipesFrom()
     local ctx = self:Context()
     if self.tab == "shopping" then
+        ShoppingShown(self, "path")
         return Views.Shopping(view, ctx), Views.ListTitle(view, "shopping")
     end
     -- The search acts only while its box is there (More options).
@@ -1523,15 +1604,20 @@ end
 
 function GuideWindow:RenderTab(toTop)
     if not self.frame then return end
+    if self:ApplyOrder() then
+        -- (The first recipe came, or the last one went: another list, another top.)
+        self:Render()
+        return
+    end
     local rows, title = self:TabRows()
     -- A title (or the line before the list) that comes or goes moves the list.
     local hadNext = self.nextBlock:IsShown()
-    -- (The Profit tab follows its state: laid out at every redraw.)
-    if self:SetListTitle(title) or hadNext ~= (self:NextShown() and true or false) or self.tab == "profit" then
+    -- (The Profit tab and the order follow their state: laid out at every redraw.)
+    if self:SetListTitle(title) or hadNext ~= (self:NextShown() and true or false) or self.tab == "profit"
+            or self.orderShown then
         self:Layout()
     end
-    self.list:Render(rows, toTop)
-    self:AfterListRender()
+    self:RenderList(rows, toTop)
 end
 
 -- Select a tab: it becomes the player's choice (chosenTab); the tab shown is

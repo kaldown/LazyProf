@@ -82,6 +82,7 @@ local FILES = {
     "Modules/Profit/OrderView.lua",
     "Modules/UI/GuideWindow.lua",
     "Modules/UI/ProfitTab.lua",
+    "Modules/UI/OrderTab.lua",
 }
 
 -- extraFiles: more files to load after the window (optional).
