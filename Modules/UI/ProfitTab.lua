@@ -41,7 +41,9 @@
 -- What a click does. Only the first three have the recipes judged again (Profit:TabState
 -- sees that its inputs changed), nothing here plans a leveling path:
 --   OnMode(window, mode)         profile.profit.mode
---   OnMinLeave(window, copper)   profile.profit.minLeave (0 allowed), at every key typed
+--   OnMinLeave(window, copper)   profile.profit.minLeave (0 allowed), saved at every key; the
+--                                recipes are judged when the typing rests (TYPING_REST), or
+--                                before OnButton acts
 --   CommitPrice(window, itemId, text)   ProfitPrices:SetYours; empty clears it
 --   OnSort(window, key)          profile.profit.sort
 --   OnRow(window, id)            the list scrolls as far as the recipe needs to show
@@ -625,10 +627,24 @@ function ProfitTab:OnMode(window, mode)
     Redraw(window)
 end
 
+-- Judging takes 45 to 85 ms in game, too long to do between two keys.
+local TYPING_REST = 0.3   -- seconds
+
+-- Draw what was typed into Min profit, if that is still to be done.
+local function ShowMinLeave(window)
+    if not window.minTyped then return end
+    window.minTyped = nil
+    Redraw(window)
+end
+
 function ProfitTab:OnMinLeave(window, copper)
     DropPriceError(window)
     Settings().minLeave = copper
-    Redraw(window)
+    local typed = {}
+    window.minTyped = typed
+    C_Timer.After(TYPING_REST, function()
+        if window.minTyped == typed then ShowMinLeave(window) end
+    end)
 end
 
 function ProfitTab:OnSort(window, key)
@@ -676,6 +692,7 @@ function ProfitTab:OnWay(window, itemId, way)
 end
 
 function ProfitTab:OnButton(window)
+    ShowMinLeave(window)   -- never max prices of the amount before
     local panel, ui, profKey = window.profitPanel, self:Ui(window), window.profitUiKey
     local data, O = panel.data, LazyProf.ProfitOrder
     if not (data and data.button.enabled) then return end

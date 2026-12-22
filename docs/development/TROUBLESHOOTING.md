@@ -362,7 +362,7 @@ Profit where that was Crafts.
 | Control | What it does |
 |---------|--------------|
 | `Sell to` | `Vendor`: the crafted item is sold to a vendor; that money is sure and drawn green. `Auction`: sold at the auction house after the cut; that money is potential, drawn blue, and every row also says what the craft leaves if it does not sell. |
-| `Min profit` | The amount one craft must leave. It sets every max price. Three boxes: gold, silver, copper. What is written counts at every key, without Enter; an empty box is 0. |
+| `Min profit` | The amount one craft must leave. It sets every max price. Three boxes: gold, silver, copper. What is written counts when the typing rests, without Enter; an empty box is 0. |
 
 **The list:** one row per recipe with what a craft costs, what it sells for and its profit. Click
 a column title to sort by it; click a row to choose the recipe. Recipes that lose money and

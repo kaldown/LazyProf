@@ -100,14 +100,15 @@
 --   onClick, tooltip } at the right (row.button). The text and the sub wrap
 --   in the room left of the right texts and the button and the row grows
 --   with them. Height 40 at least.
--- "entry" (a recipe of the Profit tab's list): one line, 22 high: icon, text
+-- "entry" (a recipe of the Profit tab's list): 22 high: icon, text
 --   (the name), mark (true: a small orange dot after the name), suffix (short
 --   grey text after that), cells = 3 of { text, color }, right-aligned in
 --   fitted columns (see "Fitted columns"), the last one ENTRY_EDGE from the
 --   right edge (row.cells[i]; a text may be empty). selected = true tints the
---   row gold (row.selected). Only the name is ever cut, and a cut name is the
---   first line of the tooltip, before the caller's `tooltip` lines (on a row
---   with an itemId the item's tooltip names it, and nothing is added).
+--   row gold (row.selected). A name without the room for one line wraps and
+--   the row grows with it; it is also the first line of the tooltip, before
+--   the caller's `tooltip` lines (on a row with an itemId the item's tooltip
+--   names it, and nothing is added).
 -- "picked" (a recipe of an order): 26 high: icon, text (the name), tag (a
 --   small grey plate after it), sub (an orange second line; the row grows
 --   with it), stepper = { value, step, onChange } (row.stepper, a
@@ -1408,6 +1409,8 @@ KINDS.entry = {
         row.text:ClearAllPoints()
         row.text:SetPoint("LEFT", row, "LEFT", x, 0)
         row.text:SetWidth(nameW)
+        row.text:SetWordWrap(full > room)
+        if full > room then height = math.max(height, (row.text:GetStringHeight() or 0) + 6) end
         local cursor = x + nameW
         if desc.mark then
             row.mark:ClearAllPoints()
@@ -1674,6 +1677,8 @@ local function StopEditing(list)
     if not box then return end
     list.editing = nil
     list.editCommit = nil
+    for _, region in ipairs(list.editHidden or {}) do region:SetAlpha(1) end
+    list.editHidden = nil
     box:Hide()
     if box:HasFocus() then box:ClearFocus() end
 end
@@ -1707,6 +1712,15 @@ function RowList:EditCell(rowIndex, col, text, onCommit)
     box:SetFrameLevel((self.levels and self.levels.badge or ((self.content:GetFrameLevel() or 1) + 3)) + 1)
     box:SetValueText(text or "")
     box:Show()
+    -- The value under the box would show through it.
+    self.editHidden = {}
+    for _, regions in ipairs({ row.cols, row.colTicks, row.colSubs }) do
+        local region = regions[col]
+        if region then
+            region:SetAlpha(0)
+            self.editHidden[#self.editHidden + 1] = region
+        end
+    end
     self.editing = { rowIndex, col }
     self.editCommit = onCommit
     box:SetFocus()

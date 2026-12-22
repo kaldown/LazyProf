@@ -311,17 +311,24 @@ function V.WhyNoCost(reason, missing, ctx)
     return out
 end
 
--- The notes of V.Notes as { text, long }; `long` (or the text) is for tooltips.
+-- A price of this many days ago or more puts the dot on a recipe; a younger one is only
+-- in its tooltip. (After one search on a new day nearly every other price is of yesterday.)
+local MARK_DAYS = 2
+
+-- The notes of V.Notes as { text, long, quiet }; `long` (or the text) is for tooltips.
+-- quiet: worth no dot in the list, for the row shows it already or it is true of most.
 local function CollectNotes(row, sum, plan, n, ctx)
     n = WholeCrafts(n)
     local nameOf, scan, reason = ctx.nameOf, ctx.scan, row.reason
     local out, had = {}, {}
-    local function Add(text, long)
+    local function Add(text, long, quiet)
         if had[text] then return end
         had[text] = true
-        out[#out + 1] = { text = text, long = long }
+        out[#out + 1] = { text = text, long = long, quiet = quiet }
     end
-    local function From(itemId, info) Add(PriceDayNote(itemId, info, ctx)) end
+    local function From(itemId, info)
+        Add(PriceDayNote(itemId, info, ctx), nil, info.ageDays < MARK_DAYS)
+    end
 
     -- First what he can act on, for only the first note is drawn. (A changed recipe cannot
     -- be updated while a price is missing: then that comes first.)
@@ -364,7 +371,7 @@ local function CollectNotes(row, sum, plan, n, ctx)
     end
 
     if row.group == "never" or (row.group ~= "unjudged" and plan and not plan.can) then
-        Add("under Min profit at any price")
+        Add("under Min profit at any price", nil, true)
     end
     if sum then
         local ids = {}
@@ -376,7 +383,7 @@ local function CollectNotes(row, sum, plan, n, ctx)
     if tags.cooldown then Add("cooldown") end
     if tags.needs and #tags.needs > 0 then Add("needs " .. table.concat(tags.needs, ", ")) end
     if row.disputed or tags.disagree then Add("prices disagree") end
-    if row.sellInstead then Add("reagents sell for more than the craft") end
+    if row.sellInstead then Add("reagents sell for more than the craft", nil, true) end
     return out
 end
 
@@ -414,24 +421,22 @@ local function InOrderOf(sort)
 end
 
 -- The judged rows that show, those that lose money, and those without a figure. Fewer
--- than MIN_SHOWN earning ones: the nearest losing ones follow them.
+-- than MIN_SHOWN earning ones: the nearest losing ones show too, all in the one order.
 local function Sections(rows, sort)
     local shown, lose, unjudged = {}, {}, {}
     for _, row in ipairs(rows) do
         local list = row.group == "unjudged" and unjudged or row.leaves < 0 and lose or shown
         list[#list + 1] = row
     end
-    table.sort(shown, InOrderOf(sort))
     table.sort(lose, InOrderOf("profit"))
     table.sort(unjudged, ByName)
-    local near, rest = {}, {}
+    local near, rest = V.MIN_SHOWN - #shown, {}
     for i, row in ipairs(lose) do
-        local list = i <= V.MIN_SHOWN - #shown and near or rest
+        local list = i <= near and shown or rest
         list[#list + 1] = row
     end
-    table.sort(near, InOrderOf(sort))
+    table.sort(shown, InOrderOf(sort))
     table.sort(rest, InOrderOf(sort))
-    for _, row in ipairs(near) do shown[#shown + 1] = row end
     return shown, rest, unjudged
 end
 
@@ -472,11 +477,16 @@ function V.List(state, prefs, ui)
     local function Recipe(row)
         local id, output = row.recipe.id, row.recipe.output
         local notes = CollectNotes(row, nil, nil, 1, ctx)
+        local mark
+        for _, note in ipairs(notes) do
+            -- (A recipe without a figure stands under a line that says so.)
+            if not note.quiet and row.group ~= "unjudged" then mark = true end
+        end
         firstId = firstId or id
         out[#out + 1] = {
             kind = "entry", recipeId = id, itemId = output, text = RecipeName(row.recipe),
             icon = output and ui.icon and ui.icon(output) or nil,
-            mark = #notes > 0 or nil, suffix = ordered[id] and "x" .. ordered[id] or nil,
+            mark = mark, suffix = ordered[id] and "x" .. ordered[id] or nil,
             cells = MoneyCells(row, mode, Z), selected = ui.sel == id,
             tooltip = #notes > 0 and NoteLines(notes, {}) or nil,
             onClick = function() if ui.onRow then ui.onRow(id) end end,

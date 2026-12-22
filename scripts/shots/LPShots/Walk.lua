@@ -611,9 +611,9 @@ local function MoneyText(copper)
 end
 
 -- An amount typed into the Min profit boxes, key by key as the player's keys
--- arrive, each timed. The report's lines about it: whether what is saved is what
--- was typed, how long the slowest key took (the recipes are judged again at
--- each), whether the box kept the keyboard through the redraws, and whether a
+-- arrive, each timed; then the redraw the tab does when the typing rests, done
+-- at once and timed too (all recipes are judged again). The report's lines about
+-- it: whether what is saved is what was typed, how long both took, whether the box kept the keyboard through the redraws, and whether a
 -- craft of the chosen recipe bought at its max prices leaves the amount.
 local function TypeMinProfit(self, gold, silver, copper)
     if not ProfitBase(self) then return false end
@@ -633,13 +633,18 @@ local function TypeMinProfit(self, gold, silver, copper)
             keys = keys + 1
             kept = kept and box:HasFocus()
         end
+        kept = kept and box:HasFocus()
         box:ClearFocus()
     end
+    local from = clock and clock()
+    window:RenderTab()
+    local judging = from and clock() - from
     local wanted = gold * 10000 + silver * 100 + copper
     local lines = {
         string.format("typed: %dg %ds %dc, saved %sc: %s", gold, silver, copper, tostring(profit.minLeave),
             profit.minLeave == wanted and "ok" or "WRONG"),
-        "keys: " .. keys .. (clock and string.format(", slowest %.0f ms", slowest) or ", not timed"),
+        "keys: " .. keys .. (clock and string.format(", slowest %.0f ms, then judged and drawn in %.0f ms", slowest, judging)
+            or ", not timed"),
         "keyboard kept: " .. (kept and "yes" or "NO"),
     }
     local panel = window.profitPanel

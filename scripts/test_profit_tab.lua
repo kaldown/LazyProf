@@ -392,7 +392,7 @@ T.section("a redraw while something is typed", function()
     price:type("5")
     T.eq("typing goes on", price.text, "45s")
     typeNumber(env, "7")
-    T.eq("the panel redrawn for a number keeps no lost price box", env.judges, 3)   -- (two keys in Min profit)
+    T.eq("the panel redrawn for a number keeps no lost price box", env.judges, 2)   -- (Min profit, once)
 end)
 
 T.section("Sell to and Min profit", function()
@@ -415,10 +415,14 @@ T.section("Sell to and Min profit", function()
     head.minBox.silver:SetFocus()
     head.minBox.silver:type("2")
     T.eq("what is written is saved, no Enter", saved.minLeave, 200)
-    T.eq("and judged", env.judges, 4)
+    T.eq("not judged at every key", env.judges, 3)
+    T.eq("the old max prices until then", leatherMax(), before)
+    env.ui.runTimers()
+    T.eq("judged when the typing rests", env.judges, 4)
     T.check("the max prices follow at once", leatherMax() ~= before, before .. " " .. leatherMax())
     T.check("the box keeps the keyboard", head.minBox.silver:HasFocus())
     head.minBox.silver:type("0")
+    env.ui.runTimers()
     T.eq("20 silver", saved.minLeave .. " " .. minProfit(head), "2000 0/20/0")
     env.ui.fire(head.minBox.silver, "OnTabPressed")
     env.ui.fire(head.minBox.silver, "OnEditFocusLost")
@@ -432,6 +436,37 @@ T.section("Sell to and Min profit", function()
     head.minBox.silver:SetFocus()
     head.minBox.silver:type("0")
     T.eq("nothing is allowed", saved.minLeave, 0)
+    env.ui.runTimers()
+    T.eq("five keys and an erasing in a row: judged once", env.judges, 6)
+end)
+
+T.section("the add button right after a key in Min profit takes the new max prices", function()
+    local env = load()
+    local window = env.window
+    local silver = window.profitHead.minBox.silver
+    silver:SetFocus()
+    silver:HighlightText()
+    silver:type("5")
+    env.ui.fire(window.profitPanel.button, "OnClick")
+    local pick = env.addon.ProfitOrder:Find("tailoring", 10572)
+    T.check("added", pick ~= nil)
+    local shown = window.profitPanel.data.plan
+    local function maxes(plan)
+        local out = {}
+        for i, node in ipairs(plan.nodes) do out[i] = tostring(node.max) end
+        return table.concat(out, ",")
+    end
+    T.eq("with what 5 silver allows", maxes(pick.plan), maxes(shown))
+    T.eq("judged for it", env.judges, 2)
+    env.ui.runTimers()
+    T.eq("and not again", env.judges, 2)
+
+    silver:type("9")
+    env.addon.db.profile.profit.minLeave = 100000000
+    window.profitUi.sel = 10544
+    window:Render()
+    env.addon.db.profile.profit.minLeave = 1000
+    T.check("a redraw in between ends the wait", (pcall(env.ui.runTimers)))
 end)
 
 T.section("the titles sort", function()
@@ -717,6 +752,7 @@ T.section("a price of your own", function()
             window.profitHead.minBox.copper:SetFocus()
             window.profitHead.minBox.copper:type("5")
             window.profitHead.minBox.copper:ClearFocus()
+            env.ui.runTimers()
         end },
         { "the chosen recipe", function() choose(env, "Wild Leather Leggings") end },
         { "the button", function() press(env) end },

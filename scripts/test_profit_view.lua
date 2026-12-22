@@ -263,6 +263,21 @@ T.section("list: sorted", function()
     T.eq("auction: a losing sale is red", Color(list[1].cells[2].color), RED)
 end)
 
+T.section("list: the dot is only for what the row does not show", function()
+    local LEGGINGS = 10572
+    local function Row(o)
+        for _, desc in ipairs(V.List(World.state(o), {}, {})) do
+            if desc.recipeId == LEGGINGS then return desc end
+        end
+    end
+    local never = Row({ minLeave = 90000000 })
+    T.check("dot: none for under Min profit", not never.mark)
+    T.check("dot: the tooltip still says it", TipText(never.tooltip):find("under Min profit at any price", 1, true) ~= nil,
+        TipText(never.tooltip))
+    T.check("dot: none for a price of yesterday", not Row({ prices = { [8171] = World.market(568, 1) } }).mark)
+    T.check("dot: one for a price of two days ago", Row({ prices = { [8171] = World.market(568, 2) } }).mark)
+end)
+
 T.section("list: folds", function()
     local many = { { "E1", 2000, 10 }, { "E2", 1500, 20 }, { "E3", 1200, 30 } }
     for i = 1, 90 do many[#many + 1] = { "L" .. i, -i, 5000 - i } end
@@ -278,7 +293,7 @@ T.section("list: folds", function()
     T.check("folds: heads", list[4].kind == "group" and list[4].toggle == "closed")
     list = V.List(state, {}, { folds = { lose = true, unjudged = true } })
     T.check("folds: open", #list == 99 and list[4].toggle == "open" and list[5].text == "L1" and list[94].text == "L90")
-    T.eq("folds: no figure, never a 0", ListText({ list[96], list[97] }), "U1: - / - / - !\nU2: - / - / - !")
+    T.eq("folds: no figure, never a 0", ListText({ list[96], list[97] }), "U1: - / - / -\nU2: - / - / -")
     T.eq("folds: the reason", TipText(list[96].tooltip),
         "no price for Item 7: scan the auction house, or open the merchant that sells it")
     T.eq("folds: loading is not a missing price", TipText(list[97].tooltip), "loading")
@@ -288,8 +303,9 @@ T.section("list: folds", function()
     state = HandState("vendor", { { "Good", 2000, 9000 }, { "Far", -900, 10 }, { "Near", -5, 5000 }, { "Next", -50, 4000 } })
     list = V.List(state, { sort = "cost" }, {})
     T.eq("folds: the nearest losing ones fill up to three", ListText(list),
-        "Good: 90s / 1g 10s / 20s\nNext: 40s / 39s 50c / -50c\nNear: 50s / 49s 95c / -5c\n[1 loses money]")
-    T.eq("folds: a loss is red", Color(list[2].cells[3].color), RED)
+        "Next: 40s / 39s 50c / -50c\nNear: 50s / 49s 95c / -5c\nGood: 90s / 1g 10s / 20s\n[1 loses money]")
+    T.eq("folds: by profit the earning ones stay first", Order(V.List(state, { sort = "profit" }, {})), "Good Near Next 1 loses money")
+    T.eq("folds: a loss is red", Color(list[1].cells[3].color), RED)
     list, state = V.List(HandState("vendor", { { "U" } }), {}, {})
     T.check("folds: nothing drawn, nothing first", #list == 1 and state == nil)
 end)
@@ -532,7 +548,7 @@ T.section("no price, loading, a vendor's price", function()
     T.eq("no price: he can type one", ui.clicks[1], "price 8153")
     local list = V.List(World.state({ prices = { [8153] = false } }), {}, { folds = { unjudged = true } })
     T.eq("no price: in the list", ListText(list),
-        "[2 without a price]\nWild Leather Leggings: - / - / - !\nWild Leather Vest: - / - / - !")
+        "[2 without a price]\nWild Leather Leggings: - / - / -\nWild Leather Vest: - / - / -")
 
     panel = PanelOf({ facts = { [8153] = false } }, LEGGINGS)
     T.eq("loading: not a missing price", panel.rows[2].cols[3] .. ", " .. panel.note .. ", " .. #panel.tooltip, "loading, loading, 2")

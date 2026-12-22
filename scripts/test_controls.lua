@@ -1316,7 +1316,7 @@ T.section("entry rows", function()
     T.eq("entry: a cell without one is white", row.cells[1].color[2], 1)
     T.eq("entry: an empty cell", short.cells[3].text, "")
 
-    T.check("entry: the name is cut", row.text.width < row.text:GetUnboundedStringWidth())
+    T.check("entry: a long name wraps", row.text.width < row.text:GetUnboundedStringWidth() and row.text.wordWrap)
     T.check("entry: the suffix is whole", row.suffix.shown and whole(row.suffix) and row.suffix.text == "x50")
     T.check("entry: the mark after the name", row.mark.shown and left(row.mark) >= left(row.text) + row.text.width)
     T.check("entry: the suffix after the mark", left(row.suffix) >= left(row.mark) + row.mark.width)
@@ -1351,6 +1351,15 @@ T.section("entry rows", function()
     T.eq("entry reuse: no click left over", #clicks, 1)
 
     list:Render({ { kind = "entry", text = "Wild Leather Leggings of the Very Long Name", cells = cells(BIG, BIG, BIG) } })
+    ui.fire(list.rows[1], "OnEnter")
+    T.eq("entry: one line, 22 high", list.rows[1].height, 22)
+    list.rows[1].text.stringHeight = 26
+    list:Render({ { kind = "entry", text = "Wild Leather Leggings of the Very Long Name", cells = cells(BIG, BIG, BIG) } })
+    T.eq("entry: two lines, the row grows", list.rows[1].height, 32)
+    list:Render({ { kind = "entry", text = "Bare", cells = cells("1c", "2c", "3c") } })
+    T.check("entry: a name with room wraps no more", list.rows[1].height == 22 and not list.rows[1].text.wordWrap)
+    list:Render({ { kind = "entry", text = "Wild Leather Leggings of the Very Long Name", cells = cells(BIG, BIG, BIG) } })
+    ui.tooltip.lines = {}
     ui.fire(list.rows[1], "OnEnter")
     T.eq("entry: a cut name is a tooltip of its own", ui.tooltip:Text(), "Wild Leather Leggings of the Very Long Name")
 end)
@@ -1472,9 +1481,12 @@ T.section("order rows", function()
     list:EditCell(2, 3, "3s 50c", function(text) typed = text return true end)
     T.check("order: a cell can be edited", list.editBox and list.editBox.shown and list.editBox.width == 96
         and -list.editBox.points[1][4] == 100)
+    local price = list.rows[2].cols[3]
+    T.eq("order: the value under the box is out of sight", price.alpha, 0)
     list.editBox:SetText("4s")
     ui.fire(list.editBox, "OnEnterPressed")
     T.eq("order: and committed", typed, "4s")
+    T.eq("order: the value is back", price.alpha, 1)
 
     list:Render({ { kind = "cols", layout = "order", text = "Wildvine", cols = { "0", "100", "28c", "40c" } } })
     local reused = list.rows[1]
