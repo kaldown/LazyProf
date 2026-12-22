@@ -41,7 +41,7 @@
 -- What a click does. Only the first three have the recipes judged again (Profit:TabState
 -- sees that its inputs changed), nothing here plans a leveling path:
 --   OnMode(window, mode)         profile.profit.mode
---   OnMinLeave(window, text)     profile.profit.minLeave (0 allowed)
+--   OnMinLeave(window, copper)   profile.profit.minLeave (0 allowed), at every key typed
 --   CommitPrice(window, itemId, text)   ProfitPrices:SetYours; empty clears it
 --   OnSort(window, key)          profile.profit.sort
 --   OnRow(window, id)            the list scrolls as far as the recipe needs to show
@@ -51,7 +51,7 @@
 --                                the game changed since; else this session's; the panel only
 --   OnButton(window)             adds the recipe to the order, sets its number or takes
 --                                new max prices (LazyProf.ProfitOrder)
--- Typing survives every redraw: the stepper and the amount box are never hidden by one,
+-- Typing survives every redraw: the stepper and the Min profit boxes are never hidden by one,
 -- and the price box is opened again as it was.
 --
 -- What the shopping order's reagent table (Modules/UI/OrderTab.lua) shares with the panel's:
@@ -74,10 +74,9 @@ LazyProf.ProfitTab = ProfitTab
 -- Geometry (first guesses until a screenshot).
 local MARGIN = 12
 local LABEL_GAP = 8            -- between a label and what it names
-local BOX_GAP = 12             -- between a label and an amount box (its art reaches left)
-local GROUP_GAP = 16           -- between "Sell to" with its buttons and "Min profit"
-local MODE_WIDTH = 64          -- a "Sell to" button
-local BOX_WIDTH = 56
+local BOX_GAP = 12             -- between a label and a number box (its art reaches left)
+local GROUP_GAP = 12           -- between "Sell to" with its buttons and "Min profit"
+local MODE_WIDTH = 58          -- a "Sell to" button
 local LIST_LEFT = 10           -- the window's list: its left, and its scroll bar's room
 local LIST_RIGHT = 34
 local LIST_ROOM = 8            -- around the window's list: its box and the gap to it
@@ -106,7 +105,6 @@ local TEXT = {
 }
 
 local function View() return LazyProf.ProfitView end
-local function Money(copper) return LazyProf.ProfitReport.Money(copper) end
 local function Trim(text) return ((text or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
 local function Settings() return LazyProf.db.profile.profit end
 
@@ -283,9 +281,7 @@ local function BuildHead(self, window)
         { text = TEXT.auction, value = "auction", width = MODE_WIDTH, tooltip = View().AuctionTip() },
     }, function(mode) self:OnMode(window, mode) end)
     head.minLabel = Text(head, "title", TEXT.minProfit)
-    head.minBox = Widgets.CreateAmountInput(head, nil, BOX_WIDTH, function(text)
-        return self:OnMinLeave(window, text)
-    end)
+    head.minBox = Widgets.CreateMoneyInput(head, function(copper) self:OnMinLeave(window, copper) end)
     head.perCraft = Text(head, "body", TEXT.perCraft)
     head.titles = Widgets.CreateColumnTitles(head, function(key) self:OnSort(window, key) end)
     return head
@@ -412,7 +408,7 @@ function ProfitTab:Rows(window, profKey)
     end
 
     head.sell:SetSelected(prefs.mode)
-    head.minBox:SetValueText(Money(settings.minLeave or 0))
+    head.minBox:SetCopper(settings.minLeave or 0)
     local columns, sorted = V.Columns(state.head.mode or prefs.mode, prefs.sort)
     head.titles:Set(columns, sorted)
     local natural, floor = head.titles:NaturalWidths(), {}
@@ -543,7 +539,7 @@ function ProfitTab:Layout(window, top, centre)
     local x = PlaceText(head.sellLabel, head, MARGIN, centre) + LABEL_GAP
     x = PlaceAt(head.sell.frame, head, x, centre, 2 * MODE_WIDTH) + GROUP_GAP
     x = PlaceText(head.minLabel, head, x, centre) + BOX_GAP
-    x = PlaceAt(head.minBox, head, x, centre, BOX_WIDTH) + LABEL_GAP
+    x = PlaceAt(head.minBox, head, x, centre, head.minBox:GetWidth()) + LABEL_GAP
     PlaceText(head.perCraft, head, x, centre)
     head:Show()
 
@@ -629,15 +625,10 @@ function ProfitTab:OnMode(window, mode)
     Redraw(window)
 end
 
-function ProfitTab:OnMinLeave(window, text)
-    local copper, hadError = LazyProf.Profit.ParseAmount(text), DropPriceError(window)
-    if not copper then
-        if hadError then RedrawPanel(self, window) end
-        return false
-    end
+function ProfitTab:OnMinLeave(window, copper)
+    DropPriceError(window)
     Settings().minLeave = copper
     Redraw(window)
-    return true
 end
 
 function ProfitTab:OnSort(window, key)

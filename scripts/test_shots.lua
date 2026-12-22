@@ -840,7 +840,7 @@ T.section("the Profit tab at the cap: its scenes, and the Crafts scenes are skip
     T.check("so does the Crafts bottom", text:find("\ncrafts-bottom: skipped\n", 1, true) ~= nil)
     T.check("no screenshot of Profit under a Crafts name", (scene(run, "crafts") or "") == "")
     local head = scene(run, "profit") or ""
-    T.check("the head line, whole", head:find("\nprofit head: sell to=vendor | min profit=10s | order=profit\n", 1, true) ~= nil, head)
+    T.check("the head line, whole", head:find("\nprofit head: sell to=vendor | min profit=0g 10s 0c | order=profit\n", 1, true) ~= nil, head)
     T.check("the titles, whole", head:find("\nprofit titles: Recipe (per craft) | Cost | Vendor pays | Profit [sorted]\n", 1, true) ~= nil, head)
     T.check("a recipe row, whole", head:find("\n  [1] entry h=22 | Wild Leather Leggings | 99s 98c | 1g 15s 85c | 15s 87c"
         .. "  (chosen)\n", 1, true) ~= nil, head)

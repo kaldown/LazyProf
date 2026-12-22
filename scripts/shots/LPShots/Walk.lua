@@ -767,7 +767,8 @@ local function Describe(self)
     if onProfit then
         local profit = self.addon.db.profile.profit or {}
         Add(self, "profit head: sell to=" .. tostring(profit.mode) .. " | min profit="
-            .. Plain(head.minBox:GetText()) .. " | order=" .. tostring(profit.sort))
+            .. string.format("%sg %ss %sc", head.minBox.gold:GetText(), head.minBox.silver:GetText(),
+                head.minBox.copper:GetText()) .. " | order=" .. tostring(profit.sort))
         local view = self.addon.ProfitView
         local sorted = view and select(2, view.Columns(profit.mode, profit.sort))
         Add(self, "profit titles:", titles(head.titles, sorted))

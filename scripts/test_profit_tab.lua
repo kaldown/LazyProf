@@ -211,6 +211,12 @@ local function enter(ui, box, text)
     ui.fire(box, "OnEnterPressed")
 end
 
+-- What stands in the Min profit boxes: gold/silver/copper.
+local function minProfit(head)
+    local box = head.minBox
+    return box.gold.text .. "/" .. box.silver.text .. "/" .. box.copper.text
+end
+
 -- The rectangle of a region from its anchors: left, top, right, bottom, downwards from
 -- the window's top left corner.
 local function Rect(region, frame)
@@ -245,8 +251,8 @@ T.section("as it opens", function()
     T.check("the controls and the panel shown", head:IsVisible() and panel:IsVisible())
     T.eq("one judgement", env.judges, 1)
     T.eq("the controls' words", table.concat({ head.sellLabel.text, head.sell.buttons.vendor.text,
-        head.sell.buttons.auction.text, head.minLabel.text, plain(head.minBox:GetText()), head.perCraft.text }, " | "),
-        "Sell to | Vendor | Auction | Min profit | 10s | per craft")
+        head.sell.buttons.auction.text, head.minLabel.text, minProfit(head), head.perCraft.text }, " | "),
+        "Sell to | Vendor | Auction | Min profit | 0/10/0 | per craft")
     T.eq("Vendor selected", head.sell:GetSelected(), "vendor")
     T.check("no list title", not window.listTitle.shown)
     local titles = {}
@@ -362,9 +368,8 @@ T.section("a redraw while something is typed", function()
     T.check("an empty number stays empty", box.text == "" and box:HasFocus())
     box:ClearFocus()
 
-    local min = head.minBox
+    local min = head.minBox.silver
     min:SetFocus()
-    min:HighlightText()
     min:type("1")
     min:type("5")
     min:SetCursorPosition(1)
@@ -387,7 +392,7 @@ T.section("a redraw while something is typed", function()
     price:type("5")
     T.eq("typing goes on", price.text, "45s")
     typeNumber(env, "7")
-    T.eq("the panel redrawn for a number keeps no lost price box", env.judges, 1)
+    T.eq("the panel redrawn for a number keeps no lost price box", env.judges, 3)   -- (two keys in Min profit)
 end)
 
 T.section("Sell to and Min profit", function()
@@ -404,15 +409,29 @@ T.section("Sell to and Min profit", function()
     env.ui.fire(head.sell.buttons.vendor, "OnClick")
     T.eq("back: judged once more", env.judges, 3)
 
-    enter(env.ui, head.minBox, "20s")
-    T.eq("saved in copper", env.addon.db.profile.profit.minLeave, 2000)
-    T.eq("judged once", env.judges, 4)
-    enter(env.ui, head.minBox, "abc")
-    T.eq("refused: kept", env.addon.db.profile.profit.minLeave, 2000)
-    T.eq("refused: not judged", env.judges, 4)
-    T.eq("the box shows the amount again", plain(head.minBox:GetText()), "20s")
-    enter(env.ui, head.minBox, "0")
-    T.eq("nothing is allowed", env.addon.db.profile.profit.minLeave, 0)
+    local saved = env.addon.db.profile.profit
+    local function leatherMax() return plain(reagent(window, "Thick Leather").desc.cols[4]) end
+    local before = leatherMax()
+    head.minBox.silver:SetFocus()
+    head.minBox.silver:type("2")
+    T.eq("what is written is saved, no Enter", saved.minLeave, 200)
+    T.eq("and judged", env.judges, 4)
+    T.check("the max prices follow at once", leatherMax() ~= before, before .. " " .. leatherMax())
+    T.check("the box keeps the keyboard", head.minBox.silver:HasFocus())
+    head.minBox.silver:type("0")
+    T.eq("20 silver", saved.minLeave .. " " .. minProfit(head), "2000 0/20/0")
+    env.ui.fire(head.minBox.silver, "OnTabPressed")
+    env.ui.fire(head.minBox.silver, "OnEditFocusLost")
+    T.eq("leaving it judges nothing more", env.judges, 5)
+    head.minBox.gold:SetFocus()
+    head.minBox.gold:type("1")
+    T.eq("1 gold 20 silver", saved.minLeave, 12000)
+    head.minBox.gold:type("0")
+    head.minBox.gold:HighlightText()
+    head.minBox.gold:erase()
+    head.minBox.silver:SetFocus()
+    head.minBox.silver:type("0")
+    T.eq("nothing is allowed", saved.minLeave, 0)
 end)
 
 T.section("the titles sort", function()
@@ -694,8 +713,11 @@ T.section("a price of your own", function()
         { "a fold", function() ProfitTab:OnFold(window, "lose") end },
         { "the number", function() typeNumber(env, "7") end },
         { "Sell to", function() ProfitTab:OnMode(window, "vendor") end },
-        { "Min profit", function() enter(env.ui, window.profitHead.minBox, "10s") end },
-        { "a refused Min profit", function() enter(env.ui, window.profitHead.minBox, "abc") end },
+        { "Min profit", function()
+            window.profitHead.minBox.copper:SetFocus()
+            window.profitHead.minBox.copper:type("5")
+            window.profitHead.minBox.copper:ClearFocus()
+        end },
         { "the chosen recipe", function() choose(env, "Wild Leather Leggings") end },
         { "the button", function() press(env) end },
         { "another price", function() open("Wildvine") end },

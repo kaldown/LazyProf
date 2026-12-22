@@ -13,6 +13,7 @@
 --   Widgets.CreateButtonGroup(parent, options, onSelect)   options: { text, value, width, tooltip }
 --   Widgets.CreateNumericInput(parent, name, width, maxLetters, onCommit)
 --   Widgets.CreateAmountInput(parent, name, width, onCommit)   any text, e.g. "1g 50s"
+--   Widgets.CreateMoneyInput(parent, onChange)   gold, silver and copper in a box each
 --   Widgets.CreateStepper(parent, onChange)   [-] number [+], follows the typing
 --   Widgets.CreateColumnTitles(parent, onClick)   the titles over a table
 --   Widgets.CreateCheckbox(parent, name, label, onChange)
@@ -304,6 +305,90 @@ function Widgets.CreateAmountInput(parent, name, width, onCommit)
         self:SetText(self.valueText)
     end)
     return box
+end
+
+-- An amount of money in three number boxes, gold, silver and copper, a coin in
+-- each. Returns one frame (place it with SetPoint; it has its own size), with:
+--   money:SetCopper(copper)  the amount to show. Calls nothing. The box the
+--                            player types in is never overwritten: it shows
+--                            its part of the amount when it is left
+--   money:GetCopper()        the amount in force
+--   money.gold, .silver, .copper   the edit boxes
+-- What is written is the amount: onChange(copper) runs at every key that makes
+-- it another one (no Enter needed), an empty box counting as 0. Tab goes to the
+-- next box, Enter and Escape give the keyboard up; neither changes the amount.
+-- (Sizes: a digit of the input font is about 7 wide on the first screenshots.)
+local MONEY_PARTS = {
+    { key = "gold", unit = "g", worth = 10000, letters = 4, width = 50 },
+    { key = "silver", unit = "s", worth = 100, letters = 2, width = 34 },
+    { key = "copper", unit = "c", worth = 1, letters = 2, width = 34 },
+}
+local MONEY_GAP = 7                -- between two boxes: the art reaches 5 left of a box
+local MONEY_COIN = 17              -- the coin's room at a box's right end
+
+function Widgets.CreateMoneyInput(parent, onChange)
+    local money = CreateFrame("Frame", nil, parent)
+    local boxes, amount = {}, 0
+
+    -- An amount over what the boxes hold shows as the most they hold.
+    local function PartOf(part)
+        local value = math.floor(amount / part.worth)
+        return part.unit == "g" and math.min(value, 9999) or value % 100
+    end
+
+    local function Show(i)
+        boxes[i]:SetText(tostring(PartOf(MONEY_PARTS[i])))
+    end
+
+    function money:SetCopper(copper)
+        amount = math.max(0, math.floor(copper or 0))
+        for i, part in ipairs(MONEY_PARTS) do
+            boxes[i].coin:SetText(Widgets.Coin(part.unit))
+            if not boxes[i]:HasFocus() then Show(i) end
+        end
+    end
+
+    function money:GetCopper()
+        return amount
+    end
+
+    local function Typed()
+        local sum = 0
+        for i, part in ipairs(MONEY_PARTS) do
+            sum = sum + (tonumber(boxes[i]:GetText()) or 0) * part.worth
+        end
+        if sum == amount then return end
+        amount = sum
+        onChange(sum)
+    end
+
+    local x = 0
+    for i, part in ipairs(MONEY_PARTS) do
+        local box = CreateFrame("EditBox", nil, money, "InputBoxTemplate")
+        boxes[i], money[part.key] = box, box
+        box:SetSize(part.width, 20)
+        box:SetPoint("LEFT", money, "LEFT", x, 0)
+        box:SetAutoFocus(false)
+        box:SetNumeric(true)
+        box:SetMaxLetters(part.letters)
+        box:SetTextInsets(0, MONEY_COIN, 0, 0)
+        box.coin = box:CreateFontString(nil, "OVERLAY", Widgets.Fonts.strong)
+        box.coin:SetPoint("RIGHT", box, "RIGHT", -4, 0)
+        box:SetScript("OnTextChanged", function(_, byPlayer)
+            if byPlayer then Typed() end
+        end)
+        box:SetScript("OnTabPressed", function(self)
+            self:ClearFocus()
+            boxes[i % #boxes + 1]:SetFocus()
+        end)
+        box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+        box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+        box:HookScript("OnEditFocusLost", function() Show(i) end)
+        x = x + part.width + MONEY_GAP
+    end
+    money:SetSize(x - MONEY_GAP, 20)
+    money:SetCopper(0)
+    return money
 end
 
 -- A number box between [-] and [+], for a number of crafts: 1 to 9999. Returns

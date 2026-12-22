@@ -5,6 +5,7 @@
 --   Widgets.Fonts / Widgets.Font(role)        font names by role
 --   Widgets.OneLineWidth(fontString)          width of its text on one line
 --   Widgets.Coins(text)                       "65g 49s" -> text with coin icons
+--   Widgets.Coin(unit)                        "g" | "s" | "c" -> that coin's icon
 --   Widgets.BOX_STYLES, Widgets.CreateBox(parent, style)
 --                                             styles current, plain, gap, learn,
 --                                             ready, well, potential, warn
@@ -72,6 +73,13 @@ local COIN_ICONS = {
     s = "|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t",
     c = "|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t",
 }
+
+-- The sign of one coin ("g", "s" or "c"): its icon; the letter in colour-blind mode.
+function Widgets.Coin(unit)
+    local client = LazyProf.Client
+    if client and client.ColorblindMode and client:ColorblindMode() then return unit end
+    return COIN_ICONS[unit]
+end
 
 -- "65g 49s 63c" in a text becomes "65<gold icon> 49<silver icon> 63<copper icon>".
 -- A money token is digits and one of g, s, c standing as a word; "12x" and
