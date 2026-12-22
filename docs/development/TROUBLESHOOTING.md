@@ -347,55 +347,87 @@ profession, learned or not:
 
 ### The Profit tab
 
-**When to use:** to see, inside the LazyProf window, which of your learned recipes earn, what a
-craft costs and leaves, and the most to pay per reagent. WoW Forever only. The figures are the
-ones `/lp diag profit` prints for the same moment: if the two disagree, paste both.
+**When to use:** to see, inside the LazyProf window, which of your learned recipes earn, to work
+out what a number of crafts costs and leaves, and to get the most to pay for each reagent. WoW
+Forever only. Cost, sale and profit of one craft are the ones `/lp diag profit` prints for the
+same moment: if the two disagree, paste both.
 
 **Where it shows:** always, for a profession the character has; there is no setting for it. Below
 the profession's skill cap the window has three tabs: Crafts, Shopping and Profit. At the cap the
 tabs are Profit and Shopping, with no Crafts tab: the window shows the tab you chose last, and
 Profit where that was Crafts.
 
-**The head**
+**The top row**
 
 | Control | What it does |
 |---------|--------------|
-| `Sell to` | `Vendor - sure`: the crafted item is sold to a vendor. `Auction - if it sells`: sold at the auction house after the cut; that sale is potential, and each row says what happens if it does not sell. |
-| `A craft must leave at least` | The amount a craft must leave. It also sets the "pay at most" figures. A plain number is copper; `20s`, `1g 50s` work as in `/lp diag profit`. |
-| `Sort by` | `Leaves most`, `Best return` (what a craft leaves against what it costs), and with `Auction` also `Least lost unsold`. |
-| `Skip crafts that cost over` | Crafts that cost more than this go into one folded line. Empty: none are skipped. |
+| `Sell to` | `Vendor`: the crafted item is sold to a vendor; that money is sure and drawn green. `Auction`: sold at the auction house after the cut; that money is potential, drawn blue, and every row also says what the craft leaves if it does not sell. |
+| `Min profit` | The amount one craft must leave. It sets every max price. A plain number is copper; `20s`, `1g 50s` work as in `/lp diag profit`. |
 
-The line at the top says how many recipes you know, and on the right where the prices come from:
-`Prices: Auctionator, today`; `M of N auction prices are of today` (orange: some Auctionator prices
-are older); `Prices: TSM, age not known`; `Prices: your own` (only prices you typed); or
-`No auction prices` (orange). When you typed some, `; K your own` is added at the end of the first
-three. If it does not fit beside the count it moves to the first line under it.
+**The list:** one row per recipe with what a craft costs, what it sells for and its profit. Click
+a column title to sort by it; click a row to choose the recipe. Recipes that lose money and
+recipes without a price are one line each at the bottom (`N lose money`, `N without a price`):
+click the line to open it. A recipe that is in your order carries its number, such as `x50`.
 
-**A row and its card:** every row shows what the craft costs and what it leaves. Open a row to see
-its reagents: need, `Have`, `Today` (the price now), and two "pay at most" figures. `buying all`
-holds when you buy every auction reagent at or under its figure. `only this one missing` is for
-one reagent alone, the rest at today's prices: never use two of them at once. The `Crafts` box
-sets how many crafts the card counts, and `You spend now` is what the units you still lack cost at
-today's prices. The figures are today's prices: a vendor sale is sure, an auction sale is
-potential. With `Sell to` on Auction, a listing that is not of today shows its source and age after
-the amount, for example `(Auctionator, 2 days old)`, and the card of a recipe that counts a vendor's
-price instead says why. The tag `only N crafts` means the recipe needs a reagent that cannot be
-bought: the figures hold for the crafts your stock of it covers.
+**The chosen recipe** stands under the list:
 
-**A price of your own:** click a `Today` figure, type an amount such as `4s 50c`, press Enter. The
-row's figures move. Empty text clears it; `0` is refused and the card says why. Your price is kept
-per auction house and counts only for buying that reagent: never as a sale price, and a vendor's
-fixed price still wins over it. The house is the one whose auction window you opened last (kept
-from then on), else the one the game reports for this character. When the game reports none, no
-`Today` figure can be clicked.
+- The number of crafts: type it, or use `-` and `+`. When the recipe makes a reagent in batches,
+  the buttons step by whole batches.
+- Three boxes: what the crafts sell for, minus the reagents, equals the profit. Under the reagents:
+  `still to buy`, what the units you lack cost at the prices of now. Under the profit:
+  `at max prices`, what is left when every unit is bought at its max price. A box reads `-` when a
+  price is missing: a sum is never shown smaller than it is.
+- The reagent table: `Have` (bags, and with Syndicator the bank, mail and alts; hover it),
+  `Buy`, `Price` and `Max price`, each per unit. Under `Price` stands the time of the last price
+  update, such as `22 Dec 23:50`.
+- A reagent you can also make has a small button, `make N` or `buy N`: click it to switch. Its
+  materials follow it in the table; the materials of the way you are not using are dimmed.
+- `Add N to Shopping` puts the recipe with this number into your order.
 
-**Figures that change by themselves:** while the Profit tab shows, it judges again when your bags
-change, when Auctionator has new prices (also while the auction house is open; TSM's count when it
-closes), after a merchant visit that records a
-price this character pays that differs from the one kept, when item data that was still loading
-arrives, when you set or clear a price of your own, and when you change `Sell to` or
-`A craft must leave at least`. `Sort by` and `Skip crafts that cost over` only reorder and fold
-the list; they change no figure.
+**Max price:** the most to pay for one unit so that a craft still leaves `Min profit` when every
+reagent you buy costs its max price at the same time. It is rounded down, and it does not depend
+on the materials of a way you are not using. `vendor` stands for a reagent with a fixed vendor
+price, `-` for one that cannot be bought. A price above its max is drawn red.
+
+**A price of your own:** click a `Price` figure, type an amount such as `4s 50c`, press Enter;
+`yours` then stands under it. Empty text clears it; `0` and text that is no amount are refused
+with a red line. Your price is kept per auction house and counts only for buying that reagent:
+never as a sale price, and a vendor's fixed price still wins over it.
+
+**The order (Shopping tab):** the recipes you added, each with its number, `-`, `+` and `Remove`,
+the three boxes for all of them together, and one reagent table for the whole order. The tab's
+label counts them: `Shopping (2)`.
+
+- The max prices of a recipe are fixed when you add it. New prices move `Price`, the reagents'
+  cost and the profit, never a max price or `at max prices`.
+- A reagent two recipes share shows the lower of their max prices; hover it for the recipe that
+  sets it.
+- Back on the Profit tab the button of such a recipe reads `In Shopping`, `Set to N` after you
+  changed the number, or `Update max prices` when the recipe or your `Min profit` no longer match
+  what was saved.
+- Below the skill cap the Shopping tab has a switch, `Leveling` / `Profit order`. At the cap it
+  shows the order; an empty order says `Nothing here yet. Add a recipe on the Profit tab.`
+- At a vendor, the merchant panel offers the order's vendor reagents while the order is the list
+  shown last on the Shopping tab. An item whose vendor price is above its max is left out.
+
+**Notes you may see**
+
+| Text | Meaning |
+|------|---------|
+| `only N crafts: <reagent> cannot be bought` | The recipe needs a reagent that cannot be bought and your stock covers N crafts. Above N no sum is shown. |
+| `recipe changed: update max prices` (Profit tab), `recipe changed: update it on the Profit tab` (order) | The game's recipe no longer matches the saved one (a patch, or a reagent's own recipe now has a cooldown). No sum is shown until you update. |
+| `open <Profession> once to check ...` | A reagent is made with another profession whose recipe list was not read since a game update. Open that profession's window once; the sums come back with the same max prices. Until then `Update max prices` cannot be pressed. |
+| `no price`, `no auction price`, `no price for <reagent>` | Nobody charges a price LazyProf knows: scan the auction house or type a price of your own. |
+| `too old` | The listing is older than LazyProf counts; its date stands small under the price. |
+| `prices disagree` | Two price sources are far apart for the crafted item (Auction only). |
+| `under Min profit at any price` | The sale does not cover `Min profit` even with free reagents. |
+
+**Figures that change by themselves:** the tab judges again when your bags change, when
+Auctionator has new prices (also while the auction house is open; TSM's count when it closes),
+after a merchant visit that records a price this character pays that differs from the one kept,
+when item data that was still loading arrives, when you set or clear a price of your own, and
+when you change `Sell to` or `Min profit`. Choosing a recipe, sorting, the number of crafts, a
+`make` / `buy` button and everything in the order only redraw.
 
 **The time of a judgement:** with "UI Updates" on under Debug, `/lp log` has a line
 `profit tab: judged N recipes in M ms` for each judgement.
