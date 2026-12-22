@@ -11,20 +11,24 @@
 -- click of a Crafts step, the "Recipe details" and "Other recipes" buttons
 -- of an opened step, a row's hover, the list's scroll offset, and planning
 -- when it opened planning itself. On the Profit tab also: the chosen recipe,
--- the folds and "Sell to" (through the tab's own handlers).
+-- the folds, "Sell to", a column title, the number of crafts (the session's
+-- field alone) and a click on a price, whose box it closes again. On the
+-- Shopping tab: the shopping order instead of the leveling list.
 --
 -- It never presses Use, Reset, a craft / buy choice, Buy or "Shopping list"
 -- (it sets the tab itself), and never changes the target, the strategy,
--- selling, the search or a size, nor on the Profit tab the
--- least profit, the number of crafts, how a reagent is got, a price of the
--- player's own or the shopping order.
+-- selling, the search or a size, nor on the Profit tab the least profit, how
+-- a reagent is got or a price of the player's own (Enter in the box), nor the
+-- shopping order: no add / set / update button, no Remove, no number or way
+-- of a recipe that is in it.
 --
 -- When it ends (or is stopped by combat) it puts back what it changed. The
 -- saved settings and the choice of tab go first, each written directly and
 -- each step on its own, so that one failing step skips no other; then the
 -- views: More options, the open step, the scroll offsets, recipe details,
--- the Other recipes panel and the Profit tab's chosen recipe, number and
--- folds (a price being typed in is lost: its box is closed).
+-- the Other recipes panel and the Profit tab's chosen recipe, number, ways,
+-- folds and reagents' scroll offset (a price being typed in is lost: its box
+-- is closed); which list the Shopping tab shows.
 
 local ADDON_NAME, NS = ...
 
@@ -137,6 +141,9 @@ local function ChildFrames(row)
             if type(frame) == "table" then add(frame.tag) end
         end
     end
+    -- (By column, with gaps: not every cell has a button.)
+    local plates = type(row.colPlates) == "table" and row.colPlates or {}
+    for i = 1, 4 do add(plates[i]) end
     return out
 end
 
@@ -146,7 +153,11 @@ end
 -- recipe of the Other recipes panel "pick | <name> | <sub-line> | <right> |
 -- <right2>" (the empty ones left out), a recipe of the Profit tab "entry |
 -- <name>, a star when its tooltip has notes | <x its number in the order> |
--- <money> | ...", a line with badges (a Shopping note)
+-- <money> | ...", a row of a reagent table with a max price "cols | <name>
+-- [<tag>] | <have> | <buy, or [<button>]> | <price> | <max price>", the small
+-- line under a value in brackets after it, "(indent <n>)" and "(dimmed)" at
+-- the end, a recipe of the shopping order "picked | <name> | <tag> | x<number>
+-- | <sub-line>  [Remove]", a line with badges (a Shopping note)
 -- "line | <text> [1][2]<text after them>", from their descriptors (a badge
 -- is a frame of its own, not a text of the row); any other row its texts as
 -- drawn, left to right (its descriptor's when the client gives no regions).
@@ -175,6 +186,22 @@ local function RowLine(index, row)
         for _, cell in ipairs(desc.cells or {}) do
             parts[#parts + 1] = Plain(type(cell) == "table" and cell.text or cell)
         end
+    elseif kind == "cols" and desc.layout == "order" then
+        parts = { Plain(desc.text) .. ((desc.tag and desc.tag ~= "") and (" [" .. Plain(desc.tag) .. "]") or "") }
+        for i, col in ipairs(desc.cols or {}) do
+            local value = Plain(col)
+            local button = desc.colButtons and desc.colButtons[i]
+            if button and button.plate and value ~= "" then value = "[" .. value .. "]" end
+            if desc.colChecks and desc.colChecks[i] then value = value == "" and "ok" or (value .. " ok") end
+            local sub = Plain(desc.colSubs and desc.colSubs[i])
+            if sub ~= "" then value = value .. " (" .. sub .. ")" end
+            parts[#parts + 1] = value
+        end
+    elseif kind == "picked" then
+        parts = { Plain(desc.text) }
+        if desc.tag then parts[#parts + 1] = Plain(desc.tag) end
+        if row.stepper and row.stepper:IsShown() then parts[#parts + 1] = "x" .. Plain(row.stepper.box:GetText()) end
+        if desc.sub then parts[#parts + 1] = Plain(desc.sub) end
     elseif kind == "pick" then
         parts = {}
         for _, key in ipairs({ "text", "sub", "right", "right2" }) do
@@ -221,6 +248,11 @@ local function RowLine(index, row)
     end
     if desc.open or (kind == "group" and desc.toggle == "open") then line = line .. "  (opened)" end
     if kind == "entry" and desc.selected then line = line .. "  (chosen)" end
+    if kind == "picked" and desc.action then line = line .. "  [" .. Plain(desc.action.text) .. "]" end
+    if kind == "cols" and desc.layout == "order" then
+        if (desc.indent or 0) > 0 then line = line .. "  (indent " .. desc.indent .. ")" end
+        if desc.alpha and desc.alpha < 1 then line = line .. "  (dimmed)" end
+    end
     for _, text in ipairs(cut) do
         line = line .. "  TRUNC:\"" .. text .. "\""
     end
@@ -303,6 +335,11 @@ end
 -- is a fresh one again): the chosen recipe and its number, the ways of its
 -- reagents, the folds; no price box.
 local function PutProfitUiBack(self)
+    -- (An open price box gives up the keyboard, which closes it with nothing
+    -- taken, also while the window is hidden and nothing is drawn.)
+    local panel = self.window.profitPanel
+    local list = panel and panel.list
+    if list and list.EditingCell and list:EditingCell() then list.editBox:ClearFocus() end
     for key, ui in pairs(ProfitUiTables(self.window)) do
         local found = self.before.profitUis[key] or {}
         ui.editing, ui.editingText, ui.priceError = nil, nil, nil
@@ -325,7 +362,8 @@ end
 
 -- Put the window in a known state: nothing hovered, nothing opened, no
 -- Other recipes panel, the Profit tab as found, the tab and More options as
--- asked. (Recipe details is closed when the walk opened it; shown before the
+-- asked; the Shopping tab on the leveling list where there are both.
+-- (Recipe details is closed when the walk opened it; shown before the
 -- walk, it stays.) Says whether that tab is the one shown: the Crafts tab
 -- is not there at the profession's cap, the Profit tab only on WoW Forever.
 local function Base(self, tab, advanced)
@@ -347,7 +385,7 @@ local function Base(self, tab, advanced)
     if (addon.db.profile.showAdvanced and true or false) ~= (advanced and true or false) then
         window:OnMoreOptions()
     end
-    window.shoppingView = "leveling"   -- (not a profit order the character may have)
+    window.shoppingView = "leveling"   -- (the order has its own scene)
     window:SelectTab(tab)
     return window.tab == tab
 end
@@ -462,25 +500,32 @@ SCENES[#SCENES + 1] = { name = "crafts-more", setup = function(self) return Base
 SCENES[#SCENES + 1] = { name = "shopping-more", setup = function(self) return Base(self, "shopping", true) end }
 
 -- The Profit tab (only where it is shown). Each scene starts from the state
--- the walk found (Base) and changes at most the chosen recipe, the folds or
--- "Sell to", through the tab's own handlers; Base and Restore put them back.
+-- the walk found (Base) and changes at most the chosen recipe, the folds, the
+-- sort, "Sell to", the session's number of crafts or opens a price box; Base
+-- and Restore put them back.
 local function ProfitBase(self)
     return Base(self, "profit", false) and self.addon.ProfitTab ~= nil
 end
 
-SCENES[#SCENES + 1] = { name = "profit", setup = function(self) return ProfitBase(self) end }
--- The first recipe of the list that is not the chosen one, chosen.
-SCENES[#SCENES + 1] = { name = "profit-other-recipe", setup = function(self)
-    if not ProfitBase(self) then return false end
-    for _, row in ipairs(Rows(self.window)) do
-        local d = row.desc or {}
-        if d.kind == "entry" and not d.selected then
-            d.onClick()
-            return true
-        end
+-- The recipe rows of the list, in order.
+local function EntryRows(window)
+    local out = {}
+    for _, row in ipairs(Rows(window)) do
+        if row.desc and row.desc.kind == "entry" then out[#out + 1] = row end
     end
-    return false
+    return out
+end
+
+SCENES[#SCENES + 1] = { name = "profit", setup = function(self) return ProfitBase(self) end }
+-- The second recipe of the list, chosen (the first when the second is).
+SCENES[#SCENES + 1] = { name = "profit-2", setup = function(self)
+    if not ProfitBase(self) then return false end
+    local rows = EntryRows(self.window)
+    if #rows < 2 then return false end
+    local row = rows[2].desc.selected and rows[1] or rows[2]
+    return RunScript(row, "OnClick", "LeftButton")
 end }
+-- Every fold of the list open (skipped for a list without folds).
 SCENES[#SCENES + 1] = { name = "profit-folds", setup = function(self)
     if not ProfitBase(self) then return false end
     local found = false
@@ -488,13 +533,27 @@ SCENES[#SCENES + 1] = { name = "profit-folds", setup = function(self)
         local closed
         for _, row in ipairs(Rows(self.window)) do
             local d = row.desc or {}
-            if d.kind == "group" and d.fold and d.toggle ~= "open" then closed = d break end
+            if d.kind == "group" and d.fold then
+                found = true
+                if d.toggle ~= "open" then closed = d break end
+            end
         end
         if not closed then break end
-        found = true
         closed.onClick()
     end
     return found
+end }
+-- A click on the title "Cost" (the saved sort, put back).
+SCENES[#SCENES + 1] = { name = "profit-cost", setup = function(self)
+    if not ProfitBase(self) then return false end
+    local head = self.window.profitHead
+    if not (head and head:IsShown()) then return false end
+    for _, cell in ipairs(head.titles.cells) do
+        if cell:IsShown() and cell.column and cell.column.key == "cost" then
+            return RunScript(cell, "OnClick", "LeftButton")
+        end
+    end
+    return false
 end }
 -- The other way of selling than the player's: auction for a player who sells
 -- to a vendor, else vendor (then shot as profit-vendor).
@@ -506,6 +565,32 @@ SCENES[#SCENES + 1] = { name = "profit-auction", setup = function(self)
     self.addon.ProfitTab:OnMode(self.window, other)
     return true, "profit-" .. other
 end }
+-- 50 crafts of the chosen recipe: the session's number alone, nothing pressed
+-- (the number of a recipe in the order is saved only by the button).
+SCENES[#SCENES + 1] = { name = "profit-50", setup = function(self)
+    if not ProfitBase(self) then return false end
+    local window = self.window
+    local panel, ui = window.profitPanel, window.profitUi
+    if not (panel and panel.data and ui) then return false end
+    ui.n, ui.last = 50, 50
+    window:RenderTab()
+    return true
+end }
+-- The box of a price of the player's own, over the first reagent that offers
+-- it. Nothing is typed and no Enter pressed; the next scene closes it.
+SCENES[#SCENES + 1] = { name = "profit-price-box", setup = function(self)
+    if not ProfitBase(self) then return false end
+    local panel = self.window.profitPanel
+    if not (panel and panel:IsShown()) then return false end
+    for _, row in ipairs(panel.list.rows) do
+        local spec = row.desc.itemId and row.desc.colButtons and row.desc.colButtons[3]
+        if spec and spec.onClick and row.colButtons and row.colButtons[3] then
+            RunScript(row.colButtons[3], "OnClick", "LeftButton")
+            return panel.list:EditingCell() ~= nil
+        end
+    end
+    return false
+end }
 SCENES[#SCENES + 1] = { name = "profit-bottom",
     setup = function(self) return ProfitBase(self) end,
     late = function(self) return ScrollToEnd(self.window) end }
@@ -513,6 +598,22 @@ SCENES[#SCENES + 1] = { name = "profit-bottom",
 -- line in the report.
 for _, scene in ipairs(SCENES) do
     if scene.name:sub(1, 7) == "profit-" or scene.name == "profit" then scene.profit = true end
+end
+-- The shopping order on the Shopping tab (at the profession's cap that tab is
+-- the order anyway). No line in the report while the order is empty.
+SCENES[#SCENES + 1] = { name = "order", order = true, setup = function(self)
+    if not Base(self, "shopping", false) then return false end
+    local window = self.window
+    window.shoppingView = "order"
+    window:SelectTab("shopping")
+    return window.orderShown == true
+end }
+
+-- Whether the profession shown has recipes in the shopping order.
+local function HasOrder(self)
+    local key = self.addon.OrderTab and self.window:ProfitProfession()
+    local order = self.addon.ProfitOrder
+    return (key and order and order:Count(key) > 0) and true or false
 end
 
 -- A row list as report lines: "frames: <count>" and one line per frame
@@ -534,6 +635,15 @@ local function ListLines(self, list)
         tostring(frame and frame.GetVerticalScrollRange and Round(frame:GetVerticalScrollRange() or 0) or "?")))
     for i, row in ipairs(rows) do
         Add(self, RowLine(i, row))
+    end
+    -- The box of a price of the player's own, while it is open.
+    if list and list.EditingCell then
+        local at, col = list:EditingCell()
+        if at then
+            local row = rows[at]
+            Add(self, string.format("price box: row %d (%s), column %d, text \"%s\"", at,
+                Plain(row and row.desc.text), col, Plain(list.editBox:GetText())))
+        end
     end
 end
 
@@ -564,6 +674,23 @@ local function Describe(self)
     Add(self, "title:", Plain(frame.title and frame.title:GetText()))
     Add(self, "status:", Plain(window.status and window.status:GetText()))
     Add(self, "tab:", tostring(window.tab), " more options:", tostring(self.addon.db.profile.showAdvanced and "on" or "off"))
+    -- With a shopping order: what the Shopping tab is called, and the switch
+    -- between its two lists while that shows.
+    if (window.orderCount or 0) > 0 and window.shoppingLabel then
+        Add(self, "shopping tab:", window.shoppingLabel)
+    end
+    local switch = window.orderSwitch
+    if switch and switch:IsShown() then
+        local chosen, parts = switch.group:GetSelected(), {}
+        for _, value in ipairs({ "leveling", "order" }) do
+            local button = switch.group.buttons[value]
+            local cut = false
+            for _, t in ipairs(Texts(button)) do cut = cut or t.truncated end
+            parts[#parts + 1] = Plain(button:GetText()) .. (value == chosen and " (chosen)" or "")
+                .. (cut and " TRUNC" or "")
+        end
+        Add(self, "switch:", table.concat(parts, " | "))
+    end
     -- The cost: "cost: <caption> | <amount> | <note>; <note>" per box, then
     -- "cost note: <text>" per footnote; a cut text marked TRUNC.
     local function shown(region)
@@ -600,15 +727,34 @@ local function Describe(self)
     if title and title:IsShown() then
         Add(self, "list:", (shown(title.title) or "") .. " | " .. (shown(title.right) or ""))
     end
+    -- A sum in boxes: "<what> sum: <caption> | <amount> | <note> | ..." per
+    -- box, "<what> sum note: <text>" per footnote.
+    local function sums(what, widget)
+        for _, box in ipairs(widget.boxes) do
+            if box.frame:IsShown() then
+                local parts = { shown(box.caption) or "", shown(box.amount) or "" }
+                for _, note in ipairs(box.notes or {}) do
+                    local label, amount = shown(note.label), shown(note.amount)
+                    if label then parts[#parts + 1] = label .. (amount and (" " .. amount) or "") end
+                end
+                Add(self, what .. " sum:", table.concat(parts, " | "))
+            end
+        end
+        for _, foot in ipairs(widget.footnotes or {}) do
+            local text = shown(foot)
+            if text then Add(self, what .. " sum note:", text) end
+        end
+    end
     -- The Profit tab: its settings and the titles over its list.
     local head, chosen = window.profitHead, window.profitPanel
     local onProfit = window.tab == "profit" and head and head:IsShown()
-    local function titles(columnTitles)
+    local function titles(columnTitles, sorted)
         local parts = {}
         for _, cell in ipairs(columnTitles.cells) do
             if cell:IsShown() then
                 local sub = shown(cell.sub)
                 parts[#parts + 1] = (shown(cell.text) or "") .. (sub and (" (" .. sub .. ")") or "")
+                    .. ((sorted and cell.column.key == sorted) and " [sorted]" or "")
             end
         end
         return table.concat(parts, " | ")
@@ -617,7 +763,13 @@ local function Describe(self)
         local profit = self.addon.db.profile.profit or {}
         Add(self, "profit head: sell to=" .. tostring(profit.mode) .. " | min profit="
             .. Plain(head.minBox:GetText()) .. " | order=" .. tostring(profit.sort))
-        Add(self, "profit titles:", titles(head.titles))
+        local view = self.addon.ProfitView
+        local sorted = view and select(2, view.Columns(profit.mode, profit.sort))
+        Add(self, "profit titles:", titles(head.titles, sorted))
+    end
+    -- The order's sums stand over the window's list.
+    if window.orderShown and window.orderHead and window.orderHead:IsShown() then
+        sums("order", window.orderHead.sums)
     end
     ListLines(self, window.list)
     -- The chosen recipe under the list: its name, number, note and button,
@@ -627,16 +779,7 @@ local function Describe(self)
         Add(self, "chosen:", (shown(chosen.name) or "") .. " | x" .. Plain(chosen.stepper.box:GetText())
             .. " | " .. (shown(chosen.note) or "no note") .. " | [" .. Plain(chosen.button:GetText()) .. "]"
             .. (chosen.button:IsEnabled() and "" or " (off)"))
-        for _, box in ipairs(chosen.sums.boxes) do
-            if box.frame:IsShown() then
-                local parts = { shown(box.caption) or "", shown(box.amount) or "" }
-                for _, note in ipairs(box.notes or {}) do
-                    local label, amount = shown(note.label), shown(note.amount)
-                    if label then parts[#parts + 1] = label .. (amount and (" " .. amount) or "") end
-                end
-                Add(self, "chosen sum:", table.concat(parts, " | "))
-            end
-        end
+        sums("chosen", chosen.sums)
         Add(self, "chosen titles:", titles(chosen.titles))
         ListLines(self, chosen.list)
     end
@@ -761,6 +904,11 @@ local function Restore(self)
     Step(self, "merchant list", function()
         window.shoppingSource, window.orderProfKey = before.shoppingSource, before.orderProfKey
     end)
+    Step(self, "Profit reagents scroll", function()
+        if before.reagentScroll and window.tab == "profit" then
+            window.profitPanel.list.frame:SetVerticalScroll(before.reagentScroll)
+        end
+    end)
     Step(self, "Other recipes scroll", function()
         if before.otherScroll and other and other:ShownFrom() and other.list and other.list.frame then
             other.list.frame:SetVerticalScroll(before.otherScroll)
@@ -860,6 +1008,7 @@ Next = function(self)
                 if key == "profit" then absent = false end
             end
         end
+        if scene.order then absent = not HasOrder(self) end
         local ok, show, renamed = true, false, nil
         if not absent then ok, show, renamed = pcall(scene.setup, self) end
         if renamed then scene = { name = renamed, late = scene.late } end
@@ -967,7 +1116,9 @@ function Walk:Start(opts)
     local other = OtherPanel(addon)
     local otherFrom = other and other:ShownFrom() or nil
     local otherList = otherFrom and other.list and other.list.frame
+    local reagents = window.tab == "profit" and window.profitPanel and window.profitPanel.list.frame
     self.before = {
+        reagentScroll = reagents and reagents:GetVerticalScroll() or nil,
         tab = window.tab,
         chosenTab = window.chosenTab,
         shoppingView = window.shoppingView,

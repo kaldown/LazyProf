@@ -28,7 +28,7 @@ Each time:
 
 1. In game, open a profession. The panel appears beside the LazyProf window and says
    "Step 1 of 2: press 1", with button 1 marked green. Press **1**. The panel hides, the window
-   changes tab, opens steps and the Other recipes panel by itself for about half a minute, and
+   changes tab, opens steps and the Other recipes panel by itself for up to about 40 seconds, and
    the game says "Screen Captured" for each view. Leave the mouse off the window meanwhile.
 2. When it is done a sound plays, the panel is back and says "Step 2 of 2: press 2 now", with
    button 2 marked green. Press **2** (reload). After the reload a green line on the screen and
@@ -62,11 +62,15 @@ In this order; a view with nothing to show is skipped, and the report says so
 | `shopping-hover` | The tooltip of the first Shopping row that has one. |
 | `shopping-bottom` | The end of the Shopping tab (only when the list scrolls). |
 | `crafts-more`, `shopping-more` | Both tabs with More options. |
-| `profit` | The Profit tab as found (only where it is shown: a profession the character has). The Crafts scenes above are skipped at the profession's cap, where there is no Crafts tab. Where the Profit tab does not exist (another client, a profession the character does not have) the `profit*` scenes leave no line in the report. |
-| `profit-other-recipe` | The first recipe of the list that is not the chosen one, chosen: the panel under the list. |
-| `profit-folds` | Every fold of the list opened ("lose money", "cannot be judged"). |
+| `profit` | The Profit tab as found (only where it is shown: a profession the character has): the list, and the chosen recipe under it. The Crafts scenes above are skipped at the profession's cap, where there is no Crafts tab. Where the Profit tab does not exist (another client, a profession the character does not have) the `profit*` scenes leave no line in the report. |
+| `profit-2` | The second recipe of the list chosen (the first when the second already was). |
+| `profit-folds` | Every fold of the list open ("lose money", "cannot be judged"). |
+| `profit-cost` | A click on the column title "Cost": the list sorted by it (the sort is put back). |
 | `profit-auction` | "Sell to" set to auction (put back afterwards; the list is judged again each way). For a player who already sells at auction the scene sets vendor and is named `profit-vendor`. |
+| `profit-50` | 50 crafts of the chosen recipe: the number of the session alone, no button pressed. |
+| `profit-price-box` | The box of a price of the player's own, over the first reagent that offers it. Nothing is typed, no Enter; the box is closed again. |
 | `profit-bottom` | The end of the Profit list (only when it scrolls). |
+| `order` | The Shopping tab with the shopping order (at the cap that tab is the order anyway; the `shopping*` scenes above show the leveling list below the cap). No line in the report while the order is empty. |
 | `probe-panel` | The probe's own panel, after the walk. |
 
 ## The report
@@ -91,8 +95,18 @@ Per view, under `== NN scene ==`:
   any other row its texts as drawn, left to right (an owned reagent's tick reads `ok`). Then the
   row's buttons `[Use]`, `(opened)` on an opened step, and `TRUNC:"<text>"` for every text that
   is cut short, on the row or on one of its chips, tags or buttons.
+- With a shopping order: `shopping tab: Shopping (<number>)`, and on the Shopping tab below the
+  cap `switch: Leveling | Profit order`, `(chosen)` on the one shown.
+- The order: `order sum: <caption> | <amount> | <note>` per box (`order sum note:` per
+  footnote), then in `rows:` its recipes, `picked | <name> | <tag> | x<number> | <sub-line>
+  [Remove]`, and its reagent table.
+- A reagent table with a max price (the order's, and the chosen recipe's): `cols | <name> [<tag>] |
+  <have> | <buy, or [make / buy button]> | <price> | <max price>`, the small line under a value in
+  brackets after it (on the titles row: the scan under "Price"), `(indent <n>)` for a material
+  and `(dimmed)` at the end.
+- `price box: row <n> (<reagent>), column <c>, text "<text>"` while the box is open.
 - On the Profit tab: `profit head: sell to=<mode> | min profit=<amount> | order=<column>` and
-  `profit titles: <title (its small line)> | ...`; a recipe row reads `entry | <name> | x<number in
+  `profit titles: <title (its small line)> | ...`, `[sorted]` on the sorted one; a recipe row reads `entry | <name> | x<number in
   the shopping order> | <cost> | ...` (a star after the name when its tooltip has notes, `(chosen)`
   on the chosen one, `(opened)` on an opened fold). After the list the panel under it:
   `chosen: <name> | x<number> | <note> | [<button>]`, `chosen sum: <caption> | <amount> | <note>` per
@@ -124,13 +138,16 @@ Only the window's tab, More options, the click of a Crafts step, the "Recipe det
 recipes" buttons of an opened step, a row's hover, the list's scroll offset, and planning when it
 opened planning itself. It never presses Use, Reset, a craft / buy choice, Buy or "Shopping list"
 (it sets the tab itself), and never changes the target, the strategy, selling, the search or a
-size, nor on the Profit tab the least profit, the number of crafts, how a reagent is got, a price of
-the player's own or the shopping order. It does change, and put back, the Profit tab's chosen
-recipe, folds and "Sell to" (through the tab's own controls); a price half typed before the walk is
-lost (its box is closed). At its end, or when combat, a reload or a logout stops it, the tab the player chose, the open step, More options and the scroll
-offsets are as they were; the Other recipes panel is closed, or shown on the step it showed;
-recipe details is closed when the walk opened it, or shown on the recipe it showed (its colours
-then at the profession's skill). It does not start in combat.
+size, nor on the Profit tab the least profit, how a reagent is got or a price of the player's
+own, nor the shopping order (no add / set / update button, Remove, number or way of an ordered
+recipe). On the Profit tab it does change, and put back, the chosen recipe, folds, sort, "Sell to"
+(through the tab's own controls), the number of crafts of the session and it opens a price box
+without committing it; a price half typed before the walk is lost (its box is closed). It also
+switches the Shopping tab to the order and back. At its end, or when combat, a reload or a logout
+stops it, the tab the player chose, the open step, More options and the scroll offsets are as they
+were; the Other recipes panel is closed, or shown on the step it showed; recipe details is closed
+when the walk opened it, or shown on the recipe it showed (its colours then at the profession's
+skill). It does not start in combat.
 
 ## Settings
 
