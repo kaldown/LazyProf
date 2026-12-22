@@ -88,10 +88,25 @@ local function load(opts)
     env.learned = {}
     for id in pairs(RECIPES) do env.learned[id] = true end
     local book = { savedAt = 1, count = 7, recipes = env.recipes }
+    -- The hide's recipe moves to a second profession's book; old: of another game build
+    -- (then nothing is made with it); gone: read, without the recipe.
+    function env.secondBook(how)
+        local recipes = {}
+        for id, recipe in pairs(env.recipes) do recipes[id] = recipe end
+        recipes[10482] = how == "read" and RECIPES[10482] or nil
+        env.recipes = recipes
+        book.recipes = {}
+        for id, recipe in pairs(recipes) do if id ~= 10482 then book.recipes[id] = recipe end end
+        env.books = { tailoring = book, mining = { savedAt = 2, count = 1, old = how == "old",
+            recipes = how ~= "gone" and { [10482] = RECIPES[10482] } or {} } }
+        addon.Profit:Invalidate()
+        env.window:Render()
+    end
     addon.ProfitBook = {
         Capture = function() return not env.noBook and book or nil, { ms = 1 } end,
-        All = function() return env.noBook and {} or { tailoring = book, alchemy = book } end,
-        Current = function() return not env.oldBook end,
+        All = function() return env.books or env.noBook and {} or { tailoring = book, alchemy = book } end,
+        Current = function(_, saved) return not env.oldBook and not (saved and saved.old) end,
+        Has = function() return true end,
         Learned = function() return env.learned end,
     }
     addon.Pathfinder.Requirement = function() return env.requirement end
@@ -538,6 +553,109 @@ T.section("states without a judgement", function()
     env.addon.Profit:Invalidate()
     T.check("prices that fail too: no error", pcall(env.window.Render, env.window))
     T.check("the line still says why", W.rowTexts(env.window)[1]:find("boom", 1, true) ~= nil)
+end)
+
+T.section("the state's fallback breaks as well: no error", function()
+    local env = load()
+    both(env)
+    env.requirement = "noAddon"
+    env.books = { tailoring = { savedAt = 1, count = 1 } }
+    T.check("a book without recipes", pcall(env.window.Render, env.window))
+    T.check("the order is drawn", pickRow(env, "Wild Leather Leggings") ~= nil)
+    env.books, env.requirement = nil, nil
+    env.addon.ProfitBook.All = function() error("no books", 0) end
+    T.check("the books fail", pcall(env.window.Render, env.window))
+    T.eq("nothing said of the recipes", picks(env), "Wild Leather Leggings x50; Wild Leather Vest x20")
+    env = load()
+    both(env)
+    env.addon.Inventory.ScanAll = function() error("no bags", 0) end
+    env.addon.Profit.Judgement = function() return env.addon.Inventory:ScanAll() end
+    env.addon.Profit:Invalidate()
+    T.check("the stock fails", pcall(env.window.Render, env.window))
+    T.check("the line says why", W.rowTexts(env.window)[1]:find("no bags", 1, true) ~= nil, W.rowTexts(env.window)[1])
+    T.eq("the recipes", picks(env), "Wild Leather Leggings x50; Wild Leather Vest x20")
+end)
+
+T.section("a maker's profession not read since an update", function()
+    local env = load()
+    both(env)
+    env.secondBook("read")
+    local function maxes()
+        local out = {}
+        for _, row in ipairs(env.window.list.rows) do
+            if row.desc.kind == "cols" and not row.desc.header then
+                out[#out + 1] = row.desc.text .. " " .. row.desc.cols[2] .. " " .. row.desc.cols[4]
+            end
+        end
+        return table.concat(out, "; ")
+    end
+    local function profitNote()
+        tab(env, PROFIT)
+        local panel = env.window.profitPanel
+        local text = panel.data.name .. ": " .. tostring(panel.data.note) .. " / " .. panel.data.button.text
+        tab(env, SHOPPING)
+        return text
+    end
+    local ASK = "open Mining once to check this recipe"
+    tab(env, PROFIT)
+    choose(env, "Wild Leather Leggings")   -- (stays the chosen one)
+    tab(env, SHOPPING)
+    local sums, prices, recipes = boxes(env), maxes(), picks(env)
+    T.check("fixture: sums", sums:find("%d") ~= nil)
+    T.eq("fixture: no note", profitNote(), "Wild Leather Leggings: nil / In Shopping")
+
+    env.secondBook("old")
+    for _, requirement in ipairs({ false, "noAddon" }) do
+        env.requirement = requirement or nil
+        env.window:Render()
+        local name = requirement or "ok"
+        T.eq(name .. ": asked to open it", picks(env), "Wild Leather Leggings x50 !" .. ASK
+            .. "; Wild Leather Vest x20 !" .. ASK)
+        T.eq(name .. ": no sums", boxes(env), "Vendor pays -; Reagents -; Profit -")
+        T.eq(name .. ": counts and max prices as they were", maxes(), prices)
+    end
+    env.requirement = nil
+    env.window:Render()
+    T.eq("the Profit tab", profitNote(), "Wild Leather Leggings: open Mining once to check max prices / Update max prices")
+
+    env.secondBook("read")
+    T.eq("opened: the sums, to the copper", boxes(env), sums)
+    T.eq("opened: the max prices", maxes(), prices)
+    T.eq("opened: nothing to say", picks(env), recipes)
+    T.eq("opened: the Profit tab", profitNote(), "Wild Leather Leggings: nil / In Shopping")
+
+    env.secondBook("gone")
+    T.check("read, and the recipe gone: changed", picks(env):find("!recipe changed: update it on the Profit tab", 1, true) ~= nil,
+        picks(env))
+    T.check("... on the Profit tab too", profitNote():find("recipe changed: update max prices", 1, true) ~= nil)
+end)
+
+T.section("the leveling Shopping list button", function()
+    local env = load({ below = true })
+    both(env)
+    T.eq("fixture: the order", env.window.shoppingView .. " " .. env.window.shoppingSource, "order order")
+    tab(env, 1)
+    env.ui.fire(env.window.nextBlock.button, "OnClick")
+    T.eq("Shopping", env.window.tab, "shopping")
+    T.eq("the leveling list", switch(env), "leveling")
+    T.eq("for the merchant too", env.window.shoppingSource, "path")
+end)
+
+T.section("Leveling without a path", function()
+    local env = load({ below = true })
+    local window = env.window
+    both(env)
+    window:ShowNotice("No path today.")
+    tab(env, SHOPPING)
+    T.eq("fixture: the order", window.shoppingSource, "order")
+    click(env, "leveling")
+    T.eq("the notice", leveling(env), "No path today.")
+    T.eq("the merchant panel leaves the order", window.shoppingSource, "path")
+    click(env, "order")
+    env.open = false
+    window:OnProfessionClosed()
+    window:HideLive()
+    T.eq("closing the profession keeps the list shown last", window.shoppingSource, "order")
 end)
 
 T.section("another profession's order in planning", function()

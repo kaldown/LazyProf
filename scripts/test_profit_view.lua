@@ -449,6 +449,25 @@ T.section("panel: the recipe of a made reagent changed", function()
         "Update max prices on update, recipe changed: update max prices")
     T.eq("maker on a cooldown: the plan of now", RowOf(panel.rows, "Cured Thick Hide").cols[2], "100")
 
+    -- the maker's book cannot be read now
+    local before, thenRows, thenCtx = World.state()
+    order = OrderOf({ [HIDE] = "make" }, { rows[LEGGINGS], 50 })
+    local known = V.RecipeReader(before)
+    panel = V.Panel(before, thenRows[LEGGINGS], PanelUi(thenCtx, { order = order, recipeOf = function(id)
+        if id == 10482 then return false, "Tailoring" end
+        return known(id)
+    end }))
+    T.eq("maker not read: the button and the note", ButtonText(panel) .. ", " .. tostring(panel.note),
+        "Update max prices on update, open Tailoring once to check max prices")
+    for _, line in ipairs(panel.tooltip) do
+        T.check("maker not read: nothing called a change", not line[1]:find("changed", 1, true), line[1])
+    end
+
+    local asked = { kind = "ok", result = { recipes = {} }, unread = function(id) return id == 5 and "Mining" or nil end }
+    local found, owner = V.RecipeReader(asked)(5)
+    T.eq("recipes: one of a book not read", tostring(found) .. " " .. tostring(owner), "false Mining")
+    T.eq("recipes: one of no book", V.RecipeReader(asked)(6), nil)
+
     hide.learned = false
     T.eq("recipes: only the ones he knows", V.RecipeReader(state)(10482), nil)
     T.eq("recipes: one he knows", V.RecipeReader(state)(LEGGINGS), World.LEGGINGS)

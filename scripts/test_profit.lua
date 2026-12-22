@@ -765,6 +765,47 @@ T.section("tab state: what the judgement reads beside the book", function()
     T.eq("tab: the same day keeps it", calls.n, 8)
 end)
 
+T.section("the recipes of the saved books, and those of books not read", function()
+    local env = Setup()
+    local Profit, books = env.addon.Profit, nil
+    env.addon.Professions = nil
+    env.known("leatherworking", { 10572 })
+    env.known("tailoring", { 3914 })
+    Profit:TabState("leatherworking")
+    env.open = false
+    books = env.addon.db.global.profitBooks
+    books.tailoring = { version = books.leatherworking.version, build = env.build, count = 2, savedAt = 1, recipes = {
+        [3914] = { id = 3914, output = 4316, qmin = 1, reagents = {} }, [3915] = { id = 3915, output = 4317, qmin = 1, reagents = {} } } }
+    local V = {}
+    assert(loadfile("Modules/Profit/View.lua"))("LazyProf", V)
+    local function Asked(id)
+        local out = {}
+        for i, read in ipairs({ Profit.SavedRecipes("leatherworking"),
+                V.ProfitView.RecipeReader(Profit:TabState("leatherworking")) }) do
+            local recipe, name = read(id)
+            out[i] = (recipe and "recipe " .. recipe.id or tostring(recipe)) .. " " .. tostring(name)
+        end
+        return table.concat(out, ", ")
+    end
+    T.eq("known, own book", Asked(10572), "recipe 10572 nil, recipe 10572 nil")
+    T.eq("known, another book", Asked(3914), "recipe 3914 nil, recipe 3914 nil")
+    T.eq("in a book, not known", Asked(3915), "nil nil, nil nil")
+    T.eq("in no book", Asked(77), "nil nil, nil nil")
+    books.tailoring.build = "older"
+    T.eq("a book of another build", Asked(3914), "false Tailoring, false Tailoring")
+    T.eq("... and what it never held", Asked(77), "nil nil, nil nil")
+    books.tailoring.build, books.tailoring.version = env.build, -1
+    T.eq("a book of another reader", Asked(3914), "false Tailoring, false Tailoring")
+    env.ranks.tailoring = nil
+    T.eq("of a profession the character dropped: not to be opened", Asked(3914), "nil nil, nil nil")
+    books.tailoring.recipes = nil
+    T.eq("a book without recipes", Asked(3914), "nil nil, nil nil")
+    books.leatherworking.recipes = nil
+    T.eq("also when it is the own one", Profit.SavedRecipes("leatherworking")(10572), nil)
+    books.leatherworking.build = "older"
+    T.eq("the own book of another build: no reader", Profit.SavedRecipes("leatherworking"), nil)
+end)
+
 T.section("tab state: a price of your own or an auction house visit judges again", function()
     local env = Setup()
     local addon, Profit = env.addon, env.addon.Profit

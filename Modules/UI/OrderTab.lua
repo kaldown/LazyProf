@@ -106,6 +106,12 @@ local function TitleRow(titles, sorted)
     return row
 end
 
+-- (What broke the judgement may break one of them as well: the order is still drawn.)
+local function Try(read, ...)
+    local ok, first, second = pcall(read, ...)
+    if ok then return first, second end
+end
+
 -- What OV.Build needs besides the order and the state. A state without a judgement has no
 -- stock, scan time or names: they are read here, and the recipes come from the saved books.
 local function Context(self, window, profKey, state)
@@ -121,11 +127,10 @@ local function Context(self, window, profKey, state)
         ctx.recipeOf = V.RecipeReader(state)
         return ctx
     end
-    ctx.recipeOf = LazyProf.Profit.SavedRecipes(profKey)
-    ctx.stock, ctx.breakdown = LazyProf.Inventory:ScanAll()
+    ctx.recipeOf = Try(LazyProf.Profit.SavedRecipes, profKey)
+    ctx.stock, ctx.breakdown = Try(LazyProf.Inventory.ScanAll, LazyProf.Inventory)
     ctx.nameOf = LazyProf.Profit.NameReader({})
     ctx.scan = { time = Prices:ScanTime(), now = LazyProf.Client:Now() }
-    -- (What broke the judgement may break a price as well: the order is still drawn.)
     local read = ctx.priceOf
     ctx.priceOf = function(itemId)
         local ok, price, kind, now = pcall(read, itemId)

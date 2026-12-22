@@ -827,6 +827,7 @@ function GuideWindow:Build()
     nextBlock.text:SetJustifyV("TOP")
     nextBlock.text:SetWordWrap(true)
     nextBlock.button = Widgets.CreateButton(nextBlock.box, "Shopping list", function()
+        self.shoppingView = "leveling"   -- (what the line before it is about, not the profit order)
         self:SelectTab("shopping", true)
     end)
     nextBlock.button:SetPoint("RIGHT", nextBlock.box, "RIGHT", -NEXT_PAD_X, 0)
@@ -1567,6 +1568,7 @@ function GuideWindow:TabRows()
         ShoppingShown(self, "order", key)
         return LazyProf.OrderTab:Rows(self, key), {}
     end
+    if self.tab == "shopping" then ShoppingShown(self, "path") end   -- (also when there is only a notice)
     if not view.path then
         return { { kind = "line", height = 26, text = self.notice or "", color = { 0.8, 0.8, 0.8 }, wrap = true } },
             Views.ListTitle(view, self.tab)
@@ -1574,7 +1576,6 @@ function GuideWindow:TabRows()
     view.otherRecipesFrom = OtherRecipesFrom()
     local ctx = self:Context()
     if self.tab == "shopping" then
-        ShoppingShown(self, "path")
         return Views.Shopping(view, ctx), Views.ListTitle(view, "shopping")
     end
     -- The search acts only while its box is there (More options).

@@ -250,6 +250,29 @@ T.section("states without a list", function()
     T.eq("error: no price known at all", Column(data.rows, 4) .. "; " .. BoxText(data.cost), MAXES .. "; " .. NO_SUM)
 end)
 
+T.section("a maker whose book cannot be read now", function()
+    local _, _, world = World.state()
+    local unread = { recipeOf = function(id)
+        if id == 10482 then return false, "Tailoring" end
+        return world.recipes[id]
+    end }
+    local ASK = "open Tailoring once to check this recipe"
+    for _, state in ipairs({ false, { kind = "notice", key = "noAddon" } }) do
+        local name = state and "noAddon" or "ok"
+        local data = Drawn(Both(), nil, unread, state or nil)
+        T.eq(name .. ": every recipe with it", PickText(data.picks),
+            "Wild Leather Leggings x50 !" .. ASK .. "; Wild Leather Vest x20 !" .. ASK)
+        T.eq(name .. ": no sum", BoxText(data.cost), NO_SUM)
+        T.eq(name .. ": counts and max prices", TableText(data.rows), PICTURE)
+    end
+    local data = Drawn(Both(), nil, { recipeOf = function(id)
+        if id == LEGGINGS then return false, "Leatherworking" end
+        return world.recipes[id]
+    end }, { kind = "notice", key = "noAddon" })
+    T.eq("the recipe itself", PickText(data.picks),
+        "Wild Leather Leggings x50 !open Leatherworking once to check this recipe; Wild Leather Vest x20")
+end)
+
 T.section("no book to ask about the recipes", function()
     local _, _, world = World.state()
     for _, state in ipairs({ { kind = "noBook", profKey = "leatherworking" }, { kind = "error", message = "boom" } }) do

@@ -11,8 +11,9 @@
 --       ctx     what V.Reagents takes (priceOf with its three values, stock, breakdown, scan,
 --               houseKey, nameOf, icon, loading, onWay, onPrice), and
 --                 recipeOf(id) -> the game's recipe as the saved book has it | nil, also for
---                               the makers of reagents: nil for one he does not know (for an
---                               "ok" state V.RecipeReader's). nil instead of a function: no
+--                               the makers of reagents: nil for one he does not know; false
+--                               and the profession's name for one whose book cannot be read
+--                               now (for an "ok" state V.RecipeReader's). nil instead of a function: no
 --                               book could be read, so nothing is said about any recipe
 --                 onCount(id, n), onRemove(id)
 --               stock, breakdown, scan, nameOf default to the state's. A state that is not
@@ -41,7 +42,7 @@
 -- by the one the Profit tab shows; that the row itself has no figures (nobody buys it the
 -- way the tab sells, too few of a reagent for a whole batch) does not matter here: the sum
 -- over the saved plans finds what lacks a price or is short. No row, nobody who pays, or a
--- saved plan that no longer fits the game's recipes: no sale, so no sums; the recipe's
+-- saved plan that no longer fits the game's recipes, or cannot be checked against them: no sale, so no sums; the recipe's
 -- number, its reagents and its max prices still show.
 local ADDON_NAME, LazyProf = ...
 
@@ -58,20 +59,18 @@ local function RowsById(state)
     return byId
 end
 
--- Whether the plan saved with a recipe is still made for what the game says it takes.
-local function IsCurrent(pick, ctx)
-    local recipe = ctx.recipeOf(pick.id)
-    return recipe ~= nil and LazyProf.ProfitPlan.Fits(pick.plan, recipe, ctx.recipeOf)
-end
-
 -- What one craft sells for the way it was added, else nil and why not.
 -- (An auction side that does not count, for want of a listing or by its age, is the
 -- vendor's price. The two reasons are told apart only in a tab that sells at auction, so
 -- both read the same here.)
 local function SaleOf(pick, row, state, ctx)
     if not ctx.recipeOf then return nil end   -- no book to ask: the state says why
-    if not ctx.recipeOf(pick.id) or (state.kind == "ok" and not row) then return nil, "recipe not known" end
-    if not IsCurrent(pick, ctx) then return nil, "recipe changed: update it on the Profit tab" end
+    local recipe = ctx.recipeOf(pick.id)
+    if recipe == nil or (recipe and state.kind == "ok" and not row) then return nil, "recipe not known" end
+    -- Is the plan saved with it still made for what the game says it takes?
+    local fits, reason, owner = LazyProf.ProfitPlan.Fits(pick.plan, recipe, ctx.recipeOf)
+    if reason == "unread" then return nil, "open " .. owner .. " once to check this recipe" end
+    if not fits then return nil, "recipe changed: update it on the Profit tab" end
     if not row then return nil end   -- nothing is judged: the state says why
     local reason = row.reason
     if reason and reason.kind == "odd" then

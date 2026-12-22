@@ -8,6 +8,7 @@
 --   Profit:RunDiagnostic(args)     the command
 --   Profit.Judgement(...)          the judgement as data (report and window)
 --   Profit.PriceNow(itemId)        what one of an item costs right now
+--   Profit.SavedRecipes(profKey)   the known recipes of the saved books | nil
 --   Profit.NameReader(met)         names(itemId), nameless list, waiting set
 --   Profit:Invalidate(), Profit:TabState(profKey, opts)   the Profit tab's
 --                                  state, judged once per changed input
@@ -103,18 +104,29 @@ local function ShownBook()
     return profKey, Book:All()[profKey], nil
 end
 
--- Every recipe of the saved books with this character's own `learned`. A book of
--- another game build or reader is left out: a changed recipe would make a reagent
--- at a cost that is not true. New tables on every run: the engine keeps its index of makers
--- per table, and the saved book must not learn who knows what.
+-- The saved books, for a `for`: profession key, recipes by id, and which of them this
+-- character knows ([id] = true) - nil for a book of another game build or reader. No
+-- figure of such a book counts: a changed recipe would make a reagent at a cost that is
+-- not true. It only tells whose book a recipe is in (UnreadReader).
+local function EachBook()
+    local Book = LazyProf.ProfitBook
+    local all, profKey, book = Book:All(), nil, nil
+    return function()
+        profKey, book = next(all, profKey)
+        if profKey == nil then return nil end
+        return profKey, book.recipes or {}, Book:Current(book) and Book:Learned(profKey) or nil
+    end
+end
+
+-- Every recipe of the books that can be read, with this character's own `learned`. New
+-- tables on every run: the engine keeps its index of makers per table, and the saved book
+-- must not learn who knows what.
 local function AllRecipes()
     local recipes = {}
-    for profKey, book in pairs(LazyProf.ProfitBook:All()) do
-        local current = LazyProf.ProfitBook:Current(book)
-        local learned = current and LazyProf.ProfitBook:Learned(profKey)
-        for id, saved in pairs(current and book.recipes or {}) do
+    for _, saved, learned in EachBook() do
+        for id, from in pairs(learned and saved or {}) do
             local recipe = {}
-            for k, v in pairs(saved) do recipe[k] = v end
+            for k, v in pairs(from) do recipe[k] = v end
             recipe.name = recipe.name or ("recipe " .. id)
             recipe.learned = learned[id] and true or false
             recipes[id] = recipe
@@ -123,21 +135,43 @@ local function AllRecipes()
     return recipes
 end
 
--- The recipes this character knows as the saved books have them, without a judgement:
--- a function (id) -> the saved recipe (read only) | nil, over the books AllRecipes reads.
--- nil when profKey's own book is missing, of another game build or of another reader:
--- then nothing can be said about its recipes.
-function Profit.SavedRecipes(profKey)
-    local Book = LazyProf.ProfitBook
-    local books, learned = Book:All(), {}
-    if not (books[profKey] and Book:Current(books[profKey])) then return nil end
-    for key, book in pairs(books) do
-        if Book:Current(book) then learned[key] = Book:Learned(key) end
+-- A function (recipe id) -> the name of the profession whose book holds the recipe and
+-- cannot be read until its window was opened again; nil for any other recipe. (Not a
+-- profession the character has dropped: that window cannot be opened.)
+local function UnreadReader()
+    local unread = {}
+    for profKey, recipes, learned in EachBook() do
+        if not learned and LazyProf.ProfitBook:Has(profKey) then
+            local info = LazyProf.Constants.PROFESSIONS[profKey]
+            unread[#unread + 1] = { name = info and info.name or profKey, recipes = recipes }
+        end
     end
     return function(id)
-        for key, ids in pairs(learned) do
-            if ids[id] and books[key].recipes[id] then return books[key].recipes[id] end
+        for _, book in ipairs(unread) do
+            if book.recipes[id] then return book.name end
         end
+    end
+end
+
+-- The recipes this character knows as the saved books have them, without a judgement: a
+-- function that answers like V.RecipeReader's (the saved recipe is read only). nil when
+-- profKey's own book is missing or cannot be read: then nothing can be said about its
+-- recipes.
+function Profit.SavedRecipes(profKey)
+    local Book = LazyProf.ProfitBook
+    local own = Book:All()[profKey]
+    if not (own and Book:Current(own)) then return nil end
+    local known, unread = {}, UnreadReader()
+    for _, recipes, learned in EachBook() do
+        if learned then known[#known + 1] = { recipes = recipes, learned = learned } end
+    end
+    return function(id)
+        for _, book in ipairs(known) do
+            if book.learned[id] and book.recipes[id] then return book.recipes[id] end
+        end
+        local name = unread(id)
+        if name then return false, name end
+        return nil
     end
 end
 
@@ -383,8 +417,10 @@ end
 --                                   defaulting to profile.profit)
 --
 -- States:
---   { kind = "ok", result, head, stock, breakdown, profKey, ms }
+--   { kind = "ok", result, head, stock, breakdown, profKey, ms, unread }
 --       breakdown: where the stock is; ms: time of the judgement (nil without a clock)
+--       unread(recipe id) -> name of the profession to open once, for a recipe in a
+--       saved book of another game build or reader; else nil
 --   { kind = "notice", key = "selfFound" | "noAddon" }   Pathfinder:Requirement's
 --                                                       checks; text: Text.RequirementNotice
 --   { kind = "noBook", profKey }    no saved book: its window was never opened
@@ -443,9 +479,10 @@ local function TabBook(profKey)
 end
 
 -- What the judgement reads besides prices, stock and item facts: every saved
--- book (which ones, their time, count and whether they are of this build) with
--- the learned recipes of each that AllRecipes would mark, how the shown book was
--- come by (the head's "read in N ms"), and the day the prices count as today.
+-- book (which ones, their time, count, whether they are of this build and, if not,
+-- whether the character still has the profession) with the learned recipes of each that
+-- AllRecipes would mark, how the shown book was come by (the head's "read in N ms"), and
+-- the day the prices count as today.
 local function InputsKey(profKey, opts, book, how)
     local Book, Client = LazyProf.ProfitBook, LazyProf.Client
     local parts = { profKey, opts.mode, tostring(opts.minLeave),
@@ -458,7 +495,7 @@ local function InputsKey(profKey, opts, book, how)
         local saved = all[key]
         local current = Book:Current(saved)
         parts[#parts + 1] = key .. "@" .. tostring(saved.savedAt) .. "/" .. tostring(saved.count) ..
-            (current and "+" or "-")
+            (current and "+" or Book:Has(key) and "-" or "dropped")
         if current then
             local learned, ids = Book:Learned(key), {}
             for id in pairs(saved.recipes or {}) do
@@ -499,7 +536,7 @@ local function State(profKey, opts)
     local Items = LazyProf.ProfitItems
     for _, itemId in ipairs((Items and Items.LoadingIds) and Items:LoadingIds() or {}) do waits[itemId] = true end
     local state = { kind = "ok", result = result, head = head, stock = stock, breakdown = breakdown,
-                    profKey = profKey, ms = ms, waits = waits }
+                    profKey = profKey, ms = ms, waits = waits, unread = UnreadReader() }
     kept = { key = key, generation = generation, state = state }
     LazyProf:Debug("ui", string.format("profit tab: judged %d recipes in %s ms",
         head.book.learned, ms and string.format("%.0f", ms) or "?"))

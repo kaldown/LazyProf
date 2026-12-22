@@ -508,6 +508,30 @@ T.section("plan and recipe", function()
     T.eq("fits: not when the lower maker is gone", P.Fits(deep, top, With(mid)), false)
     T.eq("fits: not when the lower maker has a cooldown", P.Fits(deep, top,
         With(mid, Recipe(3, 51, 1, { { 52, 2 } }, { cooldown = true }))), false)
+
+    -- a recipe whose saved book cannot be read now: `false` and whose book it is
+    local function Unread(id, name, ...)
+        local known = With(...)
+        return function(other) if other == id then return false, name end return known(other) end
+    end
+    local function Why(...)
+        local fits, reason, name = P.Fits(...)
+        return tostring(fits) .. " " .. tostring(reason) .. " " .. tostring(name)
+    end
+    T.eq("fits: nothing to say", Why(plan, World.LEGGINGS, With()), "true nil nil")
+    T.eq("fits: a maker changed", Why(plan, World.LEGGINGS, dearer), "false changed nil")
+    T.eq("fits: a maker gone", Why(plan, World.LEGGINGS, function() end), "false changed nil")
+    T.eq("fits: a maker not read", Why(plan, World.LEGGINGS, Unread(10482, "Tailoring")), "false unread Tailoring")
+    T.eq("fits: a lower maker not read", Why(deep, top, Unread(3, "Mining", mid)), "false unread Mining")
+    T.eq("fits: a maker not read, the recipe changed", Why(plan, World.VEST, Unread(10482, "Tailoring")), "false changed nil")
+    T.eq("fits: ... with the change after it", Why(plan, Recipe(10572, 8212, 1,
+        { { 4304, 16 }, { 8153, 2 }, { 8172, 3 } }), Unread(10482, "Tailoring")), "false changed nil")
+    T.eq("fits: the recipe itself not read", Why(plan, false, Unread(10572, "Leatherworking")), "false unread Leatherworking")
+    local two = PlanOf({ recipes = { Recipe(1, 90, 1, { { 50, 1 }, { 51, 1 } }), Recipe(2, 50, 1, { { 52, 1 } }),
+        Recipe(3, 51, 1, { { 52, 2 } }) }, facts = { [90] = { sell = 1000, bind = 0 } }, minLeave = 0,
+        prices = { [50] = market(600), [51] = market(400), [52] = market(100) } })
+    T.eq("fits: one maker not read, the next one gone", Why(two, Recipe(1, 90, 1, { { 50, 1 }, { 51, 1 } }),
+        Unread(2, "Mining")), "false changed nil")
 end)
 
 ---------------------------------------------------------------------------

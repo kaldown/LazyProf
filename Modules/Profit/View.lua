@@ -29,7 +29,7 @@
 --   V.ScanText(scan) -> "21 Dec 23:50" | "21 Dec" | "TSM" | "no scan"   (head.scan)
 --   V.DayText(now, ageDays) -> "21 Dec"              local time
 --   V.Notes(row, sum, plan, n, ctx) -> { text, ... } what to know, the most pressing first
---       ctx = { nameOf, scan, stock, ways, priceOf, loading, changed }. A list row has
+--       ctx = { nameOf, scan, stock, ways, priceOf, loading, changed, unread }. A list row has
 --       neither sum nor plan (n = 1): then the judged row's own figures speak.
 --   V.WhyNoCost(reason, missing, ctx) -> { { text, long }, ... }   what a cost waits for:
 --       reason = a judged row's `reason` | nil, missing = P.Sum's list | nil, ctx = { nameOf,
@@ -37,8 +37,10 @@
 --   V.LimitNote(plan, ways, stock, n, nameOf, before) -> text, most | nil   "only 3 crafts:
 --       <reagent> cannot be bought"; nil when nothing limits the crafts. `before`: picks that
 --       take from the same stock first. most < n: n crafts cannot be made.
---   V.RecipeReader(state) -> function(recipeId) -> recipe | nil   the recipes this character
---       knows, of every profession judged with; none for a state that is not "ok"
+--   V.RecipeReader(state) -> function(recipeId) -> recipe | nil | false, profession   the
+--       recipes this character knows, of every profession judged with; false for one in a
+--       saved book that cannot be read until that profession was opened (state.unread);
+--       none for a state that is not "ok"
 --   V.LoadingReader(state, rows, priceOf) -> function(itemId) -> bool   whether an item's data
 --       is still on its way, as far as these judged rows wait for it
 --   V.Boxes(sum, mode, saleCaption, wanted) -> cost  for CreateSumBoxes; keys sale, cost,
@@ -322,7 +324,11 @@ local function CollectNotes(row, sum, plan, n, ctx)
     local function From(itemId, info) Add(PriceDayNote(itemId, info, ctx)) end
 
     -- first: only the first note is drawn, and this one says why another plan than the order's shows
-    if ctx.changed then Add("recipe changed: update max prices") end
+    if ctx.unread then
+        Add("open " .. ctx.unread .. " once to check max prices")
+    elseif ctx.changed then
+        Add("recipe changed: update max prices")
+    end
 
     for _, why in ipairs(V.WhyNoCost(reason, sum and sum.missing, ctx)) do Add(why.text, why.long) end
 
@@ -834,7 +840,10 @@ function V.RecipeReader(state)
     local recipes = state.result and state.result.recipes or {}
     return function(id)
         local recipe = recipes[id]
-        return recipe and recipe.learned and recipe or nil
+        if recipe then return recipe.learned and recipe or nil end
+        local owner = state.unread and state.unread(id)
+        if owner then return false, owner end
+        return nil
     end
 end
 
@@ -867,7 +876,11 @@ function V.Panel(state, row, ui)
         recipeNames[pick.id] = recipeNames[pick.id] or pick.name
         if pick.id == id then saved = pick else others[#others + 1] = pick end
     end
-    local changed = saved ~= nil and not P.Fits(saved.plan, row.recipe, ui.recipeOf)
+    local changed, unread = false, nil   -- unread: the saved plan could not be checked
+    if saved then
+        local fits, _, owner = P.Fits(saved.plan, row.recipe, ui.recipeOf)
+        changed, unread = not fits, owner
+    end
     local inOrder = saved ~= nil and not changed
 
     local plan = inOrder and saved.plan or live
@@ -884,7 +897,7 @@ function V.Panel(state, row, ui)
     local ctx = {
         ways = ways, priceOf = ui.priceOf, stock = state.stock, breakdown = state.breakdown, scan = head.scan,
         houseKey = ui.houseKey, nameOf = ui.names or head.names, icon = ui.icon, onWay = ui.onWay,
-        onPrice = ui.onPrice, loading = V.LoadingReader(state, { row }, ui.priceOf), changed = changed,
+        onPrice = ui.onPrice, loading = V.LoadingReader(state, { row }, ui.priceOf), changed = changed, unread = unread,
         recipeName = function(recipeId) return recipeNames[recipeId] or "recipe " .. recipeId end,
     }
     local sum, rows, step = nil, {}, 1

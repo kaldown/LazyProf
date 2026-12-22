@@ -16,7 +16,9 @@
 --   P.Batch(plan, ways) -> crafts
 --   P.Sum(picks, ways, stock, priceOf, listed) -> sum
 --   P.Same(planA, planB) -> bool
---   P.Fits(plan, recipe, recipeOf) -> bool     recipeOf(recipe id) -> recipe | nil; optional
+--   P.Fits(plan, recipe, recipeOf) -> true | false, "changed" | false, "unread", profession
+--       recipeOf(recipe id) -> recipe | nil | false, name of the profession whose saved book
+--       holds the recipe but cannot be read now (another game build); optional
 --
 -- plan = { id = recipe id, out = crafted item, can = bool, nodes = { node, ... } }
 --   One node per reagent of the recipe, in reagent order. Plain data that holds nothing
@@ -93,7 +95,8 @@
 -- the plan was made for. With `recipeOf` so does every maker of the plan, at every depth and
 -- also of a way not taken, it still yields as much, and the engine would still make with it;
 -- one that recipeOf does not know (he cannot make it any more) does not fit. Without it the
--- makers are not looked at.
+-- makers are not looked at. "unread": nothing is known to be wrong, but a maker (or the
+-- recipe itself, given as false) cannot be read; "changed" wins when both occur.
 local ADDON_NAME, LazyProf = ...
 
 local P = {}
@@ -461,21 +464,36 @@ local function CanMake(R)
     return R.learned ~= false and not R.cooldown and not R.odd and type(R.qmin) == "number" and R.qmin >= 1
 end
 
+-- -> true (as far as could be read), the profession of the first maker not read | false
 local function NodesFit(nodes, recipe, recipeOf)
     local reagents = recipe and recipe.reagents
     if not reagents or #reagents ~= #nodes then return false end
+    local unread
     for i, node in ipairs(nodes) do
         if reagents[i].itemId ~= node.item or reagents[i].count ~= node.n then return false end
         local make = recipeOf and node.make
         if make then
-            local maker = recipeOf(make.id)
-            if not maker or not CanMake(maker) or maker.qmin ~= make.q
-                or not NodesFit(make.parts, maker, recipeOf) then return false end
+            local maker, owner = recipeOf(make.id)
+            if maker ~= false then
+                if not maker or not CanMake(maker) or maker.qmin ~= make.q then return false end
+                local fits
+                fits, owner = NodesFit(make.parts, maker, recipeOf)
+                if not fits then return false end
+            end
+            unread = unread or owner
         end
     end
-    return true
+    return true, unread
 end
 
 function P.Fits(plan, recipe, recipeOf)
-    return NodesFit(plan.nodes, recipe, recipeOf)
+    local fits, unread
+    if recipe == false then
+        fits, unread = true, select(2, recipeOf(plan.id))
+    else
+        fits, unread = NodesFit(plan.nodes, recipe, recipeOf)
+    end
+    if not fits then return false, "changed" end
+    if unread then return false, "unread", unread end
+    return true
 end
