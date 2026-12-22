@@ -582,6 +582,21 @@ T.section("the number of crafts", function()
     T.eq("number: the notes of 0 crafts", ok and notes[1] or notes, only)
 end)
 
+T.section("crafts the stock allows after other recipes", function()
+    local function Pick(n, each)
+        return { n = n, plan = { id = 1, nodes = { { item = 60, n = each, way = "bound", bound = true, offer = {} } } } }
+    end
+    local function Of(n, before)
+        local text, most = V.LimitNote(Pick(n, 2).plan, {}, { [60] = 9 }, n, function() return "Soul" end, before)
+        return tostring(most) .. " " .. tostring(text)
+    end
+    T.eq("limit: alone", Of(3), "4 only 4 crafts: Soul cannot be bought")
+    T.eq("limit: what another leaves", Of(3, { Pick(5, 1) }), "2 only 2 crafts: Soul cannot be bought")
+    T.eq("limit: what another lacks is not this one's", Of(1, { Pick(20, 1) }), "0 only 0 crafts: Soul cannot be bought")
+    T.eq("limit: nothing scarce", tostring(V.LimitNote({ id = 1, nodes = { { item = 51, n = 1, way = "buy" } } }, {}, {}, 5,
+        tostring, { Pick(20, 1) })), "nil")
+end)
+
 T.section("auction", function()
     local auction = { mode = "auction", sales = { [8212] = World.market(20000) } }
     local panel = PanelOf(auction, LEGGINGS)

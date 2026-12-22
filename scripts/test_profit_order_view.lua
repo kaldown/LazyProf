@@ -1,0 +1,379 @@
+-- scripts/test_profit_order_view.lua
+--
+-- The shopping order as data: its three sums, its recipes and its reagents, held
+-- against the leggings and vests of scripts/lib/profitworld.lua, and against random
+-- orders.
+
+-- Run from the addon root:  lua5.1 scripts/test_profit_order_view.lua
+
+package.path = "./?.lua;" .. package.path
+local T = require("scripts.lib.check").new()
+local World = require("scripts.lib.profitworld")
+
+local LazyProf = {}
+for _, file in ipairs({ "Core/Constants.lua", "Modules/Guide/Text.lua", "Modules/Profit/Report.lua",
+    "Modules/Profit/Engine.lua", "Modules/Profit/Plan.lua", "Modules/Profit/View.lua",
+    "Modules/Profit/OrderView.lua" }) do
+    assert(loadfile(file))("LazyProf", LazyProf)
+end
+local OV, P = LazyProf.ProfitOrderView, LazyProf.ProfitPlan
+date = date or os.date   -- a global of the game
+
+local LEGGINGS, VEST, HIDE = 10572, 10544, 8172
+local GREEN, PALE, RED, BLUE = "0.4 1 0.4", "1 0.85 0.45", "1 0.3 0.3", "0.45 0.75 1"
+local WHITE = "1 1 1"
+local function Color(c) return c and table.concat(c, " ", 1, 3) or "none" end
+
+-- An order as the order module hands it out: { id, n, mode } each, with the plans of
+-- `rows` (the judged rows of the day it was made).
+local function OrderOf(rows, ways, ...)
+    local order = { version = 1, picks = {}, ways = ways }
+    for i, entry in ipairs({ ... }) do
+        local row = rows[entry[1]]
+        order.picks[i] = { id = entry[1], name = row.recipe.name, n = entry[2], mode = entry[3] or "vendor", at = 0,
+            plan = P.Build(row, World.STOCK) }
+    end
+    return order
+end
+local function Both()   -- the picture: 50 leggings and 20 vests, hides made
+    local _, rows = World.state()
+    return OrderOf(rows, { [HIDE] = "make" }, { LEGGINGS, 50 }, { VEST, 20 })
+end
+
+-- What the order is drawn with in the world of `overrides`; `over` lies over the ctx.
+local function Drawn(order, overrides, over, state)
+    local judged, _, world = World.state(overrides)
+    local clicks = {}
+    local ctx = { priceOf = World.priceNow(world), stock = world.stock, nameOf = judged.head.names,
+        icon = function(itemId) return "icon" .. itemId end, recipeOf = function(id) return world.recipes[id] end,
+        onCount = function(id, n) clicks[#clicks + 1] = "count " .. id .. " " .. n end,
+        onRemove = function(id) clicks[#clicks + 1] = "remove " .. id end,
+        onWay = function(itemId, way) clicks[#clicks + 1] = itemId .. " " .. way end }
+    for key, value in pairs(over or {}) do ctx[key] = value end
+    return OV.Build(order, state or judged, ctx), clicks, ctx
+end
+
+local function BoxText(cost)
+    local out = {}
+    for i, box in ipairs(cost.boxes) do
+        out[i] = box.caption .. " " .. box.amount
+        for _, note in ipairs(box.notes) do out[i] = out[i] .. " (" .. note.label .. " " .. note.amount .. ")" end
+    end
+    return table.concat(out, "; ")
+end
+local function BoxColors(cost)
+    return Color(cost.boxes[1].amountColor) .. ", " .. Color(cost.boxes[3].amountColor)
+end
+local function PickText(picks)
+    local out = {}
+    for i, row in ipairs(picks) do
+        out[i] = row.text .. " x" .. row.stepper.value .. (row.tag and " [" .. row.tag .. "]" or "")
+            .. (row.sub and " !" .. row.sub or "")
+    end
+    return table.concat(out, "; ")
+end
+local function TableText(rows)
+    local out = {}
+    for i, row in ipairs(rows) do
+        local cells = {}
+        for c = 1, 4 do
+            cells[c] = row.cols[c] .. (row.colChecks[c] and "OK" or "")
+                .. (row.colButtons[c] and row.colButtons[c].plate and "*" or "")
+                .. (row.colSubs[c] and "(" .. row.colSubs[c] .. ")" or "")
+        end
+        out[i] = ("  "):rep(row.indent) .. row.text .. ": " .. table.concat(cells, " | ") .. (row.dimmed and " dim" or "")
+    end
+    return table.concat(out, "\n")
+end
+local function Column(rows, i)
+    local out = {}
+    for r, row in ipairs(rows) do out[r] = row.cols[i] end
+    return table.concat(out, ", ")
+end
+
+local PICTURE = table.concat({
+    "Thick Leather: 103 | 937 | 3s 50c | 4s 80c",
+    "Wildvine: 0 | 140 | 28c | 38c",
+    "Cured Thick Hide: 0 | make 120* | 9s 90c | 11s 62c",
+    "  Thick Hide: 0 | 120 | 5s 68c | 7s 79c",
+    "  Deeprock Salt: 18 | 102 | 2s 79c | 3s 82c" }, "\n")
+local MAXES = "4s 80c, 38c, 11s 62c, 7s 79c, 3s 82c"
+local NO_SUM = "Vendor pays -; Reagents -; Profit -"
+
+T.section("50 leggings and 20 vests", function()
+    local data, clicks = Drawn(Both())
+    T.eq("sums", BoxText(data.cost), "Vendor pays 73g 92s 90c; Reagents 46g 95s 60c (still to buy 42g 84s 88c); "
+        .. "Profit 26g 97s 30c (at max prices 9g 54s 50c)")
+    T.eq("sums: colours", BoxColors(data.cost), GREEN .. ", " .. GREEN)
+    T.eq("reagents", TableText(data.rows), PICTURE)
+    T.eq("recipes", PickText(data.picks), "Wild Leather Leggings x50; Wild Leather Vest x20")
+    T.eq("number for the tab", data.count, 2)
+    T.eq("not empty", data.empty, nil)
+    local titles = {}
+    for i, title in ipairs(data.titles) do titles[i] = title.text end
+    T.eq("titles", table.concat(titles, " ") .. " " .. data.titlesSorted, "Reagent Have Buy Price Max price max")
+
+    local row = data.picks[1]
+    T.check("a recipe's row", row.kind == "picked" and row.recipeId == LEGGINGS and row.itemId == 8212
+        and row.icon == "icon8212" and row.stepper.step == 1 and row.action.text == "Remove")
+    row.stepper.onChange(49)
+    data.picks[2].action.onClick()
+    data.rows[3].colButtons[2].onClick()
+    T.eq("clicks", table.concat(clicks, "; "), "count 10572 49; remove 10544; 8172 buy")
+    T.eq("who sets a max", data.rows[1].colButtons[4].tooltip[1][1], "Set by Wild Leather Vest")
+end)
+
+T.section("one removed, none left", function()
+    local order = Both()
+    table.remove(order.picks, 2)
+    T.eq("without the vest the leggings' own max", Drawn(order).rows[1].cols[4], "5s 4c")
+    order.picks = {}
+    local data = Drawn(order)
+    T.eq("empty: the line", data.empty, "Nothing here yet. Add a recipe on the Profit tab.")
+    local keys = 0
+    for _ in pairs(data) do keys = keys + 1 end
+    T.check("empty: only that and the count", keys == 2 and data.count == 0)
+    T.eq("empty: nothing at a merchant", #OV.MerchantRows(order, { priceOf = error }), 0)
+end)
+
+T.section("a new scan", function()
+    local order = Both()
+    local data = Drawn(order, { prices = { [4304] = World.market(540) } })
+    T.eq("scan: price above the max red", data.rows[1].cols[3] .. " " .. Color(data.rows[1].colColors[3]), "5s 40c " .. RED)
+    T.eq("scan: the others white", Color(data.rows[2].colColors[3]), WHITE)
+    T.eq("scan: cost", data.sum.cost, 667160)
+    T.eq("scan: profit", data.sum.profit, 72130)
+    T.eq("scan: still to buy", data.sum.stillToBuy, 606518)
+    T.eq("scan: at max prices as before", data.sum.atMax, 95450)
+    T.eq("scan: every max as before", Column(data.rows, 4), MAXES)
+
+    data = Drawn(order, { minLeave = 5000 })
+    T.eq("Min profit: no max moves", Column(data.rows, 4), MAXES)
+    T.eq("Min profit: the profit under it is pale", Color(data.cost.boxes[3].amountColor), PALE)
+    T.eq("Min profit: of every craft", Color(Drawn(order, { minLeave = 3853 }).cost.boxes[3].amountColor), GREEN)
+    T.eq("Min profit: of every craft, one copper more", Color(Drawn(order, { minLeave = 3854 }).cost.boxes[3].amountColor), PALE)
+end)
+
+T.section("recipes that cannot be costed", function()
+    local function Without(id) return { recipeOf = function(other) return id ~= other and World.ctx().recipes[other] or nil end } end
+    local data = Drawn(Both(), { judge = { LEGGINGS } }, Without(VEST))
+    T.eq("forgotten: its row says so", PickText(data.picks), "Wild Leather Leggings x50; Wild Leather Vest x20 !recipe not known")
+    T.eq("forgotten: no sum", BoxText(data.cost), NO_SUM)
+    T.eq("forgotten: counts and max prices", TableText(data.rows), PICTURE)
+    data = Drawn(Both(), { judge = { LEGGINGS } })
+    T.eq("in the book and not learned", data.picks[2].sub, "recipe not known")
+
+    -- the game's vest takes 14 Thick Leather now
+    local vest = World.recipe(VEST, 8211, 1, { { 4304, 14 }, { 8153, 2 }, { HIDE, 1 } }, { name = "Wild Leather Vest" })
+    data = Drawn(Both(), { recipes = { vest } })
+    T.eq("changed: its row says what to do", PickText(data.picks),
+        "Wild Leather Leggings x50; Wild Leather Vest x20 !recipe changed: update it on the Profit tab")
+    T.eq("changed: no sum", BoxText(data.cost), NO_SUM)
+    T.eq("changed: counts and max prices of the plan saved", TableText(data.rows), PICTURE)
+
+    data = Drawn(Both(), { prices = { [8153] = false } })
+    T.eq("no price: every recipe that needs it", data.picks[1].sub .. ", " .. data.picks[2].sub,
+        "no price for Wildvine, no price for Wildvine")
+    T.eq("no price: the row", data.rows[2].cols[2] .. " " .. data.rows[2].cols[3] .. " " .. data.rows[2].cols[4], "140 no price 38c")
+    T.eq("no price: no sum", BoxText(data.cost), NO_SUM)
+    data = Drawn(Both(), { facts = { [8153] = false } })
+    T.eq("loading", data.picks[1].sub .. ", " .. data.rows[2].cols[3], "loading, loading")
+    data = Drawn(Both(), { facts = { [8211] = false } })
+    T.eq("loading: what is sold", PickText(data.picks), "Wild Leather Leggings x50; Wild Leather Vest x20 !loading")
+    T.eq("loading: no sum", BoxText(data.cost), NO_SUM)
+    local now = os.time({ year = 2026, month = 12, day = 21, hour = 12 })
+    data = Drawn(Both(), { scan = { now = now, age = 0 }, prices = { [4304] = World.market(350, 4) } })
+    T.eq("a price too old", data.picks[1].sub .. ", " .. data.cost.boxes[1].amount, "price of Thick Leather is from 17 Dec, -")
+    data = Drawn(Both(), { scan = { now = now, age = 0 }, prices = { [4304] = World.market(350, 1) } })
+    T.eq("a price of yesterday counts", tostring(data.picks[1].sub) .. ", " .. data.cost.boxes[1].amount, "nil, 73g 92s 90c")
+
+    -- the way chosen has no price, the other one would do
+    local order = Both()
+    order.ways[HIDE] = "buy"
+    data = Drawn(order, { prices = { [HIDE] = false } })
+    T.eq("no price for the way chosen", data.picks[1].sub .. ", " .. data.cost.boxes[1].amount, "no price for Cured Thick Hide, -")
+end)
+
+T.section("something nobody sells", function()
+    local world = { recipes = { World.recipe(1, 90, 1, { { 51, 1 }, { 60, 2 } }), World.recipe(2, 91, 1, { { 51, 1 }, { 60, 1 } }) },
+        judge = { 1, 2 }, stock = { [60] = 9 }, prices = { [51] = World.market(1000) },
+        facts = { [90] = { sell = 5000, bind = 0 }, [91] = { sell = 5000, bind = 0 }, [60] = { sell = 40, bind = 1 } },
+        names = { [51] = "Hide", [60] = "Soul" } }
+    local _, rows = World.state(world)
+    local function Of(first, second)
+        local order = OrderOf(rows, {}, { 1, first }, { 2, second })
+        return Drawn(order, world)
+    end
+    T.eq("enough for all", PickText(Of(3, 3).picks) .. ", " .. Of(3, 3).cost.boxes[1].amount, "Recipe 1 x3; Recipe 2 x3, 3g")
+    T.eq("the second has what the first leaves", PickText(Of(3, 5).picks),
+        "Recipe 1 x3; Recipe 2 x5 !only 3 crafts: Soul cannot be bought")
+    T.eq("the first takes all it can", PickText(Of(5, 1).picks), "Recipe 1 x5 !only 4 crafts: Soul cannot be bought; "
+        .. "Recipe 2 x1 !only 0 crafts: Soul cannot be bought")
+    T.eq("no sum", BoxText(Of(3, 5).cost), NO_SUM)
+    world.stock = {}
+    T.eq("none owned", Of(1, 1).picks[1].sub, "only 0 crafts: Soul cannot be bought")
+end)
+
+T.section("states without a list", function()
+    for _, state in ipairs({ { kind = "noBook", profKey = "leatherworking" }, { kind = "oldBook", profKey = "leatherworking" },
+        { kind = "notice", key = "noAddon" }, { kind = "error", message = "boom" } }) do
+        local data = Drawn(Both(), nil, nil, state)
+        T.eq(state.kind .. ": recipes", PickText(data.picks), "Wild Leather Leggings x50; Wild Leather Vest x20")
+        T.eq(state.kind .. ": no sum", BoxText(data.cost), NO_SUM)
+        T.eq(state.kind .. ": reagents", TableText(data.rows), PICTURE)
+    end
+    local data = Drawn(Both(), nil, { recipeOf = function() end }, { kind = "noBook" })
+    T.eq("noBook: nothing known of the recipes", PickText(data.picks),
+        "Wild Leather Leggings x50 !recipe not known; Wild Leather Vest x20 !recipe not known")
+    data = Drawn(Both(), nil, { nameOf = function(id) return "item " .. id end, priceOf = function() return nil, "none",
+        { kind = "none", old = false } end }, { kind = "error", message = "boom" })
+    T.eq("error: no price known at all", Column(data.rows, 4) .. "; " .. BoxText(data.cost), MAXES .. "; " .. NO_SUM)
+end)
+
+T.section("a recipe that keeps its own way", function()
+    local order = Both()
+    order.picks[2].plan.nodes[3].offer.make = false
+    local data = Drawn(order)
+    T.eq("one button row with both", TableText({ data.rows[3] }), "Cured Thick Hide: 0 | make 100*(buy 20) | 9s 90c | 11s 62c")
+    local total = 0
+    for _, row in ipairs(data.rows) do total = total + (row.toBuy or 0) * row.price end
+    T.eq("the sums agree", total, data.sum.stillToBuy)
+end)
+
+T.section("sold at auction", function()
+    local sales = { [8212] = World.market(20000) }
+    local _, rows = World.state()
+    local order = OrderOf(rows, { [HIDE] = "make" }, { LEGGINGS, 50, "auction" }, { VEST, 20 })
+    for _, mode in ipairs({ "vendor", "auction" }) do   -- whatever the Profit tab shows
+        local data = Drawn(order, { mode = mode, sales = sales })
+        T.eq(mode .. ": the sums", BoxText(data.cost), "Sells for 111g 40c; Reagents 46g 95s 60c (still to buy 42g 84s 88c); "
+            .. "Profit 64g 4s 80c (unsold 26g 97s 30c)")
+        T.eq(mode .. ": blue", BoxColors(data.cost), BLUE .. ", " .. BLUE)
+        T.eq(mode .. ": the tag", PickText(data.picks), "Wild Leather Leggings x50 [Auction]; Wild Leather Vest x20")
+    end
+    local data = Drawn(Both(), { mode = "auction", sales = sales })
+    T.eq("added for a vendor stays there", data.cost.boxes[1].caption .. " " .. data.cost.boxes[1].amount, "Vendor pays 73g 92s 90c")
+    data = Drawn(order, { judge = { LEGGINGS } })
+    T.eq("no sum: still its word", BoxText(data.cost), "Sells for -; Reagents -; Profit -")
+end)
+
+T.section("steps of whole batches", function()
+    local world = { recipes = { World.recipe(1, 90, 1, { { 50, 1 } }), World.recipe(2, 50, 2, { { 51, 1 } }) }, judge = { 1 },
+        stock = {}, prices = { [51] = World.market(1000) }, facts = { [90] = { sell = 5000, bind = 0 } } }
+    local _, rows = World.state(world)
+    T.eq("a maker of two", Drawn(OrderOf(rows, {}, { 1, 3 }), world).picks[1].stepper.step, 2)
+end)
+
+T.section("at the merchant", function()
+    local function Rows(order, overrides, over)
+        local _, _, ctx = Drawn(order, overrides, over)
+        local out = {}
+        for i, row in ipairs(OV.MerchantRows(order, ctx)) do out[i] = row.itemId .. " " .. row.name .. " " .. row.toBuy end
+        return table.concat(out, "; ")
+    end
+    T.eq("nothing a vendor sells", Rows(Both()), "")
+    local vendors = { prices = { [8150] = World.fixed(279), [HIDE] = World.fixed(990) } }
+    T.eq("what is left to buy, not what is made", Rows(Both(), vendors), "8150 Deeprock Salt 102")
+    vendors.stock = { [8150] = 200 }
+    T.eq("owned in full", Rows(Both(), vendors), "")
+    local order = Both()
+    order.ways[HIDE] = "buy"
+    T.eq("bought ready", Rows(order, vendors), "8172 Cured Thick Hide 120")
+    local rows = OV.MerchantRows(Both(), { stock = {}, nameOf = tostring,
+        priceOf = function(itemId) return 5, itemId == 8150 and "fixed" or "market" end })
+    T.check("needs no judgement", #rows == 1 and rows[1].toBuy == 120 and rows[1].name == "8150")
+end)
+
+T.section("nothing handed in is changed", function()
+    local order = Both()
+    local copy = Both()
+    local function Alike(a, b)
+        if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+        for key, value in pairs(a) do if not Alike(value, b[key]) then return false end end
+        for key in pairs(b) do if a[key] == nil then return false end end
+        return true
+    end
+    Drawn(order)
+    T.check("the order", Alike(order, copy))
+end)
+
+-- Orders of two recipes over random goods, seen at other prices and with other stock than
+-- they were made with: a sum is there or a recipe says why not, and no max moves.
+T.section("random orders", function()
+    local seed = 11
+    local function Random(from, to)
+        seed = seed * 16807 % 2147483647
+        return from + seed % (to - from + 1)
+    end
+    local bad, seen = { unsaid = 0, needless = 0, moved = 0, sum = 0, merchant = 0 }, { orders = 0, sums = 0, short = 0, vendor = 0 }
+    for _ = 1, 1500 do
+        local recipes, id = {}, 0
+        local function Add(output, from, yield)
+            local reagents, had = {}, {}
+            for _ = 1, Random(1, 4) do
+                local item = Random(from, 9)
+                if not had[item] then had[item] = true; reagents[#reagents + 1] = { item, Random(1, 6) } end
+            end
+            id = id + 1
+            recipes[id] = World.recipe(id, output, yield, reagents)
+            return id
+        end
+        for item = 1, 5 do if Random(1, 3) > 1 then Add(item, item + 1, Random(1, 3)) end end
+        local judge = { Add(21, 1, 1), Add(22, 1, 1) }
+        local facts = { [21] = { sell = Random(200, 9000), bind = 0 }, [22] = { sell = Random(200, 9000), bind = 0 } }
+        for item = 1, 9 do facts[item] = { sell = Random(0, 20), bind = Random(1, 12) == 1 and 1 or 0 } end
+        local function Day()
+            local prices, stock = {}, {}
+            for item = 1, 9 do
+                local kind = Random(1, 20)
+                prices[item] = kind <= 13 and World.market(Random(1, 900), Random(1, 12) == 1 and 4 or 0)
+                    or kind <= 19 and World.fixed(Random(1, 900)) or false
+                if Random(1, 2) == 1 then stock[item] = Random(1, 90) end
+            end
+            return { recipes = recipes, prices = prices, facts = facts, stock = stock, judge = judge, minLeave = Random(0, 500) }
+        end
+        local first, second = Day(), Day()
+        local _, rows = World.state(first)
+        local ways = {}
+        for item = 1, 5 do ways[item] = Random(1, 2) == 1 and "make" or "buy" end
+        local order = OrderOf(rows, ways, { judge[1], Random(1, 30) }, { judge[2], Random(1, 30) })
+        local data, _, ctx = Drawn(order, second)
+        seen.orders = seen.orders + 1
+        local said = (data.picks[1].sub or data.picks[2].sub) ~= nil
+        local shown = data.cost.boxes[3].amount ~= "-"
+        if not shown and not said then bad.unsaid = bad.unsaid + 1 end
+        if shown and said then bad.needless = bad.needless + 1 end
+        if shown then
+            seen.sums = seen.sums + 1
+            local total = 0
+            for _, row in ipairs(data.rows) do total = total + (row.toBuy or 0) * (row.price or 0) end
+            if total ~= data.sum.stillToBuy then bad.sum = bad.sum + 1 end
+        end
+        if #data.sum.short > 0 then seen.short = seen.short + 1 end
+        local maxes = P.Maxes(order.picks, ways)
+        for _, row in ipairs(data.rows) do
+            local entry = maxes[row.itemId]
+            if entry and not row.dimmed and row.max ~= entry.max then bad.moved = bad.moved + 1 end
+        end
+        local buys = {}
+        for _, row in ipairs(data.rows) do
+            local _, kind = ctx.priceOf(row.itemId)
+            if (row.toBuy or 0) > 0 and kind == "fixed" then buys[row.itemId] = row.toBuy end
+        end
+        for _, row in ipairs(OV.MerchantRows(order, ctx)) do
+            seen.vendor = seen.vendor + 1
+            if buys[row.itemId] ~= row.toBuy then bad.merchant = bad.merchant + 1 end
+            buys[row.itemId] = nil
+        end
+        if next(buys) then bad.merchant = bad.merchant + 1 end
+    end
+    T.eq("random: without a sum a recipe says why", bad.unsaid, 0)
+    T.eq("random: with a sum none complains", bad.needless, 0)
+    T.eq("random: no max moves", bad.moved, 0)
+    T.eq("random: Buy x Price is still to buy", bad.sum, 0)
+    T.eq("random: the merchant's rows are the table's", bad.merchant, 0)
+    T.check("random: enough was tried", seen.sums > 300 and seen.short > 100 and seen.vendor > 500,
+        seen.orders .. " " .. seen.sums .. " " .. seen.short .. " " .. seen.vendor)
+end)
+
+T.finish()

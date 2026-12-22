@@ -31,6 +31,14 @@
 --   V.Notes(row, sum, plan, n, ctx) -> { text, ... } what to know, the most pressing first
 --       ctx = { nameOf, scan, stock, ways, priceOf, loading, changed }. A list row has
 --       neither sum nor plan (n = 1): then the judged row's own figures speak.
+--   V.WhyNoCost(reason, missing, ctx) -> { { text, long }, ... }   what a cost waits for:
+--       reason = a judged row's `reason` | nil, missing = P.Sum's list | nil, ctx = { nameOf,
+--       scan, priceOf (with `missing`), loading }. Nothing about crafts the stock limits.
+--   V.LimitNote(plan, ways, stock, n, nameOf, before) -> text, most | nil   "only 3 crafts:
+--       <reagent> cannot be bought"; nil when nothing limits the crafts. `before`: picks that
+--       take from the same stock first. most < n: n crafts cannot be made.
+--   V.LoadingReader(state, rows, priceOf) -> function(itemId) -> bool   whether an item's data
+--       is still on its way, as far as these judged rows wait for it
 --   V.Boxes(sum, mode, saleCaption, wanted) -> cost  for CreateSumBoxes; keys sale, cost,
 --       profit. `wanted`: copper all crafts together are to leave (under it the profit is
 --       pale). "-" in all three without a sum, or when something that cannot be bought is
@@ -214,13 +222,22 @@ end
 -- How many crafts the stock allows because something cannot be bought, and what is short
 -- for one more; nil when nothing limits them. `n`: the number asked for (it is never
 -- answered with a limit at or above it when it is short itself), whole, 1 to MOST_CRAFTS.
-local function CraftLimit(plan, ways, stock, n)
+-- `before` (optional): picks that take from the stock first; what they lack is not counted.
+local function CraftLimit(plan, ways, stock, n, before)
     local function Short(crafts, owned)
-        return Plans().Walk({ { plan = plan, n = crafts } }, ways, owned).short
+        local picks = {}
+        for i, pick in ipairs(before or {}) do picks[i] = pick end
+        local lacked = #picks > 0 and Plans().Walk(picks, ways, owned).lack or {}
+        picks[#picks + 1] = { plan = plan, n = crafts }
+        local walk, short = Plans().Walk(picks, ways, owned), {}
+        for _, itemId in ipairs(walk.short) do
+            if walk.lack[itemId] > (lacked[itemId] or 0) then short[#short + 1] = itemId end
+        end
+        return short
     end
-    if #Short(1, nil) == 0 then return nil end
     local low, high = 0, n
     if #Short(n, stock) == 0 then
+        if #Short(1, nil) == 0 then return nil end
         low = n
         repeat
             if low >= MOST_CRAFTS then return nil end
@@ -249,6 +266,46 @@ local function JoinedNames(ids, nameOf)
     return table.concat(out, ", ")
 end
 
+function V.LimitNote(plan, ways, stock, n, nameOf, before)
+    local most, short = CraftLimit(plan, ways, stock, n, before)
+    if not most then return nil end
+    return "only " .. Plural(most, "craft", "crafts") .. ": " .. JoinedNames(short, nameOf) .. " cannot be bought", most
+end
+
+local function PriceDayNote(itemId, info, ctx)
+    local day = DateOf(info or {}, ctx.scan)
+    return "price of " .. ctx.nameOf(itemId) .. (day and " is from " .. day or " has no known age")
+end
+
+function V.WhyNoCost(reason, missing, ctx)
+    local out, old = {}, {}
+    local function Add(text, long) out[#out + 1] = { text = text, long = long } end
+    if reason then   -- what the engine says, then what the sum lacks
+        local long = Report().ReasonText(reason, { names = ctx.nameOf })
+        if reason.kind == "loading" then
+            Add("loading")
+        elseif reason.kind == "noPrice" then
+            Add("no price for " .. ctx.nameOf(reason.itemId), long)
+        elseif reason.kind == "old" then
+            old[1] = { itemId = reason.itemId, info = { ageDays = reason.days }, long = long }
+        elseif reason.kind ~= "bound" then
+            Add(long)
+        end
+    end
+    for _, itemId in ipairs(missing or {}) do
+        local _, _, now = ctx.priceOf(itemId)
+        if ctx.loading and ctx.loading(itemId) then
+            Add("loading")
+        elseif now and now.old then
+            old[#old + 1] = { itemId = itemId, info = now.info }
+        else
+            Add("no price for " .. ctx.nameOf(itemId))
+        end
+    end
+    for _, entry in ipairs(old) do Add(PriceDayNote(entry.itemId, entry.info, ctx), entry.long) end
+    return out
+end
+
 -- The notes of V.Notes as { text, long }; `long` (or the text) is for tooltips.
 local function CollectNotes(row, sum, plan, n, ctx)
     n = WholeCrafts(n)
@@ -259,39 +316,12 @@ local function CollectNotes(row, sum, plan, n, ctx)
         had[text] = true
         out[#out + 1] = { text = text, long = long }
     end
-    local function From(itemId, info, long)
-        local day = DateOf(info or {}, scan)
-        Add("price of " .. nameOf(itemId) .. (day and " is from " .. day or " has no known age"), long)
-    end
+    local function From(itemId, info) Add(PriceDayNote(itemId, info, ctx)) end
 
     -- first: only the first note is drawn, and this one says why another plan than the order's shows
     if ctx.changed then Add("recipe changed: update max prices") end
 
-    -- why it has no figures: what the engine says, then what the sum lacks
-    local old = {}
-    if reason then
-        local long = Report().ReasonText(reason, { names = nameOf })
-        if reason.kind == "loading" then
-            Add("loading")
-        elseif reason.kind == "noPrice" then
-            Add("no price for " .. nameOf(reason.itemId), long)
-        elseif reason.kind == "old" then
-            old[1] = { itemId = reason.itemId, info = { ageDays = reason.days }, long = long }
-        elseif reason.kind ~= "bound" then
-            Add(long)
-        end
-    end
-    for _, itemId in ipairs(sum and sum.missing or {}) do
-        local _, _, now = ctx.priceOf(itemId)
-        if ctx.loading and ctx.loading(itemId) then
-            Add("loading")
-        elseif now and now.old then
-            old[#old + 1] = { itemId = itemId, info = now.info }
-        else
-            Add("no price for " .. nameOf(itemId))
-        end
-    end
-    for _, entry in ipairs(old) do From(entry.itemId, entry.info, entry.long) end
+    for _, why in ipairs(V.WhyNoCost(reason, sum and sum.missing, ctx)) do Add(why.text, why.long) end
 
     -- prices that count, of an earlier day than the others
     if plan and ctx.priceOf then
@@ -317,10 +347,8 @@ local function CollectNotes(row, sum, plan, n, ctx)
         walked = Plans().Build(row, ctx.stock)
     end
     if walked then
-        local most, short = CraftLimit(walked, ctx.ways, ctx.stock, n)
-        if most then
-            Add("only " .. Plural(most, "craft", "crafts") .. ": " .. JoinedNames(short, nameOf) .. " cannot be bought")
-        end
+        local limit = V.LimitNote(walked, ctx.ways, ctx.stock, n, nameOf)
+        if limit then Add(limit) end
     end
 
     if row.group == "never" or (row.group ~= "unjudged" and plan and not plan.can) then
@@ -799,14 +827,16 @@ local function ShownWays(plan, chosen, ordered)
     return ways
 end
 
--- Items whose data the game has not sent yet, as far as this recipe waits for them.
+-- Items whose data the game has not sent yet, as far as these recipes wait for them.
 -- An item priceOf knows nothing at all of (not even that it has no price) is one of them.
-local function LoadingReader(state, row, priceOf)
+function V.LoadingReader(state, rows, priceOf)
     local waiting = {}
-    for i, option in ipairs(row.choices or {}) do
-        local missing = option.how == "missing" and option.missing
-        if missing and missing.kind == "loading" then
-            waiting[row.recipe.reagents[i].itemId], waiting[missing.itemId] = true, true
+    for _, row in ipairs(rows) do
+        for i, option in ipairs(row.choices or {}) do
+            local missing = option.how == "missing" and option.missing
+            if missing and missing.kind == "loading" then
+                waiting[row.recipe.reagents[i].itemId], waiting[missing.itemId] = true, true
+            end
         end
     end
     return function(itemId)
@@ -843,7 +873,7 @@ function V.Panel(state, row, ui)
     local ctx = {
         ways = ways, priceOf = ui.priceOf, stock = state.stock, breakdown = state.breakdown, scan = head.scan,
         houseKey = ui.houseKey, nameOf = ui.names or head.names, icon = ui.icon, onWay = ui.onWay,
-        onPrice = ui.onPrice, loading = LoadingReader(state, row, ui.priceOf), changed = changed,
+        onPrice = ui.onPrice, loading = V.LoadingReader(state, { row }, ui.priceOf), changed = changed,
         recipeName = function(recipeId) return recipeNames[recipeId] or "recipe " .. recipeId end,
     }
     local sum, rows, step = nil, {}, 1

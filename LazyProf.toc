@@ -96,6 +96,7 @@ Modules\Profit\Plan.lua
 Modules\Profit\Order.lua
 Modules\Profit\Report.lua
 Modules\Profit\View.lua
+Modules\Profit\OrderView.lua
 Modules\Profit\Profit.lua
 
 # Modules - UI
