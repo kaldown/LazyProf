@@ -543,6 +543,26 @@ T.section("what is made asks for no price nobody sells at", function()
         "Cured Thick Hide {BUY|Make}: 0 | 2 | 14s 83c | 9s 21c")
 end)
 
+T.section("made at one place, bought at another: the made one asks for no price either", function()
+    -- item 5 is made for 8, and bought from a vendor for 6, too deep to be made there
+    local state, byId, ctx = World.state({ minLeave = 108, judge = { 2001 },
+        prices = { World.market(1204), World.fixed(138), World.market(1860), World.fixed(18), World.fixed(233),
+            World.market(2348), World.market(633), World.market(2106) },
+        facts = { [101] = { sell = 37168, bind = 0 } },
+        recipes = { World.recipe(1005, 5, 1, { { 4, 1 } }), World.recipe(1006, 6, 2, { { 5, 3 } }),
+            World.recipe(1007, 7, 2, { { 4, 1 }, { 6, 2 } }), World.recipe(1008, 8, 2, { { 7, 3 }, { 5, 1 }, { 4, 2 } }),
+            World.recipe(2001, 101, 1, { { 8, 3 }, { 3, 3 }, { 4, 3 }, { 2, 3 } }) } })
+    local panel = V.Panel(state, byId[2001], { n = 6, ways = {}, priceOf = World.priceNow(ctx),
+        recipeOf = V.RecipeReader(state) })
+    local seen, under = 0, {}
+    for _, line in ipairs(panel.rows) do
+        if line.itemId == 5 then seen = seen + 1 end
+        if line.max and line.price and line.max < line.price then under[#under + 1] = line.place end
+    end
+    T.eq("fixture: at both places", seen, 2)
+    T.eq("no max under its price", table.concat(under, " "), "")
+end)
+
 T.section("a material that is itself made", function()
     -- a coat of 1 hide; the hide of 1 leather; the leather of 2 scraps, all cheaper made
     local o = { recipes = { World.recipe(1, 90, 1, { { 51, 1 } }), World.recipe(2, 51, 1, { { 52, 1 } }),

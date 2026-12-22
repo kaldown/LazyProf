@@ -710,7 +710,8 @@ local function GotReady(picks, ways)
     return ready
 end
 
--- The Max price of a place in use: function(place) -> copper | "vendor" | nil, by.
+-- The Max price of a place in use: function(place) -> copper | "vendor" | nil, by, whether
+-- it is what an item that is made there may cost ready-made.
 local function MaxReader(picks, plans, ways, kindOf)
     local P = Plans()
     local bought, now = P.Maxes(picks, ways), P.Maxes(plans, ways)
@@ -729,10 +730,12 @@ local function MaxReader(picks, plans, ways, kindOf)
         if made and place.depth == 0 and not bought[place.item] then   -- his own to switch
             if not Offers(place, "buy") then return nil end
             local entry = BoughtReady(place.item)
-            if entry then return entry.max, entry.by end
+            if entry then return entry.max, entry.by, true end
         end
-        local entry = now[place.item] or made and MadeMax(plans, ways, place.item)
+        local entry = now[place.item]
         if entry then return entry.max, entry.by end
+        entry = made and MadeMax(plans, ways, place.item)
+        if entry then return entry.max, entry.by, true end
         if AnyNode(place, function(node) return node.vendor end) and kindOf(place.item) == "fixed" then
             return "vendor"
         end
@@ -883,10 +886,10 @@ function V.Reagents(picks, ways, sum, ctx)
             PutBuy(desc, place, ways, sum, ctx)
         end
 
-        local max, by = MaxOf(place)
+        local max, by, readyMade = MaxOf(place)
         -- (What is made costs too much ready-made: a max under its price would ask for a
         -- price nobody sells at. It shows once buying it is worth it as well.)
-        local price = made and type(max) == "number" and ctx.priceOf(itemId)
+        local price = readyMade and type(max) == "number" and ctx.priceOf(itemId)
         if price and max < price then max, by = nil, nil end
         desc.cols[4] = type(max) == "number" and Money(max) or max or "-"
         desc.colColors[4] = type(max) == "number" and (made and DIM_GOLD or GOLD) or GREY
