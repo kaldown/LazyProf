@@ -12,13 +12,13 @@
 -- of an opened step, a row's hover, the list's scroll offset, and planning
 -- when it opened planning itself. On the Profit tab also: the chosen recipe,
 -- the folds, "Sell to", a column title, the number of crafts (the session's
--- field alone) and a click on a price, whose box it closes again. On the
+-- field alone) and a click on a price, whose box it disarms and closes. On the
 -- Shopping tab: the shopping order instead of the leveling list.
 --
 -- It never presses Use, Reset, a craft / buy choice, Buy or "Shopping list"
 -- (it sets the tab itself), and never changes the target, the strategy,
 -- selling, the search or a size, nor on the Profit tab the least profit, how
--- a reagent is got or a price of the player's own (Enter in the box), nor the
+-- a reagent is got or a price of the player's own, nor the
 -- shopping order: no add / set / update button, no Remove, no number or way
 -- of a recipe that is in it.
 --
@@ -577,7 +577,9 @@ SCENES[#SCENES + 1] = { name = "profit-50", setup = function(self)
     return true
 end }
 -- The box of a price of the player's own, over the first reagent that offers
--- it. Nothing is typed and no Enter pressed; the next scene closes it.
+-- it, shown with its commit taken away: Enter (the player's, meant for the
+-- chat) only closes it. It keeps the keyboard, as a box that loses it closes;
+-- the next scene closes it.
 SCENES[#SCENES + 1] = { name = "profit-price-box", setup = function(self)
     if not ProfitBase(self) then return false end
     local panel = self.window.profitPanel
@@ -586,6 +588,9 @@ SCENES[#SCENES + 1] = { name = "profit-price-box", setup = function(self)
         local spec = row.desc.itemId and row.desc.colButtons and row.desc.colButtons[3]
         if spec and spec.onClick and row.colButtons and row.colButtons[3] then
             RunScript(row.colButtons[3], "OnClick", "LeftButton")
+            -- What Enter calls, and what a redraw would open the box again by.
+            panel.list.editCommit = nil
+            self.window.profitUi.editing = nil
             return panel.list:EditingCell() ~= nil
         end
     end

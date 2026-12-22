@@ -926,7 +926,7 @@ local function kept(env)
     return dump({
         profit = profile.profit, advanced = profile.showAdvanced and true or false,
         order = addon.CharStore:Profession("tailoring").profitOrder,
-        yours = addon.CharStore:Get().profitYourPrices, sessions = sessions,
+        yours = env.yours, sessions = sessions,
         chosenTab = window.chosenTab, tab = window.tab, shoppingView = window.shoppingView,
         source = window.shoppingSource, orderKey = window.orderProfKey,
         lastTab = addon.CharStore:Get().lastTab,
@@ -1065,6 +1065,43 @@ T.section("a walk cut short in each new scene keeps them too", function()
             T.eq("everything as before: " .. label, kept(env), before)
             T.eq("no writer was called: " .. label, table.concat(writes, ","), "")
             T.check("no price box is left: " .. label, env.window.profitPanel.list:EditingCell() == nil)
+        end
+    end
+end)
+
+T.section("Enter while the walk holds a price box open writes nothing", function()
+    for _, priced in ipairs({ true, false }) do
+        for _, typed in ipairs({ false, "1g" }) do
+            for _, redraw in ipairs({ false, true }) do
+                local leather = PPRICES[4304]
+                if not priced then PPRICES[4304] = nil end
+                local env = profitEnv(true)
+                env.window.profitUi.sel = 10572   -- the leggings: leather first
+                env.window:Render()
+                local writes = spy(env)
+                env.walk:Start({})
+                local label = (priced and "a price" or "no price") .. (typed and ", other text typed" or "")
+                    .. (redraw and ", a redraw in between" or "")
+                T.check("in the scene: " .. label, driveTo(env, "profit-price-box"))
+                local list = env.window.profitPanel.list
+                T.check("the box is open: " .. label, list:EditingCell() ~= nil)
+                local box = list.editBox
+                T.eq("what it holds: " .. label, box:GetText() == "", not priced)
+                if typed then
+                    box:HighlightText()
+                    for key in typed:gmatch(".") do box:type(key) end
+                end
+                if redraw then env.window:Refresh() end
+                env.ui.fire(box, "OnEnterPressed")
+                T.eq("nothing written: " .. label, table.concat(writes, ",") .. #env.yours, "0")
+                T.check("Enter closed the box: " .. label, list:EditingCell() == nil)
+                env.window:Refresh()
+                T.check("and no redraw brings it back: " .. label, list:EditingCell() == nil)
+                env.ui.event("SCREENSHOT_SUCCEEDED")
+                T.check("the walk ends: " .. label, drive(env))
+                T.eq("still nothing written: " .. label, table.concat(writes, ",") .. #env.yours, "0")
+                PPRICES[4304] = leather
+            end
         end
     end
 end)

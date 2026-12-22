@@ -68,7 +68,7 @@ In this order; a view with nothing to show is skipped, and the report says so
 | `profit-cost` | A click on the column title "Cost": the list sorted by it (the sort is put back). |
 | `profit-auction` | "Sell to" set to auction (put back afterwards; the list is judged again each way). For a player who already sells at auction the scene sets vendor and is named `profit-vendor`. |
 | `profit-50` | 50 crafts of the chosen recipe: the number of the session alone, no button pressed. |
-| `profit-price-box` | The box of a price of the player's own, over the first reagent that offers it. Nothing is typed, no Enter; the box is closed again. |
+| `profit-price-box` | The box of a price of the player's own, over the first reagent that offers it. The walk types nothing, and Enter in this box saves nothing: it only closes it. The box holds the keyboard until the next view (a redraw meanwhile closes it). |
 | `profit-bottom` | The end of the Profit list (only when it scrolls). |
 | `order` | The Shopping tab with the shopping order (at the cap that tab is the order anyway; the `shopping*` scenes above show the leveling list below the cap). No line in the report while the order is empty. |
 | `probe-panel` | The probe's own panel, after the walk. |
@@ -142,7 +142,7 @@ size, nor on the Profit tab the least profit, how a reagent is got or a price of
 own, nor the shopping order (no add / set / update button, Remove, number or way of an ordered
 recipe). On the Profit tab it does change, and put back, the chosen recipe, folds, sort, "Sell to"
 (through the tab's own controls), the number of crafts of the session and it opens a price box
-without committing it; a price half typed before the walk is lost (its box is closed). It also
+that cannot save; a price half typed before the walk is lost (its box is closed). It also
 switches the Shopping tab to the order and back. At its end, or when combat, a reload or a logout
 stops it, the tab the player chose, the open step, More options and the scroll offsets are as they
 were; the Other recipes panel is closed, or shown on the step it showed; recipe details is closed
