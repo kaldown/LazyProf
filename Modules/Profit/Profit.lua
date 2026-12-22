@@ -210,20 +210,18 @@ local function ReagentIds(judge, recipes)
 end
 
 -- How many of the items have an auction-side price to buy at (own prices
--- included), how many of those are Auctionator's of today (no other source
--- tells the age), and how many are the player's own. Then how fresh the others'
+-- included), and how many of those are Auctionator's of today (no other source
+-- tells the age). Then how fresh the others'
 -- prices are: the lowest age in days among Auctionator's (nil when none tells
 -- it), and whether there are prices but none of them is Auctionator's.
 local function CountPrices(itemIds)
-    local today, market, yours = 0, 0, {}
+    local today, market = 0, 0
     local age, auctionator, others = nil, false, false
     for _, itemId in ipairs(itemIds) do
         local info = LazyProf.ProfitPrices:BuyMarket(itemId)
         if info.kind == "market" then
             market = market + 1
-            if info.yours then
-                yours[#yours + 1] = itemId
-            else
+            if not info.yours then
                 if info.ageDays == 0 then today = today + 1 end
                 if info.source:find("^Auctionator") then
                     auctionator = true
@@ -234,7 +232,7 @@ local function CountPrices(itemIds)
             end
         end
     end
-    return today, market, yours, age, others and not auctionator
+    return today, market, age, others and not auctionator
 end
 
 local function BookFacts(book, recipes, reagentIds, met)
@@ -317,6 +315,8 @@ Profit.NameReader = NameReader
 -- already wait for is added to head.nameless when its name is asked for.
 -- head.scan = { time = ProfitPrices:ScanTime(), now = server time, age, tsm }
 -- (age and tsm: see CountPrices).
+-- head.yours: the items the judgement asked a price for and got the player's own,
+-- also deep in what another profession makes (each can hide a recipe).
 function Profit.Judgement(profKey, book, how, opts)
     local Prices, Items, Constants = LazyProf.ProfitPrices, LazyProf.ProfitItems, LazyProf.Constants
     Prices:BeginRun()
@@ -326,6 +326,7 @@ function Profit.Judgement(profKey, book, how, opts)
     local judge = LearnedIds(book, recipes)
     local facts, met = FactsReader()
     local stock, breakdown, stockMeta = LazyProf.Inventory:ScanAll()
+    local yours, isYours = {}, {}
     local result = LazyProf.ProfitEngine.Judge({
         mode = opts.mode,
         minLeave = opts.minLeave,
@@ -334,15 +335,23 @@ function Profit.Judgement(profKey, book, how, opts)
         staleDays = Constants.PRICE_STALE_DAYS,
         recipes = recipes,
         judge = judge,
-        price = function(itemId) return Prices:Lookup(itemId) end,
+        price = function(itemId)
+            local info = Prices:Lookup(itemId)
+            if info.yours and not isYours[itemId] then
+                isYours[itemId] = true
+                yours[#yours + 1] = itemId
+            end
+            return info
+        end,
         market = function(itemId) return Prices:Market(itemId) end,
         facts = facts,
         bound = Items.Bound,
         stock = stock,
     })
 
+    table.sort(yours)
     local reagentIds = ReagentIds(judge, recipes)
-    local today, market, yours, age, tsm = CountPrices(reagentIds)
+    local today, market, age, tsm = CountPrices(reagentIds)
     local books, oldBooks = SavedBooks()
     local names, nameless, waiting = NameReader(met)
     local head = {

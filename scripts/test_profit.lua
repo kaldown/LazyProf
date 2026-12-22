@@ -831,6 +831,38 @@ T.section("tab state: a price of your own or an auction house visit judges again
     T.eq("yours: at the auction house judged again", calls.n, 4)
 end)
 
+T.section("tab state: a price of your own on what another profession's maker uses", function()
+    local env = Setup()
+    local addon, Profit = env.addon, env.addon.Profit
+    addon.db.global.profitYourPrices = {}
+    addon.Client.AuctionHouseKey = function() return "eu-pvp Alliance" end
+    env.known("leatherworking", { 10572 })
+    env.known("tailoring", { 10482 })
+    env.auction[RAW_HIDE], env.auction[SALT] = 300, 20
+    env.auction[HIDE] = nil                            -- (nobody sells it: it is made)
+    Profit:TabState("leatherworking")
+    -- the hide's maker stands in the book of another profession
+    local books = addon.db.global.profitBooks
+    local maker = books.leatherworking.recipes[10482]
+    books.leatherworking.recipes[10482] = nil
+    books.tailoring = { version = books.leatherworking.version, build = env.build, count = 1, savedAt = 1,
+        recipes = { [10482] = maker } }
+    env.window.leatherworking[10482] = nil
+    books.leatherworking.count = 1
+    Profit:Invalidate()
+    local state = Profit:TabState("leatherworking")
+    T.eq("fixture: it earns", state.result.rows[1].group, "earns")
+    T.eq("fixture: no price of his own", #state.head.yours, 0)
+    addon.ProfitPrices:SetYours(RAW_HIDE, 90000)
+    state = Profit:TabState("leatherworking")
+    T.check("his price takes it off the list", state.result.rows[1].group ~= "earns", state.result.rows[1].group)
+    T.eq("and is named, so it can be cleared", table.concat(state.head.yours, ",") .. " " .. state.head.yoursCount,
+        RAW_HIDE .. " 1")
+    addon.db.char.vendorPrices, addon.CharStore:Get().vendorPrices = nil, { [RAW_HIDE] = 40 }
+    Profit:Invalidate()
+    T.eq("a vendor's price goes before his: it does not count", #Profit:TabState("leatherworking").head.yours, 0)
+end)
+
 T.section("tab state: item data the judgement waits for", function()
     local env = Setup()
     local Profit = env.addon.Profit

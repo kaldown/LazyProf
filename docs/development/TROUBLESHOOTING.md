@@ -378,7 +378,7 @@ reason.
 | Grey line | Meaning |
 |-----------|---------|
 | `Nothing leaves 1g at today's prices. The most is 16s 3c: Wild Leather Leggings.` | No recipe reaches your `Min profit` now; the second part names the one that comes closest and what it leaves (left out when every recipe loses money). At auction it says `, even if it sells`. At `Min profit` 0 it reads `Nothing earns at today's prices.` |
-| `N prices of your own count` | Prices you typed yourself are used instead of the auction house's. `Clear` forgets those of this profession's reagents: one that is too high can keep a recipe off the list. |
+| `N prices of your own count` | Prices you typed yourself are used instead of the auction house's. `Clear` forgets those counted here, also on what a reagent is made from: one that is too high can keep a recipe off the list. |
 | `N items are still loading; their recipes follow.` | The game has not sent the data of some items yet. |
 | `No recipe can be judged.` | Every recipe is in `without a price`. Open the fold and hover a recipe for its reason; a scan of the auction house mends missing and old auction prices, not the other reasons. |
 
@@ -402,7 +402,8 @@ list is chosen instead; one in your order stays, with the max prices it was adde
 - A reagent you can buy or make has a switch after its name, `Buy` / `Make`; the lighter part is
   the way in use, a click on the other part changes it. On `Make` the `Buy` column says `make N`
   (a tick when nothing is left to make), and its materials stand under it with their own prices and
-  max prices; its own price is then grey and its max a darker gold: what it may cost ready-made. On
+  max prices; its own price is then grey. When buying it ready-made would also leave `Min profit`, its
+  max stands beside it in a darker gold; when it costs more than that, there is a `-`. On
   `Buy` the materials go, except those still in use: in an order, a recipe that cannot get the
   reagent the chosen way keeps its own way, with its materials. When the name has too little room,
   the switch stands under it.
