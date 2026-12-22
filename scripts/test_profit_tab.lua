@@ -367,6 +367,46 @@ T.section("the number of crafts", function()
     T.eq("a number half typed does not go on in the next recipe", box.text, "51")
 end)
 
+-- For the chat or the auction house's search: neither chooses nor opens a thing.
+T.section("a shift-click links the item", function()
+    local env = load()
+    local window, panel = env.window, env.window.profitPanel
+    local plainInfo = env.addon.Client.GetItemInfo
+    env.addon.Client.GetItemInfo = function(client, id)
+        return (plainInfo(client, id)), "link " .. id
+    end
+    env.ui.shift = true
+    choose(env, "Wild Leather Vest")
+    T.eq("a recipe: its crafted item", env.ui.linked, "link " .. recipeRow(window, "Wild Leather Vest").desc.itemId)
+    T.eq("the chosen recipe stays", selected(window) .. " / " .. panel.name.text, "Wild Leather Leggings / Wild Leather Leggings")
+    local thick = reagent(window, "Thick Leather")
+    env.ui.linked = nil
+    env.ui.fire(thick, "OnClick", "LeftButton")
+    T.eq("a reagent", env.ui.linked, "link " .. thick.desc.itemId)
+    env.ui.linked = nil
+    env.ui.fire(thick.colButtons[3], "OnClick", "LeftButton")
+    T.eq("its price", env.ui.linked, "link " .. thick.desc.itemId)
+    T.check("and no price box", not (panel.list.editBox and panel.list.editBox.shown))
+    env.ui.linked = nil
+    env.ui.fire(panel.hover, "OnMouseUp", "LeftButton")
+    T.eq("the chosen recipe's own name", env.ui.linked, "link " .. panel.data.itemId)
+    press(env)
+    env.ui.shift = false
+    T.eq("a button is a button with shift too", order(env) and #order(env).picks or 0, 1)
+    env.ui.fire(window.tabs.buttons[2], "OnClick")
+    env.ui.shift = true
+    local linked = {}
+    for _, row in ipairs(window.list.rows) do
+        if row.desc.kind == "picked" or (row.desc.kind == "cols" and row.desc.itemId) then
+            env.ui.linked = nil
+            env.ui.fire(row, "OnClick", "LeftButton")
+            if env.ui.linked == "link " .. row.desc.itemId then linked[row.desc.kind] = true end
+        end
+    end
+    env.ui.shift = false
+    T.check("in the order: its recipes and reagents", linked.picked and linked.cols)
+end)
+
 T.section("a redraw while something is typed", function()
     local env = load()
     local window, head, panel = env.window, env.window.profitHead, env.window.profitPanel

@@ -561,7 +561,8 @@ section("rowlist cards", function()
     }
     local ui = require("scripts.lib.fakeui").install({ family = "forever" })
     local addon = { ClientFamily = "forever", Widgets = {} }
-    for _, path in ipairs({ "Modules/UI/Widgets/RowPool.lua", "Modules/UI/Widgets/Kit.lua", "Modules/UI/Widgets/RowList.lua" }) do
+    for _, path in ipairs({ "Modules/UI/Widgets/RowPool.lua", "Modules/UI/Widgets/Kit.lua",
+        "Modules/UI/Widgets/Controls.lua", "Modules/UI/Widgets/RowList.lua" }) do
         assert(loadfile(path))("LazyProf", addon)
     end
     local W = addon.Widgets
@@ -669,7 +670,8 @@ section("rowlist kinds", function()
     }
     local ui = require("scripts.lib.fakeui").install({ family = "forever" })
     local addon = { ClientFamily = "forever", Widgets = {} }
-    for _, path in ipairs({ "Modules/UI/Widgets/RowPool.lua", "Modules/UI/Widgets/Kit.lua", "Modules/UI/Widgets/RowList.lua" }) do
+    for _, path in ipairs({ "Modules/UI/Widgets/RowPool.lua", "Modules/UI/Widgets/Kit.lua",
+        "Modules/UI/Widgets/Controls.lua", "Modules/UI/Widgets/RowList.lua" }) do
         assert(loadfile(path))("LazyProf", addon)
     end
     local W = addon.Widgets
@@ -1077,7 +1079,8 @@ end)
 section("one-line measure", function()
     local ui = require("scripts.lib.fakeui").install({ family = "forever" })
     local addon = { ClientFamily = "forever", Widgets = {} }
-    for _, path in ipairs({ "Modules/UI/Widgets/RowPool.lua", "Modules/UI/Widgets/Kit.lua", "Modules/UI/Widgets/RowList.lua" }) do
+    for _, path in ipairs({ "Modules/UI/Widgets/RowPool.lua", "Modules/UI/Widgets/Kit.lua",
+        "Modules/UI/Widgets/Controls.lua", "Modules/UI/Widgets/RowList.lua" }) do
         assert(loadfile(path))("LazyProf", addon)
     end
     local W = addon.Widgets

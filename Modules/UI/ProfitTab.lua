@@ -282,6 +282,7 @@ local function ShowPanelTip(window, owner)
             GameTooltip:AddLine(LazyProf.Widgets.Coins(line[1]), line[2] or 1, line[3] or 1, line[4] or 1, true)
         end
     end
+    if data.itemId then GameTooltip:AddLine("Shift-click to link", 0.5, 0.5, 0.5, true) end
     GameTooltip:Show()
 end
 
@@ -318,6 +319,12 @@ local function BuildPanel(self, window)
     panel.hover:EnableMouse(true)
     panel.hover:SetScript("OnEnter", function(owner) ShowPanelTip(window, owner) end)
     panel.hover:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    panel.hover:SetScript("OnMouseUp", function(_, mouseButton)
+        local data = panel.data
+        if mouseButton == "LeftButton" and data and data.itemId and IsShiftKeyDown() then
+            Widgets.LinkItem(data.itemId)
+        end
+    end)
     panel.craftLabel = Text(panel, "title", TEXT.craft)
     panel.stepper = Widgets.CreateStepper(panel, function(n) self:OnCount(window, n) end)
     panel.sums = Widgets.CreateSumBoxes(panel)

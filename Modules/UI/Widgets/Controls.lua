@@ -18,10 +18,59 @@
 --   Widgets.CreateColumnTitles(parent, onClick)   the titles over a table
 --   Widgets.CreateCheckbox(parent, name, label, onChange)
 --   Widgets.CreateSearchBox(parent, name, placeholder, onChange)
+--   Widgets.LinkItem(itemId, link)   what a shift-click on an item does
 local ADDON_NAME, LazyProf = ...
 
 LazyProf.Widgets = LazyProf.Widgets or {}
 local Widgets = LazyProf.Widgets
+
+-- Is this text box one of the LazyProf window's own?
+local function IsOwnBox(box)
+    local frame = box
+    while frame do
+        local name = frame.GetName and frame:GetName()
+        if type(name) == "string" and name:find("^LazyProf") then return true end
+        frame = frame.GetParent and frame:GetParent()
+    end
+    return false
+end
+
+-- The text box another addon has the player typing in, beside the open
+-- auction house (a search box on a tab of its own). nil for a number box, a
+-- box of many lines and LazyProf's own boxes. Only beside the auction house:
+-- elsewhere the box could be a letter's.
+local function AuctionSearchBox()
+    if not (AuctionHouseFrame and AuctionHouseFrame:IsShown() and GetCurrentKeyBoardFocus) then return nil end
+    local box = GetCurrentKeyBoardFocus()
+    if not box or (box.IsForbidden and box:IsForbidden()) then return nil end
+    if not (box.SetText and box.GetText) or IsOwnBox(box) then return nil end
+    if (box.IsNumeric and box:IsNumeric()) or (box.IsMultiLine and box:IsMultiLine()) then return nil end
+    return box
+end
+
+-- A shift-click on an item: what the client does for one in the bags - the
+-- link goes into the open chat line, else the name into the auction house's
+-- search (HandleModifiedItemClick, ItemButtonTemplate.lua:372, and
+-- ChatFrameUtil.InsertLink, ChatFrameUtilOverrides.lua:14; other addons hook
+-- these two). Where nobody took it, the name goes into the text box another
+-- addon has open beside the auction house. `link` may be nil: it is looked up
+-- now. Returns false when the item's data has not arrived (it is on its way
+-- then) or nobody took it.
+function Widgets.LinkItem(itemId, link)
+    local name, found
+    if LazyProf.Client and (itemId or link) then
+        name, found = LazyProf.Client:GetItemInfo(itemId or link)
+    end
+    link = link or found
+    if not link then return false end
+    local box = AuctionSearchBox()
+    local before = box and box:GetText()
+    if HandleModifiedItemClick(link) then return true end
+    if not (box and name) then return false end
+    -- (An addon that listens has filled its box itself.)
+    if box:GetText() == before then box:SetText(name) end
+    return true
+end
 
 local function Sound(key)
     if PlaySound and SOUNDKIT and SOUNDKIT[key] then

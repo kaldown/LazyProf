@@ -431,6 +431,13 @@ A price without a box cannot be typed: a vendor's fixed price, a reagent that ca
 (`-`), or an item still `loading`. When no price at all has a box, LazyProf does not know yet which
 auction house your prices belong to: visit the auction house once.
 
+**Shift-click links an item** (every tab, the order and the panels): a recipe gives the item it
+makes, a recipe still to learn on the Shopping tab gives its pattern. It does what a shift-click on
+an item in your bags does: with a chat line open the link goes there; with the auction house open on
+its Buy tab the name goes into the search box (press Search). On a tab another addon adds to the
+auction house, click into that addon's search box first. Nothing happens when neither is open, or
+for the first click on an item whose data the game has not loaded yet. An enchant has no item.
+
 **The order (Shopping tab):** the recipes you added, each with its number, `-`, `+` and `Remove`,
 the three boxes for all of them together, and one reagent table for the whole order, with the same
 boxes and switches; a switch there counts for every recipe of the order. The tab's label counts

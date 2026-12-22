@@ -41,10 +41,7 @@ local function SetupItemTooltip(frame)
     end)
     frame:SetScript("OnMouseUp", function(self, button)
         if button == "LeftButton" and IsShiftKeyDown() and self.itemId then
-            local itemLink = select(2, LazyProf.Client:GetItemInfo(self.itemId))
-            if itemLink then
-                HandleModifiedItemClick(itemLink)
-            end
+            LazyProf.Widgets.LinkItem(self.itemId)
         end
     end)
 end

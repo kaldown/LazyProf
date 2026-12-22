@@ -62,6 +62,13 @@ local function Money(copper)
     return Text.Money(copper)
 end
 
+-- The pattern (scroll, book) that teaches a recipe, for a shift-click on what
+-- is to be learned; nil for a trainer's recipe.
+local function PatternId(learn)
+    local info, source = learn.sourceInfo, learn.recipe and learn.recipe.source
+    return info and info.itemId or source and source.itemId or nil
+end
+
 local function Green(text)
     return "|cFF66FF66" .. text .. "|r"
 end
@@ -487,7 +494,6 @@ function Views.ReagentRow(mat)
     elseif not mat.price then
         tooltip[#tooltip + 1] = { text = "No price known for this item", r = 0.7, g = 0.7, b = 0.7 }
     end
-    tooltip[#tooltip + 1] = { text = "Shift-click to link", r = 0.5, g = 0.5, b = 0.5 }
     return {
         kind = "cols", icon = mat.icon, text = mat.name,
         cols = { tostring(mat.need), tostring(mat.have), buy, cost },
@@ -604,6 +610,7 @@ function Views.SearchResults(matches, ctx)
             kind = "line", recipe = recipe, text = recipe.name,
             right = "Requires " .. tostring(recipe.skillRequired or "?"), rightColor = GREY,
             hoverBg = BG_ROW_HOVER,
+            linkId = recipe.itemId,
             tooltip = { { text = recipe.name, r = 1, g = 1, b = 1 }, { text = "Click for recipe details", r = 0.5, g = 0.5, b = 0.5 } },
             onClick = function() ctx.onShowRecipe(recipe) end,
         }
@@ -1090,7 +1097,7 @@ local function AddRun(rows, stage, learn, isCurrent, number, place, index, craft
     local function toggle() ctx.onToggleExpand(stage, not open) end
     rows[#rows + 1] = {
         kind = "step", card = card, cardStyle = style, badge = { text = tostring(number), style = style },
-        stage = stage, open = open, icon = stage.icon,
+        stage = stage, open = open, icon = stage.icon, linkId = recipe.itemId,
         text = Text.RecipeCount(stage), color = Views.DifficultyColor(stage.color),
         tag = isCurrent and "NOW" or nil,
         sub = string.format("Skill %d to %d - ", stage.fromDisplay, stage.toDisplay) .. ColorWords(Text.ColorChanges(stage))
@@ -1108,7 +1115,7 @@ local function AddRun(rows, stage, learn, isCurrent, number, place, index, craft
         -- nothing where it may not: the VANILLA profile).
         local fee = (Text.LearnShort(learn, view.profile) and (learn.fee or 0) > 0) and Money(learn.fee) or nil
         rows[#rows + 1] = {
-            kind = "line", card = card, box = "learn", icon = Views.ICON_LEARN, stage = learn,
+            kind = "line", card = card, box = "learn", icon = Views.ICON_LEARN, stage = learn, linkId = PatternId(learn),
             text = Text.LearnWhere(learn, view.profile), right = fee, color = LEARN_COLOR, rightColor = LEARN_COLOR,
             alpha = learn.done and 0.5 or 1, tooltip = learnTip, onClick = toggle,
         }
@@ -1138,7 +1145,7 @@ local function AddRun(rows, stage, learn, isCurrent, number, place, index, craft
         if differenceColor == GREEN then difference = Green(difference) end
         -- (It wraps rather than cut the difference at its end.)
         rows[#rows + 1] = {
-            kind = "line", card = card, stage = stage, alt = alt, color = GREY, wrap = true,
+            kind = "line", card = card, stage = stage, alt = alt, color = GREY, wrap = true, linkId = alt.recipe.itemId,
             text = "Close alternative: " .. AlternativeName(alt, view.profile) .. ", " .. difference,
             tooltip = AlternativeTooltip(alt, stage, view.profile),
             action = { text = "Compare", onClick = function() ctx.onOtherRecipes(stage) end },
@@ -1311,7 +1318,7 @@ local function GapRecipes(view, stage, ctx)
     for _, alt in ipairs(stage.alternatives or {}) do
         local icon, iconMissing = LazyProf.Stages.RunIcon(alt.recipe)
         local row = {
-            kind = "pick", stage = stage, alt = alt, icon = icon, iconMissing = iconMissing,
+            kind = "pick", stage = stage, alt = alt, icon = icon, iconMissing = iconMissing, linkId = alt.recipe.itemId,
             text = alt.recipe.name or "Unknown", color = Views.DifficultyColor(alt.color),
             sub = LearnNote(alt, view.profile),
             onClick = function() ctx.onShowRecipe(alt.recipe, stage.fromDisplay) end,
@@ -1363,6 +1370,7 @@ function Views.OtherRecipes(view, stage, ctx)
     local amount, amountColor = StepAmount(stage, runUnpriced)
     rows[#rows + 1] = {
         kind = "pick", card = "plan", cardStyle = "current", stage = stage, icon = stage.icon,
+        linkId = stage.recipe and stage.recipe.itemId,
         text = Text.StepRecipeText(stage), color = Views.DifficultyColor(stage.color),
         sub = stage.pinned and "Your choice" or "In your plan",
         right = amount, rightColor = amountColor,
@@ -1380,7 +1388,7 @@ function Views.OtherRecipes(view, stage, ctx)
     for _, alt in ipairs(stage.alternatives or {}) do
         local icon, iconMissing = LazyProf.Stages.RunIcon(alt.recipe)
         local row = {
-            kind = "pick", stage = stage, alt = alt, icon = icon, iconMissing = iconMissing,
+            kind = "pick", stage = stage, alt = alt, icon = icon, iconMissing = iconMissing, linkId = alt.recipe.itemId,
             text = alt.recipe.name or "Unknown", color = Views.DifficultyColor(alt.color),
             sub = LearnNote(alt, view.profile),
             alpha = alt.unavailable and 0.5 or nil,
@@ -1546,7 +1554,6 @@ local function CollectRow(section, mat)
             tooltip[#tooltip + 1] = { text = section.warning, r = 0.6, g = 0.6, b = 0.6 }
         end
     end
-    tooltip[#tooltip + 1] = { text = "Shift-click to link", r = 0.5, g = 0.5, b = 0.5 }
     return {
         kind = "line", icon = mat.icon, lead = section.label, leadWidth = 96, leadColor = section.color,
         text = text, bg = BG_SUB, hoverBg = BG_ROW_HOVER,
@@ -1648,7 +1655,6 @@ local function ShoppingTooltip(row, uses)
                 tostring(use.need)), r = 0.7, g = 0.7, b = 0.7 }
         end
     end
-    lines[#lines + 1] = { text = "Shift-click to link", r = 0.5, g = 0.5, b = 0.5 }
     return lines
 end
 
@@ -1913,7 +1919,7 @@ function Views.Shopping(view, ctx)
             end
             local onClick = ctx.onShowRecipe and function() ctx.onShowRecipe(entry.recipe) end or nil
             add({
-                kind = "cols", recipe = entry.recipe, text = tostring(entry.name),
+                kind = "cols", recipe = entry.recipe, text = tostring(entry.name), linkId = PatternId(learn),
                 cols = { "", "", "", price },
                 bg = BG_SUB, hoverBg = BG_ROW_HOVER, tooltip = tooltip, onClick = onClick,
             }, "learn")
@@ -1926,7 +1932,7 @@ function Views.Shopping(view, ctx)
             if text then
                 add({
                     kind = "line", sub = true, note = true, indent = 16, height = 14, text = text, badges = badges,
-                    bg = BG_SUB, hoverBg = BG_ROW_HOVER, tooltip = tooltip, onClick = onClick,
+                    bg = BG_SUB, hoverBg = BG_ROW_HOVER, tooltip = tooltip, onClick = onClick, linkId = PatternId(learn),
                 }, "learn")
             end
         end

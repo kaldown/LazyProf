@@ -14,6 +14,7 @@ All notable changes to LazyProf will be documented in this file.
 - The time of the last price update stands under the Price column's title.
 - A price of your own for a reagent: every price you can type stands in a box; click it and type an amount. It is kept per auction house and counts only for buying.
 - At a profession's skill cap the window shows Profit and Shopping and no Crafts tab.
+- Shift-click an item anywhere in the LazyProf window (a recipe, a reagent, its price, a pattern to learn) to put it into the open chat line or, with the auction house open, into its search box.
 - A setting "Keep it open when the profession window closes" (Display, off by default): the LazyProf window stays where it is, so you can take your list to the auction house, the bank or a vendor. Close it with its own close button.
 
 ## [0.14.0] - 2026-12-03

@@ -25,7 +25,11 @@
 --   alpha     row alpha (dimmed rows)
 --   icon      texture path
 --   onClick   function(mouseButton)
---   itemId    item tooltip on hover; link: shift-click links it
+--   itemId    item tooltip on hover; a shift-click on the row (or on one of its
+--             cells or chips) links the item instead of the row's own click
+--             (Widgets.LinkItem). link: its link, when the caller has it
+--   linkId    the item a shift-click links on a row whose tooltip is its own
+--             (a recipe's crafted item, a pattern to learn)
 --   tooltip   { { text, r, g, b }, ... } lines (added under the item when both)
 --   button    { text, width, onClick, tooltip = lines, enabled, rightClick }
 --             (onClick gets the mouse button; right-clicks reach it only with
@@ -364,6 +368,21 @@ local function TooltipAnchor(owner)
     return list and list.tooltipAnchor
 end
 
+local LINK_HINT = "Shift-click to link"
+
+-- Does a shift-click on this row link an item?
+local function IsLinkable(desc)
+    return (desc.link or desc.itemId or desc.linkId) and true or false
+end
+
+-- The click was a shift-click on an item: link it. true = nothing else is to
+-- happen, also when the item's data has not arrived yet.
+local function LinkClick(desc)
+    if not (IsShiftKeyDown() and IsLinkable(desc)) then return false end
+    Widgets.LinkItem(desc.itemId or desc.linkId, desc.link)
+    return true
+end
+
 local function ShowTooltip(owner, desc)
     if not (desc.itemId or desc.tooltip) then return end
     local anchor = TooltipAnchor(owner)
@@ -384,16 +403,14 @@ local function ShowTooltip(owner, desc)
         GameTooltip:AddLine(Coins(line.text or line[1]), line.r or line[2] or 1, line.g or line[3] or 1,
             line.b or line[4] or 1, true)
     end
+    if IsLinkable(desc) then GameTooltip:AddLine(LINK_HINT, 0.5, 0.5, 0.5, true) end
     GameTooltip:Show()
 end
 
 -- Hover, click and tooltip of a row (every interactive kind).
 local function SetRowScripts(row, desc)
     row:SetScript("OnClick", function(_, mouseButton)
-        if desc.link and IsShiftKeyDown() then
-            HandleModifiedItemClick(desc.link)
-            return
-        end
+        if LinkClick(desc) then return end
         if desc.onClick then desc.onClick(mouseButton) end
     end)
     row:SetScript("OnEnter", function(self)
@@ -1068,6 +1085,7 @@ KINDS.cols = {
                     cellButton:SetPoint("RIGHT", row, "RIGHT", -right, rise)
                     cellButton:SetSize(widths[i], cellHeight)
                     cellButton:SetScript("OnClick", function(_, mouseButton)
+                        if LinkClick(desc) then return end
                         if spec.onClick then spec.onClick(mouseButton) end
                     end)
                     cellButton:SetScript("OnEnter", function(self)
@@ -1314,6 +1332,7 @@ KINDS.chips = {
             chip:ClearAllPoints()
             chip:SetPoint("TOPLEFT", row, "TOPLEFT", x, -CHIP_LINE * line)
             chip:SetScript("OnClick", function(_, mouseButton)
+                if LinkClick(spec) then return end
                 if desc.onClick then desc.onClick(mouseButton) end
             end)
             chip:SetScript("OnEnter", function(self)

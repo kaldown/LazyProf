@@ -1162,6 +1162,7 @@ T.section("other recipes panel", function()
     end
     T.check("other: in the stage's order, cheapest first", inOrder)
     T.eq("other: to learn", pick(rows, "Heavy Scorpid Leggings").sub, "to learn: 55s 90c")
+    T.eq("other: a shift-click links the crafted item", pick(rows, "Heavy Scorpid Leggings").linkId, 270072)
     T.eq("other: against the plan", pick(rows, "Heavy Scorpid Leggings").right .. " / " .. pick(rows, "Heavy Scorpid Leggings").right2, "+3g 35s / same crafts")
     T.eq("other: dearer in white, the same crafts in grey", table.concat(pick(rows, "Heavy Scorpid Leggings").rightColor, ",")
         .. " / " .. table.concat(pick(rows, "Heavy Scorpid Leggings").right2Color, ","), "1,1,1 / 0.7,0.7,0.7")
@@ -2609,6 +2610,20 @@ T.section("shopping: three frames", function()
     T.eq("shopping: a tick, not a count", rowOf(rows, "Blue Dye").cols[3], Views.TICK)
     T.eq("shopping: where a recipe comes from", noteOf(rows, "Blue Suede Hat").text .. " " ..
         noteOf(rows, "Blue Suede Hat").badges[1], "auction house, for step 2")
+    do
+        local hat
+        for _, stage in ipairs(view.stages) do
+            if stage.kind == "learn" and stage.recipe.name == "Blue Suede Hat" then hat = stage end
+        end
+        local function learnRow() return rowOf(Views.Shopping(view, ctx), "Blue Suede Hat") end
+        T.check("fixture: no pattern's id in the data", hat ~= nil and learnRow().linkId == nil)
+        hat.recipe.source = { type = "drop", itemId = 15000 }
+        T.eq("shopping: a shift-click links the pattern to buy", learnRow().linkId, 15000)
+        local strip
+        for _, r in ipairs(Views.Path(view, ctx)) do if r.box == "learn" then strip = r end end
+        T.eq("crafts: so does the learn strip", strip and strip.linkId, 15000)
+        hat.recipe.source = nil
+    end
     T.eq("shopping: no sum rows", count(rows, function(r) return r.total end), 0)
     T.eq("shopping: every row of a group is in its frame", count(rows, function(r) return r.item and r.card ~= "buy" end), 0)
 

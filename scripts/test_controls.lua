@@ -25,7 +25,7 @@ local function load(family, kit)
         assert(loadfile(path))("LazyProf", addon)
     end
     if kit then assert(loadfile("Modules/UI/Widgets/Kit.lua"))("LazyProf", addon) end
-    return ui, addon.Widgets
+    return ui, addon.Widgets, addon
 end
 
 -- The slider: one implementation per client family, same behaviour. Moving
@@ -638,6 +638,92 @@ T.section("controls", function()
                   SetMaxResize = function(self, a, b) self.max = { a, b } end }
     W.SetResizeBounds(old, 380, 300, 600, 800)
     T.eq("resize: the old pair otherwise", table.concat(old.min, ",") .. ";" .. table.concat(old.max, ","), "380,300;600,800")
+end)
+
+-- A shift-click on anything that stands for an item.
+T.section("shift-click links the item", function()
+    local ui, W, addon = load("forever", true)
+    local list = W.CreateRowList(CreateFrame("Frame", nil, UIParent), "TestLinks")
+    list:SetWidth(440)
+    -- Every row and control of an item links it, also without a link of its own
+    local done = {}
+    addon.Client = { GetItemInfo = function(_, id) if id ~= 404 then return "Item " .. id, "link " .. id end end }
+    local function mark(name) return function() done[#done + 1] = name end end
+    local function shifted(frame, button)
+        ui.linked, done, ui.shift = nil, {}, true
+        ui.fire(frame, "OnClick", button or "LeftButton")
+        ui.shift = false
+        return tostring(ui.linked) .. " " .. table.concat(done, ",")
+    end
+    list:Render({
+        { kind = "entry", text = "Leggings", itemId = 8212, cells = {}, onClick = mark("chosen") },
+        { kind = "cols", layout = "order", text = "Thick Leather", itemId = 4304, cols = { "1", "", "5s", "6s" },
+          colBoxes = { [3] = true }, colButtons = { [1] = { tooltip = { { "Bags 1" } } },
+          [3] = { onClick = mark("price"), tooltip = { { "Auctionator" } } } } },
+        { kind = "chips", onClick = mark("toggled"), chips = { { icon = "i", text = "Wildvine", itemId = 8153 }, { icon = "i", text = "?" } } },
+        { kind = "line", text = "Learn it", linkId = 777, tooltip = { { text = "Learn it" } }, onClick = mark("opened") },
+        { kind = "line", text = "Not here yet", itemId = 404, onClick = mark("opened") },
+        { kind = "line", text = "No item", onClick = mark("opened") },
+    })
+    local r = list.rows
+    T.eq("link: a recipe, and it is not chosen", shifted(r[1]), "link 8212 ")
+    T.eq("link: a reagent", shifted(r[2]), "link 4304 ")
+    T.eq("link: on its price, which is not opened", shifted(r[2].colButtons[3]), "link 4304 ")
+    T.eq("link: on a cell that only has a tooltip", shifted(r[2].colButtons[1]), "link 4304 ")
+    T.eq("link: a chip", shifted(r[3].chips[1]), "link 8153 ")
+    T.eq("link: a chip without an item is the row's click", shifted(r[3].chips[2]), "nil toggled")
+    T.eq("link: an item the row only stands for", shifted(r[4]), "link 777 ")
+    T.eq("link: data not there yet: nothing, not the row's click", shifted(r[5]), "nil ")
+    T.eq("link: a row without an item: its click", shifted(r[6]), "nil opened")
+    done = {}
+    ui.fire(r[2].colButtons[3], "OnClick", "LeftButton")
+    T.eq("no shift: the price as before", table.concat(done, ","), "price")
+    ui.fire(r[1], "OnEnter")
+    T.check("link: the tooltip says so", ui.tooltip.itemId == 8212 and ui.tooltip:Text():find("Shift-click to link", 1, true) ~= nil)
+    ui.fire(r[4], "OnEnter")
+    T.check("link: also where the tooltip is the row's own", ui.tooltip:Text() == "Learn it\nShift-click to link", ui.tooltip:Text())
+
+    -- Beside the open auction house, where neither the chat nor the
+    -- client's own search took it: the text box the player types in.
+    local taken, fills = false, nil
+    _G.HandleModifiedItemClick = function(link)
+        ui.linked = link
+        if fills then fills:SetText("filled by its addon") end
+        return taken
+    end
+    local house = CreateFrame("Frame", "AuctionHouseFrame", UIParent)
+    local box = CreateFrame("EditBox", nil, house)
+    box.text = "old search"
+    box.IsNumeric = function(self) return self.numericBox or false end
+    box.IsMultiLine = function(self) return self.manyLines or false end
+    _G.GetCurrentKeyBoardFocus = function() return box end
+    local function after()
+        box.text = "old search"
+        W.LinkItem(4304)
+        return box.text
+    end
+    house:Show()
+    T.eq("search box: the item's name", after(), "Item 4304")
+    taken = true
+    T.eq("search box: left alone when the client took the link", after(), "old search")
+    taken, fills = false, box
+    T.eq("search box: left alone when its addon filled it", after(), "filled by its addon")
+    fills = nil
+    box.numericBox = true
+    T.eq("search box: not a number box", after(), "old search")
+    box.numericBox, box.manyLines = nil, true
+    T.eq("search box: not a box of many lines", after(), "old search")
+    box.manyLines = nil
+    house:Hide()
+    T.eq("search box: only beside the auction house", after(), "old search")
+    house:Show()
+    local own = CreateFrame("Frame", "LazyProfGuideWindow", UIParent)
+    box.parent = own
+    box.GetParent = function() return own end
+    own.GetName = function() return "LazyProfGuideWindow" end
+    T.eq("search box: not one of our own", after(), "old search")
+    _G.GetCurrentKeyBoardFocus, _G.AuctionHouseFrame = nil, nil
+    _G.HandleModifiedItemClick = function(link) ui.linked = link end
 end)
 
 T.section("row list", function()
@@ -2004,7 +2090,7 @@ T.section("fitted columns", function()
         list:Render({ desc })
         ui.fire(list.rows[1], "OnEnter")
         T.check(desc.kind .. " with an item: no second name",
-            ui.tooltip.itemId == 8170 and #ui.tooltip.lines == 0, ui.tooltip:Text())
+            ui.tooltip.itemId == 8170 and ui.tooltip:Text() == "Shift-click to link", ui.tooltip:Text())
     end
 end)
 
