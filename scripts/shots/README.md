@@ -16,13 +16,16 @@ Development helpers. Nothing here is part of the addon package (`.pkgmeta` leave
 
 Once:
 
-1. `make shots-install`, then enable **LPShots** in the game's addon list.
-2. In LazyProf's options, under Debug: tick **Enable debug messages**, then **Screenshot panel
-   (LPShots test tool)**. The second switch is there only while the first is on and LPShots is
-   installed; it is kept in LPShots' own saved file.
+1. `make shots-install`.
+2. Restart the game and enable **LPShots** in its addon list. Nothing else has to be switched on.
 
-The panel shows only while both switches are on and the LazyProf window is open beside a
-profession window. It goes when the LazyProf window goes.
+After every login a green line in the chat says "LPShots is on". No line: the addon is not
+loaded (not enabled, or the game was not restarted since the install).
+
+The panel shows while the LazyProf window is open beside a profession window, at its bottom
+right, and goes with it. It does not show over planning (the LazyProf window opened without a
+profession window) or in combat. To be rid of it without disabling the addon, untick
+**Screenshot panel (LPShots test tool)** in LazyProf's options under Debug.
 
 Each time:
 

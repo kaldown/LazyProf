@@ -587,51 +587,66 @@ end)
 
 -- The panel -----------------------------------------------------------------------
 
--- A window environment with the panel loaded and logged in. `on`: the
--- config switch and LazyProf's debug mode are on (the panel may show).
-local function withPanel(on, saved)
+-- A window environment with the panel loaded and logged in, as on a machine
+-- where LPShots was just enabled in the addon list (`saved`: its saved table).
+local function withPanel(saved)
     local env = setup({ panel = true, saved = saved })
-    if on then
-        _G.LPShotsDB = _G.LPShotsDB or {}
-        _G.LPShotsDB.panel = true
-        env.addon.db.profile.debug = true
-    end
     env.ui.event("PLAYER_LOGIN")
     return env, env.ns.Panel
 end
 
-T.section("the panel shows only with the switch, debug mode and an open profession", function()
-    local env, panel = withPanel(false)
-    T.check("hidden at login", not panel.frame:IsShown())
+T.section("LPShots enabled in the addon list is all the panel needs", function()
+    local env, panel = withPanel()
+    T.check("fixture: debug messages are off", not env.addon.db.profile.debug)
+    T.check("hidden at login: no profession open", not panel.frame:IsShown())
+    env.ui.runTimers()
+    T.check("the chat says it is loaded and where the panel comes",
+        tostring(env.chatMessage):find("open a profession", 1, true) ~= nil, env.chatMessage)
     live(env)
-    T.check("hidden with a profession open: the switch is off", not panel.frame:IsShown())
-
-    local option = env.addon.options.args.debug.args.lpshotsPanel
-    T.check("the switch is in LazyProf's debug options", type(option) == "table" and option.type == "toggle")
-    T.eq("the switch is hidden while debug mode is off", option.hidden(), true)
-    T.eq("the switch starts off", option.get(), false)
-    option.set(nil, true)
-    T.eq("the switch is kept in the probe's own saved table", _G.LPShotsDB.panel, true)
-    T.check("still hidden: debug mode is off", not panel.frame:IsShown())
-
-    env.addon.options.args.debug.args.debugMode.set(nil, true)
-    T.eq("the switch shows with debug mode on", option.hidden(), false)
-    T.check("shown: switch on, debug on, profession open", panel.frame:IsShown())
-
+    T.check("shown with a profession open", panel.frame:IsShown())
     env.window:OnProfessionClosed()
     T.check("hidden when the LazyProf window closes", not panel.frame:IsShown())
     live(env)
     T.check("shown again with the next profession window", panel.frame:IsShown())
+end)
 
-    env.addon.options.args.debug.args.debugMode.set(nil, false)
-    T.check("hidden when debug mode is turned off", not panel.frame:IsShown())
-    env.addon.options.args.debug.args.debugMode.set(nil, true)
+T.section("the switch in LazyProf's options turns the panel off", function()
+    local env, panel = withPanel()
+    live(env)
+    local option = env.addon.options.args.debug.args.lpshotsPanel
+    T.check("the switch is in LazyProf's debug options", type(option) == "table" and option.type == "toggle")
+    T.eq("it shows without debug messages", option.hidden, nil)
+    T.eq("it starts on", option.get(), true)
     option.set(nil, false)
-    T.check("hidden when the switch is turned off", not panel.frame:IsShown())
+    T.check("turned off: the panel goes", not panel.frame:IsShown())
+    T.eq("kept in the probe's own saved table", _G.LPShotsDB.panelOff, true)
+
+    env, panel = withPanel({ panelOff = true })
+    env.ui.runTimers()
+    T.check("still off after a reload: the chat says so", tostring(env.chatMessage):find("switched off", 1, true) ~= nil,
+        env.chatMessage)
+    live(env)
+    T.check("and the panel stays away", not panel.frame:IsShown())
+    env.addon.options.args.debug.args.lpshotsPanel.set(nil, true)
+    T.check("turned on: it is back at once", panel.frame:IsShown())
+end)
+
+T.section("the switch of the older panel does not keep this one away", function()
+    local env, panel = withPanel({ schema = 1, panel = false })
+    live(env)
+    T.check("shown", panel.frame:IsShown())
+end)
+
+T.section("options that cannot take the switch do not cost the panel", function()
+    local env = setup({ panel = true })
+    env.addon.options = nil
+    env.ui.event("PLAYER_LOGIN")
+    live(env)
+    T.check("shown", env.ns.Panel.frame:IsShown())
 end)
 
 T.section("the panel does not show over planning", function()
-    local env, panel = withPanel(true)
+    local env, panel = withPanel()
     env.playerSkill = 143
     env.open = false
     env.window:OpenPlanning("tailoring")
@@ -640,7 +655,7 @@ T.section("the panel does not show over planning", function()
 end)
 
 T.section("the panel: two numbered buttons, and it says which one is next", function()
-    local env, panel = withPanel(true)
+    local env, panel = withPanel()
     live(env)
     T.check("the panel is shown", panel.frame:IsShown())
     T.check("button 1 is numbered", tostring(panel.walkButton:GetText()):find("^1 ") ~= nil, panel.walkButton:GetText())
@@ -683,19 +698,19 @@ T.section("the panel: two numbered buttons, and it says which one is next", func
 end)
 
 T.section("after the reload: a line says to fetch the files", function()
-    local env, panel = withPanel(true, { schema = 1, awaitingGet = true, run = { lines = {}, shots = {} } })
+    local env, panel = withPanel({ schema = 1, awaitingGet = true, run = { lines = {}, shots = {} } })
     env.ui.runTimers()
     T.check("the screen says the report is saved", tostring(env.screenMessage):find("make get", 1, true) ~= nil, env.screenMessage)
     T.check("so does the chat", tostring(env.chatMessage):find("make get", 1, true) ~= nil, env.chatMessage)
     T.eq("it says so once", _G.LPShotsDB.awaitingGet, nil)
-    T.eq("the switch survives the reload", _G.LPShotsDB.panel, true)
+    T.eq("the panel is still on", env.addon.options.args.debug.args.lpshotsPanel.get(), true)
     T.check("the panel stays hidden without a profession window", not panel.frame:IsShown())
     live(env)
     T.check("and starts at step 1 with the next one", tostring(panel.step:GetText()):find("Step 1 of 2", 1, true) ~= nil)
 end)
 
 T.section("the panel after a walk that was stopped: press 1 again", function()
-    local env, panel = withPanel(true)
+    local env, panel = withPanel()
     live(env)
     env.ui.fire(panel.walkButton, "OnClick", "LeftButton")
     env.ui.runTimers()
@@ -710,7 +725,7 @@ T.section("the panel after a walk that was stopped: press 1 again", function()
 end)
 
 T.section("a start that is refused says why", function()
-    local env, panel = withPanel(true)
+    local env, panel = withPanel()
     live(env)
     env.ui.combat = true    -- (no combat event: only the walk's own check)
     env.ui.fire(panel.walkButton, "OnClick", "LeftButton")

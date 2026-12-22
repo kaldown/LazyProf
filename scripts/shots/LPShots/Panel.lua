@@ -5,12 +5,12 @@
 -- takes the screenshots; 2 reloads the interface, which is when the game
 -- writes the report to disk.
 --
--- The panel shows only while all of this holds: its switch in LazyProf's
--- options is on (Debug, "Screenshot panel"; the switch is there only while
--- debug messages are enabled), LazyProf's debug messages are enabled, and
--- the LazyProf window is open beside a profession window. It goes when the
--- LazyProf window goes. The switch is kept in the probe's own saved table
--- and is put into LazyProf's options from here: LazyProf knows nothing of it.
+-- LPShots enabled in the addon list is all it needs: the panel shows while
+-- the LazyProf window is open beside a profession window and goes with it. A
+-- line in the chat after login says that it is loaded. A switch in LazyProf's
+-- options (Debug, "Screenshot panel") turns it off; the switch is kept in the
+-- probe's own saved table and is put into the options from here: LazyProf
+-- knows nothing of it.
 
 local ADDON_NAME, NS = ...
 
@@ -103,12 +103,7 @@ local function Addon()
 end
 
 local function Enabled()
-    return type(_G.LPShotsDB) == "table" and _G.LPShotsDB.panel == true
-end
-
-local function DebugOn()
-    local addon = Addon()
-    return addon ~= nil and addon.db ~= nil and addon.db.profile.debug == true
+    return not (type(_G.LPShotsDB) == "table" and _G.LPShotsDB.panelOff)
 end
 
 -- The LazyProf window is open beside a profession window.
@@ -129,13 +124,17 @@ local function Place()
 end
 
 local function Refresh()
-    local show = Enabled() and DebugOn() and WindowOpen() and not walking and not inCombat
+    local show = Enabled() and WindowOpen() and not walking and not inCombat
     if show and not frame:IsShown() then Place() end
     frame:SetShown(show)
 end
 Panel.Refresh = Refresh
 
 -- Buttons ------------------------------------------------------------------------
+
+local function ChatLine(text)
+    DEFAULT_CHAT_FRAME:AddMessage(text, GREEN[1], GREEN[2], GREEN[3])
+end
 
 local function ScreenLine(text)
     if UIErrorsFrame then UIErrorsFrame:AddMessage(text, GREEN[1], GREEN[2], GREEN[3], 1) end
@@ -191,23 +190,13 @@ local function AddSwitch(addon)
         type = "toggle",
         order = 90,
         width = "full",
-        hidden = function() return not DebugOn() end,
         get = function() return Enabled() end,
         set = function(_, value)
             _G.LPShotsDB = _G.LPShotsDB or {}
-            _G.LPShotsDB.panel = value and true or false
+            _G.LPShotsDB.panelOff = not value or nil
             Refresh()
         end,
     }
-    -- Debug mode has no other way to tell that it changed.
-    local debugMode = group.args.debugMode
-    if debugMode and debugMode.set then
-        local set = debugMode.set
-        debugMode.set = function(...)
-            set(...)
-            Refresh()
-        end
-    end
 end
 
 -- The LazyProf window is built the first time it shows: its frame is hooked
@@ -238,8 +227,8 @@ frame:SetScript("OnEvent", function(_, event)
         _G.LPShotsDB = _G.LPShotsDB or {}
         local addon = Addon()
         if addon and not addon.dependencyCheckFailed then
-            AddSwitch(addon)
             WatchWindow(addon)
+            AddSwitch(addon)
         end
         Start()
         if _G.LPShotsDB.awaitingGet then
@@ -248,7 +237,13 @@ frame:SetScript("OnEvent", function(_, event)
             C_Timer.After(3, function()
                 local text = "LPShots: the report is saved. Now run 'make get' on the computer."
                 ScreenLine(text)
-                DEFAULT_CHAT_FRAME:AddMessage(text, GREEN[1], GREEN[2], GREEN[3])
+                ChatLine(text)
+            end)
+        else
+            C_Timer.After(3, function()
+                ChatLine(Enabled()
+                    and "LPShots is on: open a profession, its panel comes at the bottom right of the LazyProf window."
+                    or "LPShots: the panel is switched off (LazyProf options, Debug, Screenshot panel).")
             end)
         end
         Refresh()

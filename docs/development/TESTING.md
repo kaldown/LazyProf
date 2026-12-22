@@ -59,7 +59,7 @@ New content of the window is tested as data in `test_views.lua`, not through fra
 
 `make shots-install` links a small probe addon (`scripts/shots/LPShots`, WoW Forever only, not part
 of the package) into the game. Its panel shows beside the LazyProf window while a profession window
-is open, once "Enable debug messages" and "Screenshot panel" are ticked under Debug in the options.
+is open; LPShots enabled in the addon list is all it needs (a line in the chat after login says so).
 It has two numbered buttons: 1 walks the LazyProf window and takes a screenshot of each view, 2
 reloads so the game writes its text report. `make get` then
 copies the report, LazyProf's saved file and the screenshots of the last hour into
