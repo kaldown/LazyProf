@@ -272,7 +272,7 @@ local function FillPanel(self, window, order)
     local data = View().Panel(state, row, {
         -- (A recipe the order has goes by the order's ways alone.)
         n = ui.n, ways = ordered and {} or ui.ways, order = order, priceOf = PriceReader(),
-        houseKey = LazyProf.ProfitPrices:HouseKey(), icon = Icon,
+        houseKey = LazyProf.ProfitPrices:HouseKey(), icon = Icon, recipeOf = View().RecipeReader(state),
         onWay = function(itemId, way) self:OnWay(window, itemId, way) end,
         onPrice = function(itemId, desc) self:OnPrice(window, itemId, desc) end,
     })

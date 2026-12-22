@@ -562,6 +562,18 @@ T.section("make or buy of a changed recipe in the order", function()
     T.eq("still nothing in the session", window.profitUi.ways[8172], nil)
 end)
 
+T.section("the recipe of a made reagent in the order changed", function()
+    local env = load()
+    press(env)
+    local part = env.addon.CharStore:Profession("tailoring").profitOrder.picks[1].plan.nodes[3].make.parts[1]
+    part.n = part.n + 2
+    env.window:Render()
+    T.eq("maker changed: new max prices to take", button(env.window), "Update max prices")
+    T.eq("maker changed: the note", env.window.profitPanel.note:GetText(), "recipe changed: update max prices")
+    press(env)
+    T.eq("maker changed: updated", button(env.window), "In Shopping (off)")
+end)
+
 T.section("adding keeps the session's ways of items the recipe does not use", function()
     local env = load()
     local window = env.window

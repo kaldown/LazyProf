@@ -171,6 +171,16 @@ T.section("recipes that cannot be costed", function()
     T.eq("changed: no sum", BoxText(data.cost), NO_SUM)
     T.eq("changed: counts and max prices of the plan saved", TableText(data.rows), PICTURE)
 
+    -- a hide takes 3 Thick Hide now
+    local hide = World.recipe(10482, HIDE, 1, { { 8171, 3 }, { 8150, 1 } }, { name = "Cured Thick Hide" })
+    data = Drawn(Both(), { recipes = { hide } })
+    T.eq("maker changed: every recipe with it", PickText(data.picks),
+        "Wild Leather Leggings x50 !recipe changed: update it on the Profit tab; "
+        .. "Wild Leather Vest x20 !recipe changed: update it on the Profit tab")
+    T.eq("maker changed: no sum", BoxText(data.cost), NO_SUM)
+    T.eq("maker changed: counts and max prices of the plans saved", Column(data.rows, 2) .. "; " .. Column(data.rows, 4),
+        "937, 140, make 120, 120, 102; " .. MAXES)
+
     data = Drawn(Both(), { prices = { [8153] = false } })
     T.eq("no price: every recipe that needs it", data.picks[1].sub .. ", " .. data.picks[2].sub,
         "no price for Wildvine, no price for Wildvine")
@@ -230,6 +240,13 @@ T.section("states without a list", function()
     T.eq("error: no price known at all", Column(data.rows, 4) .. "; " .. BoxText(data.cost), MAXES .. "; " .. NO_SUM)
 end)
 
+T.section("no names handed over", function()
+    local _, _, world = World.state()
+    local data = OV.Build(Both(), { kind = "error", message = "boom" }, { priceOf = World.priceNow(world),
+        stock = world.stock, recipeOf = function(id) return world.recipes[id] end })
+    T.eq("no names: the items by number", data.rows[1].text .. ", " .. data.rows[2].text, "item 4304, item 8153")
+end)
+
 T.section("a recipe that keeps its own way", function()
     local order = Both()
     order.picks[2].plan.nodes[3].offer.make = false
@@ -257,6 +274,53 @@ T.section("sold at auction", function()
     T.eq("no sum: still its word", BoxText(data.cost), "Sells for -; Reagents -; Profit -")
 end)
 
+T.section("an auction recipe no vendor buys", function()
+    local sales = { [8212] = World.market(20000) }
+    local worthless = { [8212] = { sell = 0, bind = 0 } }
+    local _, rows = World.state({ mode = "auction", sales = sales, facts = worthless })
+    local order = OrderOf(rows, { [HIDE] = "make" }, { LEGGINGS, 50, "auction" }, { VEST, 20 })
+    local function In(mode, over)
+        local world = { mode = mode, sales = sales, facts = worthless }
+        for key, value in pairs(over or {}) do world[key] = value end
+        return Drawn(order, world)
+    end
+    for _, mode in ipairs({ "auction", "vendor" }) do
+        local data = In(mode)
+        T.eq(mode .. ": its sale", BoxText(data.cost), "Sells for 111g 40c; Reagents 46g 95s 60c (still to buy 42g 84s 88c); "
+            .. "Profit 64g 4s 80c (unsold -30g 95s 20c)")
+        T.eq(mode .. ": nothing to say", PickText(data.picks), "Wild Leather Leggings x50 [Auction]; Wild Leather Vest x20")
+        T.eq(mode .. ": reagents", TableText(data.rows), PICTURE)
+        data = In(mode, { prices = { [8153] = false } })
+        T.eq(mode .. ": a reagent's price still counts", data.picks[1].sub .. ", " .. data.cost.boxes[1].amount,
+            "no price for Wildvine, -")
+        data = In(mode, { sales = {} })
+        T.eq(mode .. ": no listing and no vendor", data.picks[1].sub .. ", " .. data.cost.boxes[1].amount,
+            "no price for Wild Leather Leggings, -")
+        data = In(mode, { sales = { [8212] = World.market(20000, 4) } })
+        T.eq(mode .. ": an old listing and no vendor", data.picks[1].sub .. ", " .. data.cost.boxes[1].amount,
+            "no price for Wild Leather Leggings, -")
+    end
+    order.picks[1].mode = "vendor"
+    for _, mode in ipairs({ "auction", "vendor" }) do
+        local data = In(mode)
+        T.eq(mode .. ": added for a vendor who pays nothing now", data.picks[1].sub .. ", " .. data.cost.boxes[1].amount,
+            "sells to no vendor, -")
+    end
+end)
+
+T.section("a listing that no longer counts", function()
+    local _, rows = World.state()
+    local order = OrderOf(rows, { [HIDE] = "make" }, { LEGGINGS, 50, "auction" }, { VEST, 20 })
+    for name, sale in pairs({ vanished = false, ["too old"] = World.market(20000, 4) }) do
+        for _, mode in ipairs({ "auction", "vendor" }) do
+            local data = Drawn(order, { mode = mode, sales = { [8212] = sale } })
+            T.eq(name .. ", " .. mode .. ": what a vendor pays", BoxText(data.cost), "Sells for 73g 92s 90c; "
+                .. "Reagents 46g 95s 60c (still to buy 42g 84s 88c); Profit 26g 97s 30c (unsold 26g 97s 30c)")
+            T.eq(name .. ", " .. mode .. ": nothing to say", data.picks[1].sub, nil)
+        end
+    end
+end)
+
 T.section("steps of whole batches", function()
     local world = { recipes = { World.recipe(1, 90, 1, { { 50, 1 } }), World.recipe(2, 50, 2, { { 51, 1 } }) }, judge = { 1 },
         stock = {}, prices = { [51] = World.market(1000) }, facts = { [90] = { sell = 5000, bind = 0 } } }
@@ -279,9 +343,22 @@ T.section("at the merchant", function()
     local order = Both()
     order.ways[HIDE] = "buy"
     T.eq("bought ready", Rows(order, vendors), "8172 Cured Thick Hide 120")
-    local rows = OV.MerchantRows(Both(), { stock = {}, nameOf = tostring,
+
+    -- added at a max of 38c, a vendor asks now
+    local dear = { prices = { [8153] = World.fixed(600) } }
+    local vine = Drawn(Both(), dear).rows[2]
+    T.eq("above its max: in the table, red", vine.cols[2] .. " " .. vine.cols[3] .. " " .. vine.cols[4] .. " "
+        .. Color(vine.colColors[3]), "140 6s 38c " .. RED)
+    T.eq("above its max: not at the merchant", Rows(Both(), dear), "")
+    T.eq("at its max", Rows(Both(), { prices = { [8153] = World.fixed(38) } }), "8153 Wildvine 140")
+    T.eq("under its max", Rows(Both(), { prices = { [8153] = World.fixed(30) } }), "8153 Wildvine 140")
+    local _, planned = World.state({ prices = { [8153] = World.fixed(28) } })
+    T.eq("a vendor's from the start has no max", Rows(OrderOf(planned, { [HIDE] = "make" }, { LEGGINGS, 50 }), dear),
+        "8153 Wildvine 100")
+
+    local rows = OV.MerchantRows(Both(), { stock = {},
         priceOf = function(itemId) return 5, itemId == 8150 and "fixed" or "market" end })
-    T.check("needs no judgement", #rows == 1 and rows[1].toBuy == 120 and rows[1].name == "8150")
+    T.check("needs no judgement", #rows == 1 and rows[1].toBuy == 120 and rows[1].name == "item 8150")
 end)
 
 T.section("nothing handed in is changed", function()
@@ -305,7 +382,7 @@ T.section("random orders", function()
         seed = seed * 16807 % 2147483647
         return from + seed % (to - from + 1)
     end
-    local bad, seen = { unsaid = 0, needless = 0, moved = 0, sum = 0, merchant = 0 }, { orders = 0, sums = 0, short = 0, vendor = 0 }
+    local bad, seen = { unsaid = 0, needless = 0, moved = 0, sum = 0, merchant = 0, mode = 0 }, { orders = 0, sums = 0, short = 0, vendor = 0, dear = 0 }
     for _ = 1, 1500 do
         local recipes, id = {}, 0
         local function Add(output, from, yield)
@@ -321,6 +398,7 @@ T.section("random orders", function()
         for item = 1, 5 do if Random(1, 3) > 1 then Add(item, item + 1, Random(1, 3)) end end
         local judge = { Add(21, 1, 1), Add(22, 1, 1) }
         local facts = { [21] = { sell = Random(200, 9000), bind = 0 }, [22] = { sell = Random(200, 9000), bind = 0 } }
+        if Random(1, 4) == 1 then facts[21].sell = 0 end
         for item = 1, 9 do facts[item] = { sell = Random(0, 20), bind = Random(1, 12) == 1 and 1 or 0 } end
         local function Day()
             local prices, stock = {}, {}
@@ -330,15 +408,20 @@ T.section("random orders", function()
                     or kind <= 19 and World.fixed(Random(1, 900)) or false
                 if Random(1, 2) == 1 then stock[item] = Random(1, 90) end
             end
-            return { recipes = recipes, prices = prices, facts = facts, stock = stock, judge = judge, minLeave = Random(0, 500) }
+            return { recipes = recipes, prices = prices, facts = facts, stock = stock, judge = judge, minLeave = Random(0, 500),
+                sales = { [21] = Random(1, 4) > 1 and World.market(Random(200, 12000), Random(1, 6) == 1 and 4 or 0) or false } }
         end
         local first, second = Day(), Day()
         local _, rows = World.state(first)
         local ways = {}
         for item = 1, 5 do ways[item] = Random(1, 2) == 1 and "make" or "buy" end
-        local order = OrderOf(rows, ways, { judge[1], Random(1, 30) }, { judge[2], Random(1, 30) })
+        local order = OrderOf(rows, ways, { judge[1], Random(1, 30), Random(1, 2) == 1 and "auction" or "vendor" }, { judge[2], Random(1, 30) })
         local data, _, ctx = Drawn(order, second)
         seen.orders = seen.orders + 1
+        second.mode = "auction"
+        local other = Drawn(order, second)
+        if BoxText(other.cost) .. PickText(other.picks) .. TableText(other.rows)
+            ~= BoxText(data.cost) .. PickText(data.picks) .. TableText(data.rows) then bad.mode = bad.mode + 1 end
         local said = (data.picks[1].sub or data.picks[2].sub) ~= nil
         local shown = data.cost.boxes[3].amount ~= "-"
         if not shown and not said then bad.unsaid = bad.unsaid + 1 end
@@ -358,7 +441,9 @@ T.section("random orders", function()
         local buys = {}
         for _, row in ipairs(data.rows) do
             local _, kind = ctx.priceOf(row.itemId)
-            if (row.toBuy or 0) > 0 and kind == "fixed" then buys[row.itemId] = row.toBuy end
+            local above = maxes[row.itemId] and maxes[row.itemId].max and (row.price or 0) > maxes[row.itemId].max
+            if (row.toBuy or 0) > 0 and kind == "fixed" and above then seen.dear = seen.dear + 1 end
+            if (row.toBuy or 0) > 0 and kind == "fixed" and not above then buys[row.itemId] = row.toBuy end
         end
         for _, row in ipairs(OV.MerchantRows(order, ctx)) do
             seen.vendor = seen.vendor + 1
@@ -371,9 +456,10 @@ T.section("random orders", function()
     T.eq("random: with a sum none complains", bad.needless, 0)
     T.eq("random: no max moves", bad.moved, 0)
     T.eq("random: Buy x Price is still to buy", bad.sum, 0)
-    T.eq("random: the merchant's rows are the table's", bad.merchant, 0)
-    T.check("random: enough was tried", seen.sums > 300 and seen.short > 100 and seen.vendor > 500,
-        seen.orders .. " " .. seen.sums .. " " .. seen.short .. " " .. seen.vendor)
+    T.eq("random: the merchant's rows are the table's, none above its max", bad.merchant, 0)
+    T.eq("random: the same whatever the Profit tab sells to", bad.mode, 0)
+    T.check("random: enough was tried", seen.sums > 300 and seen.short > 100 and seen.vendor > 500 and seen.dear > 50,
+        seen.orders .. " " .. seen.sums .. " " .. seen.short .. " " .. seen.vendor .. " " .. seen.dear)
 end)
 
 T.finish()

@@ -10,10 +10,16 @@
 --       order   as ProfitOrder:Get gives it; state as Profit:TabState gives it, of any kind
 --       ctx     what V.Reagents takes (priceOf with its three values, stock, breakdown, scan,
 --               houseKey, nameOf, icon, loading, onWay, onPrice), and
---                 recipeOf(id) -> the game's recipe as the saved book has it | nil
+--                 recipeOf(id) -> the game's recipe as the saved book has it | nil, also for
+--                               the makers of reagents: nil for one he does not know (for an
+--                               "ok" state V.RecipeReader's)
 --                 onCount(id, n), onRemove(id)
---               stock, breakdown, scan, nameOf: default to the state's. Only a state of kind
---               "ok" has them, so the caller hands over the stock itself in the others.
+--               stock, breakdown, scan, nameOf default to the state's. A state that is not
+--               "ok" has none of them, so there the caller hands them over; without
+--                 stock       nothing is owned: every unit counts as still to buy
+--                 nameOf      items are called "item <id>"
+--                 breakdown   "Have" does not say where the units are
+--                 scan        "no scan" stands over the prices, none is marked as older
 --               loading, recipeName: worked out here when absent.
 --       data  = { count = number of recipes, empty = text } for an order without recipes, else
 --         count
@@ -27,12 +33,15 @@
 --         sum           P.Sum over the whole order
 --   OV.MerchantRows(order, ctx) -> { { itemId, name, toBuy }, ... }
 --       what the order still has to buy and a vendor's price counts for, in the order the
---       recipes need it. ctx = { priceOf, stock, nameOf }: no state, no judgement.
+--       recipes need it; not what costs more than its max price in the order. ctx =
+--       { priceOf, stock, nameOf }: no state, no judgement; without them as above.
 --
 -- What a recipe sells for is read from its judged row, by the mode it was added in and not
--- by the one the Profit tab shows. No row, one without figures, or a saved plan that no
--- longer fits the game's recipe: no sale, so no sums; the recipe's number, its reagents and
--- its max prices still show.
+-- by the one the Profit tab shows; that the row itself has no figures (nobody buys it the
+-- way the tab sells, too few of a reagent for a whole batch) does not matter here: the sum
+-- over the saved plans finds what lacks a price or is short. No row, nobody who pays, or a
+-- saved plan that no longer fits the game's recipes: no sale, so no sums; the recipe's
+-- number, its reagents and its max prices still show.
 local ADDON_NAME, LazyProf = ...
 
 local OV = {}
@@ -51,13 +60,29 @@ end
 -- Whether the plan saved with a recipe is still made for what the game says it takes.
 local function IsCurrent(pick, ctx)
     local recipe = ctx.recipeOf(pick.id)
-    return recipe ~= nil and LazyProf.ProfitPlan.Fits(pick.plan, recipe)
+    return recipe ~= nil and LazyProf.ProfitPlan.Fits(pick.plan, recipe, ctx.recipeOf)
 end
 
-local function SaleOf(pick, row, ctx)
-    if not row or row.group == "unjudged" or not IsCurrent(pick, ctx) then return nil end
-    if pick.mode ~= "auction" then return { S = row.vendorS, vendorS = row.vendorS } end
-    return row.auction and { S = row.auction.S, vendorS = row.vendorS }
+-- What one craft sells for the way it was added, else nil and why not.
+-- (An auction side that does not count, for want of a listing or by its age, is the
+-- vendor's price. The two reasons are told apart only in a tab that sells at auction, so
+-- both read the same here.)
+local function SaleOf(pick, row, state, ctx)
+    if not ctx.recipeOf(pick.id) or (state.kind == "ok" and not row) then return nil, "recipe not known" end
+    if not IsCurrent(pick, ctx) then return nil, "recipe changed: update it on the Profit tab" end
+    if not row then return nil end   -- nothing is judged: the state says why
+    local reason = row.reason
+    if reason and reason.kind == "odd" then
+        return nil, LazyProf.ProfitReport.ReasonText(reason, { names = ctx.nameOf })
+    end
+    local auction = row.auction
+    if not auction then return nil, "loading" end
+    local S = pick.mode == "auction" and auction.S or row.vendorS
+    if S > 0 then return { S = S, vendorS = row.vendorS } end
+    if pick.mode == "auction" and (auction.note == "no auction price" or auction.note == "too old") then
+        return nil, "no price for " .. ctx.nameOf(row.recipe.output)
+    end
+    return nil, "sells to no vendor"
 end
 
 -- Of `missing`, what this plan gets from outside with these ways.
@@ -79,20 +104,21 @@ local function MissingOf(plan, ways, missing)
 end
 
 -- Why a recipe of the order has no cost, in one line; nil when it has one.
--- `before`: the recipes above it, which take from the stock first.
-local function Trouble(pick, before, row, state, sum, ways, ctx)
+-- `noSale`: why it has no sale. `before`: the recipes above it, which take from the stock
+-- first.
+local function Trouble(pick, noSale, before, sum, ways, ctx)
+    if noSale then return noSale end
     local V = LazyProf.ProfitView
-    if not ctx.recipeOf(pick.id) or (state.kind == "ok" and not row) then return "recipe not known" end
-    if not IsCurrent(pick, ctx) then return "recipe changed: update it on the Profit tab" end
-
-    local reason = row and row.group == "unjudged" and row.reason or nil
-    local why = V.WhyNoCost(reason, MissingOf(pick.plan, ways, sum.missing), ctx)[1]
+    local why = V.WhyNoCost(nil, MissingOf(pick.plan, ways, sum.missing), ctx)[1]
     if why then return why.text end
-    if #sum.short > 0 or reason then
+    if #sum.short > 0 then
         local text, most = V.LimitNote(pick.plan, ways, ctx.stock, pick.n, ctx.nameOf, before)
-        if text and (reason or most < pick.n) then return text end
+        if text and most < pick.n then return text end
     end
-    return reason and LazyProf.ProfitReport.ReasonText(reason, { names = ctx.nameOf }) or nil
+end
+
+local function NameReader(ctx, head)
+    return ctx.nameOf or head and head.names or function(itemId) return "item " .. itemId end
 end
 
 -- `ctx` with what is left out taken from the state and the order.
@@ -105,7 +131,7 @@ local function Filled(ctx, order, state, byId)
     end
     return setmetatable({
         stock = ctx.stock or state.stock, breakdown = ctx.breakdown or state.breakdown,
-        scan = ctx.scan or head.scan, nameOf = ctx.nameOf or head.names,
+        scan = ctx.scan or head.scan, nameOf = NameReader(ctx, head),
         loading = ctx.loading or LazyProf.ProfitView.LoadingReader(state, rows, ctx.priceOf),
         recipeName = ctx.recipeName or function(id) return names[id] or "recipe " .. id end,
     }, { __index = ctx })
@@ -119,9 +145,10 @@ function OV.Build(order, state, ctx)
     local byId, ways = RowsById(state), order.ways
     ctx = Filled(ctx, order, state, byId)
 
-    local summed, crafts, auction = {}, 0, false
+    local summed, noSale, crafts, auction = {}, {}, 0, false
     for i, pick in ipairs(order.picks) do
-        summed[i] = { plan = pick.plan, n = pick.n, sale = SaleOf(pick, byId[pick.id], ctx) }
+        summed[i] = { plan = pick.plan, n = pick.n }
+        summed[i].sale, noSale[i] = SaleOf(pick, byId[pick.id], state, ctx)
         crafts, auction = crafts + pick.n, auction or pick.mode == "auction"
     end
     local sum = P.Sum(summed, ways, ctx.stock, ctx.priceOf)
@@ -133,7 +160,7 @@ function OV.Build(order, state, ctx)
             kind = "picked", recipeId = id, itemId = output, text = ctx.recipeName(id),
             icon = output and ctx.icon and ctx.icon(output) or nil,
             tag = pick.mode == "auction" and "Auction" or nil,
-            sub = Trouble(pick, before, byId[id], state, sum, ways, ctx),
+            sub = Trouble(pick, noSale[i], before, sum, ways, ctx),
             stepper = { value = pick.n, step = P.Batch(pick.plan, ways),
                 onChange = function(n) if ctx.onCount then ctx.onCount(id, n) end end },
             action = { text = "Remove", onClick = function() if ctx.onRemove then ctx.onRemove(id) end end },
@@ -151,13 +178,15 @@ function OV.Build(order, state, ctx)
 end
 
 function OV.MerchantRows(order, ctx)
-    local walk, out = LazyProf.ProfitPlan.Walk(order.picks, order.ways, ctx.stock), {}
+    local P, out, nameOf = LazyProf.ProfitPlan, {}, NameReader(ctx)
+    local walk, maxes = P.Walk(order.picks, order.ways, ctx.stock), P.Maxes(order.picks, order.ways)
     for _, itemId in ipairs(walk.order) do
         local toBuy = walk.items[itemId].buy
         if toBuy > 0 then
             local price, kind = ctx.priceOf(itemId)
-            if price and kind == "fixed" then
-                out[#out + 1] = { itemId = itemId, name = ctx.nameOf(itemId), toBuy = toBuy }
+            local max = maxes[itemId] and maxes[itemId].max   -- none: planned at a vendor's price
+            if price and kind == "fixed" and not (max and price > max) then
+                out[#out + 1] = { itemId = itemId, name = nameOf(itemId), toBuy = toBuy }
             end
         end
     end

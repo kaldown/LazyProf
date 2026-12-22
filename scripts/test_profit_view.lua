@@ -428,6 +428,25 @@ T.section("panel: the button", function()
         "recipe changed: update max prices; no price for Wildvine: scan the auction house, or open the merchant that sells it")
 end)
 
+T.section("panel: the recipe of a made reagent changed", function()
+    local _, rows = World.state()
+    local order = OrderOf({ [HIDE] = "make" }, { rows[LEGGINGS], 50 })
+    local hide = World.recipe(10482, HIDE, 1, { { 8171, 3 }, { 8150, 1 } }, { name = "Cured Thick Hide" })
+    local state, now, ctx = World.state({ recipes = { hide }, prices = { [HIDE] = World.market(3000) } })
+    local panel = V.Panel(state, now[LEGGINGS], PanelUi(ctx, { order = order, recipeOf = V.RecipeReader(state) }))
+    T.eq("maker changed: the button and the note", ButtonText(panel) .. ", " .. tostring(panel.note),
+        "Update max prices on update, recipe changed: update max prices")
+    T.eq("maker changed: the plan of now", RowOf(panel.rows, "Thick Hide").cols[2], "300")
+    order.picks[1].plan = panel.plan
+    panel = V.Panel(state, now[LEGGINGS], PanelUi(ctx, { order = order, recipeOf = V.RecipeReader(state) }))
+    T.eq("maker changed: updated", ButtonText(panel) .. ", " .. tostring(panel.note), "In Shopping off nil, nil")
+
+    hide.learned = false
+    T.eq("recipes: only the ones he knows", V.RecipeReader(state)(10482), nil)
+    T.eq("recipes: one he knows", V.RecipeReader(state)(LEGGINGS), World.LEGGINGS)
+    T.eq("recipes: none without a judgement", V.RecipeReader({ kind = "noBook" })(LEGGINGS), nil)
+end)
+
 T.section("prices above the max, own and old ones", function()
     local _, rows = World.state()
     local order = OrderOf({ [HIDE] = "make" }, { rows[LEGGINGS], 50 })

@@ -469,6 +469,31 @@ T.section("plan and recipe", function()
         and not P.Fits(plan, Recipe(10572, 8212, 1, { { 4304, 16 }, { 8153, 2 } }))
         and not P.Fits(plan, Recipe(10572, 8212, 1, { { 4304, 16 }, { 8153, 2 }, { 8172, 2 }, { 8150, 1 } })))
     T.check("fits: no recipe, no reagents", not P.Fits(plan, nil) and not P.Fits(plan, { id = 10572 }))
+
+    -- with the game's recipes at hand the makers count too
+    local function With(...)
+        local recipes = { [10482] = World.HIDE }
+        for _, recipe in ipairs({ ... }) do recipes[recipe.id] = recipe end
+        return function(id) return recipes[id] end
+    end
+    T.check("fits: its own makers", P.Fits(plan, World.LEGGINGS, With()) and P.Fits(Saved(plan), World.LEGGINGS, With()))
+    T.check("fits: its own reagents still count", not P.Fits(plan, World.VEST, With()))
+    local dearer = With(Recipe(10482, 8172, 1, { { 8171, 3 }, { 8150, 1 } }))
+    T.eq("fits: not when the maker takes more", P.Fits(plan, World.LEGGINGS, dearer), false)
+    T.eq("fits: without the recipes the makers are not looked at", P.Fits(plan, World.LEGGINGS), true)
+    T.eq("fits: not when the maker yields more", P.Fits(plan, World.LEGGINGS,
+        With(Recipe(10482, 8172, 2, { { 8171, 1 }, { 8150, 1 } }))), false)
+    T.eq("fits: not when the maker is gone", P.Fits(plan, World.LEGGINGS, function() end), false)
+    local bought = Saved(plan)
+    bought.nodes[3].way = "buy"
+    T.eq("fits: the maker of a way not taken counts too", P.Fits(bought, World.LEGGINGS, dearer), false)
+
+    local top, mid, low = Recipe(1, 90, 1, { { 50, 1 } }), Recipe(2, 50, 1, { { 51, 1 } }), Recipe(3, 51, 1, { { 52, 2 } })
+    local deep = PlanOf({ recipes = { top, mid, low }, facts = { [90] = { sell = 1000, bind = 0 } }, minLeave = 0,
+        prices = { [50] = market(600), [51] = market(400), [52] = market(100) } })
+    T.eq("fits: two levels down", P.Fits(deep, top, With(mid, low)), true)
+    T.eq("fits: not when the lower maker changed", P.Fits(deep, top, With(mid, Recipe(3, 51, 1, { { 52, 3 } }))), false)
+    T.eq("fits: not when the lower maker is gone", P.Fits(deep, top, With(mid)), false)
 end)
 
 ---------------------------------------------------------------------------
@@ -586,7 +611,7 @@ T.section("random worlds", function()
     local seen = { rows = 0, otherWay = 0, mixes = 0, orders = 0, switches = 0, unkept = 0, made = 0, soulbound = 0,
         figures = 0, unbuyable = 0 }
     local bad = { walk = 0, cost = 0, batch = 0, promise = 0, noMax = 0, leftover = 0, order = 0, total = 0,
-                  moved = 0, short = 0, saved = 0, figure = 0 }
+                  moved = 0, short = 0, saved = 0, figure = 0, fits = 0 }
     local function Bad(what, wrong) if wrong then bad[what] = bad[what] + 1 end end
 
     -- (b) the promise for one recipe, every mix of the ways its plan offers
@@ -607,6 +632,7 @@ T.section("random worlds", function()
             local row = rows[id]
             local pick = Pick(row, 1, ctx.stock)
             local plan = pick.plan
+            Bad("fits", plan and not P.Fits(plan, row.recipe, function(id) return ctx.recipes[id] end))
             if row.group == "earns" or row.group == "falls" then
                 seen.rows = seen.rows + 1
                 Bad("saved", not P.Same(plan, Saved(plan)))
@@ -710,6 +736,7 @@ T.section("random worlds", function()
     end
 
     local function None(name, what) T.eq("random: " .. name, bad[what], 0) end
+    None("a plan of today fits the recipes of today", "fits")
     None("a reagent's max is the engine's", "figure")
     None("needs, owned and bought units are the engine's", "walk")
     None("a batch costs what the engine says", "cost")

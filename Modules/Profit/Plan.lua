@@ -16,7 +16,7 @@
 --   P.Batch(plan, ways) -> crafts
 --   P.Sum(picks, ways, stock, priceOf, listed) -> sum
 --   P.Same(planA, planB) -> bool
---   P.Fits(plan, recipe) -> bool
+--   P.Fits(plan, recipe, recipeOf) -> bool     recipeOf(recipe id) -> recipe | nil; optional
 --
 -- plan = { id = recipe id, out = crafted item, can = bool, nodes = { node, ... } }
 --   One node per reagent of the recipe, in reagent order. Plain data that holds nothing
@@ -90,7 +90,9 @@
 --
 -- P.Same: everything but the `way` of the recipe's own reagents (a scan can turn which one
 -- is cheaper and leave every figure as it was). P.Fits: the recipe still takes the reagents
--- the plan was made for.
+-- the plan was made for. With `recipeOf` so does every maker of the plan, at every depth and
+-- also of a way not taken, and it still yields as much; one that recipeOf does not know (he
+-- cannot make it any more) does not fit. Without it the makers are not looked at.
 local ADDON_NAME, LazyProf = ...
 
 local P = {}
@@ -451,11 +453,20 @@ function P.Same(planA, planB)
     return true
 end
 
-function P.Fits(plan, recipe)
+local function NodesFit(nodes, recipe, recipeOf)
     local reagents = recipe and recipe.reagents
-    if not reagents or #reagents ~= #plan.nodes then return false end
-    for i, node in ipairs(plan.nodes) do
+    if not reagents or #reagents ~= #nodes then return false end
+    for i, node in ipairs(nodes) do
         if reagents[i].itemId ~= node.item or reagents[i].count ~= node.n then return false end
+        local make = recipeOf and node.make
+        if make then
+            local maker = recipeOf(make.id)
+            if not maker or maker.qmin ~= make.q or not NodesFit(make.parts, maker, recipeOf) then return false end
+        end
     end
     return true
+end
+
+function P.Fits(plan, recipe, recipeOf)
+    return NodesFit(plan.nodes, recipe, recipeOf)
 end

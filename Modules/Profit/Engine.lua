@@ -14,7 +14,7 @@
 --   E.Layout(R, tree, items, made, stock) -> how each reagent is got (row.layout)
 --   E.RowTotals(row, crafts, stock) -> need, have, to buy for that many crafts
 --   E.CraftsLeave(row, n) -> what n crafts leave, or nil
---   E.Judge(ctx)   -> { rows, groups = { earns, falls, unjudged, never }, counts }
+--   E.Judge(ctx)   -> { rows, groups = { earns, falls, unjudged, never }, counts, recipes = ctx.recipes }
 --
 -- ctx = { mode = "vendor" | "auction", minLeave, cutPercent, staleDays,
 --         recipes = { [id] = R }, judge = { id, ... },
@@ -826,5 +826,5 @@ function E.Judge(ctx)
     for _, name in ipairs(GROUP_ORDER) do
         for _, row in ipairs(groups[name]) do rows[#rows + 1] = row end
     end
-    return { rows = rows, groups = groups, counts = counts }
+    return { rows = rows, groups = groups, counts = counts, recipes = ctx.recipes }
 end

@@ -37,6 +37,8 @@
 --   V.LimitNote(plan, ways, stock, n, nameOf, before) -> text, most | nil   "only 3 crafts:
 --       <reagent> cannot be bought"; nil when nothing limits the crafts. `before`: picks that
 --       take from the same stock first. most < n: n crafts cannot be made.
+--   V.RecipeReader(state) -> function(recipeId) -> recipe | nil   the recipes this character
+--       knows, of every profession judged with; none for a state that is not "ok"
 --   V.LoadingReader(state, rows, priceOf) -> function(itemId) -> bool   whether an item's data
 --       is still on its way, as far as these judged rows wait for it
 --   V.Boxes(sum, mode, saleCaption, wanted) -> cost  for CreateSumBoxes; keys sale, cost,
@@ -60,7 +62,8 @@
 --       the way switched, "-" when that way is not offered; "vendor" when bought there.
 --   V.Panel(state, row, ui) -> panel                 the chosen recipe
 --       ui = { n, ways = { [itemId] = way }, order, priceOf, houseKey, icon, names, onWay,
---       onPrice }; order as ProfitOrder:Get gives it. n: 1 to 9999; anything else is brought
+--       onPrice, recipeOf (optional: V.RecipeReader's; without it a changed recipe of a made
+--       reagent is not noticed) }; order as ProfitOrder:Get gives it. n: 1 to 9999; anything else is brought
 --       into that range (a fraction cut off, no number 1) and panel.n says what was used.
 --       "at max prices" is every needed unit at the max price the table shows.
 --       panel = { id, itemId, icon, name, tooltip, note (first of the notes | nil), n, step,
@@ -68,7 +71,7 @@
 --       button = { text, enabled, action = "add" | "count" | "update" | nil },
 --       plan = the plan of now, to add or update with, ways = the ways shown, to add with }
 --       A recipe in the order shows the order's plan and ways. One whose saved plan no
---       longer fits the game's recipe is shown as if it were not there.
+--       longer fits the game's recipes is shown as if it were not there.
 local ADDON_NAME, LazyProf = ...
 
 local V = {}
@@ -827,6 +830,14 @@ local function ShownWays(plan, chosen, ordered)
     return ways
 end
 
+function V.RecipeReader(state)
+    local recipes = state.result and state.result.recipes or {}
+    return function(id)
+        local recipe = recipes[id]
+        return recipe and recipe.learned and recipe or nil
+    end
+end
+
 -- Items whose data the game has not sent yet, as far as these recipes wait for them.
 -- An item priceOf knows nothing at all of (not even that it has no price) is one of them.
 function V.LoadingReader(state, rows, priceOf)
@@ -856,7 +867,7 @@ function V.Panel(state, row, ui)
         recipeNames[pick.id] = recipeNames[pick.id] or pick.name
         if pick.id == id then saved = pick else others[#others + 1] = pick end
     end
-    local changed = saved ~= nil and not P.Fits(saved.plan, row.recipe)
+    local changed = saved ~= nil and not P.Fits(saved.plan, row.recipe, ui.recipeOf)
     local inOrder = saved ~= nil and not changed
 
     local plan = inOrder and saved.plan or live
