@@ -86,6 +86,60 @@
 --       such a reagent says it with 0), "Never above", the sell-instead and the
 --       dearer-price lines. A row whose data is loading says so without the
 --       report's "run the command again".
+--
+-- The list with the chosen recipe under it
+-- ----------------------------------------
+-- Pure as well: LazyProf.ProfitPlan does the sums and max prices, LazyProf.ProfitReport
+-- words the reasons. Nothing is remembered between calls and nothing is written; the
+-- number, the ways, the selection and the folds come in through `ui`. Texts carry money
+-- as "1g 2s 3c". Colour tables handed out are shared: read-only.
+--
+--   V.Columns(mode, sort) -> columns, sortShown      for CreateColumnTitles, without widths
+--       { key, text, sub, sortable }; keys name, cost, sale, profit (vendor) or name, cost,
+--       profit, unsold (auction). A sort the mode has no column for shows as profit.
+--   V.List(state, prefs, ui) -> rows, firstId        state as Profit:TabState gives it;
+--       prefs = { sort, mode } (mode only when head.mode says none)
+--       ui = { sel, folds = { lose, unjudged }, order, icon(itemId), names(itemId) (else
+--       head.names), onRow(recipeId), onFold("lose" | "unjudged") }
+--       `entry` rows { recipeId, itemId, text, icon, mark, suffix "x50", cells, selected,
+--       tooltip, onClick }, then the folds (`group` rows with `fold`, `toggle`) and their
+--       rows when open. Fewer than MIN_SHOWN earning recipes: the nearest losing ones
+--       follow them. Cost: lowest first; the others highest first; then the higher
+--       `leaves`, name, id; a sale price two sources disagree on last. firstId: the first
+--       recipe drawn, nil when none is.
+--   V.ScanText(scan) -> "21 Dec 23:50" | "21 Dec" | "TSM" | "no scan"   (head.scan)
+--   V.DayText(now, ageDays) -> "21 Dec"              local time
+--   V.Notes(row, sum, plan, n, ctx) -> { text, ... } what to know, the most pressing first
+--       ctx = { nameOf, scan, stock, ways, priceOf, loading, changed }. A list row has
+--       neither sum nor plan (n = 1): then the judged row's own figures speak.
+--   V.Boxes(sum, mode, saleCaption, wanted) -> cost  for CreateSumBoxes; keys sale, cost,
+--       profit. `wanted`: copper all crafts together are to leave (under it the profit is
+--       pale). "-" in all three without a sum, or when something that cannot be bought is
+--       short. saleCaption nil: "Vendor pays" / "If sold".
+--   V.ReagentColumns(scan) -> columns, sortedKey     titles of the reagent table
+--   V.Reagents(picks, ways, sum, ctx) -> rows        the reagent table of one recipe or an
+--       order; sum = P.Sum(picks, ways, ctx.stock, ctx.priceOf).
+--       ctx = { plans = picks that count for the max prices (default picks), priceOf, stock,
+--       breakdown, scan, houseKey, nameOf(itemId), recipeName(recipeId), icon(itemId),
+--       loading(itemId) -> bool (optional), onWay(itemId, way), onPrice(itemId, desc) }
+--       priceOf(itemId) -> copper | nil, kind, now (Profit.PriceNow's table)
+--       `cols` rows of layout "order": cells Have, Buy, Price, Max price, and as numbers
+--       have, toBuy, toMake (only in the row with the counts of its item), price, max;
+--       `dimmed` = a material of the way not taken. An own reagent he can make is followed
+--       by the materials, whichever way is chosen. An item at several places has its counts
+--       once: at the own reagent, else at the first material in use. Its way is one for the
+--       table; what recipes that do not offer it still get the other way stands under it.
+--       Max price: the lowest over ctx.plans for what is bought, else what it would be with
+--       the way switched, "-" when that way is not offered; "vendor" when bought there.
+--   V.Panel(state, row, ui) -> panel                 the chosen recipe
+--       ui = { n, ways = { [itemId] = way }, order, priceOf, houseKey, icon, names, onWay,
+--       onPrice }; order as ProfitOrder:Get gives it.
+--       panel = { id, itemId, icon, name, tooltip, note (first of the notes | nil), n, step,
+--       mode, inOrder, cost, titles, titlesSorted, rows, sum,
+--       button = { text, enabled, action = "add" | "count" | "update" | nil },
+--       plan = the plan of now, to add or update with, ways = the ways shown, to add with }
+--       A recipe in the order shows the order's plan and ways. One whose saved plan no
+--       longer fits the game's recipe is shown as if it were not there.
 local ADDON_NAME, LazyProf = ...
 
 local V = {}
@@ -735,4 +789,738 @@ function V.Rows(state, prefs, ui)
     Fold(out, "unjudged", #arranged.unjudged .. " cannot be judged: " .. UnjudgedWhy(arranged.unjudged),
         arranged.unjudged, ctx)
     return out
+end
+
+---------------------------------------------------------------------------
+-- The list with the chosen recipe under it (V.Columns, V.List, V.Panel, ...)
+---------------------------------------------------------------------------
+local GOLD = { 1, 0.82, 0 }
+local DIMMED = 0.6            -- a way that is not taken: its max prices stay readable
+local MOST_CRAFTS = 9999
+local MONTHS = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
+
+local function Plans() return LazyProf.ProfitPlan end
+
+local COLUMNS = {
+    vendor = {
+        { key = "name", text = "Recipe", sub = "per craft" },
+        { key = "cost", text = "Cost", sortable = true },
+        { key = "sale", text = "Vendor pays", sortable = true },
+        { key = "profit", text = "Profit", sortable = true },
+    },
+    auction = {
+        { key = "name", text = "Recipe", sub = "per craft" },
+        { key = "cost", text = "Cost", sortable = true },
+        { key = "profit", text = "If sold", sortable = true },
+        { key = "unsold", text = "If unsold", sortable = true },
+    },
+}
+
+local function Copied(columns)
+    local out = {}
+    for i, column in ipairs(columns) do
+        out[i] = {}
+        for key, value in pairs(column) do out[i][key] = value end
+    end
+    return out
+end
+
+function V.Columns(mode, sort)
+    local columns, shown = Copied(COLUMNS[mode] or COLUMNS.vendor), "profit"
+    for _, column in ipairs(columns) do
+        if column.sortable and column.key == sort then shown = sort end
+    end
+    return columns, shown
+end
+
+-- Days and times ----------------------------------------------------------------
+
+local function Day(time)
+    local t = date("*t", time)
+    return t.day .. " " .. MONTHS[t.month], t
+end
+
+function V.DayText(now, ageDays)
+    return (Day(now - ageDays * 86400))
+end
+
+function V.ScanText(scan)
+    if not scan then return "no scan" end
+    if scan.tsm then return "TSM" end   -- none of the prices is of the scan noted
+    if scan.time and scan.now and math.floor((scan.now - scan.time) / 86400) <= (scan.age or 0) then
+        local day, t = Day(scan.time)
+        return string.format("%s %02d:%02d", day, t.hour, t.min)
+    end
+    if scan.age and scan.now then return V.DayText(scan.now, scan.age) end
+    return "no scan"
+end
+
+-- Whether a price is of an earlier day than the one over the column.
+local function IsOlder(info, scan)
+    return info ~= nil and info.ageDays ~= nil and info.ageDays > (scan and scan.age or 0)
+end
+
+local function DateOf(info, scan)
+    return info.ageDays and scan and scan.now and V.DayText(scan.now, info.ageDays) or nil
+end
+
+-- Things to know ------------------------------------------------------------------
+
+-- How many crafts the stock allows because something cannot be bought, and what is short
+-- for one more; nil when nothing limits them. `n`: the number asked for (it is never
+-- answered with a limit at or above it when it is short itself).
+local function CraftLimit(plan, ways, stock, n)
+    local function Short(crafts, owned)
+        return Plans().Walk({ { plan = plan, n = crafts } }, ways, owned).short
+    end
+    if #Short(1, nil) == 0 then return nil end
+    local low, high = 0, n
+    if #Short(n, stock) == 0 then
+        low = n
+        repeat
+            if low >= MOST_CRAFTS then return nil end
+            high = math.min(MOST_CRAFTS, math.max(high, low) * 2)
+            local holds = #Short(high, stock) == 0
+            if holds then low = high end
+        until not holds
+    end
+    while high - low > 1 do
+        local middle = math.floor((low + high) / 2)
+        if #Short(middle, stock) == 0 then low = middle else high = middle end
+    end
+    return low, Short(high, stock)
+end
+
+local function JoinedNames(ids, nameOf)
+    local out = {}
+    for i, itemId in ipairs(ids) do out[i] = nameOf(itemId) end
+    return table.concat(out, ", ")
+end
+
+-- The notes of V.Notes as { text, long }; `long` (or the text) is for tooltips.
+local function CollectNotes(row, sum, plan, n, ctx)
+    local nameOf, scan, reason = ctx.nameOf, ctx.scan, row.reason
+    local out, had = {}, {}
+    local function Add(text, long)
+        if had[text] then return end
+        had[text] = true
+        out[#out + 1] = { text = text, long = long }
+    end
+    local function From(itemId, info, long)
+        local day = DateOf(info or {}, scan)
+        Add("price of " .. nameOf(itemId) .. (day and " is from " .. day or " has no known age"), long)
+    end
+
+    -- why it has no figures: what the engine says, then what the sum lacks
+    local old = {}
+    if reason then
+        local long = Report().ReasonText(reason, { names = nameOf })
+        if reason.kind == "loading" then
+            Add("loading")
+        elseif reason.kind == "noPrice" then
+            Add("no price for " .. nameOf(reason.itemId), long)
+        elseif reason.kind == "old" then
+            old[1] = { itemId = reason.itemId, info = { ageDays = reason.days }, long = long }
+        elseif reason.kind ~= "bound" then
+            Add(long)
+        end
+    end
+    for _, itemId in ipairs(sum and sum.missing or {}) do
+        local _, _, now = ctx.priceOf(itemId)
+        if ctx.loading and ctx.loading(itemId) then
+            Add("loading")
+        elseif now and now.old then
+            old[#old + 1] = { itemId = itemId, info = now.info }
+        else
+            Add("no price for " .. nameOf(itemId))
+        end
+    end
+    for _, entry in ipairs(old) do From(entry.itemId, entry.info, entry.long) end
+
+    -- prices that count, of an earlier day than the others
+    if plan and ctx.priceOf then
+        local walk = Plans().Walk({ { plan = plan, n = n } }, ctx.ways, nil)
+        for _, itemId in ipairs(walk.order) do
+            if walk.items[itemId].buy > 0 then
+                local price, kind, now = ctx.priceOf(itemId)
+                if price and kind == "market" and now and IsOlder(now.info, scan) then From(itemId, now.info) end
+            end
+        end
+    else
+        for _, item in ipairs(row.items or {}) do
+            if row.group ~= "unjudged" and item.kind == "market" and IsOlder(item.info, scan) then
+                From(item.itemId, item.info)
+            end
+        end
+    end
+    if row.group ~= "unjudged" and IsOlder(row.saleInfo, scan) then From(row.recipe.output, row.saleInfo) end
+
+    -- crafts the stock allows
+    local walked = plan
+    if not walked and (row.boundCrafts or reason and reason.kind == "bound") then
+        walked = Plans().Build(row, ctx.stock)
+    end
+    if walked then
+        local most, short = CraftLimit(walked, ctx.ways, ctx.stock, n or 1)
+        if most then
+            Add("only " .. Plural(most, "craft", "crafts") .. ": " .. JoinedNames(short, nameOf) .. " cannot be bought")
+        end
+    end
+
+    if row.group == "never" or (row.group ~= "unjudged" and plan and not plan.can) then
+        Add("under Min profit at any price")
+    end
+    if ctx.changed then Add("recipe changed: update max prices") end
+    if sum then
+        local ids = {}
+        for itemId in pairs(sum.leftover) do ids[#ids + 1] = itemId end
+        table.sort(ids)
+        for _, itemId in ipairs(ids) do Add(sum.leftover[itemId] .. " " .. nameOf(itemId) .. " left over") end
+    end
+    local tags = row.tags or {}
+    if tags.cooldown then Add("cooldown") end
+    if tags.needs and #tags.needs > 0 then Add("needs " .. table.concat(tags.needs, ", ")) end
+    if row.disputed or tags.disagree then Add("prices disagree") end
+    if row.sellInstead then Add("reagents sell for more than the craft") end
+    return out
+end
+
+function V.Notes(row, sum, plan, n, ctx)
+    local out = {}
+    for i, note in ipairs(CollectNotes(row, sum, plan, n, ctx)) do out[i] = note.text end
+    return out
+end
+
+local function NoteLines(notes, lines)
+    for _, note in ipairs(notes) do
+        lines[#lines + 1] = { note.long or note.text, ORANGE[1], ORANGE[2], ORANGE[3] }
+    end
+    return lines
+end
+
+-- The list ------------------------------------------------------------------------
+
+local function SortValue(row, sort)   -- the higher one goes first
+    if sort == "cost" then return -row.C end
+    if sort == "sale" then return row.S end
+    if sort == "unsold" then return V.Unsold(row) end
+    return row.leaves
+end
+
+local function InOrderOf(sort)
+    return function(a, b)
+        local da, db = Disputed(a), Disputed(b)
+        if da ~= db then return db end
+        local va, vb = SortValue(a, sort), SortValue(b, sort)
+        if va ~= vb then return va > vb end
+        if a.leaves ~= b.leaves then return a.leaves > b.leaves end
+        return ByName(a, b)
+    end
+end
+
+-- The judged rows that show, those that lose money, and those without a figure. Fewer
+-- than MIN_SHOWN earning ones: the nearest losing ones follow them.
+local function Sections(rows, sort)
+    local shown, lose, unjudged = {}, {}, {}
+    for _, row in ipairs(rows) do
+        local list = row.group == "unjudged" and unjudged or row.leaves < 0 and lose or shown
+        list[#list + 1] = row
+    end
+    table.sort(shown, InOrderOf(sort))
+    table.sort(lose, InOrderOf("profit"))
+    table.sort(unjudged, ByName)
+    local near, rest = {}, {}
+    for i, row in ipairs(lose) do
+        local list = i <= V.MIN_SHOWN - #shown and near or rest
+        list[#list + 1] = row
+    end
+    table.sort(near, InOrderOf(sort))
+    table.sort(rest, InOrderOf(sort))
+    for _, row in ipairs(near) do shown[#shown + 1] = row end
+    return shown, rest, unjudged
+end
+
+local function SureColor(copper, wanted)
+    return copper < 0 and RED or copper < wanted and PALE or GREEN
+end
+
+local function MoneyCells(row, mode, Z)
+    if row.group == "unjudged" then
+        local none = { text = "-", color = GREY }
+        return { none, none, none }
+    end
+    local cost = { text = Money(row.C), color = WHITE }
+    local profit = { text = Money(row.leaves) }
+    if SoldToVendor(row, mode) then
+        profit.color = SureColor(row.leaves, Z)
+    else
+        profit.color = row.leaves < 0 and RED or BLUE
+    end
+    if mode ~= "auction" then return { cost, { text = Money(row.S), color = WHITE }, profit } end
+    local unsold = V.Unsold(row)
+    return { cost, profit, { text = Money(unsold), color = unsold < 0 and RED or GREEN } }
+end
+
+local function RecipeName(recipe) return recipe.name or ("recipe " .. recipe.id) end
+
+function V.List(state, prefs, ui)
+    prefs, ui = prefs or {}, ui or {}
+    if state.kind ~= "ok" then return {}, nil end
+    local head = state.head or {}
+    local mode, Z = head.mode or prefs.mode or "vendor", head.minLeave or 0
+    local _, sort = V.Columns(mode, prefs.sort)
+    local ctx = { nameOf = ui.names or head.names, scan = head.scan, stock = state.stock }
+    local ordered = {}
+    for _, pick in ipairs(ui.order and ui.order.picks or {}) do ordered[pick.id] = pick.n end
+
+    local out, firstId = {}, nil
+    local function Recipe(row)
+        local id, output = row.recipe.id, row.recipe.output
+        local notes = CollectNotes(row, nil, nil, 1, ctx)
+        firstId = firstId or id
+        out[#out + 1] = {
+            kind = "entry", recipeId = id, itemId = output, text = RecipeName(row.recipe),
+            icon = output and ui.icon and ui.icon(output) or nil,
+            mark = #notes > 0 or nil, suffix = ordered[id] and "x" .. ordered[id] or nil,
+            cells = MoneyCells(row, mode, Z), selected = ui.sel == id,
+            tooltip = #notes > 0 and NoteLines(notes, {}) or nil,
+            onClick = function() if ui.onRow then ui.onRow(id) end end,
+        }
+    end
+    local function FoldOf(name, text, rows)
+        if #rows == 0 then return end
+        local open = ui.folds and ui.folds[name]
+        out[#out + 1] = { kind = "group", fold = name, text = #rows .. text, toggle = open and "open" or "closed",
+            onClick = function() if ui.onFold then ui.onFold(name) end end }
+        if open then for _, row in ipairs(rows) do Recipe(row) end end
+    end
+
+    local shown, lose, unjudged = Sections(state.result and state.result.rows or {}, sort)
+    for _, row in ipairs(shown) do Recipe(row) end
+    FoldOf("lose", " lose money", lose)
+    FoldOf("unjudged", " without a price", unjudged)
+    return out, firstId
+end
+
+-- The three boxes -------------------------------------------------------------------
+
+function V.Boxes(sum, mode, saleCaption, wanted)
+    local auction = mode == "auction"
+    local sale = { key = "sale", caption = saleCaption or (auction and "If sold" or "Vendor pays"), notes = {} }
+    local cost = { key = "cost", caption = "Reagents", notes = {} }
+    local profit = { key = "profit", caption = "Profit", strong = true, notes = {} }
+    local boxes = { sale, cost, profit }
+    -- (Crafts that cannot be made for want of something nobody sells have no sum.)
+    if sum and sum.profit and #sum.short == 0 then
+        sale.amount, sale.amountColor = Money(sum.sale), auction and BLUE or GREEN
+        cost.amount, cost.amountColor = Money(sum.cost), WHITE
+        cost.notes[1] = { label = "still to buy", amount = Money(sum.stillToBuy) }
+        profit.amount = Money(sum.profit)
+        if auction then
+            profit.amountColor = sum.profit < 0 and RED or BLUE
+            profit.notes[1] = { label = "unsold", amount = Money(sum.unsoldProfit) }
+        else
+            profit.amountColor = SureColor(sum.profit, wanted or 0)
+            if sum.atMax then profit.notes[1] = { label = "at max prices", amount = Money(sum.atMax) } end
+        end
+    else
+        for _, box in ipairs(boxes) do box.amount, box.amountColor = "-", GREY end
+    end
+    return { boxes = boxes, operators = { "-", "=" }, footnotes = {} }
+end
+
+-- The reagent table -----------------------------------------------------------------
+
+function V.ReagentColumns(scan)
+    return {
+        { key = "name", text = "Reagent" },
+        { key = "have", text = "Have" },
+        { key = "buy", text = "Buy" },
+        { key = "price", text = "Price", sub = V.ScanText(scan),
+          tooltip = { "Last price update.", "A search updates only the items it found." } },
+        { key = "max", text = "Max price", sub = "each" },
+    }, "max"
+end
+
+-- The places items are used at: the recipes' own reagents, and under each the materials
+-- of making it, merged by item. place = { item, nodes, used (by the ways chosen now),
+-- depth, own = the own reagent it stands under (itself for one), parts = { place, ... } }.
+local function Places(picks, ways)
+    local P, places = Plans(), {}
+    local function Put(list, node, used, depth, own)
+        local place
+        for _, other in ipairs(list) do if other.item == node.item then place = other end end
+        if not place then
+            place = { item = node.item, nodes = {}, used = false, depth = depth, parts = {} }
+            place.own = own or place
+            list[#list + 1] = place
+        end
+        place.nodes[#place.nodes + 1] = node
+        place.used = place.used or used
+        for _, part in ipairs(node.make and node.make.parts or {}) do
+            Put(place.parts, part, used and P.Way(node, ways) == "make", depth + 1, place.own)
+        end
+    end
+    for _, pick in ipairs(picks) do
+        for _, node in ipairs(pick.plan.nodes) do Put(places, node, true, 0) end
+    end
+    return places
+end
+
+local function AnyNode(place, holds)
+    for _, node in ipairs(place.nodes) do if holds(node) then return true end end
+    return false
+end
+
+local function Offers(place, way)
+    return AnyNode(place, function(node) return node.offer ~= nil and node.offer[way] end)
+end
+
+local function IsBound(node) return node.bound or node.way == "bound" end
+
+-- Own reagents from the auction house (and those he can make: a switch must not move the
+-- row under the mouse), then a vendor's, then what cannot be bought.
+local function Class(place)
+    if AnyNode(place, IsBound) and not AnyNode(place, function(node) return node.make end) then return 3 end
+    if AnyNode(place, function(node) return node.vendor end) and not Offers(place, "make") then return 2 end
+    return 1
+end
+
+local function InShoppingOrder(places)
+    local out = {}
+    for class = 1, 3 do
+        for _, place in ipairs(places) do
+            if Class(place) == class then out[#out + 1] = place end
+        end
+    end
+    return out
+end
+
+-- The lowest max among the nodes of an item that these ways make: what one of it may cost
+-- ready-made. P.Maxes leaves such nodes out.
+local function MadeMax(plans, ways, itemId)
+    local P, entry = Plans(), nil
+    local function Go(node, recipeId)
+        if P.Way(node, ways) ~= "make" then return end
+        if node.item == itemId then
+            if not entry then
+                entry = { max = node.max, by = recipeId }
+            elseif entry.max and (not node.max or node.max < entry.max) then
+                entry.max, entry.by = node.max, recipeId
+            end
+        end
+        for _, part in ipairs(node.make.parts) do Go(part, recipeId) end
+    end
+    for _, pick in ipairs(plans) do
+        for _, node in ipairs(pick.plan.nodes) do Go(node, pick.plan.id) end
+    end
+    return entry
+end
+
+-- The Max price of a place: function(place) -> copper | "vendor" | nil, by.
+local function MaxReader(picks, plans, ways, kindOf)
+    local P = Plans()
+    local bought, kept = P.Maxes(picks, ways), {}
+    local function With(itemId, way)   -- the ways with one of them switched, and their max prices
+        local key = itemId .. way
+        if not kept[key] then
+            local switched = {}
+            for id, chosen in pairs(ways) do switched[id] = chosen end
+            switched[itemId] = way
+            kept[key] = { ways = switched, maxes = P.Maxes(plans, switched) }
+        end
+        return kept[key]
+    end
+    local now = { ways = ways, maxes = P.Maxes(plans, ways) }
+
+    local function Under(place, set)   -- with `set`, under which the place is in use
+        local entry = set.maxes[place.item]
+        if not entry and AnyNode(place, function(node) return P.Way(node, set.ways) == "make" end) then
+            entry = MadeMax(plans, set.ways, place.item)
+        end
+        if entry then return entry.max, entry.by end
+        if AnyNode(place, function(node) return node.vendor end) and kindOf(place.item) == "fixed" then
+            return "vendor"
+        end
+    end
+
+    return function(place)
+        if AnyNode(place, IsBound) then return nil end
+        if not place.used then   -- a material of the way not taken
+            if not Offers(place.own, "make") then return nil end
+            return Under(place, With(place.own.item, "make"))
+        end
+        local made = AnyNode(place, function(node) return P.Way(node, ways) == "make" end)
+        if made and place.own == place and not bought[place.item] then   -- his own to switch
+            if not Offers(place, "buy") then return nil end
+            local entry = With(place.item, "buy").maxes[place.item]
+            if entry then return entry.max, entry.by end
+        end
+        return Under(place, now)
+    end
+end
+
+local SOURCES = { { "bags", "Bags" }, { "bank", "Bank" }, { "mail", "Mail" }, { "auctions", "Auctions" },
+                  { "guildBank", "Guild bank" } }
+
+-- Where the units of an item are, as tooltip lines; nil when that is not known.
+local function WhereLines(where)
+    if not where then return nil end
+    local lines, alts = {}, {}
+    for _, source in ipairs(SOURCES) do
+        if (where[source[1]] or 0) > 0 then lines[#lines + 1] = { source[2] .. " " .. where[source[1]] } end
+    end
+    for name in pairs(where.alts or {}) do alts[#alts + 1] = name end
+    table.sort(alts)
+    for _, name in ipairs(alts) do
+        local parts = {}
+        for _, source in ipairs(SOURCES) do
+            local units = where.alts[name][source[1]] or 0
+            if units > 0 then parts[#parts + 1] = source[2]:lower() .. " " .. units end
+        end
+        if #parts > 0 then lines[#lines + 1] = { name .. ": " .. table.concat(parts, ", ") } end
+    end
+    return #lines > 0 and lines or nil
+end
+
+-- The Price cell: what one costs now.
+local function PutPrice(desc, place, ctx, toBuy, max)
+    local itemId = place.item
+    local price, kind, now = ctx.priceOf(itemId)
+    local info, scan = now and now.info, ctx.scan
+    local text, color, sub = "no price", GREY, nil
+    local typed = true   -- a price of his own would count
+    local lines = {}
+    if ctx.loading and ctx.loading(itemId) then
+        text, typed = "loading", false
+    elseif kind == "bound" or AnyNode(place, IsBound) then
+        text, typed = "-", false
+        lines[1] = { "Cannot be bought." }
+        if price and AnyNode(place, function(node) return node.way == "bound" end) then
+            lines[2] = { "Counted at the " .. Money(price) .. " a vendor pays for it." }
+        end
+    elseif price then
+        text, color = Money(price), WHITE
+        if place.used and toBuy > 0 and type(max) == "number" and price > max then color = RED end
+        if kind == "fixed" then typed = false end
+        if info and info.yours then
+            sub = GOLD_CODE .. "yours|r"
+        elseif kind == "market" and IsOlder(info, scan) then
+            sub = ORANGE_CODE .. (DateOf(info, scan) or "no date") .. "|r"
+        elseif kind == "market" and info and (info.source or ""):find("^TSM") and not (scan and scan.tsm) then
+            sub = "TSM"
+        end
+        desc.price = price
+    elseif now and now.old and info and info.price then   -- too old to count: seen, not used
+        text = Money(math.ceil(info.price))
+        sub = ORANGE_CODE .. (DateOf(info, scan) or "no date") .. "|r"
+    end
+    desc.cols[3], desc.colColors[3], desc.colSubs[3] = text, color, sub
+
+    if #lines == 0 and info and info.source and info.source ~= "none" then lines[1] = { info.source } end
+    local onClick
+    if typed and ctx.houseKey and ctx.onPrice then
+        lines[#lines + 1] = { "Click to type your own price" }
+        onClick = function() ctx.onPrice(itemId, desc) end
+    end
+    if #lines > 0 then desc.colButtons[3] = { tooltip = lines, onClick = onClick } end
+end
+
+-- The Buy cell of the one place that has the counts of an item.
+local function PutBuy(desc, place, ways, sum, ctx)
+    local itemId, P = place.item, Plans()
+    local item, make = sum.items[itemId], sum.makes[itemId]
+    local toBuy, toMake = item and item.buy or 0, make and make.units or 0
+    desc.toBuy, desc.toMake = toBuy, toMake
+    if toBuy == 0 and toMake == 0 then
+        for _, short in ipairs(sum.short) do
+            if short == itemId then
+                desc.cols[2], desc.colColors[2] = "-", ORANGE
+                return
+            end
+        end
+        desc.colChecks[2] = true
+        return
+    end
+    -- the way chosen for the item; a recipe that does not offer it keeps its own
+    local way = ways[itemId]
+    if not (way and Offers(place, way)) then way = P.Way(place.nodes[1], ways) end
+    if way ~= "make" then way = "buy" end
+    local switch = Offers(place, "buy") and Offers(place, "make")
+    local units = way == "make" and toMake or toBuy
+    if units == 0 then   -- the stock covers what is got the chosen way
+        way, switch = way == "make" and "buy" or "make", false
+        units = way == "make" and toMake or toBuy
+    end
+    if way == "make" then
+        desc.cols[2] = "make " .. units
+        if toBuy > 0 then desc.colSubs[2] = "buy " .. toBuy end
+    else
+        desc.cols[2] = switch and "buy " .. units or tostring(units)
+        if toMake > 0 then desc.colSubs[2] = "make " .. toMake end
+    end
+    if switch then
+        local other = way == "make" and "buy" or "make"
+        desc.colButtons[2] = { plate = true, tooltip = { { "Click to " .. other .. " it instead" } },
+            onClick = function() if ctx.onWay then ctx.onWay(itemId, other) end end }
+    end
+end
+
+function V.Reagents(picks, ways, sum, ctx)
+    ways = ways or {}
+    local plans = ctx.plans or picks
+    local tree = InShoppingOrder(Places(picks, ways))
+    local function KindOf(itemId)
+        local _, kind = ctx.priceOf(itemId)
+        return kind
+    end
+    local MaxOf = MaxReader(picks, plans, ways, KindOf)
+
+    -- The place with the counts of an item: an own reagent, else its first material in use,
+    -- else its first material.
+    local holder, drawn = {}, {}
+    local function List(place)
+        drawn[#drawn + 1] = place
+        for _, part in ipairs(place.parts) do List(part) end
+    end
+    for _, place in ipairs(tree) do List(place) end
+    for _, place in ipairs(tree) do holder[place.item] = place end
+    for _, used in ipairs({ true, false }) do
+        for _, place in ipairs(drawn) do
+            if place.used == used and not holder[place.item] then holder[place.item] = place end
+        end
+    end
+
+    local rows = {}
+    for i, place in ipairs(drawn) do
+        local itemId = place.item
+        local desc = { kind = "cols", layout = "order", goldCol = 4, indent = place.depth, itemId = itemId,
+            text = ctx.nameOf(itemId), icon = ctx.icon and ctx.icon(itemId) or nil,
+            alpha = not place.used and DIMMED or nil, dimmed = not place.used or nil,
+            cols = { "", "", "", "" }, colColors = {}, colSubs = {}, colChecks = {}, colButtons = {} }
+        rows[i] = desc
+        if holder[itemId] == place then
+            local have = ctx.stock and ctx.stock[itemId] or 0
+            desc.cols[1], desc.have = tostring(have), have
+            local lines = have > 0 and WhereLines(ctx.breakdown and ctx.breakdown[itemId])
+            if lines then desc.colButtons[1] = { tooltip = lines } end
+            if place.used then PutBuy(desc, place, ways, sum, ctx) end
+        end
+
+        local max, by = MaxOf(place)
+        desc.cols[4] = type(max) == "number" and Money(max) or max or "-"
+        desc.colColors[4] = type(max) == "number" and GOLD or GREY
+        desc.max = type(max) == "number" and max or nil
+        if desc.max and by and (#picks > 1 or by ~= picks[1].plan.id) and #plans > 1 then
+            desc.colButtons[4] = { tooltip = { { "Set by " .. ctx.recipeName(by) } } }
+        end
+        local item = sum.items[itemId]
+        PutPrice(desc, place, ctx, item and item.buy or 0, max)
+
+        for _, node in ipairs(place.nodes) do
+            local needs = node.make and node.make.needs
+            if needs and not desc.tooltip then desc.tooltip = { { "needs " .. table.concat(needs, ", ") } } end
+        end
+    end
+    return rows
+end
+
+-- The chosen recipe -----------------------------------------------------------------
+
+-- The ways the panel of a recipe that is not in the order shows, which adding it gives the
+-- order: the order's own, over them the ones chosen here, and the cheaper way said out loud
+-- where neither chose.
+local function ShownWays(plan, chosen, ordered)
+    local ways = {}
+    for itemId, way in pairs(ordered) do ways[itemId] = way end
+    for _, node in ipairs(plan and plan.nodes or {}) do
+        local mine = chosen and chosen[node.item]
+        if mine and node.offer[mine] then
+            ways[node.item] = mine
+        elseif not ways[node.item] and node.offer.buy and node.offer.make then
+            ways[node.item] = Plans().Way(node, nil)
+        end
+    end
+    return ways
+end
+
+-- Items whose data the game has not sent yet, as far as this recipe waits for them.
+local function LoadingReader(state, row)
+    local waiting = {}
+    for i, option in ipairs(row.choices or {}) do
+        local missing = option.how == "missing" and option.missing
+        if missing and missing.kind == "loading" then
+            waiting[row.recipe.reagents[i].itemId], waiting[missing.itemId] = true, true
+        end
+    end
+    return function(itemId) return waiting[itemId] or (state.waits and state.waits[itemId]) or false end
+end
+
+function V.Panel(state, row, ui)
+    local P, head = Plans(), state.head or {}
+    local id, n, mode = row.recipe.id, ui.n or 1, head.mode or "vendor"
+    local order = ui.order or { picks = {}, ways = {} }
+    local live = P.Build(row, state.stock)
+    local saved, others, recipeNames = nil, {}, { [id] = RecipeName(row.recipe) }
+    for _, pick in ipairs(order.picks) do
+        recipeNames[pick.id] = recipeNames[pick.id] or pick.name
+        if pick.id == id then saved = pick else others[#others + 1] = pick end
+    end
+    local changed = saved ~= nil and not P.Fits(saved.plan, row.recipe)
+    local inOrder = saved ~= nil and not changed
+
+    local plan = inOrder and saved.plan or live
+    local ways
+    if inOrder then
+        ways = {}
+        for itemId, way in pairs(order.ways) do ways[itemId] = way end
+    else
+        ways = ShownWays(live, ui.ways, order.ways)
+    end
+
+    -- at auction, a row that sells better to a vendor has a sure sum
+    local toVendor = mode ~= "auction" or (row.group ~= "unjudged" and SoldToVendor(row, mode))
+    local ctx = {
+        ways = ways, priceOf = ui.priceOf, stock = state.stock, breakdown = state.breakdown, scan = head.scan,
+        houseKey = ui.houseKey, nameOf = ui.names or head.names, icon = ui.icon, onWay = ui.onWay,
+        onPrice = ui.onPrice, loading = LoadingReader(state, row), changed = changed,
+        recipeName = function(recipeId) return recipeNames[recipeId] or "recipe " .. recipeId end,
+    }
+    local sum, rows, step = nil, {}, 1
+    if plan then
+        local pick = { plan = plan, n = n }
+        -- a recipe without figures in the list has none here
+        if row.group ~= "unjudged" then pick.sale = { S = row.S, vendorS = row.vendorS } end
+        sum = P.Sum({ pick }, ways, state.stock, ui.priceOf)
+        ctx.plans = { pick }   -- first: of two alike it is not said that another sets it
+        for _, other in ipairs(others) do ctx.plans[#ctx.plans + 1] = other end
+        rows = V.Reagents({ pick }, ways, sum, ctx)
+        step = P.Batch(plan, ways)
+    end
+
+    local short = sum ~= nil and #sum.short > 0
+    local addable = sum ~= nil and sum.profit ~= nil and not short and live ~= nil and live.can
+    local button
+    if changed then
+        button = { text = "Update max prices", enabled = addable, action = "update" }
+    elseif inOrder and n ~= saved.n then
+        button = { text = "Set to " .. n, enabled = not short, action = "count" }
+    elseif inOrder and live and live.can and (saved.mode ~= mode or not P.Same(live, saved.plan)) then
+        button = { text = "Update max prices", enabled = true, action = "update" }
+    elseif inOrder then
+        button = { text = "In Shopping", enabled = false }
+    else
+        button = { text = "Add " .. n .. " to Shopping", enabled = addable, action = "add" }
+    end
+
+    local notes = CollectNotes(row, sum, plan, n, ctx)
+    local titles, sorted = V.ReagentColumns(head.scan)
+    local output = row.recipe.output
+    return {
+        id = id, itemId = output, icon = output and ui.icon and ui.icon(output) or nil, name = recipeNames[id],
+        tooltip = NoteLines(notes, { { recipeNames[id] } }), note = notes[1] and notes[1].text or nil,
+        n = n, step = step, mode = mode, inOrder = inOrder,
+        cost = V.Boxes(sum, toVendor and "vendor" or "auction", nil, n * (head.minLeave or 0)),
+        titles = titles, titlesSorted = sorted, rows = rows, button = button, plan = live, ways = ways, sum = sum,
+    }
 end

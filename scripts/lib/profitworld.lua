@@ -8,6 +8,10 @@
 --   World.judge(overrides) -> result, rowsById, ctx   the engine's answer (E.Judge)
 --   World.ctx(overrides)   -> what E.Judge takes
 --   World.priceOf(ctx)     -> function(itemId) -> copper, kind (nil without a usable price)
+--   World.priceNow(ctx)    -> the same, and as a third value what Profit.PriceNow gives
+--   World.state(overrides) -> state, rowsById, ctx    an "ok" state as Profit:TabState gives it;
+--                             overrides also `scan` (default: no time noted, prices of the day),
+--                             `breakdown`, `names`
 --   World.engine           -> the engine the world is judged with
 --   World.recipe(id, output, yield, { { itemId, count }, ... }, extra), World.market(copper, ageDays),
 --   World.fixed(copper), World.LEGGINGS, World.VEST, World.HIDE, World.STOCK, World.NAMES
@@ -103,6 +107,27 @@ function M.priceOf(ctx)
         if info.kind == "none" or info.tooOld then return nil end
         return math.ceil(info.price), info.kind
     end
+end
+
+function M.priceNow(ctx)
+    local priceOf = M.priceOf(ctx)
+    return function(itemId)
+        local price, kind = priceOf(itemId)
+        if not ctx.facts(itemId) then return nil, "none", { kind = "none", old = false } end
+        local info = ctx.price(itemId)
+        local old = price == nil and info.tooOld
+        kind = kind or old and info.kind or "none"
+        return price, kind, { price = price, kind = kind, info = info, old = old }
+    end
+end
+
+function M.state(overrides)
+    local o = overrides or {}
+    local result, byId, ctx = M.judge(o)
+    local function Names(itemId) return o.names and o.names[itemId] or M.NAMES[itemId] or "Item " .. itemId end
+    return { kind = "ok", result = result, stock = ctx.stock, breakdown = o.breakdown, profKey = "leatherworking",
+             head = { mode = ctx.mode, minLeave = ctx.minLeave, names = Names, scan = o.scan or { age = 0 } } },
+        byId, ctx
 end
 
 return M
