@@ -14,7 +14,7 @@
 --                                   order = { itemId, ... } }      lack: units of each short item
 --   P.Maxes(picks, ways) -> { [itemId] = { max = copper | nil, by = recipe id } }
 --   P.Batch(plan, ways) -> crafts
---   P.Sum(picks, ways, stock, priceOf) -> sum
+--   P.Sum(picks, ways, stock, priceOf, listed) -> sum
 --   P.Same(planA, planB) -> bool
 --   P.Fits(plan, recipe) -> bool
 --
@@ -76,6 +76,9 @@
 --         items, makes, short, order }
 --   priceOf(itemId) -> copper, kind = "fixed" | "market" | "bound" (then the vendor value),
 --                nil without a usable price; further values are not read.
+--   listed       the picks whose max prices count for `atMax`, the summed ones among them:
+--                a recipe shown beside an order is to be bought at the order's max
+--                prices. Default: `picks`. It changes no other field.
 --   sale, unsold what the crafts sell for, and what a vendor gives for them.
 --   cost         every unit at its price of now, owned ones too.
 --   stillToBuy   what the stock does not cover.
@@ -378,7 +381,7 @@ local function EachFromOutside(walk, fn)
     end
 end
 
-function P.Sum(picks, ways, stock, priceOf)
+function P.Sum(picks, ways, stock, priceOf, listed)
     local all, rest = P.Walk(picks, ways, nil), P.Walk(picks, ways, stock)
     local sum = { missing = {}, leftover = {}, items = rest.items, makes = rest.makes, short = rest.short,
                   order = rest.order }
@@ -407,7 +410,7 @@ function P.Sum(picks, ways, stock, priceOf)
         sale, unsold = sale + pick.n * each.S, unsold + pick.n * each.vendorS
     end
 
-    local maxes = P.Maxes(picks, ways)
+    local maxes = P.Maxes(listed or picks, ways)
     local cost, stillToBuy, atMost = 0, 0, 0
     EachFromOutside(all, function(itemId, units)
         cost = cost + units * prices[itemId]

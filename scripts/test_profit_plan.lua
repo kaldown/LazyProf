@@ -126,6 +126,20 @@ T.section("leggings and vests: sums", function()
     end
 end)
 
+T.section("a sum at the max prices of a longer list", function()
+    local leggings, vests = Pick(ROWS[10572], 50, World.STOCK), Pick(ROWS[10544], 20, World.STOCK)
+    local alone = P.Sum({ leggings }, {}, World.STOCK, PRICE_OF)
+    local sum = P.Sum({ leggings }, {}, World.STOCK, PRICE_OF, { leggings, vests })
+    T.check("longer list: only what is left at max prices follows it", alone.atMax == 50250 and sum.atMax == 75350
+        and sum.sale == alone.sale and sum.cost == alone.cost and sum.stillToBuy == alone.stillToBuy, sum.atMax)
+    T.eq("longer list: the picks themselves are the default",
+        P.Sum({ leggings }, {}, World.STOCK, PRICE_OF, { leggings }).atMax, alone.atMax)
+    local without = Pick(ROWS[10544], 20, World.STOCK)
+    without.plan.nodes[1].max = nil
+    T.eq("longer list: an item without a max in it, none", P.Sum({ leggings }, {}, World.STOCK, PRICE_OF,
+        { leggings, without }).atMax, nil)
+end)
+
 T.section("leggings and vests: what to get", function()
     local picks = { Pick(ROWS[10572], 50, World.STOCK), Pick(ROWS[10544], 20, World.STOCK) }
     local ITEMS = "4304=1040/103/937 8150=120/18/102 8153=140/0/140 8171=120/0/120 8172=120/0/0"

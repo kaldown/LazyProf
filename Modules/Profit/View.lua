@@ -133,7 +133,9 @@
 --       the way switched, "-" when that way is not offered; "vendor" when bought there.
 --   V.Panel(state, row, ui) -> panel                 the chosen recipe
 --       ui = { n, ways = { [itemId] = way }, order, priceOf, houseKey, icon, names, onWay,
---       onPrice }; order as ProfitOrder:Get gives it.
+--       onPrice }; order as ProfitOrder:Get gives it. n: 1 to 9999; anything else is brought
+--       into that range (a fraction cut off, no number 1) and panel.n says what was used.
+--       "at max prices" is every needed unit at the max price the table shows.
 --       panel = { id, itemId, icon, name, tooltip, note (first of the notes | nil), n, step,
 --       mode, inOrder, cost, titles, titlesSorted, rows, sum,
 --       button = { text, enabled, action = "add" | "count" | "update" | nil },
@@ -868,7 +870,7 @@ end
 
 -- How many crafts the stock allows because something cannot be bought, and what is short
 -- for one more; nil when nothing limits them. `n`: the number asked for (it is never
--- answered with a limit at or above it when it is short itself).
+-- answered with a limit at or above it when it is short itself), whole, 1 to MOST_CRAFTS.
 local function CraftLimit(plan, ways, stock, n)
     local function Short(crafts, owned)
         return Plans().Walk({ { plan = plan, n = crafts } }, ways, owned).short
@@ -879,7 +881,7 @@ local function CraftLimit(plan, ways, stock, n)
         low = n
         repeat
             if low >= MOST_CRAFTS then return nil end
-            high = math.min(MOST_CRAFTS, math.max(high, low) * 2)
+            high = math.min(MOST_CRAFTS, math.max(1, low) * 2)   -- always above low
             local holds = #Short(high, stock) == 0
             if holds then low = high end
         until not holds
@@ -891,6 +893,13 @@ local function CraftLimit(plan, ways, stock, n)
     return low, Short(high, stock)
 end
 
+-- A number of crafts as asked for, made whole and put within 1 to MOST_CRAFTS.
+local function WholeCrafts(n)
+    n = tonumber(n)
+    if not n or n ~= n then return 1 end
+    return math.floor(math.max(1, math.min(MOST_CRAFTS, n)))
+end
+
 local function JoinedNames(ids, nameOf)
     local out = {}
     for i, itemId in ipairs(ids) do out[i] = nameOf(itemId) end
@@ -899,6 +908,7 @@ end
 
 -- The notes of V.Notes as { text, long }; `long` (or the text) is for tooltips.
 local function CollectNotes(row, sum, plan, n, ctx)
+    n = WholeCrafts(n)
     local nameOf, scan, reason = ctx.nameOf, ctx.scan, row.reason
     local out, had = {}, {}
     local function Add(text, long)
@@ -910,6 +920,9 @@ local function CollectNotes(row, sum, plan, n, ctx)
         local day = DateOf(info or {}, scan)
         Add("price of " .. nameOf(itemId) .. (day and " is from " .. day or " has no known age"), long)
     end
+
+    -- first: only the first note is drawn, and this one says why another plan than the order's shows
+    if ctx.changed then Add("recipe changed: update max prices") end
 
     -- why it has no figures: what the engine says, then what the sum lacks
     local old = {}
@@ -961,7 +974,7 @@ local function CollectNotes(row, sum, plan, n, ctx)
         walked = Plans().Build(row, ctx.stock)
     end
     if walked then
-        local most, short = CraftLimit(walked, ctx.ways, ctx.stock, n or 1)
+        local most, short = CraftLimit(walked, ctx.ways, ctx.stock, n)
         if most then
             Add("only " .. Plural(most, "craft", "crafts") .. ": " .. JoinedNames(short, nameOf) .. " cannot be bought")
         end
@@ -970,7 +983,6 @@ local function CollectNotes(row, sum, plan, n, ctx)
     if row.group == "never" or (row.group ~= "unjudged" and plan and not plan.can) then
         Add("under Min profit at any price")
     end
-    if ctx.changed then Add("recipe changed: update max prices") end
     if sum then
         local ids = {}
         for itemId in pairs(sum.leftover) do ids[#ids + 1] = itemId end
@@ -1097,7 +1109,7 @@ function V.List(state, prefs, ui)
 
     local shown, lose, unjudged = Sections(state.result and state.result.rows or {}, sort)
     for _, row in ipairs(shown) do Recipe(row) end
-    FoldOf("lose", " lose money", lose)
+    FoldOf("lose", #lose == 1 and " loses money" or " lose money", lose)
     FoldOf("unjudged", " without a price", unjudged)
     return out, firstId
 end
@@ -1458,7 +1470,7 @@ end
 
 function V.Panel(state, row, ui)
     local P, head = Plans(), state.head or {}
-    local id, n, mode = row.recipe.id, ui.n or 1, head.mode or "vendor"
+    local id, n, mode = row.recipe.id, WholeCrafts(ui.n), head.mode or "vendor"
     local order = ui.order or { picks = {}, ways = {} }
     local live = P.Build(row, state.stock)
     local saved, others, recipeNames = nil, {}, { [id] = RecipeName(row.recipe) }
@@ -1491,9 +1503,9 @@ function V.Panel(state, row, ui)
         local pick = { plan = plan, n = n }
         -- a recipe without figures in the list has none here
         if row.group ~= "unjudged" then pick.sale = { S = row.S, vendorS = row.vendorS } end
-        sum = P.Sum({ pick }, ways, state.stock, ui.priceOf)
         ctx.plans = { pick }   -- first: of two alike it is not said that another sets it
         for _, other in ipairs(others) do ctx.plans[#ctx.plans + 1] = other end
+        sum = P.Sum({ pick }, ways, state.stock, ui.priceOf, ctx.plans)   -- the max prices the table shows
         rows = V.Reagents({ pick }, ways, sum, ctx)
         step = P.Batch(plan, ways)
     end

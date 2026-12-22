@@ -1354,7 +1354,7 @@ T.section("list: folds", function()
     state = HandState("vendor", { { "Good", 2000, 9000 }, { "Far", -900, 10 }, { "Near", -5, 5000 }, { "Next", -50, 4000 } })
     list = V.List(state, { sort = "cost" }, {})
     T.eq("folds: the nearest losing ones fill up to three", ListText(list),
-        "Good: 90s / 1g 10s / 20s\nNext: 40s / 39s 50c / -50c\nNear: 50s / 49s 95c / -5c\n[1 lose money]")
+        "Good: 90s / 1g 10s / 20s\nNext: 40s / 39s 50c / -50c\nNear: 50s / 49s 95c / -5c\n[1 loses money]")
     T.eq("folds: a loss is red", Color(list[2].cells[3].color), RED)
     list, state = V.List(HandState("vendor", { { "U" } }), {}, {})
     T.check("folds: nothing drawn, nothing first", #list == 1 and state == nil)
@@ -1444,7 +1444,8 @@ T.section("panel: the order's max prices", function()
         "4s 80c, Set by Wild Leather Vest")
     T.eq("order: also of the hide and its materials", RowOf(panel.rows, "Cured Thick Hide").cols[4] .. " "
         .. RowOf(panel.rows, "Thick Hide").cols[4] .. " " .. RowOf(panel.rows, "Deeprock Salt").cols[4], "11s 62c 7s 79c 3s 82c")
-    T.eq("order: the sums are this recipe's", panel.cost.boxes[1].amount, "57g 92s 50c")
+    T.eq("order: the sums are this recipe's, at the max prices of the table", BoxText(panel.cost),
+        "Vendor pays 57g 92s 50c; Reagents 36g 75s (still to buy 32g 64s 28c); Profit 21g 17s 50c (at max prices 7g 53s 50c)")
     -- the order's way, and a click that holds until the recipe is added
     panel = PanelOf(nil, LEGGINGS, { order = OrderOf({ [HIDE] = "buy" }, { rows[VEST], 20 }) })
     T.eq("order: its way", RowOf(panel.rows, "Cured Thick Hide").cols[2] .. " " .. panel.ways[HIDE], "buy 100 buy")
@@ -1488,6 +1489,9 @@ T.section("panel: the button", function()
     T.eq("button: a changed recipe", ButtonText(panel) .. ", " .. tostring(panel.note),
         "Update max prices on update, recipe changed: update max prices")
     T.eq("button: a changed recipe shows the plan of now", TableText(panel.rows), MADE_TABLE)
+    panel = PanelOf({ prices = { [8153] = false } }, LEGGINGS, { order = Order50(nil, old) })
+    T.eq("button: that it changed goes before everything else", panel.note .. "; " .. panel.tooltip[3][1],
+        "recipe changed: update max prices; no price for Wildvine: scan the auction house, or open the merchant that sells it")
 end)
 
 T.section("prices above the max, own and old ones", function()
@@ -1603,6 +1607,33 @@ T.section("notes", function()
         "makes no item, so there is nothing to sell, 0, -, Add 50 to Shopping off add")
 end)
 
+T.section("the number of crafts", function()
+    local soul = { recipes = { World.recipe(1, 90, 1, { { 51, 1 }, { 60, 2 } }) }, judge = { 1 }, stock = { [60] = 7 },
+        prices = { [51] = World.market(1000) }, facts = { [90] = { sell = 5000, bind = 0 }, [60] = { sell = 40, bind = 1 } },
+        names = { [51] = "Hide", [60] = "Soul" } }
+    local state, rows, ctx = World.state(soul)
+    -- (an endless search ends the section here instead of hanging the run)
+    local function Of(n)
+        local ui = PanelUi(ctx)
+        ui.n = n
+        debug.sethook(function() error("still searching") end, "", 5000000)
+        local ok, panel = pcall(V.Panel, state, rows[1], ui)
+        debug.sethook()
+        return ok and panel.n .. " " .. panel.button.text .. ", " .. panel.note or panel
+    end
+    local only = "only 3 crafts: Soul cannot be bought"
+    for _, c in ipairs({ { 0, 1 }, { -3, 1 }, { 2.5, 2 }, { 10000, 9999 }, { "abc", 1 }, { "12", 12 }, { 0 / 0, 1 },
+        { math.huge, 9999 }, { nil, 1 } }) do
+        local n = c[2] or 1
+        T.eq("number: " .. tostring(c[1]), Of(c[1]), n .. " Add " .. n .. " to Shopping, " .. only)
+    end
+    debug.sethook(function() error("still searching") end, "", 5000000)
+    local ok, notes = pcall(V.Notes, rows[1], nil, P.Build(rows[1], state.stock), 0,
+        { nameOf = state.head.names, stock = state.stock, ways = {} })
+    debug.sethook()
+    T.eq("number: the notes of 0 crafts", ok and notes[1] or notes, only)
+end)
+
 T.section("auction", function()
     local auction = { mode = "auction", sales = { [8212] = World.market(20000) } }
     local panel = PanelOf(auction, LEGGINGS)
@@ -1712,7 +1743,41 @@ T.section("random worlds: the table is the sum", function()
         seed = seed * 16807 % 2147483647
         return from + seed % (to - from + 1)
     end
-    local bad, seen = { sum = 0, text = 0, twice = 0, max = 0, red = 0, vendor = 0 }, { tables = 0, several = 0, orders = 0 }
+    local bad, seen = { sum = 0, text = 0, twice = 0, max = 0, red = 0, vendor = 0, atMax = 0 },
+        { tables = 0, several = 0, orders = 0, behind = 0, lower = 0, none = 0 }
+    -- What is left with every needed unit at the max its row shows (a vendor's price, what an
+    -- unbuyable one is counted at); nil when one shows none.
+    local function LeftAtShown(panel, row, plan, priceOf)
+        local cost, walk = 0, P.Walk({ { plan = plan, n = panel.n } }, panel.ways, nil)
+        for itemId, item in pairs(walk.items) do
+            local units, shown = item.buy + (walk.lack[itemId] or 0), nil
+            local price, kind = priceOf(itemId)
+            for _, line in ipairs(panel.rows) do
+                if line.itemId == itemId and not line.dimmed then shown = line.max end
+            end
+            if kind ~= "market" then shown = price end
+            if units > 0 and not shown then return nil end
+            cost = cost + units * (shown or 0)
+        end
+        return panel.n * row.S - cost
+    end
+    -- One recipe chosen, the other in the order (added at other prices).
+    local function Behind(state, rows, ctx, chosen, other, ways)
+        local row, priceOf = rows[chosen], World.priceNow(ctx)
+        local plan = P.Build(rows[other], state.stock)
+        if row.group == "unjudged" or not plan then return end
+        for _, node in ipairs(plan.nodes) do
+            if node.max then node.max = math.max(1, math.floor(node.max * Random(50, 150) / 100)) end
+        end
+        local order = OrderOf(ways, { rows[other], Random(1, 20), nil, plan })
+        local panel = V.Panel(state, row, PanelUi(ctx, { n = Random(1, 40), order = order }))
+        local alone = V.Panel(state, row, PanelUi(ctx, { n = panel.n, ways = panel.ways }))
+        if not panel.sum.profit then return end
+        seen.behind = seen.behind + 1
+        if panel.sum.atMax ~= alone.sum.atMax then seen.lower = seen.lower + 1 end
+        if not panel.sum.atMax then seen.none = seen.none + 1 end
+        if (panel.sum.atMax or nil) ~= LeftAtShown(panel, row, panel.plan, priceOf) then bad.atMax = bad.atMax + 1 end
+    end
     for _ = 1, 1500 do
         local prices, facts, recipes, stock, id = {}, {}, {}, {}, 0
         for item = 1, 9 do
@@ -1738,7 +1803,8 @@ T.section("random worlds: the table is the sum", function()
             judge[#judge + 1] = Add(item, 1, 1)
         end
         local state, rows, ctx = World.state({ recipes = recipes, prices = prices, facts = facts, stock = stock, judge = judge,
-            minLeave = Random(0, 500) })
+            minLeave = Random(0, 500), mode = Random(1, 2) == 1 and "auction" or "vendor",
+            sales = { [21] = World.market(Random(200, 12000)) } })
         local ways, priceOf = {}, World.priceNow(ctx)
         for item = 1, 5 do ways[item] = Random(1, 2) == 1 and "make" or "buy" end
         local function Check(list, sum, maxes)
@@ -1758,6 +1824,8 @@ T.section("random worlds: the table is the sum", function()
                 if row.cols[4] == "vendor" and select(2, priceOf(row.itemId)) ~= "fixed" then bad.vendor = bad.vendor + 1 end
             end
         end
+        Behind(state, rows, ctx, judge[1], judge[2], ways)
+        Behind(state, rows, ctx, judge[2], judge[1], ways)
         local picks = {}
         for _, recipeId in ipairs(judge) do
             local row = rows[recipeId]
@@ -1783,8 +1851,10 @@ T.section("random worlds: the table is the sum", function()
     T.eq("random: every row in use shows the one max", bad.max, 0)
     T.eq("random: red only above the max with units to buy", bad.red, 0)
     T.eq("random: the word vendor only at a vendor's price", bad.vendor, 0)
-    T.check("random: enough was tried", seen.tables > 2500 and seen.several > 500 and seen.orders > 800,
-        seen.tables .. " " .. seen.several .. " " .. seen.orders)
+    T.eq("random: at max prices is every needed unit at the max shown, an order behind the panel", bad.atMax, 0)
+    T.check("random: enough was tried", seen.tables > 2500 and seen.several > 500 and seen.orders > 800
+        and seen.behind > 1500 and seen.lower > 300 and seen.none > 20, seen.tables .. " " .. seen.several .. " "
+        .. seen.orders .. " " .. seen.behind .. " " .. seen.lower .. " " .. seen.none)
 end)
 
 T.finish()
