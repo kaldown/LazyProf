@@ -223,6 +223,7 @@ local function RowLine(index, row)
         parts = { Plain(desc.text) }
         if desc.tag then parts[#parts + 1] = Plain(desc.tag) end
         if row.stepper and row.stepper:IsShown() then parts[#parts + 1] = "x" .. Plain(row.stepper.box:GetText()) end
+        if desc.info then parts[#parts + 1] = Plain(desc.info) end
         if desc.sub then parts[#parts + 1] = Plain(desc.sub) end
     elseif kind == "pick" then
         parts = {}

@@ -1046,7 +1046,7 @@ T.section("the new Profit scenes: what each one shows", function()
     T.check("the switch", order:find("\nswitch: Leveling | Profit order (chosen)\n", 1, true) ~= nil, order)
     T.check("its sums, one line a box", order:find("\norder sum: Vendor pays | ", 1, true) ~= nil
         and order:find("\norder sum: Reagents | ", 1, true) ~= nil and order:find("\norder sum: Profit | ", 1, true) ~= nil, order)
-    T.check("a recipe of the order", order:find("| Wild Leather Leggings | x1  [Remove]\n", 1, true) ~= nil, order)
+    T.check("a recipe of the order", order:find("| Wild Leather Leggings | x1 | Each: cost ", 1, true) ~= nil, order)
     T.check("the table's titles, the scan under Price",
         order:find("| Reagent | Have | Buy | Price (no scan) | Max price (each)\n", 1, true) ~= nil, order)
     T.check("a reagent: five cells", order:find("cols h=%d+ | item 4304 | %d+ | %w+ | %[4s 99c%][^|\n]* | [^|\n]+\n") ~= nil, order)
@@ -1329,10 +1329,10 @@ T.section("the order of two does not depend on what stands on top", function()
         local reached = scene(run, "profit-reached") or ""
         T.check("fixture: two at no Min profit: " .. case[1], reached:find("\nlist: 2 leave Min profit\n", 1, true) ~= nil, reached)
         local two = scene(run, "order-two") or ""
-        T.check("two recipes: " .. case[1], two:find("| x50  [Remove]\n", 1, true) ~= nil
-            and two:find("| x20  [Remove]\n", 1, true) ~= nil, two)
+        T.check("two recipes: " .. case[1], two:find("| x50 | Each: cost ", 1, true) ~= nil
+            and two:find("| x20 | Each: cost ", 1, true) ~= nil, two)
         T.eq("everything as before: " .. case[1], kept(env), before)
-        T.check("one recipe: " .. case[1], (scene(run, "order-50") or ""):find("| x50  [Remove]\n", 1, true) ~= nil,
+        T.check("one recipe: " .. case[1], (scene(run, "order-50") or ""):find("| x50 | Each: cost ", 1, true) ~= nil,
             scene(run, "order-50"))
     end
     PSELL[8211] = 6500   -- (the leggings alone earn at all)
@@ -1483,11 +1483,11 @@ T.section("the walk fills an order of its own and takes it away again", function
         T.check("the walk ends" .. label, drive(env))
         local run = _G.LPShotsDB.run
         local fifty, two = scene(run, "order-50") or "", scene(run, "order-two") or ""
-        T.check("50 of the chosen recipe alone" .. label, fifty:find("| Wild Leather Leggings | x50  [Remove]\n", 1, true) ~= nil
+        T.check("50 of the chosen recipe alone" .. label, fifty:find("| Wild Leather Leggings | x50 | Each: cost ", 1, true) ~= nil
             and fifty:find("Wild Leather Vest", 1, true) == nil, fifty)
         T.check("its sums" .. label, fifty:find("\norder sum: Vendor pays | 57g 92s 50c", 1, true) ~= nil, fifty)
-        T.check("two recipes" .. label, two:find("| x50  [Remove]\n", 1, true) ~= nil
-            and two:find("| x20  [Remove]\n", 1, true) ~= nil, two)
+        T.check("two recipes" .. label, two:find("| x50 | Each: cost ", 1, true) ~= nil
+            and two:find("| x20 | Each: cost ", 1, true) ~= nil, two)
         T.check("the report says whose they are" .. label, fifty:find("order filled by the probe, taken away after\n", 1, true) ~= nil)
         T.eq("everything as before" .. label, kept(env), before)
     end

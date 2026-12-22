@@ -1940,11 +1940,24 @@ T.section("picked rows", function()
     T.eq("picked: and the next one is added", box.text, "125")
     T.eq("picked: told at once", changes[#changes], 125)
 
+    -- A grey line of the row's whole width, and what is wrong under it.
+    local told = order()
+    told[1].info = "Each: cost |cffffffff73s 50c|r, AH price |cffffffff1g 44s 50c|r"
+    told[2].info = told[1].info
+    list:Render(told)
+    row, second = list.rows[1], list.rows[2]
+    T.check("picked: the info line, with coins", row.info.shown and row.info.text:find("|T", 1, true) ~= nil
+        and row.info.color[1] == 0.7 and not row.sub.shown)
+    T.check("picked: it has the row's width and fits", row.info.width > row.text.width
+        and row.info.width >= row.info:GetUnboundedStringWidth(), row.info.width)
+    T.check("picked: the row grows with it", row.height > 26 and second.height > row.height, second.height)
+    T.check("picked: what is wrong stands under it", second.sub.points[1][5] < second.info.points[1][5])
+
     list:Render({ { kind = "picked", text = "Bare" } })
     local reused = list.rows[1]
     T.check("picked reuse: the same frame", reused == row)
     T.check("picked reuse: nothing left over", not reused.stepper.shown and not reused.tag.shown
-        and not reused.action.shown and not reused.sub.shown and not reused.icon.shown and reused.height == 26)
+        and not reused.action.shown and not reused.sub.shown and not reused.info.shown and not reused.icon.shown and reused.height == 26)
     T.check("picked reuse: the box gave the keyboard up", not box:HasFocus())
 
     list:Render({ { kind = "picked", text = "A Very Long Recipe Name That Cannot Possibly Fit In The Row At All",
@@ -2009,6 +2022,24 @@ T.section("fitted columns", function()
     uncut("fit, long")
     list:Render(normal)
     T.eq("fit: and narrows again", widths("entry"), "60,84,60")
+
+    -- Four figures, as many as the titles' floors are.
+    local before = list.width
+    list:SetWidth(476)   -- the window at its default width
+    list:SetColumnFloor("entry", { 50, 50, 50, 50 })
+    local four = entry("73s 50c", "1g 44s 50c", "1g 3s 50c")
+    four.cells[4], four.icon = { text = "42s 35c" }, "i"
+    list:Render({ four })
+    local row = list.rows[1]
+    T.check("fit: a fourth figure", widths("entry"):find("^60,84,%d+,60$") ~= nil and row.cells[4].shown
+        and row.cells[4].text:find("42", 1, true) ~= nil, widths("entry"))
+    T.check("fit: beside four the name is whole at the default width", whole(row.text) and not row.text.wordWrap)
+    list:SetColumnFloor("entry", { 50, 50, 50 })
+    list:Render(normal)
+    T.check("fit: back to three, the fourth is gone", widths("entry") == "60,84,60" and not list.rows[1].cells[4].shown)
+    list:SetWidth(before)
+    list.floors.entry = nil
+    list:Render(normal)
 
     list:Render({ entry("1c", "", "2c") })
     T.eq("fit: the default floors", widths("entry"), "56,56,56")

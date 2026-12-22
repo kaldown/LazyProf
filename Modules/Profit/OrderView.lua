@@ -29,7 +29,10 @@
 --                       first box reads "Sells for", in blue, with "unsold" under the profit.
 --                       "-" in all three when one recipe has no cost or no sale.
 --         picks         a `picked` row for each recipe: { recipeId, itemId, text, icon, tag =
---                       "Auction" | nil, sub = why it has no cost | nil, stepper = { value,
+--                       "Auction" | nil, info = "Each: cost 73s 50c, AH price 1g 44s", for one
+--                       item (added for a vendor: "vendor pays ..."; both when it was added at
+--                       auction and a vendor pays more) | nil without a sale, sub = why it has
+--                       no cost | nil, stepper = { value,
 --                       step (its whole batch), onChange(n) }, action = Remove }
 --         titles, titlesSorted, rows     the reagent table (V.ReagentColumns, V.Reagents)
 --         sum           P.Sum over the whole order
@@ -120,6 +123,26 @@ local function Trouble(pick, noSale, before, sum, ways, ctx)
     end
 end
 
+local function White(text) return "|cffffffff" .. text .. "|r" end
+
+-- What one item of this recipe costs to make, the way the order makes it and at the prices
+-- of now, and what it sells for. nil when it has no sale.
+local function EachText(pick, row, sale, ways, ctx)
+    if not (row and sale) then return nil end
+    local V, Money = LazyProf.ProfitView, LazyProf.ProfitReport.Money
+    local alone = { plan = pick.plan, n = pick.n, sale = { S = 0, vendorS = 0 } }
+    local sum = LazyProf.ProfitPlan.Sum({ alone }, ways, ctx.stock, ctx.priceOf)
+    local yield = math.max(1, row.recipe.qmin or 1)
+    local cost = sum.cost and #sum.short == 0 and Money(math.ceil(sum.cost / (pick.n * yield))) or "-"
+    local parts = { "cost " .. White(cost) }
+    local listing, counts = V.Listing(row)
+    if pick.mode == "auction" then parts[2] = "AH price " .. White(listing and Money(listing) or "-") end
+    if not (pick.mode == "auction" and counts) then
+        parts[#parts + 1] = "vendor pays " .. White(Money(math.floor(sale.vendorS / yield)))
+    end
+    return "Each: " .. table.concat(parts, ", ")
+end
+
 local function NameReader(ctx, head)
     return ctx.nameOf or head and head.names or function(itemId) return "item " .. itemId end
 end
@@ -163,6 +186,7 @@ function OV.Build(order, state, ctx)
             kind = "picked", recipeId = id, itemId = output, text = ctx.recipeName(id),
             icon = output and ctx.icon and ctx.icon(output) or nil,
             tag = pick.mode == "auction" and "Auction" or nil,
+            info = EachText(pick, byId[id], summed[i].sale, ways, ctx),
             sub = Trouble(pick, noSale[i], before, sum, ways, ctx),
             stepper = { value = pick.n, step = P.Batch(pick.plan, ways),
                 onChange = function(n) if ctx.onCount then ctx.onCount(id, n) end end },

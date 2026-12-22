@@ -206,8 +206,11 @@ T.section("columns", function()
     local text, columns = Text("vendor", "sale")
     T.eq("columns: vendor", text, "name=Recipe cost=Cost* sale=Vendor pays* profit=Profit* by sale")
     T.eq("columns: per craft", columns[1].sub, "per craft")
-    T.eq("columns: auction", Text("auction", "unsold"), "name=Recipe cost=Cost* profit=If sold* unsold=If unsold* by unsold")
-    for _, c in ipairs({ { "vendor", "unsold" }, { "auction", "sale" }, { "vendor", nil }, { "vendor", "name" } }) do
+    T.eq("columns: auction", Text("auction", "unsold"), "name=Recipe cost=Cost* sale=AH price* profit=If sold* unsold=If unsold* by unsold")
+    T.eq("columns: auction, the price is of one item", select(2, Text("auction", "sale"))[3].sub, "each")
+    T.eq("columns: before the cut", select(2, Text("auction", "sale"))[3].tooltip[1],
+        "The auction house's price of one item, before the 5% cut.")
+    for _, c in ipairs({ { "vendor", "unsold" }, { "auction", "name" }, { "vendor", nil }, { "vendor", "name" } }) do
         local _, shown = V.Columns(c[1], c[2])
         T.eq("columns: " .. c[1] .. " has no " .. tostring(c[2]), shown, "profit")
     end
@@ -215,7 +218,7 @@ T.section("columns", function()
     T.eq("columns: which way each goes", Way("vendor", "cost") .. " " .. Way("vendor", "sale") .. " " .. Way("vendor", "profit"),
         "up down down")
     T.eq("columns: reversed", Way("vendor", "cost", true) .. " " .. Way("vendor", "profit", true), "down up")
-    T.eq("columns: reversed counts only for its own column", Way("auction", "sale", true), "down")
+    T.eq("columns: reversed counts only for its own column", Way("auction", "name", true), "down")
 end)
 
 T.section("list: vendor", function()
@@ -272,12 +275,32 @@ T.section("list: sorted", function()
     T.eq("sort: disputed last by cost", Order(V.List(state, { sort = "cost" }, {})), "Sure Same B A Disputed")
     local list = V.List(state, { sort = "unsold" }, {})
     T.eq("sort: unsold", Order(list), "Same Sure A B Disputed")
-    T.eq("auction: cells", EntryText(list[3]), "A: 50s / 20s / -10s")
-    T.eq("auction: a sale is blue, unsold a loss is red", Color(list[3].cells[2].color) .. ", " .. Color(list[3].cells[3].color),
+    T.eq("auction: cells", EntryText(list[3]), "A: 50s / - / 20s / -10s")
+    T.eq("auction: a sale is blue, unsold a loss is red", Color(list[3].cells[3].color) .. ", " .. Color(list[3].cells[4].color),
         BLUE .. ", " .. RED)
-    T.eq("auction: sold to a vendor is sure", Color(list[2].cells[2].color) .. ", " .. Color(list[2].cells[3].color),
+    T.eq("auction: sold to a vendor is sure", Color(list[2].cells[3].color) .. ", " .. Color(list[2].cells[4].color),
         GREEN .. ", " .. GREEN)
     T.check("auction: disputed is marked", list[5].mark and TipText(list[5].tooltip) == "prices disagree")
+end)
+
+T.section("list: the auction house's price", function()
+    local function List(sales, sort, reversed)
+        return V.List(World.state({ mode = "auction", minLeave = 0, sales = sales }), { sort = sort, reversed = reversed }, {})
+    end
+    local both = { [8212] = World.market(20000), [8211] = World.market(8100) }
+    local list = List(both, "sale")
+    T.eq("listing: before the cut, for one", ListText(list),
+        "Wild Leather Leggings: 73s 50c / 2g / 1g 16s 50c / 42s 35c\nWild Leather Vest: 51s 3c / 81s / 28s 99c / 28s 99c")
+    T.eq("listing: grey where a vendor pays more", Color(list[1].cells[2].color) .. ", " .. Color(list[2].cells[2].color),
+        "1 1 1, " .. GREY)
+    T.eq("listing: lowest first", Order(List(both, "sale", true)), "Wild Leather Vest Wild Leather Leggings")
+    local one = { [8211] = World.market(8100), [8212] = World.market(20000, 4) }
+    T.eq("listing: too old is none, and last", ListText(List(one, "sale")),
+        "Wild Leather Vest: 51s 3c / 81s / 28s 99c / 28s 99c\nWild Leather Leggings: 73s 50c / - / 42s 35c / 42s 35c")
+    T.eq("listing: last the other way round too", Order(List(one, "sale", true)), "Wild Leather Vest Wild Leather Leggings")
+    local vendor, rows = World.state({ sales = both })
+    T.eq("listing: known in vendor mode too", V.Listing(rows[LEGGINGS]), 20000)
+    T.eq("listing: but not drawn there", #V.List(vendor, {}, {})[1].cells, 3)
 end)
 
 T.section("list: the dot is only for what the row does not show", function()
@@ -914,7 +937,7 @@ end)
 T.section("auction", function()
     local auction = { mode = "auction", sales = { [8212] = World.market(20000) } }
     local panel = PanelOf(auction, LEGGINGS)
-    T.eq("auction: the boxes", BoxText(panel.cost), "If sold 95g; Reagents 36g 75s (to buy 32g 64s 28c); "
+    T.eq("auction: the boxes", BoxText(panel.cost), "If sold 95g (AH price each 2g); Reagents 36g 75s (to buy 32g 64s 28c); "
         .. "Profit 58g 25s (unsold 21g 17s 50c)")
     T.eq("auction: blue", Color(panel.cost.boxes[1].amountColor) .. ", " .. Color(panel.cost.boxes[3].amountColor), BLUE .. ", " .. BLUE)
     panel = PanelOf(auction, VEST, { n = 1 })

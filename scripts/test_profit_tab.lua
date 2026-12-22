@@ -455,7 +455,7 @@ T.section("Sell to and Min profit", function()
     T.eq("judged once", env.judges, 2)
     local titles = {}
     for i, column in ipairs(head.titles.columns) do titles[i] = column.text end
-    T.eq("auction titles", table.concat(titles, " | "), "Recipe | Cost | If sold | If unsold")
+    T.eq("auction titles", table.concat(titles, " | "), "Recipe | Cost | AH price | If sold | If unsold")
     T.check("auction boxes", sums(window):find("^If sold ") ~= nil, sums(window))
     env.ui.fire(head.sell.buttons.vendor, "OnClick")
     T.eq("back: judged once more", env.judges, 3)

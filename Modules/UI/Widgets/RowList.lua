@@ -132,7 +132,7 @@
 --   with them. Height 40 at least.
 -- "entry" (a recipe of the Profit tab's list): 22 high: icon, text
 --   (the name), mark (true: a small orange dot after the name), suffix (short
---   grey text after that), cells = 3 of { text, color }, right-aligned in
+--   grey text after that), cells = 3 or 4 of { text, color }, right-aligned in
 --   fitted columns (see "Fitted columns"), the last one ENTRY_EDGE from the
 --   right edge (row.cells[i]; a text may be empty). selected = true puts a
 --   quiet light band behind the row (row.selected). A name without the room for one line wraps and
@@ -140,7 +140,8 @@
 --   the caller's `tooltip` lines (on a row with an itemId the item's tooltip
 --   names it, and nothing is added).
 -- "picked" (a recipe of an order): 26 high: icon, text (the name), tag (a
---   small grey plate after it), sub (an orange second line; the row grows
+--   small grey plate after it), info (a grey line under them, may carry colour
+--   codes; it has the row's whole width and the row grows with it), sub (an orange second line; the row grows
 --   with it), stepper = { value, step, onChange } (row.stepper, a
 --   Widgets.CreateStepper), action = { text, onClick } (a text button at the
 --   right end, row.action), recipeId (whose number it is: a row reused for
@@ -155,7 +156,7 @@
 -- of one kind in a render share their column widths. A column is the widest
 -- thing in it (a cell's text with its coins, the line under it, a tick's
 -- room, a box) and 6 pixels of air, and never under its floor.
---   list:SetColumnFloor("entry", { w1, w2, w3 })      kept until set again;
+--   list:SetColumnFloor("entry", { w1, w2, w3[, w4] })   as many as given are drawn; kept until set again;
 --   list:SetColumnFloor("order", { w1, w2, w3, w4 })  what the caller's titles
 --       need. Never set: RowListMetrics.ENTRY_FLOORS (56 each) and
 --       ORDER_FLOORS (36 / 56 / 60 / 60)
@@ -291,6 +292,7 @@ local SWITCH_NAME_FLOOR = 70   -- a name cut to less has the switch under it
 local SWITCH_DROP = 18         -- how far under the name the switch stands then
 local SWITCH_BOTTOM = 3        -- and the room the row keeps under it
 local PICKED_HEIGHT = DEFAULT_HEIGHT.picked
+local INFO_GREY = { 0.7, 0.7, 0.7 }
 local PICKED_ICON = 16
 local PICKED_SUB_TOP = 21      -- the second line's top
 local PICKED_SUB_LINE = 12
@@ -1519,7 +1521,7 @@ KINDS.entry = {
         row.suffix:SetJustifyH("LEFT")
         row.suffix:SetWordWrap(false)
         row.cells = {}
-        for i = 1, 3 do
+        for i = 1, MAX_COLUMNS do
             local cell = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
             cell:SetJustifyH("RIGHT")
             cell:SetWordWrap(false)
@@ -1539,13 +1541,15 @@ KINDS.entry = {
         end
         local widths = row.rowList.columnWidths.entry
         local right = COL_EDGE
-        for i = #row.cells, 1, -1 do
+        for i = #widths + 1, #row.cells do row.cells[i]:Hide() end
+        for i = #widths, 1, -1 do
             local cell, spec = row.cells[i], desc.cells and desc.cells[i]
             cell:ClearAllPoints()
             cell:SetWidth(widths[i])
             cell:SetPoint("RIGHT", row, "RIGHT", -right, 0)
             cell:SetText(Coins(spec and spec.text or ""))
             SetColor(cell, spec and spec.color, { 1, 1, 1 })
+            cell:Show()
             right = right + widths[i]
         end
         local suffixW = 0
@@ -1612,10 +1616,13 @@ KINDS.picked = {
         row.text:SetJustifyH("LEFT")
         row.text:SetWordWrap(false)
         row.tag = MakeTag(row, "well")
+        row.info = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
         row.sub = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
-        row.sub:SetJustifyH("LEFT")
-        row.sub:SetJustifyV("TOP")
-        row.sub:SetWordWrap(true)
+        for _, line in ipairs({ row.info, row.sub }) do
+            line:SetJustifyH("LEFT")
+            line:SetJustifyV("TOP")
+            line:SetWordWrap(true)
+        end
         return row
     end,
     apply = function(row, desc, width, height)
@@ -1675,18 +1682,25 @@ KINDS.picked = {
             row.tag:Hide()
         end
         if full > room then NameInTooltip(row, desc, desc.text) end
-        row.sub:SetText(Coins(desc.sub or ""))
-        if not desc.sub or desc.sub == "" then
-            row.sub:Hide()
-            return height
+        local top = PICKED_SUB_TOP
+        local function Under(line, text, color, lineWidth)
+            line:SetText(Coins(text or ""))
+            if not text or text == "" then
+                line:Hide()
+                return
+            end
+            SetColor(line, nil, color)
+            line:ClearAllPoints()
+            line:SetPoint("TOPLEFT", row, "TOPLEFT", x, -top)
+            line:SetWidth(math.max(20, lineWidth))
+            line:Show()
+            top = top + math.max(PICKED_SUB_LINE, line:GetStringHeight() or 0)
         end
-        SetColor(row.sub, nil, ORANGE)
-        row.sub:ClearAllPoints()
-        row.sub:SetPoint("TOPLEFT", row, "TOPLEFT", x, -PICKED_SUB_TOP)
-        row.sub:SetWidth(math.max(20, width - x - right))
-        row.sub:Show()
-        local subH = math.max(PICKED_SUB_LINE, row.sub:GetStringHeight() or 0)
-        return math.max(height, PICKED_SUB_TOP + subH + PICKED_BOTTOM)
+        Under(row.info, desc.info, INFO_GREY, width - x - 4)
+        -- (Straight under the name it stops at the number.)
+        Under(row.sub, desc.sub, ORANGE, width - x - (desc.info and 4 or right))
+        if top == PICKED_SUB_TOP then return height end
+        return math.max(height, top + PICKED_BOTTOM)
     end,
 }
 
@@ -1772,7 +1786,7 @@ local function FitColumns(list, descriptors)
             local widths = fitted[name]
             if not widths then
                 widths = {}
-                for i = 1, #fit.floors do widths[i] = floors[i] or fit.floors[i] end
+                for i = 1, math.max(#floors, #fit.floors) do widths[i] = floors[i] or fit.floors[i] end
                 fitted[name] = widths
             end
             for i = 1, #widths do

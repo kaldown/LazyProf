@@ -108,7 +108,7 @@ for _, family in ipairs({ "forever", "classic" }) do
         T.check(p .. "docked: TOPLEFT to the profession window's TOPRIGHT",
             pt[1] == "TOPLEFT" and pt[2] == env.anchor and pt[3] == "TOPRIGHT")
         T.eq(p .. "at the client's panel offset", pt[4], family == "forever" and 65 or 10)
-        T.eq(p .. "default width", frame.width, 460)
+        T.eq(p .. "default width", frame.width, 520)
         T.eq(p .. "beside a profession window lower than its minimum: as tall as the minimum", frame.height, 660)
 
         -- A row's tooltip sits beside the window, not on the row.
@@ -380,7 +380,7 @@ for _, family in ipairs({ "forever", "classic" }) do
             "Net cost | 33g 15s 37c | your own stock saves 1g 2s 16c")
         T.eq(p .. "the result's box is the gold one", env.window.costBoxes[3].frame.style, "current")
         T.eq(p .. "the result in the large font", env.window.costBoxes[3].amount.font, "GameFontNormalLarge")
-        T.eq(p .. "default width", env.window.frame.width, 460)
+        T.eq(p .. "default width", env.window.frame.width, 520)
         -- a size saved by an older build is raised (write it in the shape PanelShell:SaveSize writes)
         saveGuideSize(env, 426, 781)
         reopen(env)
@@ -461,6 +461,8 @@ T.section("cost block", function()
     env.stockSaves = 31500
     local sale = { mode = "vendor", values = {}, sources = {} }
     window:Update(W.path({ sale = sale, complete = true, gaps = {} }))
+    window.frame:SetSize(460, 660)   -- at its narrowest
+    window:Layout()
     local lines = W.costTexts(window)
     T.eq("spend, with its two parts", lines[1], "You spend | 14g 30s | reagents 13g 10s | recipes 1g 20s")
     T.eq("what comes back, without a minus", lines[2], "Back from selling | 1g 90s | crafts sold to a vendor")
@@ -1843,7 +1845,7 @@ T.section("states", function()
     env.shell:ResetPositions()
     T.check("reset: saved spot and size forgotten",
         addon.db.profile.panelPositions.guide == nil and addon.db.profile.panelSizes.guide == nil)
-    T.eq("reset: default width back", frame.width, 460)
+    T.eq("reset: default width back", frame.width, 520)
     local pt = frame.points[#frame.points]
     T.check("reset: docked again", pt[2] == env.anchor)
 
@@ -2223,7 +2225,7 @@ T.section("docking and planning order", function()
     local before = boxWidth()
     frame.width, frame.height, frame.left, frame.top = 600, 600, 120, 880
     ui.fire(window.resizeGrip, "OnMouseUp")
-    T.eq("resize: the cost gets the new room", boxWidth(), before + 140)
+    T.eq("resize: the cost gets the new room", boxWidth(), before + 80)
     T.eq("resize: the list follows", window.list.width, 600 - 44)
     T.eq("resize: the spot is saved with the size", addon.db.profile.panelPositions.guide.x, 120)
     env.shell:ResetPositions()

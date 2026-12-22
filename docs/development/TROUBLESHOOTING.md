@@ -367,7 +367,11 @@ Profit where that was Crafts.
 **The list:** only the recipes that leave at least `Min profit` at today's prices, one row each with
 what a craft costs, what it sells for and its profit. A recipe that would need cheaper reagents than
 there are today is not shown. Click a column title to sort by it, again to turn the order around
-(the arrow over the title shows the way); click a row to choose the recipe. A recipe that is in your
+(the arrow over the title shows the way). At `Auction` the columns are `Cost`, `AH price`, `If sold`
+and `If unsold` (what the craft leaves). `AH price` is the auction house's price of ONE item, before
+the cut, so it can be held against what other addons show; grey where a vendor pays more, `-`
+without a listing or with one of three days ago or older. The first box of the chosen recipe counts
+all crafts after the cut and repeats that price under it (`AH price each`). Click a row to choose the recipe. A recipe that is in your
 order carries its number, such as `x50`.
 
 `N without a price` under the list is a fold; click it to open or close it. It holds the recipes
@@ -443,6 +447,10 @@ the three boxes for all of them together, and one reagent table for the whole or
 boxes and switches; a switch there counts for every recipe of the order. The tab's label counts
 them: `Shopping (2)`.
 
+- Under a recipe's name stands what one item of it costs to make at today's prices, the way the
+  order makes it, and what it sells for: `Each: cost 73s 50c, AH price 1g 44s 50c` (before the cut),
+  or `vendor pays` for a recipe added with `Sell to` on `Vendor`. Where a vendor pays more than the
+  auction house it says both; the boxes then count the vendor.
 - The max prices of a recipe are fixed when you add it. New prices move `Price`, the reagents'
   cost and the profit, never a max price or `at max prices`.
 - A reagent two recipes share shows the lower of their max prices; hover it for the recipe that

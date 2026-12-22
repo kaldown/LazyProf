@@ -13,11 +13,13 @@
 --       can be judged." when no row is judged; listFollows = true (V.List draws the
 --       list); nil rows when nothing stands above the list.
 --   V.Unsold(row) -> vendorS - C: what a craft leaves when it does not sell at auction
+--   V.Listing(row) -> copper | nil, counts   the auction house's price of one crafted item,
+--       before the cut, in either mode; counts = false when a vendor pays more
 --   V.AuctionTip() -> text   what selling at auction counts, for that button's tooltip
 --   V.Columns(mode, sort, reversed) -> columns, sortShown, "up" | "down"
 --       for CreateColumnTitles, without widths; "up": the lowest first
---       { key, text, sub, sortable }; keys name, cost, sale, profit (vendor) or name, cost,
---       profit, unsold (auction). A sort the mode has no column for shows as profit,
+--       { key, text, sub, sortable, tooltip }; keys name, cost, sale, profit (vendor) or name,
+--       cost, sale, profit, unsold (auction: there `sale` is V.Listing, for one item). A sort the mode has no column for shows as profit,
 --       and then `reversed` (the other way round than the column starts) does not count.
 --   V.List(state, prefs, ui) -> rows, firstId        state as Profit:TabState gives it;
 --       prefs = { sort, reversed, mode } (mode only when head.mode says none)
@@ -55,11 +57,11 @@
 --       none for a state that is not "ok"
 --   V.LoadingReader(state, rows, priceOf) -> function(itemId) -> bool   whether an item's data
 --       is still on its way, as far as these judged rows wait for it
---   V.Boxes(sum, mode, saleCaption, wanted, plain) -> cost  for CreateSumBoxes; keys sale,
+--   V.Boxes(sum, mode, saleCaption, wanted, plain, listing) -> cost  for CreateSumBoxes; keys sale,
 --       cost, profit. `wanted`: copper all crafts together are to leave (under it the profit is
 --       pale). "-" in all three without a sum, or when something that cannot be bought is
 --       short. saleCaption nil: "Vendor pays" / "If sold". plain: no gold frame for the profit.
---       The notes "to buy", "at max prices" and "unsold" carry a tooltip.
+--       listing: V.Listing's price, a note under the sale. The notes "to buy", "at max prices" and "unsold" carry a tooltip.
 --   V.ReagentColumns(scan, inOrder) -> columns, sortedKey     titles of the reagent table;
 --       inOrder: of the order's, whose max prices are those each recipe was added with
 --   V.Reagents(picks, ways, sum, ctx) -> rows        the reagent table of one recipe or an
@@ -136,8 +138,20 @@ local function Money(copper) return Report().Money(copper) end
 -- A row whose sale is a vendor's: vendor mode, or no auction price counted.
 local function SoldToVendor(row, mode) return mode ~= "auction" or row.saleInfo == nil end
 
+function V.Listing(row)
+    local auction = row.auction
+    if not (auction and auction.listing) then return nil, false end
+    return auction.listing, auction.info ~= nil
+end
+
+local function CutPercent() return math.floor((LazyProf.Constants.AUCTION_CUT or 0) * 100 + 0.5) end
+
+local function ListingTip()
+    return "The auction house's price of one item, before the " .. CutPercent() .. "% cut."
+end
+
 function V.AuctionTip()
-    local cut = math.floor((LazyProf.Constants.AUCTION_CUT or 0) * 100 + 0.5)
+    local cut = CutPercent()
     return "Potential, not sure. Counts the lowest listing less the " .. cut ..
         "% cut; one of an earlier day says so. It cannot tell one stray listing from a market, " ..
         "nor whether yours will sell. Unsold, the deposit is lost."
@@ -194,6 +208,7 @@ local COLUMNS = {
     auction = {
         { key = "name", text = "Recipe", sub = "per craft" },
         { key = "cost", text = "Cost", sortable = true },
+        { key = "sale", text = "AH price", sub = "each", sortable = true },
         { key = "profit", text = "If sold", sortable = true },
         { key = "unsold", text = "If unsold", sortable = true },
     },
@@ -215,6 +230,9 @@ function V.Columns(mode, sort, reversed)
     end
     local up = shown == "cost"
     if reversed and shown == sort then up = not up end
+    if mode == "auction" then
+        columns[3].tooltip = { ListingTip(), "Grey: a vendor pays more, and that is what counts." }
+    end
     return columns, shown, up and "up" or "down"
 end
 
@@ -442,19 +460,21 @@ end
 
 -- The list ------------------------------------------------------------------------
 
-local function SortValue(row, sort)
+local function SortValue(row, sort, mode)
+    if sort == "sale" and mode == "auction" then return (V.Listing(row)) end
     if sort == "cost" then return row.C end
     if sort == "sale" then return row.S end
     if sort == "unsold" then return V.Unsold(row) end
     return row.leaves
 end
 
-local function InOrderOf(sort, direction)
+local function InOrderOf(sort, direction, mode)
     return function(a, b)
         local da, db = Disputed(a), Disputed(b)
         if da ~= db then return db end
-        local va, vb = SortValue(a, sort), SortValue(b, sort)
+        local va, vb = SortValue(a, sort, mode), SortValue(b, sort, mode)
         if va ~= vb then
+            if not (va and vb) then return va ~= nil end   -- without a listing: last
             if direction == "up" then return va < vb end
             return va > vb
         end
@@ -467,7 +487,7 @@ function V.Listed(row) return row.group == "earns" or row.group == "unjudged" en
 
 -- The rows drawn, each part in its order, and the one that leaves most of those that leave
 -- less than Min profit.
-local function Sections(state, sort, direction)
+local function Sections(state, sort, direction, mode)
     local top, unjudged, best = {}, {}, nil
     local more = InOrderOf("profit", "down")
     for _, row in ipairs(state.result and state.result.rows or {}) do
@@ -479,7 +499,7 @@ local function Sections(state, sort, direction)
             best = row
         end
     end
-    table.sort(top, InOrderOf(sort, direction))
+    table.sort(top, InOrderOf(sort, direction, mode))
     table.sort(unjudged, ByName)
     return top, unjudged, best
 end
@@ -489,8 +509,11 @@ local function SureColor(copper, wanted)
 end
 
 local function MoneyCells(row, mode, Z)
+    local none = { text = "-", color = GREY }
+    local listing, counts = V.Listing(row)
+    listing = listing and { text = Money(listing), color = counts and WHITE or GREY } or none
     if row.group == "unjudged" then
-        local none = { text = "-", color = GREY }
+        if mode == "auction" then return { none, listing, none, none } end
         return { none, none, none }
     end
     local cost = { text = Money(row.C), color = WHITE }
@@ -502,7 +525,7 @@ local function MoneyCells(row, mode, Z)
     end
     if mode ~= "auction" then return { cost, { text = Money(row.S), color = WHITE }, profit } end
     local unsold = V.Unsold(row)
-    return { cost, profit, { text = Money(unsold), color = unsold < 0 and RED or GREEN } }
+    return { cost, listing, profit, { text = Money(unsold), color = unsold < 0 and RED or GREEN } }
 end
 
 local function RecipeName(recipe) return recipe.name or ("recipe " .. recipe.id) end
@@ -537,7 +560,7 @@ function V.List(state, prefs, ui)
             onClick = function() if ui.onRow then ui.onRow(id) end end,
         }
     end
-    local top, unjudged, best = Sections(state, sort, direction)
+    local top, unjudged, best = Sections(state, sort, direction, mode)
     if #top == 0 and best and (head.loading or 0) == 0 then
         local text = (Z > 0 and "Nothing leaves " .. Money(Z) or "Nothing earns") .. " at today's prices"
             .. (mode == "auction" and ", even if it sells." or ".")
@@ -572,9 +595,10 @@ local AT_MAX_TIP = "The profit if every reagent costs its max price. "
     .. "Pay at most the max prices and you keep at least this."
 local UNSOLD_TIP = "What the vendor's price leaves if it does not sell."
 
-function V.Boxes(sum, mode, saleCaption, wanted, plain)
+function V.Boxes(sum, mode, saleCaption, wanted, plain, listing)
     local auction = mode == "auction"
     local sale = { key = "sale", caption = saleCaption or (auction and "If sold" or "Vendor pays"), notes = {} }
+    if listing then sale.notes[1] = { label = "AH price each", amount = Money(listing), tooltip = ListingTip() } end
     local cost = { key = "cost", caption = "Reagents", notes = {} }
     local profit = { key = "profit", caption = "Profit", strong = true, plain = plain or nil, notes = {} }
     local boxes = { sale, cost, profit }
@@ -1092,7 +1116,8 @@ function V.Panel(state, row, ui)
         id = id, itemId = output, icon = output and ui.icon and ui.icon(output) or nil, name = recipeNames[id],
         tooltip = NoteLines(notes, { { recipeNames[id] } }), note = notes[1] and notes[1].text or nil,
         n = n, step = step, mode = mode, inOrder = inOrder,
-        cost = V.Boxes(sum, toVendor and "vendor" or "auction", nil, n * (head.minLeave or 0), true),
+        cost = V.Boxes(sum, toVendor and "vendor" or "auction", nil, n * (head.minLeave or 0), true,
+            mode == "auction" and V.Listing(row) or nil),
         titles = titles, titlesSorted = sorted, rows = rows, button = button, plan = live, ways = ways, sum = sum,
     }
 end

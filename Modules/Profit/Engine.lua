@@ -5,7 +5,9 @@
 -- addon; everything arrives in `ctx`.
 --
 --   E.Frac(n, d), E.Add(a, b), E.Mul(a, b), E.Lcm(a, b)   exact fractions { n, d }
---   E.Sale(R, ctx) -> { S, vendorS, note, disagree, loading, info }
+--   E.Sale(R, ctx) -> { S, vendorS, note, disagree, loading, info, listing }
+--       listing: at auction, the market price of one item before the cut, also where the
+--       vendor's price counts instead; nil when there is none or it is too old to count
 --   E.TooOld(info, ctx) -> whether a market price is too old to use
 --   E.Tree(R, ctx) -> { leaves, made, mixed, choices, missing }
 --   E.Cost(tree)   -> { batch, F_b, M_b } (nil while something is missing)
@@ -92,7 +94,7 @@
 --                hold the same `ways`, so an option leads back to itself: never walk one
 --                as plain nested data. The stock was not looked at for the way not taken:
 --                its maker may need a bound reagent the player has too few of.
---   auction      { S, vendorS, note, info, disagree }: E.Sale at the auction house,
+--   auction      { S, vendorS, note, info, disagree, listing }: E.Sale at the auction house,
 --                whatever ctx.mode is; nil while the crafted item is loading.
 --
 -- Sources that disagree: `leavesDearer` is what a craft leaves with every reagent of
@@ -189,6 +191,7 @@ function E.Sale(R, ctx)
         result.note = "too old"
         return result
     end
+    result.listing = info.price
     local auctionS = math.floor(info.price * (100 - ctx.cutPercent) / 100) * qmin
     if auctionS <= vendorS then
         result.note = "below vendor"
@@ -203,7 +206,8 @@ end
 local function AuctionSale(R, ctx)
     local sale = E.Sale(R, setmetatable({ mode = "auction" }, { __index = ctx }))
     if sale.loading then return nil end
-    return { S = sale.S, vendorS = sale.vendorS, note = sale.note, info = sale.info, disagree = sale.disagree }
+    return { S = sale.S, vendorS = sale.vendorS, note = sale.note, info = sale.info, disagree = sale.disagree,
+             listing = sale.listing }
 end
 
 ---------------------------------------------------------------------------

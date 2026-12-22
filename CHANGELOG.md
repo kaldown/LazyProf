@@ -8,11 +8,13 @@ All notable changes to LazyProf will be documented in this file.
 
 - `/lp diag profit` (WoW Forever): which of your learned recipes earn when the reagents are bought and the result is sold to a vendor or at the auction house, with the most worth paying per reagent.
 - A Profit tab (WoW Forever, always there for a profession you have): the recipes you know with what a craft costs, sells for and leaves; click a column title to sort, click it again to turn the order around. Choose a recipe and a number of crafts to see what they sell for, what the reagents cost, what you still have to buy, and one max price per reagent: buy every unit at or under it and each craft still leaves your Min profit. Sell to a vendor (sure) or at auction (if it sells).
+- "Sell to: Auction" shows the auction house's price of one item in a column of its own, before the auction house's cut, so you can hold it against the prices other addons show. In the shopping order every recipe says what one costs to make and what it sells for.
 - Min profit filters the list: only the recipes that leave it at today's prices are shown, so a max price is never under today's price. When none does, the list says so and names the recipe that comes closest. Recipes without a price are in a fold of their own.
 - A reagent you can buy or make has a Buy / Make switch. Under its price stands what making one costs, green when that is cheaper than buying it. On Make its materials are listed under it, each with its own max price.
 - A shopping order: "Add N to Shopping" puts a recipe on the Shopping tab with the totals for the whole order and one reagent table. Its max prices are fixed when the recipe is added and do not move with new prices. At a vendor, the merchant panel offers the order's vendor reagents.
 - The time of the last price update stands under the Price column's title.
 - A price of your own for a reagent: every price you can type stands in a box; click it and type an amount. It is kept per auction house and counts only for buying.
+- The LazyProf window opens a little wider. A size you set yourself is kept.
 - At a profession's skill cap the window shows Profit and Shopping and no Crafts tab.
 - Shift-click an item anywhere in the LazyProf window (a recipe, a reagent, its price, a pattern to learn) to put it into the open chat line or, with the auction house open, into its search box.
 - A setting "Keep it open when the profession window closes" (Display, off by default): the LazyProf window stays where it is, so you can take your list to the auction house, the bank or a vendor. Close it with its own close button.

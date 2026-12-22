@@ -72,6 +72,11 @@ local function PickText(picks)
     end
     return table.concat(out, "; ")
 end
+local function Each(data)
+    local out = {}
+    for i, row in ipairs(data.picks) do out[i] = (row.info or "none"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") end
+    return table.concat(out, "; ")
+end
 local function TableText(rows)
     local out = {}
     for i, row in ipairs(rows) do
@@ -324,6 +329,29 @@ T.section("sold at auction", function()
     end
     local data = Drawn(Both(), { mode = "auction", sales = sales })
     T.eq("added for a vendor stays there", data.cost.boxes[1].caption .. " " .. data.cost.boxes[1].amount, "Vendor pays 73g 92s 90c")
+    T.eq("each: before the cut, for one", Each(Drawn(order, { sales = sales })),
+        "Each: cost 73s 50c, AH price 2g; Each: cost 51s 3c, vendor pays 80s 2c")
+    T.eq("each: a vendor pays more", Each(Drawn(order, { sales = { [8212] = World.market(9000) } })),
+        "Each: cost 73s 50c, AH price 90s, vendor pays 1g 15s 85c; Each: cost 51s 3c, vendor pays 80s 2c")
+    T.eq("each: no listing", Each(Drawn(order)),
+        "Each: cost 73s 50c, AH price -, vendor pays 1g 15s 85c; Each: cost 51s 3c, vendor pays 80s 2c")
+    T.eq("each: a reagent without a price", Each(Drawn(order, { sales = sales, prices = { [8153] = false } })),
+        "Each: cost -, AH price 2g; Each: cost -, vendor pays 80s 2c")
+    T.eq("each: nothing judged", Each(Drawn(order, { judge = { LEGGINGS } })),
+        "Each: cost 73s 50c, AH price -, vendor pays 1g 15s 85c; none")
+    order.ways = { [HIDE] = "buy" }
+    T.eq("each: the way the order goes", Each(Drawn(order, { sales = sales })),
+        "Each: cost 76s 36c, AH price 2g; Each: cost 52s 46c, vendor pays 80s 2c")
+    order.ways = { [HIDE] = "make" }
+    -- a craft of three: everything is for one of them
+    do
+        local three = World.recipe(900, 8212, 3, { { 4304, 2 } }, { name = "Three" })
+        local world = { recipes = { three }, judge = { 900 }, sales = sales, facts = { [8212] = { sell = 100, bind = 0 } } }
+        local _, made = World.state(world)
+        T.eq("each: of a craft of three", Each(Drawn(OrderOf(made, {}, { 900, 4, "auction" }), world)),
+            "Each: cost " .. LazyProf.ProfitReport.Money(math.ceil(2 * World.priceNow(select(3, World.state(world)))(4304) / 3))
+            .. ", AH price 2g")
+    end
     data = Drawn(order, { judge = { LEGGINGS } })
     T.eq("no sum: still its word", BoxText(data.cost), "Sells for -; Reagents -; Profit -")
 end)

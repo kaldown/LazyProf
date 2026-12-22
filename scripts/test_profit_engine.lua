@@ -141,6 +141,13 @@ T.section("sale", function()
     T.check("sale: auction value of a craft of three, rounded per item",
         a3.S == 948 and a3.vendorS == 300 and a3.note == nil, a3.S)
 
+    -- the price of one item, before the cut, to hold against other addons' prices
+    T.eq("sale: the listing", a.listing, 15000)
+    T.eq("sale: of one item, a craft of three", a3.listing, 333)
+    T.eq("sale: the listing where a vendor pays more", b.listing, 12000)
+    T.check("sale: none when bound, too old, not listed or sold to a vendor",
+        c.listing == nil and d.listing == nil and n.listing == nil and s.listing == nil)
+
     -- 100 less 5% is exactly the vendor's 95: the sure sale counts
     local same = E.Sale(three, Ctx({ mode = "auction", market = { [78] = market(100) },
         facts = { [78] = { sell = 95, bind = 0 } } }))
