@@ -7,22 +7,30 @@
 --   sums:Fill(cost)                    put a sum in; everything is made as it
 --                                      is needed and hidden when it is not.
 --                                      `cost` as Views.CostBoxes gives it:
---     boxes       { key, caption, amount, amountColor, strong, notes }
+--     boxes       { key, caption, amount, amountColor, strong, plain, notes }
 --                 key     picks the box's share of the row (WEIGHTS)
 --                 strong  the result: the gold box, its amount in the total
 --                         font when that fits
+--                 plain   beside strong: the frame and the grey caption of the
+--                         other boxes, the amount still large
 --                 notes   { label, amount } (label left, amount right, on a
 --                         line of its own when both do not fit) or { text }
---                         (wraps)
+--                         (wraps). Either may carry
+--                         amountColor  { r, g, b } of its amount (else grey)
+--                         tooltip      a text, shown over the note's line as
+--                                      one wrapped white line
 --     operators   the signs, one between two boxes
 --     footnotes   { text, color }
 --   sums:Layout(left, top, width)      place what was filled in last, `left`
 --                                      and `top` (downwards) from the parent's
 --                                      top left corner; returns its height
 --                                      (0 without a box)
---   sums.boxes[i]      { frame, caption, amount, notes = { { label, amount } } }
+--   sums:SetTooltipAnchor(frame)       the notes' tooltips go right of that
+--                                      frame (default: right of the note)
+--   sums.boxes[i]      { frame, caption, amount, notes = { { label, amount, hover } } }
 --                      (a note that is only a text uses its label; its amount
---                      is hidden)
+--                      is hidden. hover: the mouse area of a note with a
+--                      tooltip, made when one is first needed, else hidden)
 --   sums.operators[i]  the sign after box i
 --   sums.footnotes[i]  footnote i
 --
@@ -97,6 +105,27 @@ local function Note(box, index)
     return note
 end
 
+-- The mouse area over a note with a tooltip (note.tooltip).
+local function NoteHover(self, box, note)
+    if note.hover then return note.hover end
+    local hover = CreateFrame("Frame", nil, box.frame)
+    hover:EnableMouse(true)
+    hover:SetScript("OnEnter", function(owner)
+        if self.tooltipAnchor then
+            GameTooltip:SetOwner(owner, "ANCHOR_NONE")
+            GameTooltip:SetPoint("TOP", owner, "TOP", 0, 0)
+            GameTooltip:SetPoint("LEFT", self.tooltipAnchor, "RIGHT", 2, 0)
+        else
+            GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+        end
+        GameTooltip:AddLine(Widgets.Coins(note.tooltip), 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    hover:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    note.hover = hover
+    return hover
+end
+
 -- A font string of the parent (a sign between boxes, a footnote), from
 -- `list`, made the first time it is needed.
 local function Text(self, list, index, font)
@@ -116,9 +145,10 @@ function SumBoxes:Fill(cost)
 
     for i, data in ipairs(cost.boxes) do
         local box = Box(self, i)
-        box.frame:SetStyle(data.strong and "current" or "plain")
+        local gold = data.strong and not data.plain
+        box.frame:SetStyle(gold and "current" or "plain")
         box.caption:SetText(Coins(data.caption or ""))
-        SetColor(box.caption, data.strong and GOLD or GREY)
+        SetColor(box.caption, gold and GOLD or GREY)
         box.amount:SetText(Coins(data.amount or ""))
         for n, item in ipairs(data.notes) do
             local note = Note(box, n)
@@ -134,12 +164,19 @@ function SumBoxes:Fill(cost)
                 note.amount:Show()
             end
             SetColor(note.label, GREY)
-            SetColor(note.amount, GREY)
+            SetColor(note.amount, item.amountColor or GREY)
             note.label:Show()
+            note.tooltip = item.tooltip
+            if item.tooltip then
+                NoteHover(self, box, note):Show()
+            elseif note.hover then
+                note.hover:Hide()
+            end
         end
         for n = #data.notes + 1, #box.notes do
             box.notes[n].label:Hide()
             box.notes[n].amount:Hide()
+            if box.notes[n].hover then box.notes[n].hover:Hide() end
         end
         box.frame:Show()
     end
@@ -175,6 +212,7 @@ end
 -- it, else in the strong font. A note's label is at the left and its amount
 -- at the right; when both do not fit the inside, the amount goes on a line
 -- of its own, right-aligned. A note that is only a text wraps. Nothing is cut.
+-- A note's mouse area covers all of its lines, the inside of the box wide.
 -- (Measured with GetUnboundedStringWidth, and with GetStringHeight
 -- once a width is set and wrapping is on: WoW Forever,
 -- Blizzard_APIDocumentationGenerated/SimpleFontStringAPIDocumentation.lua:398,
@@ -205,7 +243,7 @@ local function LayoutBox(box, data, width)
     y = y + line + SPACING
 
     for n, item in ipairs(data.notes) do
-        local note = box.notes[n]
+        local note, noteTop = box.notes[n], y
         note.label:ClearAllPoints()
         note.amount:ClearAllPoints()
         note.label:SetWidth(inner)
@@ -220,6 +258,11 @@ local function LayoutBox(box, data, width)
             end
             note.amount:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -PAD_X, -y)
             y = y + LINE + SPACING
+        end
+        if item.tooltip then
+            note.hover:ClearAllPoints()
+            note.hover:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD_X, -noteTop)
+            note.hover:SetSize(inner, y - SPACING - noteTop)
         end
     end
     return y - SPACING + PAD_Y
@@ -281,6 +324,10 @@ function SumBoxes:Layout(left, top, width)
         y = y - SPACING
     end
     return y - top
+end
+
+function SumBoxes:SetTooltipAnchor(frame)
+    self.tooltipAnchor = frame
 end
 
 function Widgets.CreateSumBoxes(parent)

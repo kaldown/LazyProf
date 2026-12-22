@@ -10,7 +10,9 @@ package.path = "./?.lua;" .. package.path
 local fakeui = require("scripts.lib.fakeui")
 local T = require("scripts.lib.check").new()
 
-local function load(family)
+-- (`kit`: with the kit, which the button group and the stepper draw with; the
+-- rows then show money as coins.)
+local function load(family, kit)
     local ui = fakeui.install({ family = family })
     local addon = { ClientFamily = family, Widgets = {} }
     for _, path in ipairs({
@@ -22,6 +24,7 @@ local function load(family)
     }) do
         assert(loadfile(path))("LazyProf", addon)
     end
+    if kit then assert(loadfile("Modules/UI/Widgets/Kit.lua"))("LazyProf", addon) end
     return ui, addon.Widgets
 end
 
@@ -406,7 +409,7 @@ for _, family in ipairs({ "forever", "classic" }) do
 end
 
 T.section("controls", function()
-    local ui, W = load("forever")
+    local ui, W = load("forever", true)
     local parent = CreateFrame("Frame", nil, UIParent)
 
     -- Button group
@@ -415,53 +418,34 @@ T.section("controls", function()
         { text = "Cheapest", value = "cheapest", width = 72, tooltip = "Least gold" },
         { text = "Fastest", value = "fastest", width = 64 },
     }, function(v) picked[#picked + 1] = v end)
-    T.eq("group: one stock button per option", group.buttons.cheapest.template, "UIPanelButtonTemplate")
+    T.check("group: one quiet button per option, never the red stock one", #group.list == 2
+        and group.buttons.cheapest.template == "BackdropTemplate" and group.buttons.fastest.template == "BackdropTemplate")
     T.eq("group: explicit widths", group.buttons.cheapest.width, 72)
     T.eq("group: frame as wide as its buttons", group.frame.width, 136)
     group:SetSelected("cheapest")
-    T.eq("group: the selected button is held pushed", group.buttons.cheapest.buttonState, "PUSHED")
-    T.eq("group: the other is normal", group.buttons.fastest.buttonState, "NORMAL")
+    T.eq("group: the selected button is selected", group.buttons.cheapest.selected, true)
+    T.eq("group: the other is not", group.buttons.fastest.selected, false)
     T.eq("group: SetSelected does not call back", #picked, 0)
     ui.fire(group.buttons.fastest, "OnClick")
     T.eq("group: a click selects", group:GetSelected(), "fastest")
     T.eq("group: and calls back with the value", table.concat(picked, ","), "fastest")
-    T.eq("group: the old one is released", group.buttons.cheapest.buttonState, "NORMAL")
+    T.eq("group: the old one is released", group.buttons.cheapest.selected, false)
+    T.eq("group: the new one is selected", group.buttons.fastest.selected, true)
     ui.fire(group.buttons.fastest, "OnClick")
     T.eq("group: clicking the selected one does not call back again", #picked, 1)
-    T.eq("group: and it stays held", group.buttons.fastest.buttonState, "PUSHED")
+    T.eq("group: and it stays selected", group.buttons.fastest.selected, true)
     ui.fire(group.buttons.cheapest, "OnEnter")
     T.check("group: tooltip text", ui.tooltip:Text():find("Least gold", 1, true) ~= nil)
 
-    -- The selected one must be unmistakable: full strength, highlight held,
-    -- white text; the other one dimmed.
-    T.eq("group: the selected button at full strength", group.buttons.fastest.alpha, 1)
-    T.check("group: its highlight is held", group.buttons.fastest.highlightLocked == true)
+    -- The selected one must be unmistakable: a lighter plate and white text;
+    -- the other one dark with grey text.
+    local function light(button) return button.backdropColor[1] + button.backdropColor[2] + button.backdropColor[3] end
+    T.check("group: the selected plate is lighter", light(group.buttons.fastest) > light(group.buttons.cheapest))
     T.eq("group: its text is white", group.buttons.fastest.normalFont, "GameFontHighlight")
-    T.eq("group: the other button is dimmed", group.buttons.cheapest.alpha, 0.55)
-    T.check("group: without a held highlight", group.buttons.cheapest.highlightLocked == false)
-    T.eq("group: and keeps the stock text colour", group.buttons.cheapest.normalFont, "GameFontNormal")
+    T.eq("group: the other's is grey", group.buttons.cheapest.normalFont, "GameFontDisable")
     group:SetSelected("cheapest")
-    T.eq("group: the look follows the selection", group.buttons.cheapest.alpha .. "," .. group.buttons.fastest.alpha, "1,0.55")
-    group:SetSelected("fastest")
-
-    -- The stock button draws "pressed" by swapping its three art pieces, and
-    -- puts the "up" art back on release and on show: the selected button is
-    -- given the "down" art again after each.
-    for _, button in ipairs(group.list) do
-        for _, key in ipairs({ "Left", "Middle", "Right" }) do rawset(button, key, ui.newRegion("Texture", button)) end
-    end
-    group:SetSelected("fastest")
-    T.eq("group: the selected button gets the pressed art", group.buttons.fastest.Left.texture, "Interface\\Buttons\\UI-Panel-Button-Down")
-    T.eq("group: all three pieces", group.buttons.fastest.Right.texture, "Interface\\Buttons\\UI-Panel-Button-Down")
-    T.eq("group: the other button gets the normal art", group.buttons.cheapest.Middle.texture, "Interface\\Buttons\\UI-Panel-Button-Up")
-    group.buttons.fastest.Left.texture = "Interface\\Buttons\\UI-Panel-Button-Up"   -- what the template does on release
-    ui.fire(group.buttons.fastest, "OnMouseUp")
-    T.eq("group: pressed art back after the mouse is released", group.buttons.fastest.Left.texture, "Interface\\Buttons\\UI-Panel-Button-Down")
-    group.buttons.fastest.Left.texture = "Interface\\Buttons\\UI-Panel-Button-Up"   -- and on show
-    ui.fire(group.buttons.fastest, "OnShow")
-    T.eq("group: pressed art back after the button is shown again", group.buttons.fastest.Left.texture, "Interface\\Buttons\\UI-Panel-Button-Down")
-    ui.fire(group.buttons.cheapest, "OnMouseUp")
-    T.eq("group: an unselected button keeps the normal art", group.buttons.cheapest.Left.texture, "Interface\\Buttons\\UI-Panel-Button-Up")
+    T.check("group: the look follows the selection", light(group.buttons.cheapest) > light(group.buttons.fastest)
+        and group.buttons.cheapest.normalFont == "GameFontHighlight" and group.buttons.fastest.normalFont == "GameFontDisable")
 
     -- Amount input: any text (an amount like "1g 50s"), committed on Enter
     -- only, kept when the callback says so.
@@ -1103,7 +1087,7 @@ end
 -- The number box between [-] and [+]: follows the typing without Enter, and
 -- a redraw never takes away what is being typed.
 T.section("stepper", function()
-    local ui, W = load("forever")
+    local ui, W = load("forever", true)
     local parent = CreateFrame("Frame", nil, UIParent)
     local calls, onChange = {}, nil
     local stepper = W.CreateStepper(parent, function(n)
@@ -1119,6 +1103,8 @@ T.section("stepper", function()
     T.check("stepper: one frame on the parent", stepper.parent == parent and box.parent == stepper
         and stepper.minus.parent == stepper and stepper.plus.parent == stepper)
     T.eq("stepper: the buttons' texts", stepper.minus.text .. " " .. stepper.plus.text, "- +")
+    T.check("stepper: quiet buttons, never selected", stepper.minus.template == "BackdropTemplate"
+        and stepper.plus.template == "BackdropTemplate" and stepper.minus.selected == false and stepper.plus.selected == false)
     T.check("stepper: digits only, four, no auto focus", box.numeric == true and box.maxLetters == 4 and box.autoFocus == false)
     T.check("stepper: a size of its own", stepper.width > 0 and stepper.height > 0)
 
@@ -1232,6 +1218,7 @@ T.section("stepper", function()
     stepper:Set(8)
     ui.fire(stepper.plus, "OnClick")
     T.eq("stepper: no step given is 1", stepper:Get(), 9)
+    T.check("stepper: a pressed button is not selected", stepper.plus.selected == false)
     -- A button pressed while the box still has the keyboard.
     box:SetFocus()
     for _, key in ipairs({ "5", "0" }) do box:type(key) end

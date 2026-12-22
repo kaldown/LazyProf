@@ -1,12 +1,12 @@
 -- Modules/UI/Widgets/Controls.lua
--- Small stock controls for the LazyProf window, built from templates every
--- supported client has (WoW Forever: Blizzard UI source, 1.60.1,
--- Interface/AddOns/Blizzard_SharedXML: UIPanelButtonTemplate
--- Mainline/SharedUIPanelTemplates.xml:315, UICheckButtonTemplate
+-- Small controls for the LazyProf window, built from templates every supported
+-- client has (WoW Forever: Blizzard UI source, 1.60.1,
+-- Interface/AddOns/Blizzard_SharedXML: UICheckButtonTemplate
 -- Shared/Button/CheckButtonTemplates.xml:50, InputBoxTemplate
--- Shared/InputBox/InputBoxTemplates.xml:70; SetResizeBounds, SetButtonState,
--- LockHighlight, SetHitRectInsets, SetChecked, SetNumeric and SetMaxLetters
--- are in the client's widget API dump). No family split is needed here.
+-- Shared/InputBox/InputBoxTemplates.xml:70; SetResizeBounds, SetHitRectInsets,
+-- SetChecked, SetNumeric and SetMaxLetters are in the client's widget API
+-- dump) and from the quiet buttons of Widgets/Kit.lua (the button group,
+-- [-] and [+]). No family split is needed here.
 --
 --   Widgets.SetResizeBounds(frame, minW, minH, maxW, maxH)
 --   Widgets.CreateResizeGrip(frame, onDone)
@@ -76,53 +76,16 @@ function Widgets.CreateResizeGrip(frame, onDone)
     return grip
 end
 
--- Two or three stock buttons in a row, one of them shown selected: held in
--- its pushed state with its highlight on and white text, while the others
--- are dimmed. Clicking another selects it and calls onSelect(value).
+-- Two or three quiet buttons (Widgets/Kit.lua) in a row, one of them shown
+-- selected. Clicking another selects it and calls onSelect(value).
+local GROUP_HEIGHT = 22
 local ButtonGroup = {}
 ButtonGroup.__index = ButtonGroup
-
--- The stock panel button has no pushed texture of its own: its three art
--- pieces (Left / Middle / Right) are swapped to the "down" art while the
--- mouse is held and back to "up" on release and on show (WoW Forever:
--- Blizzard_SharedXML/SecureUIPanelTemplates.lua:44-67). The selected button
--- is therefore given the "down" art here, again after each of those.
-local BUTTON_UP = "Interface\\Buttons\\UI-Panel-Button-Up"
-local BUTTON_DOWN = "Interface\\Buttons\\UI-Panel-Button-Down"
--- The pressed art alone does not tell the two apart at a glance, so the
--- selected button also gets the white font and the others are dimmed
--- (generic calls: SetNormalFontObject, WoW Forever Blizzard_APIDocumentationGenerated/
--- SimpleButtonAPIDocumentation.lua:423; SetAlpha, SimpleRegionAPIDocumentation.lua:123;
--- font objects GameFontHighlight / GameFontNormal,
--- Blizzard_Fonts_Shared/Shared/FontStyles.xml:62, 50).
-local SELECTED_FONT = "GameFontHighlight"
-local UNSELECTED_FONT = "GameFontNormal"
-local UNSELECTED_ALPHA = 0.55
-
-local function ApplyButtonArt(button, selected)
-    if selected then
-        button:SetButtonState("PUSHED", true)
-        button:LockHighlight()
-    else
-        button:SetButtonState("NORMAL")
-        button:UnlockHighlight()
-    end
-    local font = selected and SELECTED_FONT or UNSELECTED_FONT
-    button:SetNormalFontObject(_G[font] or font)
-    button:SetAlpha(selected and 1 or UNSELECTED_ALPHA)
-    local art = selected and BUTTON_DOWN or BUTTON_UP
-    for _, key in ipairs({ "Left", "Middle", "Right" }) do
-        local piece = rawget(button, key)
-        if type(piece) == "table" and piece.SetTexture then
-            piece:SetTexture(art)
-        end
-    end
-end
 
 function ButtonGroup:SetSelected(value)
     self.selected = value
     for _, button in ipairs(self.list) do
-        ApplyButtonArt(button, button.value == value)
+        Widgets.SetQuietSelected(button, button.value == value)
     end
 end
 
@@ -139,32 +102,23 @@ function Widgets.CreateButtonGroup(parent, options, onSelect)
     group.frame = CreateFrame("Frame", nil, parent)
     local x = 0
     for _, option in ipairs(options) do
-        local button = CreateFrame("Button", nil, group.frame, "UIPanelButtonTemplate")
         local width = option.width or 70
-        button:SetSize(width, 22)
+        local button = Widgets.CreateQuietButton(group.frame, option.text, width, GROUP_HEIGHT)
         button:SetPoint("LEFT", group.frame, "LEFT", x, 0)
-        button:SetText(option.text)
         button.value = option.value
         button:SetScript("OnClick", function()
-            if group.selected == option.value then
-                group:SetSelected(option.value)   -- the click released it; hold it again
-                return
-            end
+            if group.selected == option.value then return end
             group:SetSelected(option.value)
             Sound("IG_MAINMENU_OPTION_CHECKBOX_ON")
             onSelect(option.value)
         end)
         button:SetScript("OnEnter", function(self) ShowTextTooltip(self, option.tooltip and option.text, option.tooltip) end)
         button:SetScript("OnLeave", function() GameTooltip:Hide() end)
-        -- The template puts the "up" art back on release and on show.
-        local function reapply(self) ApplyButtonArt(self, group.selected == option.value) end
-        button:HookScript("OnMouseUp", reapply)
-        button:HookScript("OnShow", reapply)
         group.buttons[option.value] = button
         group.list[#group.list + 1] = button
         x = x + width
     end
-    group.frame:SetSize(x, 22)
+    group.frame:SetSize(x, GROUP_HEIGHT)
     return group
 end
 
@@ -493,10 +447,8 @@ function Widgets.CreateStepper(parent, onChange)
         onChange(n)
     end
     local function StepButton(text, point, target)
-        local button = CreateFrame("Button", nil, stepper, "UIPanelButtonTemplate")
-        button:SetSize(STEPPER_BUTTON, STEPPER_HEIGHT)
+        local button = Widgets.CreateQuietButton(stepper, text, STEPPER_BUTTON, STEPPER_HEIGHT)
         button:SetPoint(point, stepper, point, 0, 0)
-        button:SetText(text)
         button:SetScript("OnClick", function() StepTo(target(stepper.value, stepper.step)) end)
         return button
     end

@@ -1183,6 +1183,96 @@ section("sum boxes", function()
         and not sums.operators[1].shown)
 end)
 
+section("sum boxes: a plain result, notes with a colour and a tooltip", function()
+    local ui, W, parent = loadKit()
+    local sums = W.CreateSumBoxes(parent)
+    local GOLD = { 1, 0.82, 0 }
+    local function fill(plain, note)
+        sums:Fill({
+            boxes = { { key = "profit", caption = "Profit", amount = "1g", strong = true, plain = plain, notes = { note } } },
+            operators = {}, footnotes = {},
+        })
+        sums:Layout(0, 0, 300)
+        return sums.boxes[1], sums.boxes[1].notes[1]
+    end
+    local function rgb(color) return table.concat({ color[1], color[2], color[3] }, ",") end
+
+    local box, note = fill(nil, { label = "at max prices", amount = "5g" })
+    check("strong: the gold box", box.frame.style == "current", box.frame.style)
+    check("strong: its caption gold", rgb(box.caption.color) == "1,0.82,0", rgb(box.caption.color))
+    check("strong: the large amount", box.amount.font == "GameFontNormalLarge", box.amount.font)
+    check("note: grey without a colour of its own", rgb(note.amount.color) == "0.7,0.7,0.7", rgb(note.amount.color))
+    check("note: no mouse area without a tooltip", not (note.hover and note.hover.shown))
+
+    box, note = fill(true, { label = "at max prices", amount = "5g", amountColor = GOLD, tooltip = "Pay at most 5g." })
+    check("strong, plain: the plain frame", box.frame.style == "plain", box.frame.style)
+    check("strong, plain: the grey caption", rgb(box.caption.color) == "0.7,0.7,0.7", rgb(box.caption.color))
+    check("strong, plain: the large amount stays", box.amount.font == "GameFontNormalLarge", box.amount.font)
+    check("note: the amount in its colour, the label grey",
+        rgb(note.amount.color) == "1,0.82,0" and rgb(note.label.color) == "0.7,0.7,0.7", rgb(note.amount.color))
+    local hover = note.hover
+    check("note: a mouse area with a tooltip", hover and hover.shown and hover.mouse == true)
+    check("note: over its line, the inside of the box wide", hover.width == box.frame.width - 16 and hover.height == 12
+        and hover.points[1][5] == note.label.points[1][5], hover.width .. " x " .. hover.height)
+    ui.fire(hover, "OnEnter")
+    local line = ui.tooltip.lines[1]
+    check("note: one line on enter, its money as coins", ui.tooltip.shown and #ui.tooltip.lines == 1
+        and ui.tooltip:Text() == W.Coins("Pay at most 5g."), ui.tooltip:Text())
+    check("note: white and wrapped", line.r == 1 and line.g == 1 and line.b == 1 and line.wrap == true)
+    check("note: beside the note by default", ui.tooltip.owner == hover and ui.tooltip.anchor == "ANCHOR_RIGHT")
+    ui.fire(hover, "OnLeave")
+    check("note: gone on leave", ui.tooltip.shown == false)
+
+    local window = CreateFrame("Frame", nil, UIParent)
+    sums:SetTooltipAnchor(window)
+    ui.fire(hover, "OnEnter")
+    local beside
+    for _, point in ipairs(ui.tooltip.points) do
+        if point[1] == "LEFT" and point[2] == window and point[3] == "RIGHT" then beside = true end
+    end
+    check("note: right of the frame given", ui.tooltip.anchor == "ANCHOR_NONE" and beside)
+    ui.fire(hover, "OnLeave")
+
+    -- Label and amount too wide for one line: the area covers both lines.
+    box, note = fill(true, { label = string.rep("long ", 8), amount = "8888g 88s 88c", tooltip = "x" })
+    check("note: the area covers an amount on a line of its own", note.hover.height == 26, tostring(note.hover.height))
+
+    box, note = fill(nil, { label = "unsold", amount = "1s" })
+    check("note: used again without a tooltip: no mouse area, no colour", note.hover.shown == false
+        and rgb(note.amount.color) == "0.7,0.7,0.7")
+    check("strong again after plain: the gold box and caption", box.frame.style == "current" and rgb(box.caption.color) == "1,0.82,0")
+    fill(nil, { label = "to buy", amount = "1s", tooltip = "y" })
+    fill(nil, nil)
+    check("note: a note no longer there leaves no mouse area", note.hover.shown == false)
+end)
+
+section("quiet button", function()
+    local ui, W, parent = loadKit()
+    local button = W.CreateQuietButton(parent, "Buy", 34, 16)
+    check("quiet: text and size as asked", button.text == "Buy" and button.width == 34 and button.height == 16
+        and button.parent == parent)
+    check("quiet: drawn, no red stock art", button.template == "BackdropTemplate")
+    check("quiet: not selected at first", button.selected == false)
+    check("quiet: a low one in the small font", button.normalFont == "GameFontDisableSmall", tostring(button.normalFont))
+    check("quiet: a full-size one in the normal font",
+        W.CreateQuietButton(parent, "Vendor", 70, 22).normalFont == "GameFontDisable")
+    local dark, edge = button.backdropColor, button.backdropBorderColor
+    W.SetQuietSelected(button, true)
+    check("quiet: selected: lighter plate and border, white text", button.selected == true
+        and button.backdropColor[1] > dark[1] and button.backdropBorderColor[1] > edge[1]
+        and button.normalFont == W.Font("body"))
+    W.SetQuietSelected(button, nil)
+    check("quiet: and back", button.selected == false and button.backdropColor[1] == dark[1]
+        and button.normalFont == "GameFontDisableSmall")
+    check("quiet: lit under the mouse by the client", button.glow.layer == "HIGHLIGHT" and button.glow.shown)
+    button:Disable()
+    check("quiet: disabled: dimmer, not lit", button.alpha < 1 and button.glow.shown == false)
+    W.SetQuietSelected(button, true)
+    check("quiet: still dim when selected", button.alpha < 1 and button.selected == true)
+    button:Enable()
+    check("quiet: enabled again", button.alpha == 1 and button.glow.shown == true)
+end)
+
 -- ===========================================================================
 -- 13. Column titles over a table
 -- ===========================================================================

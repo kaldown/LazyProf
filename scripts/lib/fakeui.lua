@@ -151,9 +151,14 @@ function M.install(opts)
         function f:EnableMouse(m) self.mouse = m end
         function f:RegisterEvent(e) self.events[e] = true end
         function f:UnregisterEvent(e) self.events[e] = nil end
-        function f:SetEnabled(e) self.enabled = e and true or false end
-        function f:Enable() self.enabled = true end
-        function f:Disable() self.enabled = false end
+        function f:SetEnabled(e)
+            local was = self.enabled
+            self.enabled = e and true or false
+            local script = self.enabled and "OnEnable" or "OnDisable"
+            if was ~= self.enabled and self.scripts[script] then self.scripts[script](self) end
+        end
+        function f:Enable() self:SetEnabled(true) end
+        function f:Disable() self:SetEnabled(false) end
         function f:IsEnabled() return self.enabled end
         function f:SetBackdrop(b) self.backdrop = b end
         function f:SetBackdropColor(cr, cg, cb, ca) self.backdropColor = { cr, cg, cb, ca } end

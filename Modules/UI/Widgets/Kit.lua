@@ -1,6 +1,7 @@
 -- Modules/UI/Widgets/Kit.lua
 -- What the window's widgets share: font roles, coin amounts, tinted boxes,
--- round badges, full-size stock buttons and text buttons with an arrow.
+-- round badges, full-size stock buttons, quiet small buttons and text buttons
+-- with an arrow.
 --
 --   Widgets.Fonts / Widgets.Font(role)        font names by role
 --   Widgets.OneLineWidth(fontString)          width of its text on one line
@@ -11,6 +12,8 @@
 --                                             ready, well, potential, warn
 --   Widgets.CreateBadge(parent, size)         badge:Set(text, "current" | "plain")
 --   Widgets.CreateButton(parent, text, onClick), Widgets.SetButton(button, text, pressed)
+--   Widgets.CreateQuietButton(parent, text, width, height), Widgets.SetQuietSelected(button, selected)
+--                                             button.selected says which
 --   Widgets.CreateTextButton(parent)          button:Set(text, "down" | "up" | nil)
 --
 -- Only templates and textures every supported client has. Views produce money
@@ -207,6 +210,67 @@ function Widgets.CreateButton(parent, text, onClick)
         if onClick then onClick(self, ...) end
     end)
     Widgets.SetButton(button, text or "", false)
+    return button
+end
+
+-- Quiet small buttons ---------------------------------------------------------------------
+
+-- A dark plate with a thin border and grey text, for the small controls (the
+-- parts of a switch, [-] and [+]). Selected: a lighter plate and white text.
+-- Drawn, because no stock template fits: UIPanelButtonGrayTemplate (WoW
+-- Forever, Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.xml:922) looks
+-- like a disabled button and has no selected state, SelectableButtonTemplate
+-- (Blizzard_SharedXML/SelectableButton.xml:3) has no art.
+-- (Colours and sizes are first guesses until a screenshot.)
+local QUIET_STYLES = {
+    normal   = { fill = { 0.10, 0.09, 0.08, 0.90 }, edge = { 0.45, 0.40, 0.33, 1 } },
+    selected = { fill = { 0.36, 0.30, 0.22, 1 },    edge = { 0.66, 0.58, 0.44, 1 } },
+}
+local QUIET_GLOW = 0.10            -- how much the mouse lightens the plate
+local QUIET_DISABLED_ALPHA = 0.5
+local QUIET_SMALL_BELOW = 20       -- a button lower than this has the small font
+local QUIET_INSET = 2
+local QUIET_BACKDROP = {
+    bgFile = "Interface\\Buttons\\WHITE8x8",
+    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+    tile = true, tileSize = 16, edgeSize = 8,
+    insets = { left = QUIET_INSET, right = QUIET_INSET, top = QUIET_INSET, bottom = QUIET_INSET },
+}
+
+function Widgets.SetQuietSelected(button, selected)
+    button.selected = selected and true or false
+    local style = button.selected and QUIET_STYLES.selected or QUIET_STYLES.normal
+    local fill, edge = style.fill, style.edge
+    button:SetBackdropColor(fill[1], fill[2], fill[3], fill[4])
+    button:SetBackdropBorderColor(edge[1], edge[2], edge[3], edge[4])
+    button:SetNormalFontObject(button.selected and button.lightFont or button.greyFont)
+end
+
+local function showQuietEnabled(button)
+    local enabled = button:IsEnabled()
+    button:SetAlpha(enabled and 1 or QUIET_DISABLED_ALPHA)
+    button.glow:SetShown(enabled and true or false)
+end
+
+-- OnEnter, OnLeave and OnClick are the caller's: the light under the mouse is
+-- a texture of the HIGHLIGHT layer, which the client shows by itself.
+function Widgets.CreateQuietButton(parent, text, width, height)
+    local button = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    button:SetSize(width, height)
+    button:SetBackdrop(QUIET_BACKDROP)
+    local small = height < QUIET_SMALL_BELOW
+    button.greyFont = Widgets.Font(small and "dim" or "GameFontDisable")
+    button.lightFont = Widgets.Font(small and "body" or "strong")
+    button:SetHighlightFontObject(button.lightFont)
+    button:SetDisabledFontObject(button.greyFont)
+    button.glow = button:CreateTexture(nil, "HIGHLIGHT")
+    button.glow:SetColorTexture(1, 1, 1, QUIET_GLOW)
+    button.glow:SetPoint("TOPLEFT", button, "TOPLEFT", QUIET_INSET, -QUIET_INSET)
+    button.glow:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -QUIET_INSET, QUIET_INSET)
+    Widgets.SetQuietSelected(button, false)
+    button:SetText(text)   -- (after the fonts: a button without one draws no text)
+    button:SetScript("OnEnable", showQuietEnabled)
+    button:SetScript("OnDisable", showQuietEnabled)
     return button
 end
 
