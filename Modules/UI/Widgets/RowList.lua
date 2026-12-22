@@ -75,7 +75,10 @@
 --                less its air; the value stands right-aligned inside. With
 --                colButtons[i] a click anywhere on it counts, and EditCell puts
 --                its box over it. A row with a line under a value is 34 high
---                when it has a box
+--                when it has a box. In a column with a box in any row of the
+--                render the figures without one (and every line under a
+--                value) end where the boxed figures do; a header's title
+--                keeps the column's edge
 --     switch = { way = "buy" | "make", onWay = function(way), tooltip = lines }
 --                a two-part control after the name (row.switch, its parts
 --                row.switch.buy and row.switch.make), the part named by `way`
@@ -268,7 +271,7 @@ local GOLD_TINT = { 1, 0.82, 0, 0.14 }
 local CELL_BOX_HEIGHT = 18
 local CELL_BOX_EDGE = 2        -- between the box and its column's right end
 local CELL_BOX_PAD = 6         -- between the box and the value in it, each side
-local CELL_BOX_ROOM = CELL_BOX_EDGE + 2 * CELL_BOX_PAD
+local CELL_BOX_INSET = CELL_BOX_EDGE + CELL_BOX_PAD   -- from the column's right end to the value
 local CELL_BOX_FILL = { 0.05, 0.04, 0.03, 1 }
 local CELL_BOX_BORDER = { 0.45, 0.40, 0.33, 1 }
 local CELL_BOX_YOURS = { 0.80, 0.66, 0.20, 1 }   -- a price of the player's own
@@ -280,7 +283,7 @@ local SWITCH_HEIGHT = 16
 local SWITCH_GAP = 6           -- between the name and the switch
 local SWITCH_NAME_FLOOR = 70   -- a name cut to less has the switch under it
 local SWITCH_DROP = 18         -- how far under the name the switch stands then
-local SWITCH_BELOW_HEIGHT = 40 -- and the least height of the row
+local SWITCH_BOTTOM = 3        -- and the room the row keeps under it
 local PLATE_HEIGHT = 18
 local PLATE_PAD = 16
 local PICKED_HEIGHT = DEFAULT_HEIGHT.picked
@@ -960,13 +963,13 @@ KINDS.cols = {
         -- The text ends where the first column with something in it begins. A
         -- line under a value lifts the value and makes the row higher.
         local textEnd, hasSub, hasBox = layout.trailing, false, false
-        local columnsEnd = layout.trailing
+        local columnsEnd, subsEnd = layout.trailing, 0
         for i = MAX_COLUMNS, 1, -1 do
             if widths[i] then
                 columnsEnd = columnsEnd + widths[i]
                 if boxes[i] then hasBox = true end
                 if boxes[i] or (desc.cols and desc.cols[i] or "") ~= "" then textEnd = columnsEnd end
-                if (desc.colSubs and desc.colSubs[i] or "") ~= "" then hasSub = true end
+                if (desc.colSubs and desc.colSubs[i] or "") ~= "" then hasSub, subsEnd = true, columnsEnd end
             end
         end
         local firstLine = -height / 2   -- the middle of what hangs from the top
@@ -987,11 +990,18 @@ KINDS.cols = {
             nameRoom = nameRoom - tagWidth - TAG_GAP
         end
         row.switchBelow = nil
+        local switchY = firstLine
         if switch then
             local beside = nameRoom - SWITCH_GAP - 2 * SWITCH_PART_WIDTH
             if beside < SWITCH_NAME_FLOOR and beside < fullName then
                 row.switchBelow = true
-                height = math.max(height, SWITCH_BELOW_HEIGHT)
+                switchY = firstLine - SWITCH_DROP
+                -- Clear of the lines under the values where those columns
+                -- reach over it.
+                if hasSub and x + 2 * SWITCH_PART_WIDTH > width - subsEnd then
+                    switchY = math.min(switchY, -cellHeight - SWITCH_HEIGHT / 2)
+                end
+                height = math.max(height, SWITCH_HEIGHT / 2 - switchY + SWITCH_BOTTOM)
             else
                 nameRoom = beside
             end
@@ -1002,7 +1012,9 @@ KINDS.cols = {
         local level = switch and (height / 2 + firstLine) or 0
 
         -- Columns from the right edge inwards. A ticked cell keeps the tick's
-        -- room right of its number, a boxed one the box's edge and padding.
+        -- room right of its number, a figure in a column with boxes the box's
+        -- edge and padding, boxed itself or not.
+        local boxedColumns = layout.fit and not header and row.rowList.boxedColumns or {}
         local right = layout.trailing
         for i = MAX_COLUMNS, 1, -1 do
             local col, tick, sub = row.cols[i], row.colTicks[i], row.colSubs[i]
@@ -1015,14 +1027,14 @@ KINDS.cols = {
                 local checkRoom = checked and COL_CHECK_ROOM or 0
                 local y = subText ~= "" and rise + COL_VALUE_LIFT or level
                 local boxed = boxes[i]
-                local edge = boxed and CELL_BOX_EDGE or 0
-                local inner = right + (boxed and CELL_BOX_EDGE + CELL_BOX_PAD or 0)
+                local inset = (boxed or boxedColumns[i]) and CELL_BOX_INSET or 0
+                local inner = right + inset
                 local boxWidth = widths[i] - CELL_BOX_EDGE - FIT_PAD
-                ApplyCellBox(row, i, boxed, right + edge, boxWidth, y)
+                ApplyCellBox(row, i, boxed, right + CELL_BOX_EDGE, boxWidth, y)
                 col:SetFontObject(Font(desc.colFonts and desc.colFonts[i]
                     or (header and "GameFontNormalSmall" or "GameFontHighlightSmall")))
                 col:ClearAllPoints()
-                col:SetWidth((boxed and boxWidth - 2 * CELL_BOX_PAD or widths[i]) - checkRoom)
+                col:SetWidth((boxed and boxWidth - 2 * CELL_BOX_PAD or widths[i] - inset) - checkRoom)
                 col:SetPoint("RIGHT", row, "RIGHT", -(inner + checkRoom), y)
                 col:SetText(Coins(value))
                 SetColor(col, desc.colColors and desc.colColors[i], header and { 1, 0.82, 0 } or { 1, 1, 1 })
@@ -1036,8 +1048,8 @@ KINDS.cols = {
                 end
                 if subText ~= "" then
                     sub:ClearAllPoints()
-                    sub:SetWidth(widths[i] - edge)
-                    sub:SetPoint("RIGHT", row, "RIGHT", -(right + edge), rise - subDrop)
+                    sub:SetWidth(widths[i] - inset)
+                    sub:SetPoint("RIGHT", row, "RIGHT", -inner, rise - subDrop)
                     sub:SetText(Coins(subText))
                     SetColor(sub, nil, SUB_COLOR)
                     sub:Show()
@@ -1046,7 +1058,7 @@ KINDS.cols = {
                     sub:Hide()
                 end
                 row.cellSpans[i] = { right = right, width = widths[i], y = boxed and y or rise,
-                    box = boxed and { right = right + edge, width = boxWidth } or nil }
+                    box = boxed and { right = right + CELL_BOX_EDGE, width = boxWidth } or nil }
                 local spec = desc.colButtons and desc.colButtons[i]
                 local plate = row.colPlates[i]
                 -- (A plate without a text is no button at all.)
@@ -1159,9 +1171,9 @@ KINDS.cols = {
             row.tag:Hide()
         end
         if row.switchBelow then
-            ApplySwitch(row, switch, x, firstLine - SWITCH_DROP)
+            ApplySwitch(row, switch, x, switchY)
         else
-            ApplySwitch(row, switch, cursor + SWITCH_GAP, firstLine)
+            ApplySwitch(row, switch, cursor + SWITCH_GAP, switchY)
         end
         if layout.nameTooltip and Widgets.OneLineWidth(row.text) > nameRoom then
             NameInTooltip(row, desc, desc.text)
@@ -1743,8 +1755,13 @@ local function OrderCellWidth(list, desc, i)
     local button = desc.colButtons and desc.colButtons[i]
     if button and button.plate and width > 0 then width = width + PLATE_PAD end
     if desc.colChecks and desc.colChecks[i] then width = width + COL_CHECK_ROOM end
-    if desc.colBoxes and desc.colBoxes[i] then width = width + CELL_BOX_ROOM end
-    return math.max(width, TextWidth(list, desc.colSubs and desc.colSubs[i], "GameFontDisableSmall"))
+    local subWidth = TextWidth(list, desc.colSubs and desc.colSubs[i], "GameFontDisableSmall")
+    if list.boxedColumns[i] and not desc.header then
+        if width > 0 then width = width + CELL_BOX_INSET end
+        if subWidth > 0 then subWidth = subWidth + CELL_BOX_INSET end
+    end
+    if desc.colBoxes and desc.colBoxes[i] then width = math.max(width, CELL_BOX_INSET) + CELL_BOX_PAD end
+    return math.max(width, subWidth)
 end
 
 local FITS = {
@@ -1760,6 +1777,15 @@ end
 
 local function FitColumns(list, descriptors)
     local fitted = {}
+    -- The columns of the "order" rows with a box in any row.
+    list.boxedColumns = {}
+    for _, desc in ipairs(descriptors) do
+        if FitName(desc) == "order" then
+            for i, box in pairs(desc.colBoxes or {}) do
+                if box then list.boxedColumns[i] = true end
+            end
+        end
+    end
     for _, desc in ipairs(descriptors) do
         local name = FitName(desc)
         if name then

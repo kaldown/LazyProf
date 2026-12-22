@@ -1731,6 +1731,81 @@ T.section("order rows: boxed cells", function()
     T.check("box: a row put away shows none", not box.shown and not box.fill.shown)
 end)
 
+-- Boxed or not, the figures of one column end at the same place.
+T.section("order rows: figures line up with boxed ones", function()
+    local _, _, list = loadRows()
+    local BIG = "999g 99s 99c"
+    local function endOf(region) return -region.points[1][4] end
+    local function row(price, box, sub)
+        return { kind = "cols", layout = "order", text = "Reagent", cols = { "1", "2", price, "5s" },
+            colBoxes = { [3] = box }, colSubs = { [3] = sub } }
+    end
+    local title = { kind = "cols", layout = "order", header = true, text = "Reagent",
+        cols = { "Have", "Buy", "Price", "Max price" } }
+    list:Render({ row("5s 4c", true), row(BIG, nil, "vendor"), row("4s 50c", "yours", "yours"), title })
+    local rows = list.rows
+    T.eq("line up: without a box as with one", endOf(rows[2].cols[3]), endOf(rows[1].cols[3]))
+    T.eq("line up: and as one of the player's own", endOf(rows[3].cols[3]), endOf(rows[1].cols[3]))
+    T.check("line up: inside the box", endOf(rows[1].cols[3]) > endOf(rows[1].cellBoxes[3]))
+    T.eq("line up: the word under a figure ends with it", endOf(rows[2].colSubs[3]), endOf(rows[2].cols[3]))
+    T.eq("line up: under a boxed one too", endOf(rows[3].colSubs[3]), endOf(rows[3].cols[3]))
+    T.check("line up: the widest one, not boxed, is whole", whole(rows[2].cols[3]))
+    T.eq("line up: the title keeps the column's edge", endOf(rows[4].cols[3]), rows[4].cellSpans[3].right)
+    for _, i in ipairs({ 1, 2, 4 }) do
+        T.eq("line up: column " .. i .. " has no box and stays", endOf(rows[2].cols[i]), rows[2].cellSpans[i].right)
+    end
+    -- A line under a value that is wider than any figure has its room as well.
+    list:Render({ row("1c", true), row("2c", nil, "a long word under it") })
+    T.check("line up: a wide word under a figure is whole", whole(list.rows[2].colSubs[3]))
+
+    list:Render({ row("5s 4c"), row(BIG, nil, "vendor"), row("4s 50c") })
+    for n = 1, 3 do
+        T.eq("no box in the render: row " .. n .. " at the column's edge", endOf(list.rows[n].cols[3]), 4 + 60)
+    end
+    T.eq("no box in the render: the word too", endOf(list.rows[2].colSubs[3]), 4 + 60)
+    T.eq("no box in the render: the column as wide as its figure", list.rows[1].cellSpans[3].width, 96)
+end)
+
+T.section("order rows: the switch under the name, words under the figures", function()
+    local _, _, list = loadRows()
+    local BIG = "999g 99s 99c"
+    local LINE = 12   -- a line of the small font
+    local function check(name, width, made)
+        list:SetWidth(width)
+        list:Render({ { kind = "cols", layout = "order", icon = "i", text = "Cured Thick Hide",
+            cols = { "103", made, BIG, BIG }, colBoxes = { [3] = "yours" },
+            colSubs = { [2] = made, [3] = "yours" }, switch = { way = "make" } } })
+        local row = list.rows[1]
+        T.check(name .. ": under the name", row.switchBelow == true)
+        -- Rectangles from the row's top left: left, right, top, bottom.
+        local sw = row.switch
+        local sl, sm = sw.points[1][4], -sw.points[1][5]
+        local s = { sl, sl + sw.width, sm - sw.height / 2, sm + sw.height / 2 }
+        local deepest = s[4]
+        local function apart(what, region, w, h)
+            local right = row.width + region.points[1][4]
+            local mid = row.height / 2 - region.points[1][5]
+            local r = { right - w, right, mid - h / 2, mid + h / 2 }
+            deepest = math.max(deepest, r[4])
+            T.check(name .. ": clear of " .. what, r[2] <= s[1] or r[1] >= s[2] or r[4] <= s[3] or r[3] >= s[4],
+                table.concat(r, ",") .. " against " .. table.concat(s, ","))
+            T.check(name .. ": " .. what .. " inside the row", r[3] >= 0 and r[4] <= row.height)
+        end
+        for i = 1, 4 do
+            apart("figure " .. i, row.cols[i], row.cols[i]:GetUnboundedStringWidth(), LINE)
+        end
+        for _, i in ipairs({ 2, 3 }) do
+            apart("the word under " .. i, row.colSubs[i], row.colSubs[i]:GetUnboundedStringWidth(), LINE)
+        end
+        apart("the box", row.cellBoxes[3], row.cellBoxes[3].width, row.cellBoxes[3].height)
+        T.check(name .. ": as high as the tallest needs", row.height >= deepest and row.height <= deepest + 4,
+            row.height .. " for " .. deepest)
+    end
+    check("below, 380", 380, "make 2")
+    -- (so narrow that the word under Buy reaches over the switch's place)
+    check("below, 340", 340, "make 1000")
+end)
+
 T.section("picked rows", function()
     local ui, W, list = loadRows()
     local changes, removed = {}, 0
