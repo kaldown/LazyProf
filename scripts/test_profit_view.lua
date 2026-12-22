@@ -378,6 +378,35 @@ T.section("list: a reagent under one copper", function()
         "under Min profit at any price, Add 50 to Shopping off add")
 end)
 
+T.section("list: a material under one copper, its product bought ready", function()
+    local o = HisPrices(10000, { judge = { LEGGINGS } })
+    o.prices[8150] = World.market(2)
+    local state, rows, ctx = World.state(o)
+    T.eq("salt: the engine's way of today has no price for it", rows[LEGGINGS].group, "falls")
+    T.eq("salt: still within reach", Outline(V.List(state, {}, {})),
+        "[Nothing leaves 1g at today's prices.]\n[1 needs cheaper reagents] open by itself\nWild Leather Leggings")
+    local panel = V.Panel(state, rows[LEGGINGS], PanelUi(ctx, { n = 1 }))
+    T.check("salt: the panel does not say never", not TipText(panel.tooltip):find("at any price", 1, true), TipText(panel.tooltip))
+    T.eq("salt: it can be added", ButtonText(panel), "Add 1 to Shopping on add")
+end)
+
+T.section("list: a plan is built once a judgement", function()
+    local build, built = P.Build, 0
+    P.Build = function(...) built = built + 1 return build(...) end
+    local ok, err = pcall(function()
+        local o = HisPrices(1000)
+        local state = World.state(o)
+        V.List(state, {}, {})
+        T.eq("once: for the one row that is not decided by its group", built, 1)
+        V.List(state, { sort = "cost" }, { folds = { cheaper = true } })
+        T.eq("once: a redraw builds none", built, 1)
+        V.List(World.state(o), {}, {})
+        T.eq("once: a new judgement builds again", built, 2)
+    end)
+    P.Build = build
+    T.check("once: no error", ok, err)
+end)
+
 T.section("list: folds", function()
     local many = { { "E1", 2000, 10 }, { "E2", 1500, 20 } }
     for i = 1, 5 do many[#many + 1] = { "C" .. i, 500 - 200 * i, 5000 - i } end

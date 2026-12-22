@@ -2,7 +2,8 @@
 -- The Profit tab as data: the recipe list, the chosen recipe under it, and the line that
 -- stands where there is no list. Pure: it calls no game function but `date`, and judges
 -- nothing. LazyProf.ProfitPlan does the sums and max prices, LazyProf.ProfitReport
--- words the reasons. Nothing is remembered between calls and nothing is written; the
+-- words the reasons. Nothing is written, and nothing is remembered between calls but
+-- whether a judged row's plan can be added (as long as the row lives); the
 -- number, the ways, the selection and the folds come in through `ui`. Texts carry money
 -- as "1g 2s 3c". Colour tables handed out are shared: read-only.
 --
@@ -26,8 +27,9 @@
 --       text, toggle = "open" | "closed", auto, tooltip, onClick }, each followed by its
 --       recipes when open, none drawn when empty:
 --         cheaper   "falls": would leave it with cheaper auction reagents
---         never     "never", and a "falls" row with an auction reagent that would have to
---                   cost less than 1 copper (its item's payAll is 0)
+--         never     "never", and a "falls" row whose plan of now cannot be added (plan.can
+--                   is false): exactly the recipes V.Panel, not showing a saved plan, calls
+--                   "under Min profit at any price"
 --         unjudged  no figures, by name
 --       ui.folds[name]: true = the player opened it, false = closed it, nil = automatic:
 --       closed, but `cheaper` is open while nothing is on top (then `auto` = true). With
@@ -429,26 +431,35 @@ local function InOrderOf(sort)
     end
 end
 
--- Whether an auction reagent would have to cost less than 1 copper for the craft to leave
--- Min profit: no price in the game is that low.
-local function BeyondAnyPrice(row)
-    for _, item in ipairs(row.items or {}) do
-        if item.payAll and item.payAll < 1 then return true end
+-- The recipe's plan as of now: what the panel shows and adds, and what the list asks.
+local function LivePlan(row, state) return Plans().Build(row, state.stock) end
+
+-- [judged row] = whether its plan says Min profit is out of reach. A row belongs to one
+-- judgement and its stock, so the answer holds as long as the row: a redraw builds no plan.
+local outOfReach = setmetatable({}, { __mode = "k" })
+
+local function OutOfReach(row, state)
+    local answer = outOfReach[row]
+    if answer == nil then
+        local plan = LivePlan(row, state)
+        answer = plan ~= nil and not plan.can
+        outOfReach[row] = answer
     end
-    return false
+    return answer
 end
 
 -- The rows by where they stand in the list, each part in its order: `top`, and the folds
--- `cheaper`, `never` and `unjudged`. The engine's groups decide.
-local function Sections(rows, sort)
+-- `cheaper`, `never` and `unjudged`. The engine's groups decide, but for a "falls" row
+-- that the panel would call out of reach.
+local function Sections(state, sort)
     local parts = { top = {}, cheaper = {}, never = {}, unjudged = {} }
-    for _, row in ipairs(rows) do
+    for _, row in ipairs(state.result and state.result.rows or {}) do
         local name = "never"
         if row.group == "unjudged" then
             name = "unjudged"
         elseif row.group == "earns" then
             name = "top"
-        elseif row.group == "falls" and not BeyondAnyPrice(row) then
+        elseif row.group == "falls" and not OutOfReach(row, state) then
             name = "cheaper"
         end
         local part = parts[name]
@@ -535,7 +546,7 @@ function V.List(state, prefs, ui)
         if open then for _, row in ipairs(rows) do Recipe(row) end end
     end
 
-    local parts = Sections(state.result and state.result.rows or {}, sort)
+    local parts = Sections(state, sort)
     local nothing = #parts.top == 0
     if nothing and #parts.cheaper + #parts.never > 0 and (head.loading or 0) == 0 then
         local line = Line(NothingText(mode, Z, #parts.cheaper > 0))
@@ -929,7 +940,7 @@ function V.Panel(state, row, ui)
     local P, head = Plans(), state.head or {}
     local id, n, mode = row.recipe.id, WholeCrafts(ui.n), head.mode or "vendor"
     local order = ui.order or { picks = {}, ways = {} }
-    local live = P.Build(row, state.stock)
+    local live = LivePlan(row, state)
     local saved, others, recipeNames = nil, {}, { [id] = RecipeName(row.recipe) }
     for _, pick in ipairs(order.picks) do
         recipeNames[pick.id] = recipeNames[pick.id] or pick.name
