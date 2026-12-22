@@ -32,7 +32,8 @@
 --   last     the number typed last, for a recipe that is not in the order
 --   ordered  the order's number of it as drawn last: when that changes, n follows
 --   ways     [itemId] = "buy" | "make" chosen for recipes that are not in the order
---   folds    [name] = true: the fold "lose" | "unjudged" is open
+--   folds    [name] = true | false: he opened or closed the fold "cheaper" | "never" |
+--            "unjudged"; nil: as the list has it by itself (V.List)
 --   editing, editingPlace, editingText   the price box: its item, which of the rows with
 --            that item, and what is typed while it is drawn again
 --   priceError   { itemId, text } of a refused price: a red line under the item until the
@@ -47,7 +48,8 @@
 --   CommitPrice(window, itemId, text)   ProfitPrices:SetYours; empty clears it
 --   OnSort(window, key)          profile.profit.sort
 --   OnRow(window, id)            the list scrolls as far as the recipe needs to show
---   OnFold(window, name), OnPrice(window, itemId, desc)
+--   OnFold(window, name)         the opposite of what the fold shows, for the session
+--   OnPrice(window, itemId, desc)
 --   OnCount(window, n)           every number typed; the panel only
 --   OnWay(window, itemId, way)   the order's way when the order has the recipe, also one
 --                                the game changed since; else this session's; the panel only
@@ -667,7 +669,9 @@ end
 function ProfitTab:OnFold(window, name)
     local ui = self:Ui(window)
     DropPriceError(window)
-    ui.folds[name] = not ui.folds[name] or nil
+    for _, row in ipairs(window.list.rows) do
+        if row.desc.fold == name then ui.folds[name] = row.desc.toggle ~= "open" end
+    end
     Redraw(window)
 end
 

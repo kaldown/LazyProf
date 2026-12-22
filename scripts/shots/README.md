@@ -66,8 +66,8 @@ In this order; a view with nothing to show is skipped, and the report says so
 | `shopping-bottom` | The end of the Shopping tab (only when the list scrolls). |
 | `crafts-more`, `shopping-more` | Both tabs with More options. |
 | `profit` | The Profit tab as found (only where it is shown: a profession the character has): the list, and the chosen recipe under it. The Crafts scenes above are skipped at the profession's cap, where there is no Crafts tab. Where the Profit tab does not exist (another client, a profession the character does not have) the `profit*` scenes leave no line in the report. |
-| `profit-2` | The second recipe of the list chosen (the first when the second already was). |
-| `profit-folds` | Every fold of the list open ("lose money", "without a price"). |
+| `profit-2` | The second recipe of the list chosen (the first when the second already was). With fewer than two above it, the fold "need cheaper reagents" is opened first. |
+| `profit-folds` | Every fold of the list open ("need cheaper reagents", "never reach ...", "without a price"). |
 | `profit-cost` | A click on the column title "Cost": the list sorted by it (the sort is put back). |
 | `profit-auction` | "Sell to" set to auction (put back afterwards; the list is judged again each way). For a player who already sells at auction the scene sets vendor and is named `profit-vendor`. |
 | `profit-50` | 50 crafts of the chosen recipe: the number of the session alone, no button pressed. |

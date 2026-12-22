@@ -536,10 +536,20 @@ local function EntryRows(window)
     return out
 end
 
+-- The fold of the recipes that need cheaper reagents opened, when it is there and closed
+-- (Min profit may leave fewer recipes above it than a scene needs).
+local function OpenCheaper(window)
+    for _, row in ipairs(Rows(window)) do
+        local d = row.desc or {}
+        if d.fold == "cheaper" and d.toggle ~= "open" then d.onClick() return end
+    end
+end
+
 SCENES[#SCENES + 1] = { name = "profit", setup = function(self) return ProfitBase(self) end }
 -- The second recipe of the list, chosen (the first when the second is).
 SCENES[#SCENES + 1] = { name = "profit-2", setup = function(self)
     if not ProfitBase(self) then return false end
+    if #EntryRows(self.window) < 2 then OpenCheaper(self.window) end
     local rows = EntryRows(self.window)
     if #rows < 2 then return false end
     local row = rows[2].desc.selected and rows[1] or rows[2]
@@ -757,6 +767,7 @@ local function FillOrder(self, counts, minLeave)
         RunScript(panel.button, "OnClick", "LeftButton")
     end
     AddChosen(counts[1])
+    if order:Count(key) < #counts then OpenCheaper(window) end
     local at = 1
     while order:Count(key) < #counts and at <= 10 do
         local row = EntryRows(window)[at]

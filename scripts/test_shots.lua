@@ -915,6 +915,11 @@ local function addOrder(env, tab)
     local window = env.window
     window:SelectTab("profit")
     env.ui.fire(window.profitPanel.button, "OnClick")
+    local fold   -- (the second one needs cheaper reagents)
+    for _, row in ipairs(window.list.rows) do
+        if row.desc.fold == "cheaper" then fold = row.desc end
+    end
+    fold.onClick()
     for _, row in ipairs(window.list.rows) do
         if row.desc.kind == "entry" and not row.desc.selected then
             row.desc.onClick()
@@ -958,7 +963,7 @@ end
 local function playerState(env)
     local ui = env.window.profitUi
     ui.n, ui.last = 7, 7
-    ui.folds.lose = true
+    ui.folds.cheaper, ui.folds.never = false, true
     ui.ways[8172] = "make"
     env.addon.db.profile.profit.sort = "sale"
     env.addon.CharStore:Get().lastTab = "shopping"
@@ -1306,7 +1311,7 @@ T.section("a Profit state the player left is put back", function()
     local env = profitEnv(true)
     local ui = env.window.profitUi
     ui.sel, ui.n, ui.last = 10544, 7, 7
-    ui.folds.lose = true
+    ui.folds.cheaper, ui.folds.never = false, true
     ui.ways[8172] = "buy"
     env.addon.db.profile.profit.sort = "cost"
     env.window:Render()
@@ -1382,7 +1387,7 @@ end)
 T.section("planning another profession: each profession's Profit state is put back", function()
     local env = profitEnv(true, true)
     env.playerSkill = 143
-    local a = { sel = 111, n = 4, last = 4, folds = { lose = true }, ways = { [8172] = "buy" } }
+    local a = { sel = 111, n = 4, last = 4, folds = { cheaper = false, never = true }, ways = { [8172] = "buy" } }
     local b = { sel = 222, n = 2, last = 3, folds = {}, ways = {} }
     env.window.profitUis = { tailoring = a, alchemy = b }
     env.window.profitUi, env.window.profitUiKey = a, "tailoring"

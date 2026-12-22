@@ -179,7 +179,17 @@ local function recipeRow(window, name)
     end
 end
 
+-- A click on a recipe; its fold is opened first when it stands in a closed one.
 local function choose(env, name)
+    for _, fold in ipairs({ "cheaper", "never", "unjudged" }) do
+        if recipeRow(env.window, name) then break end
+        for _, row in ipairs(env.window.list.rows) do
+            if row.desc.fold == fold and row.desc.toggle == "closed" then
+                env.ui.fire(row, "OnClick", "LeftButton")
+                break
+            end
+        end
+    end
     local row = assert(recipeRow(env.window, name), name .. " is not in the list")
     env.ui.fire(row, "OnClick", "LeftButton")
 end

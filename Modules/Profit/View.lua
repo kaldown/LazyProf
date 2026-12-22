@@ -18,14 +18,25 @@
 --       profit, unsold (auction). A sort the mode has no column for shows as profit.
 --   V.List(state, prefs, ui) -> rows, firstId        state as Profit:TabState gives it;
 --       prefs = { sort, mode } (mode only when head.mode says none)
---       ui = { sel, folds = { lose, unjudged }, order, icon(itemId), names(itemId) (else
---       head.names), onRow(recipeId), onFold("lose" | "unjudged") }
---       `entry` rows { recipeId, itemId, text, icon, mark, suffix "x50", cells, selected,
---       tooltip, onClick }, then the folds (`group` rows with `fold`, `toggle`) and their
---       rows when open. Fewer than MIN_SHOWN earning recipes: the nearest losing ones
---       follow them. Cost: lowest first; the others highest first; then the higher
---       `leaves`, name, id; a sale price two sources disagree on last. firstId: the first
---       recipe drawn, nil when none is.
+--       ui = { sel, folds = { cheaper, never, unjudged }, order, icon(itemId),
+--       names(itemId) (else head.names), onRow(recipeId), onFold(name of a fold) }
+--       Min profit (head.minLeave) filters: on top only the recipes that leave it today
+--       (row.group "earns"), as `entry` rows { recipeId, itemId, text, icon, mark, suffix
+--       "x50", cells, selected, tooltip, onClick }. Then the folds, `group` rows { fold,
+--       text, toggle = "open" | "closed", auto, tooltip, onClick }, each followed by its
+--       recipes when open, none drawn when empty:
+--         cheaper   "falls": would leave it with cheaper auction reagents
+--         never     "never", and a "falls" row with an auction reagent that would have to
+--                   cost less than 1 copper (its item's payAll is 0)
+--         unjudged  no figures, by name
+--       ui.folds[name]: true = the player opened it, false = closed it, nil = automatic:
+--       closed, but `cheaper` is open while nothing is on top (then `auto` = true). With
+--       nothing on top, a recipe judged and nothing loading, a grey `line` row (note =
+--       "none") stands first and says so.
+--       The recipes on top and those of each fold are sorted on their own. Cost: lowest
+--       first; the others highest first; then the higher `leaves`, name, id; a sale price
+--       two sources disagree on last. firstId: the first recipe drawn, on top or in a
+--       fold, nil when none is.
 --   V.ScanText(scan) -> "21 Dec 23:50" | "21 Dec" | "TSM" | "no scan"   (head.scan)
 --   V.DayText(now, ageDays) -> "21 Dec"              local time
 --   V.Notes(row, sum, plan, n, ctx) -> { text, ... } what to know, the most pressing first
@@ -82,8 +93,6 @@ LazyProf.ProfitView = V
 local GREY = { 0.7, 0.7, 0.7 }
 local GREEN = { 0.4, 1, 0.4 }
 local ORANGE = { 1, 0.5, 0 }
-
-V.MIN_SHOWN = 3
 
 local WHITE = { 1, 1, 1 }
 local PALE = { 1, 0.85, 0.45 }
@@ -420,25 +429,48 @@ local function InOrderOf(sort)
     end
 end
 
--- The judged rows that show, those that lose money, and those without a figure. Fewer
--- than MIN_SHOWN earning ones: the nearest losing ones show too, all in the one order.
-local function Sections(rows, sort)
-    local shown, lose, unjudged = {}, {}, {}
-    for _, row in ipairs(rows) do
-        local list = row.group == "unjudged" and unjudged or row.leaves < 0 and lose or shown
-        list[#list + 1] = row
+-- Whether an auction reagent would have to cost less than 1 copper for the craft to leave
+-- Min profit: no price in the game is that low.
+local function BeyondAnyPrice(row)
+    for _, item in ipairs(row.items or {}) do
+        if item.payAll and item.payAll < 1 then return true end
     end
-    table.sort(lose, InOrderOf("profit"))
-    table.sort(unjudged, ByName)
-    local near, rest = V.MIN_SHOWN - #shown, {}
-    for i, row in ipairs(lose) do
-        local list = i <= near and shown or rest
-        list[#list + 1] = row
-    end
-    table.sort(shown, InOrderOf(sort))
-    table.sort(rest, InOrderOf(sort))
-    return shown, rest, unjudged
+    return false
 end
+
+-- The rows by where they stand in the list, each part in its order: `top`, and the folds
+-- `cheaper`, `never` and `unjudged`. The engine's groups decide.
+local function Sections(rows, sort)
+    local parts = { top = {}, cheaper = {}, never = {}, unjudged = {} }
+    for _, row in ipairs(rows) do
+        local name = "never"
+        if row.group == "unjudged" then
+            name = "unjudged"
+        elseif row.group == "earns" then
+            name = "top"
+        elseif row.group == "falls" and not BeyondAnyPrice(row) then
+            name = "cheaper"
+        end
+        local part = parts[name]
+        part[#part + 1] = row
+    end
+    for name, part in pairs(parts) do
+        table.sort(part, name == "unjudged" and ByName or InOrderOf(sort))
+    end
+    return parts
+end
+
+-- What the list says when no recipe leaves Min profit `Z` today. `reachable`: some would
+-- with cheaper reagents.
+local function NothingText(mode, Z, reachable)
+    if not reachable then
+        return Z > 0 and "No recipe with prices can leave " .. Money(Z) .. "." or "No recipe with prices can earn."
+    end
+    return (Z > 0 and "Nothing leaves " .. Money(Z) or "Nothing earns") .. " at today's prices"
+        .. (mode == "auction" and ", even if it sells." or ".")
+end
+
+local NEVER_TIP = "At no auction price of the reagents, each got the way that is cheaper today."
 
 local function SureColor(copper, wanted)
     return copper < 0 and RED or copper < wanted and PALE or GREEN
@@ -492,18 +524,32 @@ function V.List(state, prefs, ui)
             onClick = function() if ui.onRow then ui.onRow(id) end end,
         }
     end
-    local function FoldOf(name, text, rows)
+    local function FoldOf(name, one, many, rows, auto, tip)
         if #rows == 0 then return end
         local open = ui.folds and ui.folds[name]
-        out[#out + 1] = { kind = "group", fold = name, text = #rows .. text, toggle = open and "open" or "closed",
+        auto = auto and open == nil
+        open = open or auto
+        out[#out + 1] = { kind = "group", fold = name, text = Plural(#rows, one, many),
+            toggle = open and "open" or "closed", auto = auto or nil, tooltip = tip and { { tip } } or nil,
             onClick = function() if ui.onFold then ui.onFold(name) end end }
         if open then for _, row in ipairs(rows) do Recipe(row) end end
     end
 
-    local shown, lose, unjudged = Sections(state.result and state.result.rows or {}, sort)
-    for _, row in ipairs(shown) do Recipe(row) end
-    FoldOf("lose", #lose == 1 and " loses money" or " lose money", lose)
-    FoldOf("unjudged", " without a price", unjudged)
+    local parts = Sections(state.result and state.result.rows or {}, sort)
+    local nothing = #parts.top == 0
+    if nothing and #parts.cheaper + #parts.never > 0 and (head.loading or 0) == 0 then
+        local line = Line(NothingText(mode, Z, #parts.cheaper > 0))
+        line.note = "none"
+        out[#out + 1] = line
+    end
+    for _, row in ipairs(parts.top) do Recipe(row) end
+    FoldOf("cheaper", "needs cheaper reagents", "need cheaper reagents", parts.cheaper, nothing)
+    if Z > 0 then
+        FoldOf("never", "never reaches " .. Money(Z), "never reach " .. Money(Z), parts.never, false, NEVER_TIP)
+    else
+        FoldOf("never", "loses money at any price", "lose money at any price", parts.never, false, NEVER_TIP)
+    end
+    FoldOf("unjudged", "without a price", "without a price", parts.unjudged)
     return out, firstId
 end
 
