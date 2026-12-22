@@ -24,6 +24,8 @@ LazyProf.defaults = {
         displayMode = Constants.DISPLAY_MODE.ARROW_TOOLTIP,
         -- Open the LazyProf window beside the profession window
         openWithProfession = true,
+        -- Keep it open when the profession window closes
+        stayOpen = false,
         -- Show the window's advanced controls and details ("More options")
         showAdvanced = false,
         -- Which owned stock counts (for the route, every total and the
@@ -293,6 +295,23 @@ LazyProf.options = {
                     set = function(_, v)
                         LazyProf.db.profile.openWithProfession = v
                         LazyProf:UpdateDisplay()
+                    end,
+                },
+                stayOpen = {
+                    name = "Keep it open when the profession window closes",
+                    desc = "The LazyProf window stays where it is when you close the profession " ..
+                           "window, so you can take your list to the auction house, the bank or a " ..
+                           "vendor.\n\n" ..
+                           "Close it with its own close button; Escape does not close it. Drag it " ..
+                           "where you like: it goes there the next time it stays open. When you " ..
+                           "open a profession again it goes back beside the profession window.",
+                    type = "toggle",
+                    order = 3,
+                    width = "full",
+                    disabled = function() return not LazyProf.db.profile.openWithProfession end,
+                    get = function() return LazyProf.db.profile.stayOpen end,
+                    set = function(_, v)
+                        LazyProf.db.profile.stayOpen = v
                     end,
                 },
                 resetPanelPositions = {

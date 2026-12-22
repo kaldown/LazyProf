@@ -1160,6 +1160,24 @@ T.section("the planning view", function()
     CheckColumns("nine reagents: the titles over the columns", env.window)
 end)
 
+T.section("kept open after the profession window: the same recipe, number and way", function()
+    local env = load()
+    local window = env.window
+    env.playerSkill, env.playerCap = 300, 300
+    env.addon.db.profile.stayOpen = true
+    env.addon.ProfitTab:OnRow(window, LEGGINGS)
+    env.addon.ProfitTab:OnCount(window, 50)
+    local button = window.profitPanel.button.text
+    env.open, env.line = false, nil
+    window:OnProfessionClosed()
+    T.check("shown on Profit", window.frame.shown and window.tab == "profit")
+    T.eq("the recipe chosen", window.profitPanel.data.id, LEGGINGS)
+    T.eq("fifty", window.profitPanel.data.n, 50)
+    T.eq("its button", window.profitPanel.button.text, button)
+    env.addon.ProfitTab:OnButton(window)
+    T.eq("a recipe can still be added", env.addon.ProfitOrder:Count("tailoring"), 1)
+end)
+
 -- The height of the list, and the panel under it ----------------------------------------
 
 -- top, bottom, height of a region in the window

@@ -2291,6 +2291,112 @@ T.section("docking and planning order", function()
     T.eq("and is shown", W.rowTexts(window)[1], "No recipe data for Engineering yet.")
 end)
 
+-- The window stays when the profession window closes (Settings, Display: "Keep it open ...").
+T.section("kept open after the profession window", function()
+    local env = W.load("forever", { "Modules/UI/ProfessionBrowser.lua" })
+    local window, ui, addon = env.window, env.ui, env.addon
+    env.playerSkill, env.playerCap = 143, 150
+    local profile = addon.db.profile
+    local function spot()
+        local pt = window.frame.points[#window.frame.points]
+        return pt[2] == UIParent and table.concat({ pt[1], pt[3], pt[4], pt[5] }, " ") or "docked"
+    end
+    local function open(path)
+        env.open = true
+        env.shell:ResetClosed()
+        window:OnProfessionOpened()
+        window:Update(path or W.path())
+    end
+    local function close()
+        env.open = false
+        window:OnProfessionClosed()
+    end
+
+    open()
+    local frame = window.frame
+    close()
+    T.check("setting off: it closes with it", not frame.shown and window.planning == nil)
+
+    profile.stayOpen = true
+    open()
+    T.eq("fixture: docked", spot(), "docked")
+    frame:SetSize(520, 700)
+    frame.left, frame.top = 700, 850
+    window:SelectTab("shopping", true)
+    local path, plans = window.path, #env.planCalls
+    close()
+    T.check("it stays", frame.shown)
+    T.check("with the same path, nothing planned", window.path == path and #env.planCalls == plans)
+    T.eq("on the same tab", window.tab, "shopping")
+    T.eq("where it was", spot(), "TOPLEFT BOTTOMLEFT 700 850")
+    T.eq("as large as it was", frame.width .. " x " .. frame.height, "520 x 700")
+    T.eq("its title", frame.title.text, "LazyProf - Tailoring")
+    T.check("the profession can be changed", window.planRow.shown)
+    T.check("Escape leaves it (the same key closes the auction house)", not escapeCloses())
+    T.check("a change of stock reaches it", window:PlanningPath() == path)
+
+    -- A saved "Plan from skill 1" is not what was shown.
+    addon.CharStore:Get().planFromOne = { tailoring = true }
+    window:RefreshPlanning("setting changed")
+    T.check("planned again: from the real skill", not env.planCalls[#env.planCalls].opts.planFromOne)
+    window:OnPlanFromOne(true)
+    T.check("until it is asked for", env.planCalls[#env.planCalls].opts.planFromOne == true)
+    addon.CharStore:Get().planFromOne = nil
+
+    -- Moved: remembered for the next time, the docked and planning spots untouched.
+    frame.left, frame.top = 300, 600
+    ui.fire(frame, "OnDragStop")
+    T.check("its own spot is saved", profile.panelPositions.guideKept.x == 300 and profile.panelPositions.guide == nil
+        and profile.panelPositions.guidePlanning == nil)
+    window:OpenPlanning("alchemy")
+    T.eq("another profession in it: the same place", spot(), "TOPLEFT BOTTOMLEFT 300 600")
+
+    -- The profession window again: docked, then kept with the profession of then.
+    open()
+    T.check("opened again: docked, the kept view is gone", spot() == "docked" and window.mode == "live" and window.planning == nil)
+    open(W.path({ profession = "Alchemy", professionKey = "alchemy" }))
+    close()
+    T.eq("closed again: the profession shown last", frame.title.text, "LazyProf - Alchemy")
+    T.eq("at the spot it was dragged to", spot(), "TOPLEFT BOTTOMLEFT 300 600")
+    ui.fire(frame.closeBtn, "OnClick")
+    T.check("its close button closes it", not frame.shown and window.planning == nil and window.kept == nil)
+    window:OpenPlanning("tailoring")
+    T.check("planning from the minimap: its own place, Escape closes it",
+        spot() ~= "TOPLEFT BOTTOMLEFT 300 600" and escapeCloses())
+
+    -- A planning view set aside makes room for what was kept.
+    open(W.path({ profession = "Alchemy", professionKey = "alchemy" }))
+    close()
+    T.eq("over a planning view set aside", frame.title.text, "LazyProf - Alchemy")
+
+    -- Closed by its button while docked: it stays closed.
+    ui.fire(frame.closeBtn, "OnClick")
+    open()
+    ui.fire(frame.closeBtn, "OnClick")
+    close()
+    T.check("closed by the player before: not brought back", not frame.shown and window.planning == nil)
+
+    -- Combat hides it; the profession window closes meanwhile.
+    open()
+    ui.event("PLAYER_REGEN_DISABLED")
+    ui.combat = true
+    close()
+    T.check("combat: hidden", not frame.shown)
+    ui.combat = false
+    ui.event("PLAYER_REGEN_ENABLED")
+    T.check("combat over: there again", frame.shown and window.mode == "planning")
+    ui.fire(frame.closeBtn, "OnClick")
+
+    -- A profession without recipe data has nothing to keep.
+    env.open = true
+    env.shell:ResetClosed()
+    addon.Client.GetLine = function() return nil end
+    window:OnProfessionOpened()
+    window:ShowNotice("No recipe data for Engineering yet.")
+    close()
+    T.check("no recipe data: closes", not frame.shown)
+end)
+
 -- The merchant panel shops for a plan the character follows: never for the
 -- "Plan from skill 1" what-if, whose runs below the real skill are done.
 T.section("merchant rows never come from the what-if", function()

@@ -282,6 +282,13 @@ T.section("settings migration", function()
         and LazyProf.defaults.profile.showMissingMaterials == nil)
     local display = LazyProf.options.args.display.args
     T.check("option: open with the profession window", display.openWithProfession ~= nil)
+    T.eq("default: it closes with the profession window", LazyProf.defaults.profile.stayOpen, false)
+    T.check("option: keep it open", display.stayOpen ~= nil and display.stayOpen.get() == false)
+    display.stayOpen.set(nil, true)
+    T.check("option: kept in the settings", LazyProf.db.profile.stayOpen == true)
+    T.check("option: only when it opens with the profession window", display.stayOpen.disabled() == false)
+    LazyProf.db.profile.openWithProfession = false
+    T.check("... greyed out when it does not", display.stayOpen.disabled() == true)
     T.check("old options are gone", display.showMilestonePanel == nil and display.showMissingMaterials == nil)
 end)
 

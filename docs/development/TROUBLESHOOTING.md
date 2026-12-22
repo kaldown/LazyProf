@@ -635,6 +635,14 @@ Verify CraftLib is loaded and has profession data:
    (close button or Escape); the docked view comes back the next time the profession window
    is opened.
 
+### LazyProf Window Closes With the Profession Window
+
+That is the default. Turn on "Keep it open when the profession window closes" (Settings,
+Display; it needs "Open with the profession window"). The window then stays where it was, with
+the same tab, recipe and order. Drag it and it goes to that place the next time. Escape does not
+close it, only its close button does. Opening a profession puts it back beside the profession
+window; a window you closed yourself stays closed.
+
 ### Empty Leveling Path
 
 **Symptoms:** The window shows no steps, only a gap, or a "No recipe data" line

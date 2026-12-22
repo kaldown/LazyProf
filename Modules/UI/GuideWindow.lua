@@ -14,7 +14,10 @@
 --             More options, for a profession the character has, a "plan from
 --             skill 1" what-if appear in the header; Escape closes it
 -- A profession window that opens docks the window and shows that profession;
--- when it closes the window goes back to the planning view it had, or hides.
+-- when it closes the window goes back to the planning view it had, or hides -
+-- or, with the setting "Keep it open when the profession window closes"
+-- (profile.stayOpen), stays as it is: the live view becomes a planning view of
+-- that profession with the path in hand, at the same place and size (`kept`).
 -- Planning opened while a profession window is open stays until it is closed.
 --
 -- The header is a stack of blocks, placed top down by Layout() from what is
@@ -148,6 +151,13 @@ GuideWindow.livePath = nil    -- the open profession's path, also while planning
 GuideWindow.liveNotice = nil  -- its "no recipe data" text
 GuideWindow.planning = nil    -- { profKey, path, notice } while a planning view exists
 GuideWindow.shoppingPath = nil   -- the last path shown that is not a what-if, kept after the window closes (merchant panel)
+-- The planning view was the docked window, kept when its profession window
+-- closed: { left, top, width, height } it had then (the place until the player
+-- drags it: then "guideKept" in the saved spots), and live = the profession
+-- whose plan from the real skill it showed (a saved "Plan from skill 1" is not
+-- used for it until asked for). It goes when the window is docked or closed.
+GuideWindow.kept = nil
+GuideWindow.liveKey = nil     -- the profession docked last (a notice has no path to name it)
 GuideWindow.returnToPlanning = false   -- planning was set aside for a profession window
 GuideWindow.dockPending = false        -- a profession window opened over planning; its path has not arrived yet
 GuideWindow.profKey = nil
@@ -870,12 +880,17 @@ function GuideWindow:Build()
     self.shoppingLabel = nil
     self.chosenTab = nil
 
-    -- Docked and undocked keep a saved spot and size each.
+    -- Docked, undocked and kept open have a saved spot and size each.
     PanelShell:Attach(frame, function()
-        return self.mode == "planning" and "guidePlanning" or "guide"
+        if self.mode ~= "planning" then return "guide" end
+        return self.kept and "guideKept" or "guidePlanning"
     end, {
         anchor = function()
             if self.mode == "planning" then
+                local kept = self.kept
+                if kept and kept.left and kept.top then
+                    return UIParent, "TOPLEFT", "BOTTOMLEFT", kept.left, kept.top
+                end
                 return UIParent, "CENTER", "CENTER", 0, 0
             end
             local anchor = LazyProf.Client:AnchorFrame()
@@ -899,24 +914,35 @@ function GuideWindow:Build()
 end
 
 -- Default size: docked, as tall as the profession window, within sensible
--- limits; undocked, a fixed height. The size the player dragged it to wins,
--- raised to the minimum if it was saved when the window could be smaller.
+-- limits; undocked, a fixed height; kept open, what it had. The size the
+-- player dragged it to wins, raised to the minimum if it was saved when the
+-- window could be smaller.
+local function SizedAs(self)
+    return self.mode == "planning" and self.kept and "kept" or self.mode
+end
+
 function GuideWindow:ApplySize()
-    local height = PLANNING_HEIGHT
-    if self.mode ~= "planning" then
+    local width, height = DEFAULT_WIDTH, PLANNING_HEIGHT
+    if SizedAs(self) == "kept" then
+        width, height = self.kept.width, self.kept.height
+    elseif self.mode ~= "planning" then
         local anchor = LazyProf.Client:AnchorFrame()
         height = anchor and anchor.GetHeight and anchor:GetHeight() or 0
         if not height or height <= 0 then height = MIN_HEIGHT end
         height = math.max(MIN_HEIGHT, math.min(700, height))
     end
-    LazyProf.PanelShell:ApplySize(self.frame, DEFAULT_WIDTH, height, MIN_WIDTH, MIN_HEIGHT)
-    self.sized = self.mode
+    LazyProf.PanelShell:ApplySize(self.frame, width, height, MIN_WIDTH, MIN_HEIGHT)
+    self.sized = SizedAs(self)
     self:Layout()
 end
 
 -- Escape closes the window only while it is undocked: docked it follows the
 -- profession window. (UISpecialFrames is the client's list of frame names
--- that Escape hides.)
+-- that Escape hides. One press closes the client's own windows and all of
+-- these together - Blizzard_UIParentPanelManager/Shared/
+-- UIParentPanelManager.lua:1134, CloseWindows - so a window kept open is not
+-- on it: the key that closes the profession window or the auction house would
+-- take it along.)
 function GuideWindow:SetEscapeCloses(on)
     local name = self.frame:GetName()
     for i = #UISpecialFrames, 1, -1 do
@@ -1135,8 +1161,8 @@ end
 
 -- Bring the built window in line with the mode it is in: Escape, size, layout.
 function GuideWindow:ApplyMode()
-    self:SetEscapeCloses(self.mode == "planning")
-    if self.sized ~= self.mode then
+    self:SetEscapeCloses(self.mode == "planning" and not self.kept)
+    if self.sized ~= SizedAs(self) then
         self:ApplySize()
     end
 end
@@ -1144,6 +1170,7 @@ end
 -- Show the open profession's path (or its "no data" notice), docked.
 function GuideWindow:DisplayLive()
     self.mode = "live"
+    self.liveKey = self.livePath and self.livePath.professionKey or LazyProf.Client:GetLine()
     self:SetPath(self.livePath)
     self.notice = self.liveNotice
     if not LazyProf.db.profile.openWithProfession then
@@ -1165,7 +1192,11 @@ local function PlanningKeepsTheWindow(self)
     if self.mode ~= "planning" then return false end
     if not self.dockPending then return true end
     self.dockPending = false
-    self.returnToPlanning = true
+    if self.kept then
+        self.planning, self.kept = nil, nil   -- (only the docked window, kept: not a view to go back to)
+    else
+        self.returnToPlanning = true
+    end
     return false
 end
 
@@ -1234,12 +1265,37 @@ function GuideWindow:OnProfessionOpened()
     end
 end
 
--- The profession window closed: back to the planning view that was set
--- aside, else hide. Planning opened on top of the profession window stays.
+-- Does the docked window stay when the profession window closes? The setting,
+-- and it is on screen (or combat alone hides it) with a profession to show.
+local function StaysOpen(self)
+    local frame, profile = self.frame, LazyProf.db.profile
+    if not (profile.stayOpen and profile.openWithProfession and frame and self.mode == "live") then return false end
+    if frame.userClosed or not self.liveKey then return false end
+    return (frame:IsShown() or frame._wasShownBeforeCombat or frame._pendingShow) and true or false
+end
+
+-- The docked window becomes a planning view of what it shows: nothing is
+-- planned again, and a planning view that was set aside makes room for it.
+function GuideWindow:KeepOpen()
+    local frame = self.frame
+    self.kept = { left = frame:GetLeft(), top = frame:GetTop(), width = frame:GetWidth(), height = frame:GetHeight(),
+        live = self.liveKey }
+    self.planning = { profKey = self.liveKey, path = self.path, notice = self.notice }
+    self.returnToPlanning = false
+    self:DisplayPlanning()
+end
+
+-- The profession window closed: the window stays (the setting), goes back to
+-- the planning view that was set aside, or hides. Planning opened on top of
+-- the profession window stays.
 function GuideWindow:OnProfessionClosed()
     self.livePath, self.liveNotice = nil, nil
     self.dockPending = false
     if self.mode == "planning" then return end
+    if StaysOpen(self) then
+        self:KeepOpen()
+        return
+    end
     if self.returnToPlanning and self.planning then
         self.returnToPlanning = false
         -- Closing the docked window (its close button) does not close the
@@ -1265,6 +1321,8 @@ function GuideWindow:OpenPlanning(profKey)
     LazyProf.PanelShell:ResetClosedForPlanning()
     self.returnToPlanning = false
     self.dockPending = false
+    -- (Another profession chosen in a window kept open: it stays where it is.)
+    if self.kept then self.kept.live = nil end
     self.mode = "planning"
     self:LoadPlanning(profKey, "planning opened")
 end
@@ -1273,7 +1331,7 @@ end
 function GuideWindow:LoadPlanning(profKey, reason)
     local planFromOne = LazyProf.CharStore:Get().planFromOne
     local fromOne = planFromOne and planFromOne[profKey] or false
-    if fromOne and PlanningAtCap(profKey) then fromOne = false end
+    if fromOne and (PlanningAtCap(profKey) or self.kept and self.kept.live == profKey) then fromOne = false end
     local path, noticeKey = LazyProf.Pathfinder:CalculateForProfession(profKey, {
         planFromOne = fromOne,
         reason = reason,
@@ -1320,7 +1378,7 @@ end
 -- opened again.
 function GuideWindow:ClosePlanning()
     if not self.frame then return end
-    self.planning = nil
+    self.planning, self.kept = nil, nil
     self.returnToPlanning = false
     self.dockPending = false
     self:SetEscapeCloses(false)
@@ -1346,6 +1404,7 @@ function GuideWindow:OnPlanFromOne(checked)
     local store = LazyProf.CharStore:Get()
     store.planFromOne = store.planFromOne or {}
     store.planFromOne[self.planning.profKey] = checked or nil
+    if self.kept then self.kept.live = nil end
     self:LoadPlanning(self.planning.profKey, "plan from skill 1 changed")
 end
 
