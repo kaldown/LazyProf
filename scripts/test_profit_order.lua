@@ -98,6 +98,9 @@ T.section("adding and counting", function()
     bad = Pick(3, { 11 })
     bad.n = 0
     T.eq("no crafts: refused", O:Add(LW, bad, {}), false)
+    bad = Pick(3, { 11 })
+    bad.plan.id = 4
+    T.eq("another recipe's plan: refused", O:Add(LW, bad, {}), false)
     T.eq("no ways given: added", O:Add(LW, Pick(3, { 11 })), true)
 end)
 
@@ -115,6 +118,35 @@ T.section("plans of the profit view", function()
     local dear = Pick(1, { 11 })
     dear.plan.nodes[1].max = 9000000000   -- 900,000 gold
     T.eq("a max of 900,000 gold", O:Add(LW, dear), true)
+end)
+
+-- The plan of recipe 1, whose item 11 is made from 12, 12 from 13 and 13 from 14: as
+-- deep as the engine goes, though 14 could be made as well.
+local function DeepPlan()
+    local recipes, prices = { World.recipe(1, 10, 1, { { 11, 1 } }) }, { [15] = World.market(10) }
+    for item = 11, 14 do
+        recipes[#recipes + 1] = World.recipe(item + 100, item, 2, { { item + 1, 1 } })
+        prices[item] = World.market(1000)
+    end
+    local _, rows = World.judge({ recipes = recipes, prices = prices, judge = { 1 }, stock = {},
+        facts = { [10] = { sell = 5000, bind = 0 } } })
+    return P.Build(rows[1], {})
+end
+-- The making `depth` levels down.
+local function MakeAt(plan, depth)
+    local make = plan.nodes[1].make
+    for _ = 2, depth do make = make.parts[1].make end
+    return make
+end
+
+T.section("the deepest plan", function()
+    Fresh()
+    local plan = DeepPlan()
+    local lowest = MakeAt(plan, 3).parts[1]
+    T.check("fixture: three makes deep, the next is bought", lowest.item == 14 and lowest.way == "buy"
+        and lowest.make == nil)
+    T.eq("added", O:Add(LW, { id = 1, name = "R", n = 5, mode = "vendor", plan = plan }, { [11] = "make" }), true)
+    T.check("reads back as built", P.Same(O:Find(LW, 1).plan, plan))
 end)
 
 T.section("number of crafts", function()
@@ -138,22 +170,23 @@ T.section("new figures", function()
     local plan = Plan(1, { 11, 12 }, 12)
     plan.nodes[1].max = 80
     now = 2000
-    O:Update(LW, 1, plan, "auction")
+    T.eq("update: done", O:Update(LW, 1, plan, "auction"), true)
     T.eq("keeps the number and the place", Text(), "1x30 auction, 2x50 vendor")
     local pick = O:Find(LW, 1)
     T.check("the new max and time", pick.plan.nodes[1].max == 80 and pick.at == 2000)
-    O:Update(LW, 1, nil, "vendor")
-    O:Update(LW, 1, plan, "gift")
-    O:Update(LW, 9, plan, "vendor")
-    T.eq("without a plan, a mode or a pick: nothing changes", Text(), "1x30 auction, 2x50 vendor")
+    T.eq("update without a plan: refused", O:Update(LW, 1, nil, "vendor"), false)
+    T.eq("update without a mode: refused", O:Update(LW, 1, plan, "gift"), false)
+    T.eq("update with another recipe's plan: refused", O:Update(LW, 2, plan, "vendor"), false)
+    T.eq("update of a recipe that is not there: refused", O:Update(LW, 9, Plan(9, { 11 }), "vendor"), false)
+    T.eq("the refused ones changed nothing", Text(), "1x30 auction, 2x50 vendor")
 end)
 
 T.section("removing", function()
     Two()
-    O:Remove(LW, 1)
+    T.eq("remove: done", O:Remove(LW, 1), true)
     T.eq("the first is gone", Text(), "2x50 vendor")
     T.eq("a way another recipe uses stays, the other goes", Ways(), "12=make 13=buy")
-    O:Remove(LW, 9)
+    T.eq("remove what is not there: refused", O:Remove(LW, 9), false)
     T.eq("a recipe that is not there: nothing changes", Text(), "2x50 vendor")
     O:Remove(LW, 2)
     T.check("the last: empty", O:Count(LW) == 0 and Ways() == "")
@@ -167,11 +200,11 @@ end)
 
 T.section("ways", function()
     Two()
-    O:SetWay(LW, 12, "buy")
+    T.eq("set way: done", O:SetWay(LW, 12, "buy"), true)
     T.eq("set for the whole order", Ways(), "11=buy 12=buy 13=buy")
-    O:SetWay(LW, 12, "steal")
-    O:SetWay(LW, "12", "make")
-    T.eq("anything else is refused", Ways(), "11=buy 12=buy 13=buy")
+    T.eq("another way: refused", O:SetWay(LW, 12, "steal"), false)
+    T.eq("an item that is no id: refused", O:SetWay(LW, "12", "make"), false)
+    T.eq("the refused ones changed nothing", Ways(), "11=buy 12=buy 13=buy")
 end)
 
 T.section("whose order it is", function()
@@ -265,6 +298,20 @@ T.section("damaged saves: one pick", function()
         ["another mode"] = function(p) p.mode = "mail" end,
         ["no plan"] = function(p) p.plan = nil end,
         ["plan a text"] = function(p) p.plan = "x" end,
+        ["a plan without an id"] = function(p) p.plan.id = nil end,
+        ["another recipe's plan"] = function(p) p.plan.id = 3 end,
+        ["one make too deep"] = function(p)
+            p.plan = DeepPlan()
+            MakeAt(p.plan, 3).parts[1].make = { id = 114, q = 2, parts = { { item = 15, n = 1, way = "buy" } } }
+        end,
+        ["makes 40 deep with huge yields"] = function(p)
+            local part = { item = 900, n = 1, way = "buy" }
+            for i = 1, 40 do
+                part = { item = 900 + i, n = 99991, way = "make", make = { id = 900 + i, q = 99989 - i, parts = { part } } }
+            end
+            p.plan.nodes[2] = part
+        end,
+        ["an absurd yield"] = function(p) node(p).make.q = 100000 end,
         ["no nodes"] = function(p) p.plan.nodes = nil end,
         ["nodes a number"] = function(p) p.plan.nodes = 3 end,
         ["a node a number"] = function(p) p.plan.nodes[2] = 3 end,
@@ -306,6 +353,9 @@ T.section("damaged saves: one pick", function()
         change(pick)
         Try(name .. ": read without that pick", pick, "2x50 vendor")
     end
+    local deep = Sound()
+    deep.plan = DeepPlan()
+    Try("as deep as the engine goes: the pick stays", deep, "1x50 vendor, 2x50 vendor")
     Try("a pick that is no table", 5, "2x50 vendor")
     Try("the same recipe twice: once", Pick(2, { 11 }), "2x50 vendor")
 
@@ -315,10 +365,19 @@ T.section("damaged saves: one pick", function()
 
     pick = Sound()
     pick.plan = nil
-    Try("dropped at the next write", pick, "2x50 vendor")
+    Try("read without it", pick, "2x50 vendor")
     T.eq("still saved after reading", #Saved().picks, 2)
     O:SetCount(LW, 2, 3)
     T.check("gone after a write", #Saved().picks == 1 and Saved().picks[1].id == 2 and Saved().picks[1].n == 3)
+
+    -- Entries missing between the picks, and keys that are no place in a list.
+    Fresh()
+    local picks = { [2] = Pick(4, { 11 }), [5] = Pick(3, { 11 }), [900] = Pick(1, { 11 }), x = Pick(8, { 11 }) }
+    Store:Profession(LW).profitOrder = { version = 1, picks = picks, ways = {} }
+    local ok, text = pcall(Used)
+    T.check("gaps: every pick is read, in its order", ok and text == "4x50 vendor, 3x50 vendor, 1x50 vendor", text)
+    O:SetCount(LW, 3, 6)
+    T.check("and still there after a write", Text() == "4x50 vendor, 3x6 vendor, 1x50 vendor" and #Saved().picks == 3)
 end)
 
 T.finish()

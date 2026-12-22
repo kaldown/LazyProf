@@ -30,8 +30,10 @@
 -- once with Get and does not ask Find for each row of a list.
 --
 -- A save is not trusted: an order of another version or shape reads as empty; a pick that
--- is damaged, or whose plan the functions of ProfitPlan could not walk, reads as absent,
--- and so does a second pick of one recipe. Reading writes nothing; what read as absent is
+-- is damaged, or whose plan is another recipe's or not one the functions of ProfitPlan
+-- can walk (makes nested deeper than the engine goes, an absurd yield), reads as absent,
+-- and so does a second pick of one recipe. Entries missing between the picks take no
+-- other pick with them. Reading writes nothing; what read as absent is
 -- gone from the save after the next change.
 local ADDON_NAME, LazyProf = ...
 
@@ -40,6 +42,7 @@ LazyProf.ProfitOrder = O
 
 local VERSION = 1
 local MAX_CRAFTS = 9999
+local MAX_YIELD = 10000   -- items one craft gives; far above any recipe of the game
 local MODES = { vendor = true, auction = true }
 local WAYS = { buy = true, make = true }
 
@@ -54,13 +57,14 @@ local function IsId(value) return IsWhole(value, 2 ^ 31) end
 local function IsUnits(value) return IsWhole(value, 2 ^ 31) end
 local function IsCopper(value) return IsWhole(value, 2 ^ 53) end   -- more than the richest hold
 
--- Whether every entry of `list` passes, and nothing but a list is in it.
-local function IsListOf(list, passes)
+-- Whether every entry of `list` passes (`extra` goes to `passes` as well), and nothing
+-- but a list is in it.
+local function IsListOf(list, passes, extra)
     if type(list) ~= "table" then return false end
     local count = 0
     for _ in pairs(list) do count = count + 1 end
     for i = 1, count do
-        if not passes(list[i]) then return false end
+        if not passes(list[i], extra) then return false end
     end
     return true
 end
@@ -69,26 +73,30 @@ local function IsText(value) return type(value) == "string" end
 
 local IsNode
 
-local function IsMake(make)
-    return type(make) == "table" and IsId(make.id) and IsUnits(make.q)
-        and (make.needs == nil or IsListOf(make.needs, IsText)) and IsListOf(make.parts, IsNode)
+-- `depth`: how many makes may still be nested from here down, this one included.
+local function IsMake(make, depth)
+    return type(make) == "table" and depth >= 1 and IsId(make.id) and IsWhole(make.q, MAX_YIELD)
+        and (make.needs == nil or IsListOf(make.needs, IsText)) and IsListOf(make.parts, IsNode, depth - 1)
 end
 
-IsNode = function(node)
+IsNode = function(node, depth)
     if type(node) ~= "table" or not (IsId(node.item) and IsUnits(node.n)) then return false end
     if node.max ~= nil and not IsCopper(node.max) then return false end
     if node.offer ~= nil and type(node.offer) ~= "table" then return false end
-    if node.make ~= nil then return IsMake(node.make) end
+    if node.make ~= nil then return IsMake(node.make, depth) end
     return node.way ~= "make" and not (node.offer and node.offer.make)
 end
 
-local function IsPlan(plan)
-    return type(plan) == "table" and IsListOf(plan.nodes, IsNode)
+-- Whether this is a plan of recipe `id`.
+local function IsPlan(plan, id)
+    local engine = LazyProf.ProfitEngine
+    return type(plan) == "table" and plan.id == id
+        and IsListOf(plan.nodes, IsNode, engine and engine.MAX_DEPTH or 3)
 end
 
 local function IsPick(pick)
     return type(pick) == "table" and IsId(pick.id) and IsWhole(pick.n, MAX_CRAFTS)
-        and MODES[pick.mode] ~= nil and IsPlan(pick.plan)
+        and MODES[pick.mode] ~= nil and IsPlan(pick.plan, pick.id)
 end
 
 ---------------------------------------------------------------------------
@@ -118,11 +126,22 @@ local function IndexOf(order, id)
     end
 end
 
+-- The entries under numeric keys, in the order of the keys; missing ones are skipped.
+local function Entries(list)
+    local keys, entries = {}, {}
+    for key in pairs(list) do
+        if type(key) == "number" then keys[#keys + 1] = key end
+    end
+    table.sort(keys)
+    for i, key in ipairs(keys) do entries[i] = list[key] end
+    return entries
+end
+
 function O:Get(profKey)
     local order = { version = VERSION, picks = {}, ways = {} }
     local saved = LazyProf.CharStore:Profession(profKey).profitOrder
     if type(saved) ~= "table" or saved.version ~= VERSION or type(saved.picks) ~= "table" then return order end
-    for _, pick in ipairs(saved.picks) do
+    for _, pick in ipairs(Entries(saved.picks)) do
         if IsPick(pick) and not IndexOf(order, pick.id) then
             order.picks[#order.picks + 1] = CopyPick(pick)
         end
@@ -171,7 +190,7 @@ function O:SetCount(profKey, id, n)
 end
 
 function O:Update(profKey, id, plan, mode)
-    if not (IsPlan(plan) and MODES[mode]) then return false end
+    if not (IsPlan(plan, id) and MODES[mode]) then return false end
     local order = self:Get(profKey)
     local index = IndexOf(order, id)
     if not index then return false end
