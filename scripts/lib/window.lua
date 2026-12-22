@@ -76,6 +76,7 @@ local FILES = {
     "Modules/UI/Widgets/Tabs.lua",
     "Modules/UI/Widgets/RowList.lua",
     "Modules/Profit/Plan.lua",
+    "Modules/Profit/Order.lua",
     "Modules/Profit/View.lua",
     "Modules/UI/GuideWindow.lua",
     "Modules/UI/ProfitTab.lua",

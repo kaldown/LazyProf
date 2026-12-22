@@ -459,7 +459,7 @@ end)
 T.section("profit settings", function()
     fresh()
     local d = LazyProf.defaults.profile.profit
-    T.check("defaults: minLeave, mode, sort, no view switch", d.minLeave == 1000 and d.mode == "vendor" and d.view == nil and d.sort == "leaves")
+    T.check("defaults: minLeave, mode, sort, no view switch", d.minLeave == 1000 and d.mode == "vendor" and d.view == nil and d.sort == "profit")
     T.check("defaults: no maxCost key (nil means none)", d.maxCost == nil and rawget(d, "maxCost") == nil)
     T.check("defaults: own prices are account data, cleared by ResetDB", type(LazyProf.defaults.global.profitYourPrices) == "table")
     T.eq("options: no Profit view switch (the tab is always there on Forever)", LazyProf.options.args.profit, nil)
@@ -502,7 +502,7 @@ T.section("profit settings against the real saved-settings library", function()
     local db = _G.LibStub("AceDB-3.0"):New("LazyProfDB", LazyProf.defaults, true)
     local p = db.profile.profit
     T.check("a saved profile keeps minLeave and mode", p.minLeave == 2500 and p.mode == "auction", p.minLeave)
-    T.check("and gains sort, with no view and no maxCost", p.view == nil and p.sort == "leaves" and p.maxCost == nil)
+    T.check("and gains sort, with no view and no maxCost", p.view == nil and p.sort == "profit" and p.maxCost == nil)
     T.check("the saved account data is there before the reset",
         db.global.profitYourPrices.a and db.global.profitBooks.leatherworking)
     LazyProf.db = db

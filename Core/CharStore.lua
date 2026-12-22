@@ -11,7 +11,9 @@
 --   CharStore:Get()               this character's table
 --   CharStore:Profession(key)     { target = number|nil, pins = { {from, to, recipeId}, ... },
 --                                   route = the route kept last (ranges like pins, plus `at`,
---                                   the skill it was planned from), or nil }
+--                                   the skill it was planned from), or nil,
+--                                   profitOrder = the shopping order of the profit view, or nil;
+--                                   read and changed only through Modules/Profit/Order.lua }
 --   Field profitHouse: the auction house visited last, as Client:AuctionHouseKey(true)
 --   names it at AUCTION_HOUSE_SHOW (Core/Init.lua), or nil; the profit view's own
 --   prices are read for it (Modules/Profit/Prices.lua).

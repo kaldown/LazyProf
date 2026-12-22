@@ -6,9 +6,8 @@ local Constants = LazyProf.Constants
 LazyProf.defaults = {
     profile = {
         -- Craft for profit: a craft must leave at least minLeave copper; sell to vendor | auction
-        -- sort: leaves | return | unsold; maxCost: copper or none (no key: the
-        -- saved-settings library cannot hold nil as a default)
-        profit = { minLeave = 1000, mode = "vendor", sort = "leaves" },
+        -- sort: the column the list is ordered by, cost | sale | profit | unsold
+        profit = { minLeave = 1000, mode = "vendor", sort = "profit" },
         -- Pathfinding
         strategy = Constants.STRATEGY.CHEAPEST,
         materialResolution = Constants.MATERIAL_RESOLUTION.COST_COMPARE,
@@ -571,6 +570,9 @@ LazyProf.options = {
     },
 }
 
+-- The orders of the Profit tab's list (profile.profit.sort).
+local PROFIT_SORTS = { cost = true, sale = true, profit = true, unsold = true }
+
 -- Settings an older version saved under names that are gone. `sv` is the raw
 -- saved table (LazyProfDB), which holds only values that differ from the
 -- defaults of the version that wrote them.
@@ -585,6 +587,9 @@ LazyProf.options = {
 --     reagent without a vendor or auction price has no price.
 --   The "Profit view" switch (profit.view) is dropped: on WoW Forever the
 --     Profit tab is always there.
+--   An order of the Profit tab's list that is gone (profit.sort) becomes the
+--     order by profit; the "Skip crafts that cost over" amount (profit.maxCost)
+--     is dropped.
 function LazyProf.MigrateSettings(sv)
     if type(sv) ~= "table" then return end
     if type(sv.global) == "table" then
@@ -613,7 +618,12 @@ function LazyProf.MigrateSettings(sv)
             profile.showMissingMaterials = nil
             profile.calculateFromCurrentSkill = nil
             profile.useVendorSellFallback = nil
-            if type(profile.profit) == "table" then profile.profit.view = nil end
+            local profit = profile.profit
+            if type(profit) == "table" then
+                profit.view = nil
+                profit.maxCost = nil
+                if profit.sort ~= nil and not PROFIT_SORTS[profit.sort] then profit.sort = "profit" end
+            end
             if type(profile.panelPositions) == "table" then
                 profile.panelPositions.milestone = nil
                 profile.panelPositions.shoppingList = nil
