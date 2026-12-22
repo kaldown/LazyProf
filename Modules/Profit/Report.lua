@@ -65,8 +65,10 @@ end
 local Units = R.Units
 
 -- The room of a row (its sale over its cost) as whole percent, and as text.
+-- Rounded down. A room is a quotient of whole coppers: one that comes out as a whole
+-- percent can lie a hair under it, and is that percent.
 function R.PercentValue(room)
-    return math.floor(100 * (room - 1))
+    return math.floor(100 * room - 100 + 1e-7)
 end
 
 function R.Percent(room)

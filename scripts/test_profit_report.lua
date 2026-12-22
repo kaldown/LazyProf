@@ -94,6 +94,15 @@ T.section("helpers", function()
     T.eq("fig: money", R.Fig(1234), "12s 34c")
     T.eq("percent: plus", R.Percent(1.0537), "+5%")
     T.eq("percent: minus", R.Percent(0.9961), "-1%")
+    T.eq("percent: an even fall is not rounded past itself", R.Percent(98 / 100), "-2%")
+    T.eq("percent: an even rise neither", R.Percent(115 / 100), "+15%")
+    local off = 0
+    for market = 1, 400 do
+        for budget = 0, 2 * market do   -- in whole numbers: floor(100 * (budget - market) / market)
+            if R.PercentValue(budget / market) ~= math.floor(100 * (budget - market) / market) then off = off + 1 end
+        end
+    end
+    T.eq("percent: every ratio rounded down once", off, 0)
     T.eq("percent value: leggings", R.PercentValue(LeggingsRow({ room = 1.0537 }).room), 5)
     T.eq("percent value: vest", R.PercentValue(0.9961), -1)
     T.eq("reason text", R.ReasonText({ kind = "noVendor" }, { names = names }), "sells to no vendor")
