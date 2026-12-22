@@ -187,7 +187,11 @@ function M.install(opts)
             end
         end
         function f:GetText() return self.text end
-        function f:SetButtonState(state, locked) self.buttonState, self.buttonLocked = state, locked end
+        -- (As the client does it: another state enables a disabled button without its OnEnable.)
+        function f:SetButtonState(state, locked)
+            self.buttonState, self.buttonLocked = state, locked
+            if state ~= "DISABLED" then self.enabled = true end
+        end
         function f:LockHighlight() self.highlightLocked = true end
         function f:UnlockHighlight() self.highlightLocked = false end
         function f:SetNormalFontObject(font) self.normalFont = font end

@@ -526,6 +526,16 @@ section("kit", function()
     W.SetButton(b, "Other recipes (42)", true)
     T.eq("button: as wide as its label + 24", b.width, 18 * 6 + 24)
     T.eq("button: held down when pressed", b.buttonState, "PUSHED")
+    -- The stock template swaps its art in OnEnable and OnDisable.
+    b = W.CreateButton(parent, "Add 1 to Shopping")
+    local art = "up"
+    b:SetScript("OnEnable", function() art = "up" end)
+    b:SetScript("OnDisable", function() art = "disabled" end)
+    b:SetEnabled(false)
+    W.SetButton(b, "Add 2 to Shopping")
+    T.eq("button: a new label leaves it disabled", b:IsEnabled(), false)
+    b:SetEnabled(true)
+    T.eq("button: enabled again, it has the art of an enabled one", art, "up")
 
     local link = W.CreateTextButton(parent)
     link:Set("Details", "down")

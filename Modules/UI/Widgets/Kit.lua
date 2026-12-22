@@ -194,7 +194,9 @@ function Widgets.SetButton(button, text, pressed)
         button:SetButtonState("PUSHED", true)
         button:LockHighlight()
     else
-        button:SetButtonState("NORMAL")
+        -- (A disabled button would be enabled by it without its OnEnable, in which the
+        -- template puts the art of an enabled button back.)
+        if button:IsEnabled() then button:SetButtonState("NORMAL") end
         button:UnlockHighlight()
     end
 end
