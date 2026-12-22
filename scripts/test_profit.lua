@@ -816,6 +816,8 @@ T.section("tab state: a price of your own or an auction house visit judges again
     T.check("yours: set", addon.ProfitPrices:SetYours(LEATHER, 360) == true)
     Profit:TabState("leatherworking")
     T.eq("yours: the next state is a fresh judgement", calls.n, 2)
+    T.eq("yours: the state names whose price it is", table.concat(Profit:TabState("leatherworking").head.yours, ","),
+        tostring(LEATHER))
     T.check("yours: a refused price changes nothing", addon.ProfitPrices:SetYours(LEATHER, -1) == false)
     Profit:TabState("leatherworking")
     T.eq("yours: kept after a refused price", calls.n, 2)

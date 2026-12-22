@@ -11,7 +11,8 @@
 --          oldBooks = { name, ... } (of another game build or reader, not used),
 --          sources = { auctionator, tsm }, todayCount (Auctionator's of today, own
 --          prices not among them), marketCount (reagents with an auction-side
---          price, own prices included), yoursCount (own prices, 0 or nil: none), bagsOnly,
+--          price, own prices included), yoursCount (own prices, 0 or nil: none),
+--          yours = { itemId, ... } (theirs; for the Profit tab), bagsOnly,
 --          loading, cooldownCalls = { recipe, spell }, names(itemId) -> s,
 --          facts = { withOutput, several, range, cooldown,
 --                    cooldowns = { { name, by }, ... }, notItem, has10482,

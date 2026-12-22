@@ -364,34 +364,30 @@ Profit where that was Crafts.
 | `Sell to` | `Vendor`: the crafted item is sold to a vendor; that money is sure and drawn green. `Auction`: sold at the auction house after the cut; that money is potential, drawn blue, and every row also says what the craft leaves if it does not sell. |
 | `Min profit` | The amount one craft must leave. It filters the list and sets every max price. Three boxes: gold, silver, copper. What is written counts when the typing rests, without Enter; an empty box is 0. |
 
-**The list:** one row per recipe with what a craft costs, what it sells for and its profit. Click
-a column title to sort by it, again to turn the order around (the arrow over the title shows the way); click a row to choose the recipe. On top stand only the recipes that
-leave at least `Min profit` at the prices shown. A recipe that is in your order carries its number,
-such as `x50`. The other recipes are in up to three folds under them; click a fold's line to open
-or close it (a fold with nothing in it is not drawn):
+**The list:** only the recipes that leave at least `Min profit` at today's prices, one row each with
+what a craft costs, what it sells for and its profit. A recipe that would need cheaper reagents than
+there are today is not shown. Click a column title to sort by it, again to turn the order around
+(the arrow over the title shows the way); click a row to choose the recipe. A recipe that is in your
+order carries its number, such as `x50`.
 
-| Fold | Recipes in it |
-|------|---------------|
-| `N need cheaper reagents` | They would leave `Min profit` if their auction reagents were cheaper. Choose one to see how cheap. |
-| `N never reach 1g` (your `Min profit`; at 0 `N lose money at any price`) | They cannot reach `Min profit` at any auction price of their reagents. Their panel says `under Min profit at any price`; only a recipe in your order can differ, because its panel shows the plan saved with the order. It is judged with each reagent got the way, bought or made, that is cheaper today. |
-| `N without a price` | Recipes without figures: mostly a price is missing or too old, but also a reagent that cannot be bought and that you have too few of, or a crafted item no vendor buys. Hover the recipe: its tooltip names the reason. |
-
-When nothing reaches `Min profit`, a grey line says so and `need cheaper reagents` opens by itself;
-it closes by itself when a recipe reaches the amount. A fold you clicked stays as you left it until
-you log out or reload.
+`N without a price` under the list is a fold; click it to open or close it. It holds the recipes
+without figures: mostly a price is missing or too old, but also a reagent that cannot be bought and
+that you have too few of, or a crafted item no vendor buys. Hover a recipe: its tooltip names the
+reason.
 
 | Grey line | Meaning |
 |-----------|---------|
-| `Nothing leaves 1g at today's prices.` | Some recipes would with cheaper reagents: they are in the open fold. At auction it ends `, even if it sells.` At `Min profit` 0 it reads `Nothing earns at today's prices.` |
-| `No recipe with prices can leave 5g.` | No auction price is low enough for any recipe: lower `Min profit`. At 0: `No recipe with prices can earn.` |
+| `Nothing leaves 1g at today's prices. The most is 16s 3c: Wild Leather Leggings.` | No recipe reaches your `Min profit` now; the second part names the one that comes closest and what it leaves (left out when every recipe loses money). At auction it says `, even if it sells`. At `Min profit` 0 it reads `Nothing earns at today's prices.` |
+| `N prices of your own count` | Prices you typed yourself are used instead of the auction house's. `Clear` forgets those of this profession's reagents: one that is too high can keep a recipe off the list. |
 | `N items are still loading; their recipes follow.` | The game has not sent the data of some items yet. |
 | `No recipe can be judged.` | Every recipe is in `without a price`. Open the fold and hover a recipe for its reason; a scan of the auction house mends missing and old auction prices, not the other reasons. |
 
 The list is as tall as its rows, up to what the chosen recipe under it needs, and scrolls beyond
-that. So the chosen recipe moves when a fold opens or `Min profit` changes, not when you choose
+that. So the chosen recipe moves when the fold opens or `Min profit` changes, not when you choose
 another recipe, change the number or switch between `Buy` and `Make`.
 
-**The chosen recipe** stands under the list:
+**The chosen recipe** stands under the list. When it no longer leaves `Min profit` the first one of the
+list is chosen instead; one in your order stays, with the max prices it was added with.
 
 - The number of crafts: type it, or use `-` and `+`. When the recipe makes a reagent in batches,
   the buttons step by whole batches.
@@ -412,17 +408,10 @@ another recipe, change the number or switch between `Buy` and `Make`.
   the switch stands under it.
 - `Add N to Shopping` puts the recipe with this number into your order.
 
-**`Reagents must get 85% cheaper to leave 1g`** stands under the name of a recipe from the fold
-`need cheaper reagents`: the smallest whole percent by which all its auction reagents must fall
-together, got the ways the table shows; vendor prices do not move. An example: for Wild Leather
-Leggings, 16 Thick Leather at 5s 4c, 2 Wildvine at 1s 87c and 2 Cured Thick Hide, each made from a
-Thick Hide at 6s 84c and a Deeprock Salt at 2s 90c, cost 1g 3s 86c; the vendor pays 1g 15s 85c, so to
-leave 1g the reagents may cost 15s 85c, which is 85% less. Switching a reagent between `Buy` and
-`Make` can change the percent. At auction it ends `if it sells`; at `Min profit` 0 it says
-`to break even`. A more pressing note, such as an old price, stands in its place.
-
 **Max price:** the most to pay for one unit so that a craft still leaves `Min profit` when every
-reagent you buy costs its max price at the same time. It is rounded down, and it does not depend
+reagent you buy costs its max price at the same time. So it is today's price or more, never less:
+buy up to it. (Only a recipe already in your order, or a reagent you switched to its dearer way, can
+show a max under today's price, in red.) It is rounded down, and it does not depend
 on the materials of a way you are not using. `vendor` stands for a reagent with a fixed vendor
 price, `-` where there is none, as for a reagent that cannot be bought. A price above its max is
 drawn red while you still have some of it to buy.
@@ -459,12 +448,12 @@ them: `Shopping (2)`.
 | Text | Meaning |
 |------|---------|
 | `only N crafts: <reagent> cannot be bought` | The recipe needs a reagent that cannot be bought and your stock covers N crafts. Above N no sum is shown. |
-| `recipe changed: update max prices` (Profit tab), `recipe changed: update it on the Profit tab` (order) | The game's recipe no longer matches the saved one (a patch, or a reagent's own recipe now has a cooldown). The order shows no sum, and the merchant panel buys nothing for it, until you update. |
+| `recipe changed: update max prices` (Profit tab), `recipe changed: update it on the Profit tab, or remove it` (order) | The game's recipe no longer matches the saved one (a patch, or a reagent's own recipe now has a cooldown). The order shows no sum, and the merchant panel buys nothing for it, until you update. |
 | `open <Profession> once to check ...` | A reagent is made with another profession whose recipe list was not read since a game update. Open that profession's window once; the sums come back with the same max prices. Until then both tabs show the saved max prices and no sum, and `Update max prices` cannot be pressed. |
 | `no price`, `no auction price`, `no price for <reagent>` | Nobody charges a price LazyProf knows: scan the auction house or type a price of your own. |
 | `too old` | The listing is older than LazyProf counts; its date stands small under the price. |
 | `prices disagree` | Two price sources are far apart for the crafted item (Auction only). |
-| `under Min profit at any price` | The sale does not cover `Min profit` even with free reagents. |
+| `under Min profit at today's prices` | A recipe in your order that would not leave `Min profit` if you bought at the prices of now. Its max prices stay as added, and `Update max prices` cannot be pressed. |
 
 **Figures that change by themselves:** the tab judges again when your bags change, when
 Auctionator has new prices (also while the auction house is open; TSM's count when it closes),

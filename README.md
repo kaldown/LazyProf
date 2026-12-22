@@ -78,7 +78,7 @@ An Auctionator price from a scan you made this session (since login or /reload) 
 5. **Minimap button** (addon compartment on WoW Forever) - Plan any profession without opening it
    - Left-click: Open profession browser
    - Right-click: Open settings
-6. **Craft for profit (WoW Forever)** - The Profit tab lists the recipes you know that leave at least your Min profit, with what a craft costs, sells for and leaves; the others are folded under them, those that only need cheaper reagents first. Choose one, set how many to craft, and see the total, what you still have to buy and the max price to pay per reagent. Buy or make a reagent with one click, and type a price of your own into any price box. Add it to an order on the Shopping tab: its max prices stay fixed while prices move. At a profession's skill cap it replaces the Crafts tab
+6. **Craft for profit (WoW Forever)** - The Profit tab lists the recipes you know that leave at least your Min profit, with what a craft costs, sells for and leaves at today's prices. Choose one, set how many to craft, and see the total, what you still have to buy and the max price to pay per reagent. Buy or make a reagent with one click, and type a price of your own into any price box. Add it to an order on the Shopping tab: its max prices stay fixed while prices move. At a profession's skill cap it replaces the Crafts tab
 7. **At a vendor** - If the vendor sells reagents on your list, the LazyProf panel next to the merchant window buys them
 
 The merchant panel uses the shopping list of the path you last looked at in this play session, so open the profession (or the LazyProf window) once before shopping.

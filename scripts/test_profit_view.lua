@@ -107,7 +107,7 @@ assert(loadfile("Modules/Profit/Plan.lua"))("LazyProf", LazyProf)
 local World = require("scripts.lib.profitworld")
 local Shown = require("scripts.lib.shown")
 local P = LazyProf.ProfitPlan
--- Every world the suite judges, for the check of the folds against the panels at the end.
+-- Every world the suite judges, for the check of the filter against the panels at the end.
 local worlds, judged = {}, World.state
 World.state = function(overrides)
     local state, rows, ctx = judged(overrides)
@@ -231,9 +231,8 @@ T.section("list: vendor", function()
     list[2].onClick()
     T.eq("list: a click names the recipe", clicked, VEST)
     T.eq("list: the profit is green", Color(list[1].cells[3].color), GREEN)
-    list = V.List(World.state({ minLeave = 3000 }), {}, { folds = { cheaper = true } })
-    T.eq("list: under Min profit pale, in its fold", list[2].text .. " " .. Color(list[3].cells[3].color),
-        "1 needs cheaper reagents " .. PALE)
+    T.eq("list: under Min profit not there", ListText(V.List(World.state({ minLeave = 3000 }), {}, {})),
+        "Wild Leather Leggings: 73s 50c / 1g 15s 85c / 42s 35c")
     T.eq("list: nothing without a judgement", #V.List({ kind = "noBook" }, {}, {}), 0)
 end)
 
@@ -279,21 +278,15 @@ T.section("list: sorted", function()
     T.eq("auction: sold to a vendor is sure", Color(list[2].cells[2].color) .. ", " .. Color(list[2].cells[3].color),
         GREEN .. ", " .. GREEN)
     T.check("auction: disputed is marked", list[5].mark and TipText(list[5].tooltip) == "prices disagree")
-    list = V.List(HandState("auction", { { "A", -5, 5000, 4000 } }), {}, {})
-    T.eq("auction: a losing sale is red", Color(list[3].cells[2].color), RED)
 end)
 
 T.section("list: the dot is only for what the row does not show", function()
     local LEGGINGS = 10572
     local function Row(o)
-        for _, desc in ipairs(V.List(World.state(o), {}, { folds = { cheaper = true, never = true } })) do
+        for _, desc in ipairs(V.List(World.state(o), {}, {})) do
             if desc.recipeId == LEGGINGS then return desc end
         end
     end
-    local never = Row({ minLeave = 90000000 })
-    T.check("dot: none for under Min profit", not never.mark)
-    T.check("dot: the tooltip still says it", TipText(never.tooltip):find("under Min profit at any price", 1, true) ~= nil,
-        TipText(never.tooltip))
     T.check("dot: none for a price of yesterday", not Row({ prices = { [8171] = World.market(568, 1) } }).mark)
     T.check("dot: one for a price of two days ago", Row({ prices = { [8171] = World.market(568, 2) } }).mark)
 end)
@@ -303,7 +296,7 @@ local function Outline(list)
     local out = {}
     for i, row in ipairs(list) do
         out[i] = row.kind == "entry" and row.text or "[" .. row.text .. "]"
-            .. (row.toggle and " " .. row.toggle or "") .. (row.auto and " by itself" or "")
+            .. (row.toggle and " " .. row.toggle or "")
     end
     return table.concat(out, "\n")
 end
@@ -315,145 +308,65 @@ local function HisPrices(minLeave, extra)
 end
 
 T.section("list: Min profit filters", function()
+    local list, first = V.List(World.state(HisPrices(10000)), {}, {})
+    T.eq("filter: 1g, his prices: nothing, and what is the most", Outline(list),
+        "[Nothing leaves 1g at today's prices. The most is 11s 99c: Wild Leather Leggings.]")
+    T.check("filter: a grey line, no recipe", list[1].kind == "line" and list[1].note == "none"
+        and Color(list[1].color) == GREY and not list[1].onClick and first == nil)
+    list, first = V.List(World.state(HisPrices(1000)), {}, {})
+    T.eq("filter: 10s: what leaves it, and nothing else", Outline(list), "Wild Leather Leggings")
+    T.eq("filter: 10s, green", first .. " " .. Color(list[1].cells[3].color), LEGGINGS .. " " .. GREEN)
+    T.eq("filter: to the copper", Outline(V.List(World.state(HisPrices(1199)), {}, {})), "Wild Leather Leggings")
+    T.eq("filter: a copper more", V.List(World.state(HisPrices(1200)), {}, {})[1].note, "none")
+    T.eq("filter: none asked", Outline(V.List(World.state(HisPrices(0)), {}, {})), "Wild Leather Leggings\nWild Leather Vest")
+
     local state = World.state(HisPrices(10000))
-    local list, first = V.List(state, {}, {})
-    T.eq("filter: 1g", Outline(list), "[Nothing leaves 1g at today's prices.]\n[1 needs cheaper reagents] open by itself\n"
-        .. "Wild Leather Leggings\n[1 never reaches 1g] closed")
-    T.eq("filter: 1g, the first recipe drawn", first, LEGGINGS)
-    T.check("filter: the line is a grey one", list[1].kind == "line" and list[1].note == "none"
-        and Color(list[1].color) == GREY and not list[1].onClick)
-    T.eq("filter: the fold's own words", TipText(list[4].tooltip),
-        "At no auction price of the reagents, each got the way that is cheaper today.")
-    T.eq("filter: under Min profit pale", EntryText(list[3]) .. " " .. Color(list[3].cells[3].color),
-        "Wild Leather Leggings: 1g 3s 86c / 1g 15s 85c / 11s 99c " .. PALE)
-
-    T.eq("filter: he closed it", Outline(V.List(state, {}, { folds = { cheaper = false } })),
-        "[Nothing leaves 1g at today's prices.]\n[1 needs cheaper reagents] closed\n[1 never reaches 1g] closed")
-    list = V.List(state, {}, { folds = { cheaper = true, never = true } })
-    T.eq("filter: he opened both", Outline(list), "[Nothing leaves 1g at today's prices.]\n[1 needs cheaper reagents] open\n"
-        .. "Wild Leather Leggings\n[1 never reaches 1g] open\nWild Leather Vest")
-
-    state = World.state(HisPrices(1000))
-    list, first = V.List(state, {}, {})
-    T.eq("filter: 10s, the fold closed", Outline(list), "Wild Leather Leggings\n[1 needs cheaper reagents] closed")
-    T.eq("filter: 10s, green on top", first .. " " .. Color(list[1].cells[3].color), LEGGINGS .. " " .. GREEN)
-    T.eq("filter: 10s, he opened it", Outline(V.List(state, {}, { folds = { cheaper = true } })),
-        "Wild Leather Leggings\n[1 needs cheaper reagents] open\nWild Leather Vest")
-
-    list, first = V.List(World.state(HisPrices(50000)), {}, {})
-    T.eq("filter: 5g, out of reach", Outline(list) .. " " .. tostring(first),
-        "[No recipe with prices can leave 5g.]\n[2 never reach 5g] closed nil")
-
-    state = World.state(HisPrices(10000))
     state.head.loading = 2
-    T.eq("filter: no line while loading", V.List(state, {}, {})[1].text, "1 needs cheaper reagents")
-end)
+    T.eq("filter: no line while loading", #V.List(state, {}, {}), 0)
 
-T.section("list: no Min profit", function()
-    local loses = { recipes = { World.recipe(1, 90, 1, { { 51, 1 } }), World.recipe(2, 91, 1, { { 51, 1 } }) },
-        prices = { [51] = World.fixed(900), [4304] = World.market(504) },
-        facts = { [90] = { sell = 500, bind = 0 }, [91] = { sell = 400, bind = 0 } } }
-    local function Of(judge, mode)
-        loses.minLeave, loses.judge, loses.mode = 0, judge, mode
-        return Outline(V.List(World.state(loses), {}, {}))
-    end
-    T.eq("zero: both that earn on top", Outline(V.List(World.state(HisPrices(0)), {}, {})),
-        "Wild Leather Leggings\nWild Leather Vest")
-    T.eq("zero: one loses", Of({ LEGGINGS, 1 }), "Wild Leather Leggings\n[1 loses money at any price] closed")
-    T.eq("zero: two lose, nothing can earn", Of({ 1, 2 }),
-        "[No recipe with prices can earn.]\n[2 lose money at any price] closed")
     local dear = HisPrices(0, { judge = { LEGGINGS } })
     dear.prices[4304] = World.market(5000)
-    local nothing = "[Nothing earns at today's prices%s]\n[1 needs cheaper reagents] open by itself\nWild Leather Leggings"
-    T.eq("zero: nothing earns today", Outline(V.List(World.state(dear), {}, {})), nothing:format("."))
+    T.eq("filter: all lose: no most", Outline(V.List(World.state(dear), {}, {})), "[Nothing earns at today's prices.]")
     dear.mode = "auction"
-    T.eq("zero: nor at auction", Outline(V.List(World.state(dear), {}, {})), nothing:format(", even if it sells."))
-end)
+    T.eq("filter: nor at auction", Outline(V.List(World.state(dear), {}, {})), "[Nothing earns at today's prices, even if it sells.]")
 
-T.section("list: the filter at auction", function()
     local auction = HisPrices(10000, { mode = "auction", sales = { [8212] = World.market(12000) } })
-    T.eq("auction: a sale is not sure", V.List(World.state(auction), {}, {})[1].text,
-        "Nothing leaves 1g at today's prices, even if it sells.")
+    T.eq("filter: at auction", Outline(V.List(World.state(auction), {}, {})),
+        "[Nothing leaves 1g at today's prices, even if it sells. The most is 11s 99c: Wild Leather Leggings.]")
     auction.sales[8212] = World.market(30000)
-    local list = V.List(World.state(auction), {}, {})
-    T.eq("auction: what a sale would leave counts", Outline(list), "Wild Leather Leggings\n[1 never reaches 1g] closed")
+    T.eq("filter: what a sale would leave counts", Outline(V.List(World.state(auction), {}, {})), "Wild Leather Leggings")
 end)
 
-T.section("list: a reagent under one copper", function()
-    local state, rows, ctx = World.state({ recipes = { World.recipe(1, 90, 1, { { 51, 1 }, { 52, 1 } }) }, judge = { 1 },
-        prices = { [51] = World.market(10000), [52] = World.market(1) }, facts = { [90] = { sell = 9000, bind = 0 } } })
-    T.eq("copper: the engine's group", rows[1].group .. " " .. rows[1].items[2].payAll, "falls 0")
-    T.eq("copper: never in the list", Outline(V.List(state, {}, {})),
-        "[No recipe with prices can leave 10s.]\n[1 never reaches 10s] closed")
-    local panel = V.Panel(state, rows[1], PanelUi(ctx))
-    T.eq("copper: the panel agrees", panel.note .. ", " .. ButtonText(panel),
-        "under Min profit at any price, Add 50 to Shopping off add")
-end)
-
-T.section("list: a material under one copper, its product bought ready", function()
-    local o = HisPrices(10000, { judge = { LEGGINGS } })
-    o.prices[8150] = World.market(2)
-    local state, rows, ctx = World.state(o)
-    T.eq("salt: the engine's way of today has no price for it", rows[LEGGINGS].group, "falls")
-    T.eq("salt: still within reach", Outline(V.List(state, {}, {})),
-        "[Nothing leaves 1g at today's prices.]\n[1 needs cheaper reagents] open by itself\nWild Leather Leggings")
-    local panel = V.Panel(state, rows[LEGGINGS], PanelUi(ctx, { n = 1 }))
-    T.check("salt: the panel does not say never", not TipText(panel.tooltip):find("at any price", 1, true), TipText(panel.tooltip))
-    T.eq("salt: it can be added", ButtonText(panel), "Add 1 to Shopping on add")
-end)
-
-T.section("list: a plan is built once a judgement", function()
-    local build, built = P.Build, 0
-    P.Build = function(...) built = built + 1 return build(...) end
-    local ok, err = pcall(function()
-        local o = HisPrices(1000)
-        local state = World.state(o)
-        V.List(state, {}, {})
-        T.eq("once: for the one row that is not decided by its group", built, 1)
-        V.List(state, { sort = "cost" }, { folds = { cheaper = true } })
-        T.eq("once: a redraw builds none", built, 1)
-        V.List(World.state(o), {}, {})
-        T.eq("once: a new judgement builds again", built, 2)
-    end)
-    P.Build = build
-    T.check("once: no error", ok, err)
-end)
-
-T.section("list: folds", function()
-    local many = { { "E1", 2000, 10 }, { "E2", 1500, 20 } }
-    for i = 1, 5 do many[#many + 1] = { "C" .. i, 500 - 200 * i, 5000 - i } end
-    for i = 1, 90 do many[#many + 1] = { "N" .. i, -i, 5000 - i, nil, { group = "never" } } end
+T.section("list: no price, and prices of his own", function()
+    local many = { { "E1", 2000, 10 }, { "E2", 1500, 20 }, { "C", -500, 100 }, { "N", 5, 100, nil, { group = "never" } } }
     for i, kind in ipairs({ "noPrice", "loading", "noVendor", "old" }) do
         many[#many + 1] = { "U" .. i, nil, nil, nil, { reason = { kind = kind, itemId = 7, days = 5 } } }
     end
-    local state, folded = HandState("vendor", many), {}
+    local state, clicks = HandState("vendor", many), {}
     state.head.scan.now = os.time({ year = 2026, month = 12, day = 21, hour = 12 })
-    local list = V.List(state, {}, { onFold = function(name) folded[#folded + 1] = name end })
-    T.eq("folds: closed, nothing fills up", Outline(list), "E1\nE2\n[5 need cheaper reagents] closed\n"
-        .. "[90 never reach 10s] closed\n[4 without a price] closed")
-    list[3].onClick(); list[4].onClick(); list[5].onClick()
-    T.eq("folds: a click names them", table.concat(folded, " "), "cheaper never unjudged")
-    T.check("folds: heads", list[3].kind == "group" and list[3].fold == "cheaper" and list[3].tooltip == nil)
-    list = V.List(state, {}, { folds = { cheaper = true, never = true, unjudged = true } })
-    T.check("folds: open", #list == 104 and list[4].text == "C1" and list[9].text == "90 never reach 10s"
-        and list[10].text == "N1" and list[99].text == "N90")
-    T.eq("folds: a loss is red", Color(list[8].cells[3].color), RED)
-    T.eq("folds: no figure, never a 0", ListText({ list[101], list[102] }), "U1: - / - / -\nU2: - / - / -")
-    T.eq("folds: the reason", TipText(list[101].tooltip),
+    local list = V.List(state, {}, { onFold = function(name) clicks[#clicks + 1] = name end })
+    T.eq("no price: one line", Outline(list), "E1\nE2\n[4 without a price] closed")
+    list[3].onClick()
+    list = V.List(state, {}, { folds = { unjudged = true } })
+    T.eq("no price: opened", Outline(list), "E1\nE2\n[4 without a price] open\nU1\nU2\nU3\nU4")
+    T.eq("no price: no figure, never a 0", ListText({ list[4], list[5] }), "U1: - / - / -\nU2: - / - / -")
+    T.eq("no price: the reason", TipText(list[4].tooltip),
         "no price for Item 7: scan the auction house, or open the merchant that sells it")
-    T.eq("folds: loading is not a missing price", TipText(list[102].tooltip), "loading")
-    T.eq("folds: sells to nobody", TipText(list[103].tooltip), "sells to no vendor")
-    T.eq("folds: an old price", TipText(list[104].tooltip), "price of Item 7 is 5 days old: scan the auction house")
-    list = V.List(state, { sort = "cost" }, { folds = { cheaper = true, never = true } })
-    T.eq("folds: every part sorted on its own", table.concat({ list[1].text, list[2].text, list[4].text, list[8].text,
-        list[10].text, list[99].text }, " "), "E1 E2 C5 C1 N90 N1")
+    T.eq("no price: loading is not a missing price", TipText(list[5].tooltip), "loading")
+    T.eq("no price: sells to nobody", TipText(list[6].tooltip), "sells to no vendor")
+    T.eq("no price: an old price", TipText(list[7].tooltip), "price of Item 7 is 5 days old: scan the auction house")
+    local only, first = V.List(HandState("vendor", { { "U" } }), {}, {})
+    T.check("no price: nothing judged, no line of Min profit", Outline(only) == "[1 without a price] closed" and first == nil)
 
-    local first
-    list, first = V.List(HandState("vendor", { { "U" } }), {}, {})
-    T.check("folds: nothing drawn, nothing first, no line", Outline(list) == "[1 without a price] closed" and first == nil)
-    T.eq("folds: nor by itself with nothing on top", Outline(V.List(HandState("vendor", {
-        { "N", -5, 100, nil, { group = "never" } }, { "U" } }), {}, {})),
-        "[No recipe with prices can leave 10s.]\n[1 never reaches 10s] closed\n[1 without a price] closed")
+    state = World.state(HisPrices(10000))
+    state.head.yoursCount, state.head.yours = 1, { 4304 }
+    list = V.List(state, {}, { onClearPrices = function(ids) clicks[#clicks + 1] = "clear " .. table.concat(ids, ",") end })
+    T.eq("his own price is named, also with no recipe left", list[2].text .. " [" .. list[2].action.text .. "]",
+        "1 price of your own counts [Clear]")
+    list[2].action.onClick()
+    T.eq("clicks", table.concat(clicks, " "), "unjudged clear 4304")
+    state.head.yoursCount = 3
+    T.eq("several", V.List(state, {}, {})[2].text, "3 prices of your own count")
 end)
 
 T.section("scan time", function()
@@ -672,8 +585,11 @@ T.section("panel: the button", function()
     panel = PanelOf({ minLeave = 12000 }, LEGGINGS, { order = Order50() })
     T.eq("button: no new figures to take", ButtonText(panel), "In Shopping off nil")
     T.eq("button: cannot leave it", ButtonText(PanelOf({ minLeave = 12000 }, LEGGINGS)), "Add 50 to Shopping off add")
-    T.eq("button: a losing recipe can be added", ButtonText(PanelOf({ prices = { [4304] = World.market(900) } }, LEGGINGS)),
-        "Add 50 to Shopping on add")
+    T.eq("button: a recipe under Min profit cannot be added", ButtonText(PanelOf({ prices = { [4304] = World.market(900) } }, LEGGINGS)),
+        "Add 50 to Shopping off add")
+    panel = PanelOf({ prices = { [4304] = World.market(900) } }, LEGGINGS, { order = Order50() })
+    T.eq("button: nor its max prices taken anew", ButtonText(panel) .. ", " .. panel.note .. ", " .. panel.rows[1].cols[4],
+        "Update max prices off update, under Min profit at today's prices, 5s 4c")
     T.eq("button: a price missing", ButtonText(PanelOf({ prices = { [8153] = false } }, LEGGINGS)), "Add 50 to Shopping off add")
 
     -- the game's recipe is another one now
@@ -706,8 +622,8 @@ T.section("panel: the recipe of a made reagent changed", function()
     hide.cooldown = true
     state, now, ctx = World.state({ recipes = { hide }, prices = { [HIDE] = World.market(3000) } })
     panel = V.Panel(state, now[LEGGINGS], PanelUi(ctx, { order = order, recipeOf = V.RecipeReader(state) }))
-    T.eq("maker on a cooldown: the button and the note", ButtonText(panel) .. ", " .. tostring(panel.note),
-        "Update max prices on update, recipe changed: update max prices")
+    T.eq("maker on a cooldown, under Min profit without it: the button and the note",
+        ButtonText(panel) .. ", " .. tostring(panel.note), "Update max prices off update, recipe changed")
     T.eq("maker on a cooldown: the plan of now", RowOf(panel.rows, "Cured Thick Hide").cols[2], "100")
 
     -- the maker's book cannot be read now
@@ -847,9 +763,8 @@ T.section("notes", function()
     disputed.disagree, disputed.dearer = true, 2000
     T.eq("note: prices disagree", Notes(Note(Special(nil, nil, { prices = { [51] = disputed } }))), "prices disagree")
     T.eq("note: reagents sell for more", Notes(Note(Special(nil, nil, { prices = { [51] = World.market(9000) } }))),
-        "Reagents bought at the auction house must get 56% cheaper for a craft to leave 10s. Vendor prices do not move.; "
-        .. "reagents sell for more than the craft")
-    T.eq("note: under Min profit at any price", Notes(Note(Special(nil, nil, { minLeave = 6000 }))), "under Min profit at any price")
+        "under Min profit at today's prices; reagents sell for more than the craft")
+    T.eq("note: under Min profit", Notes(Note(Special(nil, nil, { minLeave = 6000 }))), "under Min profit at today's prices")
 
     local soul = Special({ cooldown = true }, { { 51, 1 }, { 60, 2 } }, { stock = { [60] = 7 } })
     local panel = Note(soul, { n = 3 })
@@ -1147,239 +1062,7 @@ T.section("random worlds: the table is the sum", function()
         .. seen.orders .. " " .. seen.behind .. " " .. seen.lower .. " " .. seen.none)
 end)
 
--- How far the prices are from Min profit ----------------------------------------------
-
-local function NoteOf(panel, starts)   -- the tooltip's line that starts so
-    for _, line in ipairs(panel.tooltip) do if line[1]:find(starts, 1, true) == 1 then return line[1] end end
-    return nil
-end
-local FAR = "Reagents bought at the auction house must get "
-local NEVER = "under Min profit at any price"
 local function BoxNote(panel, box) return panel.cost.boxes[box].notes[1] end
-
-T.section("cheaper: his prices, a craft to leave 1g", function()
-    local panel = PanelOf(HisPrices(10000), LEGGINGS, { n = 1 })
-    T.eq("make: the note", panel.note, "Reagents must get 85% cheaper to leave 1g")
-    T.eq("make: in full in the tooltip", NoteOf(panel, FAR),
-        FAR .. "85% cheaper for a craft to leave 1g. Vendor prices do not move.")
-    T.eq("make: the sums", BoxText(panel.cost), "Vendor pays 1g 15s 85c; Reagents 1g 3s 86c (to buy 17s 42c); "
-        .. "Profit 11s 99c (at max prices 1g 17c)")
-    panel = PanelOf(HisPrices(10000), LEGGINGS, { n = 1, ways = { [HIDE] = "buy" } })
-    T.eq("buy: the note is of the ways shown", panel.note, "Reagents must get 87% cheaper to leave 1g")
-    T.eq("buy: the sums", BoxText(panel.cost), "Vendor pays 1g 15s 85c; Reagents 1g 19s 38c (to buy 38s 74c); "
-        .. "Profit -3s 53c (at max prices 1g 17c)")
-    T.eq("the number of crafts changes nothing", PanelOf(HisPrices(10000), LEGGINGS).note,
-        "Reagents must get 85% cheaper to leave 1g")
-    T.eq("nor what he owns", PanelOf(HisPrices(10000, { stock = { [4304] = 9999, [8171] = 9999 } }), LEGGINGS).note,
-        "Reagents must get 85% cheaper to leave 1g")
-    T.eq("reached: no note", PanelOf(HisPrices(1000), LEGGINGS).note, nil)
-    T.check("reached with the hide made, not with it bought", PanelOf(HisPrices(1100), LEGGINGS).note == nil
-        and PanelOf(HisPrices(1100), LEGGINGS, { ways = { [HIDE] = "buy" } }).note == nil)
-
-    local list = V.List(World.state(HisPrices(10000)), {}, {})
-    T.eq("list: in the tooltip of its row", TipText(list[3].tooltip),
-        FAR .. "85% cheaper for a craft to leave 1g. Vendor prices do not move.")
-    T.check("list: no mark for it", list[3].text == "Wild Leather Leggings" and not list[3].mark)
-end)
-
-T.section("cheaper: the edges of the figure", function()
-    -- one reagent at `price`, what a vendor pays, and Min profit
-    local function Of(price, sell, minLeave, extra)
-        local o = { recipes = { World.recipe(1, 90, 1, { { 51, 1 } }) }, judge = { 1 }, stock = {}, minLeave = minLeave,
-            prices = { [51] = World.market(price) }, facts = { [90] = { sell = sell, bind = 0 } } }
-        for key, value in pairs(extra or {}) do o[key] = value end
-        local state, rows, ctx = World.state(o)
-        return V.Panel(state, rows[1], PanelUi(ctx, { n = 1 })), V.List(state, {}, { folds = { cheaper = true, never = true } })
-    end
-    T.eq("a copper short", Of(10000, 19999, 10000).note, "Reagents must get 1% cheaper to leave 1g")
-    T.eq("just there", Of(10000, 20000, 10000).note, nil)
-    T.eq("one percent to the copper", Of(10000, 19900, 10000).note, "Reagents must get 1% cheaper to leave 1g")
-    T.eq("a copper more", Of(10000, 19899, 10000).note, "Reagents must get 2% cheaper to leave 1g")
-    T.eq("99 percent", Of(10000, 10100, 10000).note, "Reagents must get 99% cheaper to leave 1g")
-    T.eq("half a percent left", Of(10000, 10050, 10000).note, "Reagents must get over 99% cheaper to leave 1g")
-    -- 490 of 500 too much: 98 percent to the copper
-    local panel, list = Of(500, 539, 529)
-    T.eq("an even figure is not rounded away", panel.note, "Reagents must get 98% cheaper to leave 5s 29c")
-    T.check("... nor in the list", TipText(list[#list].tooltip):find(" 98% ", 1, true) ~= nil, TipText(list[#list].tooltip))
-
-    T.eq("no Min profit", Of(10000, 5000, 0).note, "Reagents must get 50% cheaper to break even")
-    T.eq("no Min profit: in full", NoteOf(Of(10000, 5000, 0), FAR),
-        FAR .. "50% cheaper for a craft to break even. Vendor prices do not move.")
-    local sales = { mode = "auction", sales = { [90] = World.market(10000) } }   -- 9500 after the cut
-    T.eq("no Min profit, at auction", Of(19000, 5000, 0, sales).note,
-        "Reagents must get 50% cheaper to break even if it sells")
-end)
-
-T.section("cheaper: at auction", function()
-    local o = HisPrices(10000, { mode = "auction", sales = { [8212] = World.market(15000) } })   -- 14250 after the cut
-    local panel = PanelOf(o, LEGGINGS, { n = 1 })
-    T.eq("a sale is not sure", panel.cost.boxes[1].caption .. ": " .. panel.note,
-        "If sold: Reagents must get 60% cheaper to leave 1g if it sells")
-    T.eq("in full", NoteOf(panel, FAR), FAR .. "60% cheaper for a craft to leave 1g if it sells. Vendor prices do not move.")
-    o.sales[8212] = World.market(6000)
-    panel = PanelOf(o, LEGGINGS, { n = 1 })
-    T.eq("a vendor pays more: sure", panel.cost.boxes[1].caption .. ": " .. panel.note,
-        "Vendor pays: Reagents must get 85% cheaper to leave 1g")
-    T.check("the list says it the same way", not TipText(V.List(World.state(o), {}, {})[3].tooltip):find("sells", 1, true))
-end)
-
-T.section("cheaper: a recipe in the order", function()
-    local _, low = World.state(HisPrices(1000))
-    local _, high = World.state(HisPrices(10000))
-    local both = { [HIDE] = "make" }
-    local PERCENT = "Reagents must get 85% cheaper to leave 1g"
-    local function Of(row, over)
-        local ui = { order = OrderOf(over and over.ways or both, { row, 50, over and over.mode }), n = over and over.n }
-        local panel = PanelOf(HisPrices(10000), LEGGINGS, ui)
-        return ButtonText(panel) .. ": " .. tostring(NoteOf(panel, FAR) and panel.note)
-    end
-    T.eq("max prices of now", Of(high[LEGGINGS]), "In Shopping off nil: " .. PERCENT)
-    T.eq("another number", Of(high[LEGGINGS], { n = 30 }), "Set to 30 on count: " .. PERCENT)
-    T.eq("the order's way", Of(high[LEGGINGS], { ways = { [HIDE] = "buy" } }),
-        "In Shopping off nil: Reagents must get 87% cheaper to leave 1g")
-    T.eq("max prices of another Min profit", Of(low[LEGGINGS]), "Update max prices on update: nil")
-    T.eq("... not while another number is typed either", Of(low[LEGGINGS], { n = 30 }), "Set to 30 on count: nil")
-    T.eq("added to be sold another way", Of(high[LEGGINGS], { mode = "auction" }), "Update max prices on update: nil")
-
-    local old = P.Build(high[LEGGINGS], World.STOCK)
-    old.nodes[1].n = 18
-    local panel = PanelOf(HisPrices(10000), LEGGINGS, { order = OrderOf(both, { high[LEGGINGS], 50, nil, old }) })
-    T.check("a changed recipe", panel.note == "recipe changed: update max prices" and not NoteOf(panel, FAR))
-    local state, rows, ctx = World.state(HisPrices(10000))
-    panel = V.Panel(state, rows[LEGGINGS], PanelUi(ctx, { order = OrderOf(both, { high[LEGGINGS], 50 }), recipeOf = function(id)
-        if id == 10482 then return false, "Tailoring" end
-        return V.RecipeReader(state)(id)
-    end }))
-    T.check("a maker not read", panel.note == "open Tailoring once to check max prices" and not NoteOf(panel, FAR))
-end)
-
-T.section("cheaper: its place among the notes", function()
-    local now = os.time({ year = 2026, month = 12, day = 21, hour = 12 })
-    local PERCENT = "Reagents must get 85% cheaper to leave 1g"
-    local function Of(age, extra)
-        local o = HisPrices(10000, { scan = { now = now, age = 0 } })
-        o.prices[8171] = World.market(684, age)
-        for key, value in pairs(extra or {}) do o[key] = value end
-        return PanelOf(o, LEGGINGS, { n = 1 })
-    end
-    T.eq("a price two days old goes first", Of(2).note, "price of Thick Hide is from 19 Dec")
-    T.check("... and the percent is still told", NoteOf(Of(2), FAR))
-    local panel = Of(1)
-    T.eq("a price of yesterday goes after it", panel.note, PERCENT)
-    T.eq("... and is still told", panel.tooltip[3][1], "price of Thick Hide is from 20 Dec")
-    panel = PanelOf(HisPrices(10000, { prices = { [4304] = false } }), LEGGINGS)
-    T.check("no price: no percent", panel.note == "no price for Thick Leather" and not NoteOf(panel, FAR))
-
-    local soul = { recipes = { World.recipe(1, 90, 1, { { 51, 1 }, { 60, 2 } }, { cooldown = true }) }, judge = { 1 },
-        stock = { [60] = 7 }, minLeave = 4500, prices = { [51] = World.market(1000) },
-        facts = { [90] = { sell = 5000, bind = 0 }, [60] = { sell = 40, bind = 1 } }, names = { [51] = "Hide", [60] = "Soul" } }
-    panel = PanelOf(soul, 1, { n = 4 })
-    local texts = {}
-    for i = 2, #panel.tooltip do texts[#texts + 1] = panel.tooltip[i][1] end
-    -- (5000 - 4500 - 2 x 40 leaves 420 for a hide of 1000)
-    T.eq("after the crafts the stock allows, before the rest", table.concat(texts, "; "),
-        "only 3 crafts: Soul cannot be bought; " .. FAR .. "58% cheaper for a craft to leave 45s. Vendor prices do not move.; cooldown")
-end)
-
-T.section("cheaper: not for what never reaches it", function()
-    local panel = PanelOf(HisPrices(10000), VEST)
-    T.eq("never: the panel", panel.note .. ", " .. tostring(NoteOf(panel, FAR)), NEVER .. ", nil")
-    local copper = { recipes = { World.recipe(1, 90, 1, { { 51, 1 }, { 52, 1 } }) }, judge = { 1 },
-        prices = { [51] = World.market(10000), [52] = World.market(1) }, facts = { [90] = { sell = 9000, bind = 0 } } }
-    panel = PanelOf(copper, 1)
-    T.eq("under one copper: the panel", panel.note .. ", " .. tostring(NoteOf(panel, FAR)), NEVER .. ", nil")
-    local list = V.List(World.state(copper), {}, { folds = { never = true } })
-    T.eq("under one copper: its row says what the fold says", list[2].fold .. ": " .. list[3].tooltip[1][1], "never: " .. NEVER)
-    T.check("under one copper: no mark for it", not list[3].mark)
-end)
-
-T.section("cheaper: vendor prices, makers of two", function()
-    -- the thread is a vendor's: its 2 x 4050 stand still
-    local panel = PanelOf({ recipes = { World.recipe(1, 90, 1, { { 51, 10 }, { 53, 2 } }) }, judge = { 1 }, minLeave = 10000,
-        prices = { [51] = World.market(1000), [53] = World.fixed(4050) }, facts = { [90] = { sell = 21100, bind = 0 } } }, 1)
-    T.eq("a vendor's thread stands still", panel.note, "Reagents must get 70% cheaper to leave 1g")
-    -- a strap is half a craft of its maker: one craft of the recipe buys two hides and leaves a strap over
-    local straps = { recipes = { World.recipe(1, 90, 1, { { 50, 1 } }), World.recipe(2, 50, 2, { { 51, 1 } }) }, judge = { 1 },
-        stock = {}, minLeave = 1000, prices = { [51] = World.market(1000) }, facts = { [90] = { sell = 1200, bind = 0 } } }
-    panel = PanelOf(straps, 1, { n = 1 })
-    T.eq("two at a time: by the whole batch", panel.step .. " " .. panel.note, "2 Reagents must get 60% cheaper to leave 10s")
-end)
-
-T.section("cheaper: the engine's figure, in every world above", function()
-    local R = LazyProf.ProfitReport
-    local seen, bad = { own = 0, other = 0, fixed = 0, batch = 0 }, { room = 0, list = 0, silent = 0, enough = 0, less = 0 }
-    local first
-    local function Percent(text)
-        if not text then return nil end
-        return text:find("over 99%", 1, true) and 100 or tonumber(text:match("must get (%d+)%%"))
-    end
-    for _, world in ipairs(worlds) do
-        local state, tips = world.state, {}
-        for _, desc in ipairs(V.List(state, {}, { folds = { cheaper = true, never = true } })) do
-            if desc.recipeId then tips[desc.recipeId] = desc end
-        end
-        for _, row in ipairs(state.result.rows) do
-            if row.group == "falls" then
-                for _, way in ipairs({ "none", "buy", "make" }) do
-                    local ways = {}
-                    if way ~= "none" then for item in pairs(World.NAMES) do ways[item] = way end end
-                    for item = 1, 5 do ways[item] = way ~= "none" and way or nil end
-                    local panel = V.Panel(state, row, PanelUi(world.ctx, { n = 1, ways = ways }))
-                    local percent, own = Percent(NoteOf(panel, FAR)), true
-                    for _, node in ipairs(panel.plan and panel.plan.nodes or {}) do
-                        if P.Way(node, panel.ways) ~= node.way then own = false end
-                    end
-                    if panel.plan and panel.plan.can then
-                        if own then
-                            seen.own = seen.own + 1
-                            if row.F_b > 0 then seen.fixed = seen.fixed + 1 end
-                            if row.batch > 1 then seen.batch = seen.batch + 1 end
-                            -- (The report divides first: where the percent comes out even it can
-                            -- say one more. 10000 that must fall by 100: 2% there, 1% here.)
-                            local even = 100 * (row.M_b + row.F_b + row.Z_b - row.S_b) % row.M_b == 0
-                            local room = -R.PercentValue(row.room)
-                            if percent ~= room and not (even and percent == room - 1) then
-                                bad.room = bad.room + 1
-                                first = first or tostring(percent) .. " for " .. -R.PercentValue(row.room)
-                            end
-                            if Percent(TipText(tips[row.recipe.id].tooltip)) ~= percent then bad.list = bad.list + 1 end
-                        else
-                            seen.other = seen.other + 1
-                        end
-                        -- by the sums themselves: so much cheaper is enough, a percent less is not
-                        local priceOf, factor = World.priceNow(world.ctx), nil
-                        local function Leaves()
-                            local n = P.Batch(panel.plan, panel.ways)
-                            local sum = P.Sum({ { plan = panel.plan, n = n, sale = { S = row.S, vendorS = row.vendorS } } },
-                                panel.ways, nil, function(itemId)
-                                    local price, kind = priceOf(itemId)
-                                    if price and kind == "market" then price = price * factor end
-                                    return price, kind
-                                end)
-                            return sum.profit and sum.profit - n * state.head.minLeave
-                        end
-                        if percent then
-                            factor = (100 - percent) / 100
-                            if percent < 100 and Leaves() < -1e-6 then bad.enough = bad.enough + 1 end
-                            factor = (101 - percent) / 100
-                            if Leaves() > 1e-6 then bad.less = bad.less + 1 end
-                        else
-                            factor = 1
-                            if (Leaves() or 0) < 0 then bad.silent = bad.silent + 1 end
-                        end
-                    end
-                end
-            end
-        end
-    end
-    T.eq("figure: the engine's with the engine's ways", bad.room .. " " .. tostring(first), "0 nil")
-    T.eq("figure: the list row's is the panel's", bad.list, 0)
-    T.eq("figure: always there when a craft leaves too little", bad.silent, 0)
-    T.eq("figure: so much cheaper is enough", bad.enough, 0)
-    T.eq("figure: a percent less is not", bad.less, 0)
-    T.check("figure: enough was tried", seen.own > 300 and seen.other > 50 and seen.fixed > 30 and seen.batch > 30,
-        seen.own .. " " .. seen.other .. " " .. seen.fixed .. " " .. seen.batch)
-end)
 
 T.section("the small sums: tooltips, colours, a plain profit box", function()
     local panel = PanelOf(HisPrices(10000), LEGGINGS)
@@ -1398,31 +1081,38 @@ T.section("the small sums: tooltips, colours, a plain profit box", function()
     T.check("plain without a sum too", V.Boxes(nil, "vendor", nil, 0, true).boxes[3].plain)
 end)
 
-T.section("the folds and the panels agree, in every world above", function()
-    local NOTE = "under Min profit at any price"
-    local seen, bad = { cheaper = 0, never = 0 }, { cheaper = 0, never = 0, line = 0 }
+T.section("list: no recipe asks for a price under today's, in every world above", function()
+    local seen, bad = { rows = 0, max = 0 }, { under = 0, hidden = 0, add = 0, note = 0 }
     for _, world in ipairs(worlds) do
-        local state, byId = world.state, {}
+        local state, byId, listed = world.state, {}, {}
         for _, row in ipairs(state.result.rows) do byId[row.recipe.id] = row end
-        local list, fold = V.List(state, {}, { folds = { cheaper = true, never = true } }), nil
-        for _, desc in ipairs(list) do
-            if desc.kind ~= "entry" then
-                fold = desc.fold
-                if desc.text:find(" 0c", 1, true) then bad.line = bad.line + 1 end
-            elseif fold == "cheaper" or fold == "never" then
-                local row = byId[desc.recipeId]
-                local panel = V.Panel(state, row, PanelUi(world.ctx, { n = 1 }))
-                local says = false
-                for _, line in ipairs(panel.tooltip) do says = says or line[1] == NOTE end
-                seen[fold] = seen[fold] + 1
-                if says ~= (fold == "never") then bad[fold] = bad[fold] + 1 end
+        for _, desc in ipairs(V.List(state, {}, { folds = { unjudged = true } })) do
+            if desc.recipeId then listed[desc.recipeId] = true end
+        end
+        for id, row in pairs(byId) do
+            local reaches = row.group ~= "unjudged" and row.leaves >= state.head.minLeave
+            if (listed[id] or false) ~= (reaches or row.group == "unjudged") then bad.hidden = bad.hidden + 1 end
+            local panel = V.Panel(state, row, PanelUi(world.ctx, { n = 1 }))
+            if panel.button.enabled and not reaches then bad.add = bad.add + 1 end
+            if reaches then
+                seen.rows = seen.rows + 1
+                for _, line in ipairs(panel.rows) do
+                    if line.max and line.toBuy and line.toBuy > 0 and select(2, World.priceNow(world.ctx)(line.itemId)) == "market" then
+                        seen.max = seen.max + 1
+                        if line.max < line.price then bad.under = bad.under + 1 end
+                    end
+                end
+                for _, line in ipairs(panel.tooltip) do
+                    if line[1]:find("under Min profit", 1, true) then bad.note = bad.note + 1 end
+                end
             end
         end
     end
-    T.eq("agree: no panel of what needs cheaper reagents says never", bad.cheaper, 0)
-    T.eq("agree: every panel of what never reaches it says so", bad.never, 0)
-    T.eq("agree: no 0c in a line or a fold", bad.line, 0)
-    T.check("agree: enough was tried", seen.cheaper > 200 and seen.never > 200, seen.cheaper .. " " .. seen.never)
+    T.eq("worlds: drawn is what leaves Min profit, or has no price", bad.hidden, 0)
+    T.eq("worlds: every max price is at or over today's price", bad.under, 0)
+    T.eq("worlds: only such a recipe can be added", bad.add, 0)
+    T.eq("worlds: none of them says it is under Min profit", bad.note, 0)
+    T.check("worlds: enough was tried", seen.rows > 200 and seen.max > 200, seen.rows .. " " .. seen.max)
 end)
 
 T.finish()

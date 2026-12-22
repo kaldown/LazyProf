@@ -171,7 +171,7 @@ T.section("recipes that cannot be costed", function()
     local vest = World.recipe(VEST, 8211, 1, { { 4304, 14 }, { 8153, 2 }, { HIDE, 1 } }, { name = "Wild Leather Vest" })
     data = Drawn(Both(), { recipes = { vest } })
     T.eq("changed: its row says what to do", PickText(data.picks),
-        "Wild Leather Leggings x50; Wild Leather Vest x20 !recipe changed: update it on the Profit tab")
+        "Wild Leather Leggings x50; Wild Leather Vest x20 !recipe changed: update it on the Profit tab, or remove it")
     T.eq("changed: no sum", BoxText(data.cost), NO_SUM)
     T.eq("changed: counts and max prices of the plan saved", TableText(data.rows), PICTURE)
 
@@ -179,8 +179,8 @@ T.section("recipes that cannot be costed", function()
     local hide = World.recipe(10482, HIDE, 1, { { 8171, 3 }, { 8150, 1 } }, { name = "Cured Thick Hide" })
     data = Drawn(Both(), { recipes = { hide } })
     T.eq("maker changed: every recipe with it", PickText(data.picks),
-        "Wild Leather Leggings x50 !recipe changed: update it on the Profit tab; "
-        .. "Wild Leather Vest x20 !recipe changed: update it on the Profit tab")
+        "Wild Leather Leggings x50 !recipe changed: update it on the Profit tab, or remove it; "
+        .. "Wild Leather Vest x20 !recipe changed: update it on the Profit tab, or remove it")
     T.eq("maker changed: no sum", BoxText(data.cost), NO_SUM)
     T.eq("maker changed: counts and max prices of the plans saved", Column(data.rows, 2) .. "; " .. Column(data.rows, 4),
         "937, 140, make 120, 120, 102; " .. MAXES)
@@ -189,8 +189,8 @@ T.section("recipes that cannot be costed", function()
     hide = World.recipe(10482, HIDE, 1, { { 8171, 1 }, { 8150, 1 } }, { name = "Cured Thick Hide", cooldown = true })
     data = Drawn(Both(), { recipes = { hide }, prices = { [HIDE] = false } })
     T.eq("maker on a cooldown: every recipe with it", PickText(data.picks),
-        "Wild Leather Leggings x50 !recipe changed: update it on the Profit tab; "
-        .. "Wild Leather Vest x20 !recipe changed: update it on the Profit tab")
+        "Wild Leather Leggings x50 !recipe changed: update it on the Profit tab, or remove it; "
+        .. "Wild Leather Vest x20 !recipe changed: update it on the Profit tab, or remove it")
     T.eq("maker on a cooldown: no sum", BoxText(data.cost), NO_SUM)
     T.eq("maker on a cooldown: counts and max prices of the plans saved", Column(data.rows, 2) .. "; "
         .. Column(data.rows, 4), "937, 140, make 120, 120, 102; " .. MAXES)

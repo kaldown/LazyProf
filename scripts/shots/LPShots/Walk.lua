@@ -557,30 +557,35 @@ local function EntryRows(window)
     return out
 end
 
--- The fold of the recipes that need cheaper reagents opened, when it is there and closed
--- (Min profit may leave fewer recipes above it than a scene needs).
-local function OpenCheaper(window)
+-- The list's recipes that leave Min profit: those before its fold.
+local function OnTop(window)
+    local count = 0
     for _, row in ipairs(Rows(window)) do
         local d = row.desc or {}
-        if d.fold == "cheaper" and d.toggle ~= "open" then d.onClick() return end
+        if d.fold then break end
+        if d.kind == "entry" then count = count + 1 end
     end
+    return count
 end
 
+-- A scene that needs a recipe: with none that leaves the player's Min profit,
+-- the list is drawn without one (Base and Restore put the amount back).
+local function WithRecipes(self)
+    local profit = self.addon.db.profile.profit
+    if OnTop(self.window) == 0 and type(profit) == "table" then
+        profit.minLeave = 0
+        self.window:RenderTab()
+    end
+    return true
+end
+local function RecipeBase(self) return ProfitBase(self) and WithRecipes(self) end
+
 -- Recipes chosen one after the other, by a click on their rows, until `visit()`
--- says yes: the one chosen already, then those drawn from the top. The fold of
--- the recipes that need cheaper reagents is opened when its line is reached.
--- At most `most` recipes. Says whether one was found.
+-- says yes: the one chosen already, then those drawn from the top. At most
+-- `most` recipes. Says whether one was found.
 local function FindRecipe(window, most, visit)
     local tried = {}
     local function NextRow()
-        for _, row in ipairs(Rows(window)) do
-            local d = row.desc or {}
-            if d.fold == "cheaper" and d.toggle ~= "open" then
-                d.onClick()
-                break
-            end
-            if d.kind == "entry" and not tried[d.recipeId] then return row end
-        end
         for _, row in ipairs(EntryRows(window)) do
             if not tried[row.desc.recipeId] then return row end
         end
@@ -603,8 +608,7 @@ end
 SCENES[#SCENES + 1] = { name = "profit", setup = function(self) return ProfitBase(self) end }
 -- The second recipe of the list, chosen (the first when the second is).
 SCENES[#SCENES + 1] = { name = "profit-2", setup = function(self)
-    if not ProfitBase(self) then return false end
-    if #EntryRows(self.window) < 2 then OpenCheaper(self.window) end
+    if not RecipeBase(self) then return false end
     local rows = EntryRows(self.window)
     if #rows < 2 then return false end
     local row = rows[2].desc.selected and rows[1] or rows[2]
@@ -630,7 +634,7 @@ SCENES[#SCENES + 1] = { name = "profit-folds", setup = function(self)
 end }
 -- A click on the title "Cost" (the saved sort, put back).
 SCENES[#SCENES + 1] = { name = "profit-cost", setup = function(self)
-    if not ProfitBase(self) then return false end
+    if not RecipeBase(self) then return false end
     local head = self.window.profitHead
     if not (head and head:IsShown()) then return false end
     for _, cell in ipairs(head.titles.cells) do
@@ -648,12 +652,13 @@ SCENES[#SCENES + 1] = { name = "profit-auction", setup = function(self)
     if type(profit) ~= "table" then return false end
     local other = (profit.mode == "auction") and "vendor" or "auction"
     self.addon.ProfitTab:OnMode(self.window, other)
+    WithRecipes(self)
     return true, "profit-" .. other
 end }
 -- 50 crafts of the chosen recipe: the session's number alone, nothing pressed
 -- (the number of a recipe in the order is saved only by the button).
 SCENES[#SCENES + 1] = { name = "profit-50", setup = function(self)
-    if not ProfitBase(self) then return false end
+    if not RecipeBase(self) then return false end
     local window = self.window
     local panel, ui = window.profitPanel, window.profitUi
     if not (panel and panel.data and ui) then return false end
@@ -674,7 +679,7 @@ end
 -- The first recipe that has a switch, is not in the shopping order (whose ways
 -- are saved) and passes `also` (optional), chosen: FindRecipe among 15.
 local function ChooseSwitch(self, also)
-    if not ProfitBase(self) then return false end
+    if not RecipeBase(self) then return false end
     local window, order = self.window, self.addon.ProfitOrder
     local key = window:ProfitProfession()
     if not (key and order) then return false end
@@ -829,6 +834,8 @@ local function ReadMinProfit(self)
         else
             lines[#lines + 1] = "at max prices: no sum (" .. (panel.data.note or "no note") .. ")"
         end
+    else
+        lines[#lines + 1] = "no recipe shown"
     end
     self.sceneLines = lines
     return true
@@ -840,24 +847,13 @@ for _, amount in ipairs({ { "10s", 0, 10, 0 }, { "1g-2s-3c", 1, 2, 3 }, { "wides
     end, late = ReadMinProfit }
 end
 
--- The list's recipes that stand on top: those before its first fold.
-local function OnTop(window)
-    local count = 0
-    for _, row in ipairs(Rows(window)) do
-        local d = row.desc or {}
-        if d.fold then break end
-        if d.kind == "entry" then count = count + 1 end
-    end
-    return count
-end
-
 -- No Min profit, typed the same way: recipes on top of the list, for a player
 -- whose own amount nothing reaches.
 SCENES[#SCENES + 1] = { name = "profit-reached", setup = function(self)
     return TypeMinProfit(self, 0, 0, 0)
 end, late = function(self)
     if OnTop(self.window) == 0 then
-        return false, self.window.minTyped and "the tab did not draw what was typed" or "nothing on top at Min profit 0"
+        return false, self.window.minTyped and "the tab did not draw what was typed" or "nothing earns"
     end
     return ReadMinProfit(self)
 end }
@@ -867,7 +863,7 @@ end }
 -- chat) only closes it. It keeps the keyboard, as a box that loses it closes;
 -- the next scene closes it.
 SCENES[#SCENES + 1] = { name = "profit-price-box", setup = function(self)
-    if not ProfitBase(self) then return false end
+    if not RecipeBase(self) then return false end
     local panel = self.window.profitPanel
     if not (panel and panel:IsShown()) then return false end
     for _, row in ipairs(panel.list.rows) do
@@ -883,7 +879,7 @@ SCENES[#SCENES + 1] = { name = "profit-price-box", setup = function(self)
     return false
 end }
 SCENES[#SCENES + 1] = { name = "profit-bottom",
-    setup = function(self) return ProfitBase(self) end,
+    setup = function(self) return RecipeBase(self) end,
     late = function(self) return ScrollToEnd(self.window) end }
 -- Where the Profit tab does not exist (another client) these scenes leave no
 -- line in the report.
@@ -903,7 +899,7 @@ end }
 -- An order of the walk's own: the player's is set aside (Base and Restore put
 -- it back), then recipes are added with the tab's own button, `counts` crafts of
 -- each: the chosen one first, then those of the list (FindRecipe), at the least
--- profit `minLeave` (nil: the player's). The Shopping tab then shows it. False
+-- profit `minLeave` (nil: the player's, or none when no recipe leaves it). The Shopping tab then shows it. False
 -- when fewer can be added.
 local function FillOrder(self, counts, minLeave)
     if not ProfitBase(self) then return false end
@@ -916,6 +912,7 @@ local function FillOrder(self, counts, minLeave)
     addon.CharStore:Profession(key).profitOrder = nil
     if minLeave then addon.db.profile.profit.minLeave = minLeave end
     window:RenderTab()   -- (the amount may bring a recipe where none was drawn)
+    WithRecipes(self)
     FindRecipe(window, 11, function()
         local n = counts[order:Count(key) + 1]
         ui.n, ui.last, ui.ordered = n, n, nil
@@ -977,24 +974,17 @@ local function ListLines(self, list)
 end
 
 -- The Profit tab's list in a few words, from the rows drawn: how many recipes
--- leave Min profit, or that none does and how the fold of those that need
--- cheaper reagents came to be as it is. While items are loading nothing is said
+-- leave Min profit, or that none does. While items are loading nothing is said
 -- of Min profit, as in the list itself.
 local function ListState(window)
     local count = OnTop(window)
-    if count > 0 then return count .. " on top" end
+    if count > 0 then return count .. " leave Min profit" end
     local head = window.profitState and window.profitState.head
-    if head and (head.loading or 0) > 0 then return "loading, nothing on top yet" end
-    local nothing, fold = false, "no recipe would with cheaper reagents"
+    if head and (head.loading or 0) > 0 then return "loading, nothing yet" end
     for _, row in ipairs(Rows(window)) do
-        local d = row.desc or {}
-        if d.note == "none" or d.fold == "cheaper" or d.fold == "never" then nothing = true end
-        if d.fold == "cheaper" then
-            fold = d.auto and "fold open by itself" or d.toggle == "open" and "fold opened by hand"
-                or "fold closed by hand"
-        end
+        if (row.desc or {}).note == "none" then return "nothing leaves Min profit" end
     end
-    return nothing and "nothing reaches Min profit, " .. fold or "no recipe judged"
+    return "no recipe judged"
 end
 
 -- What the view shows, as report lines. Returns the crop rectangle: the

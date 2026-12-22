@@ -755,8 +755,8 @@ local PRECIPES = {
 }
 local PJUDGE = { 10572, 10544, 10574, 9001 }
 local PPRICES = { [4304] = Today(499), [8153] = Today(33), [8171] = Today(691), [8150] = Today(283),
-    [9101] = PInfo("fixed", 900, "vendor (list)"), [9102] = Today(50) }
-local PSELL = { [8212] = 11585, [8211] = 8002, [8214] = 9017, [9201] = 1500 }
+    [9101] = PInfo("fixed", 900, "vendor (list)") }   -- (none for the Never Cloak's dye)
+local PSELL = { [8212] = 11585, [8211] = 8100, [8214] = 9017, [9201] = 1500 }
 local PSTOCK = { [4304] = 100, [8150] = 18 }
 
 -- A walk environment with the Profit tab on. atCap: Tailoring 300 of 300 (Crafts is
@@ -815,11 +815,11 @@ local SWITCH_SCENES = "profit,profit-2,profit-folds,profit-cost,profit-auction,p
 local ADDED_SCENES = "order-50,order-two"
 
 -- fn() in that world: the hide has a price ready-made too, and the Dear Tunic takes one
--- hide and a reagent of more than 1g. (The tunic needs cheaper reagents, after the vest.)
+-- hide and a reagent of more than 1g.
 local function withSwitch(fn)
     PPRICES[8172], PPRICES[9103] = Today(990), Today(15000)
     PRECIPES[9003] = Rec(9003, "Dear Tunic", 9203, { { 8172, 1 }, { 9103, 1 } })
-    PSELL[9203] = 16500
+    PSELL[9203] = 17500
     PJUDGE[#PJUDGE + 1] = 9003
     fn()
     PJUDGE[#PJUDGE] = nil
@@ -872,7 +872,7 @@ T.section("the Profit tab at the cap: its scenes, and the Crafts scenes are skip
     T.check("the next scene chose another recipe", other:find("\nchosen: Wild Leather", 1, true) ~= nil
         and other:find("\nchosen: Wild Leather Leggings", 1, true) == nil, other)
     T.check("the folds scene opened one", (scene(run, "profit-folds") or ""):find("(opened)", 1, true) ~= nil)
-    T.check("the list in one line", head:find("\nlist: 1 on top\n", 1, true) ~= nil, head)
+    T.check("the list in one line", head:find("\nlist: 2 leave Min profit\n", 1, true) ~= nil, head)
     T.check("no recipe with a switch: said", text:find("\nprofit-switch: skipped (no recipe with a Buy / Make switch)\n", 1, true) ~= nil, text)
     T.check("nor one beside a dear reagent",
         text:find("\nprofit-dear: skipped (no recipe with a switch beside a price of 1g or more)\n", 1, true) ~= nil, text)
@@ -929,18 +929,13 @@ local function driveTo(env, name)
 end
 
 -- Recipes added to the shopping order on the Profit tab, the chosen one first
--- and then the second of the list; back on `tab` after.
+-- and then the vest; back on `tab` after.
 local function addOrder(env, tab)
     local window = env.window
     window:SelectTab("profit")
     env.ui.fire(window.profitPanel.button, "OnClick")
-    local fold   -- (the second one needs cheaper reagents)
     for _, row in ipairs(window.list.rows) do
-        if row.desc.fold == "cheaper" then fold = row.desc end
-    end
-    fold.onClick()
-    for _, row in ipairs(window.list.rows) do
-        if row.desc.kind == "entry" and not row.desc.selected then
+        if row.desc.recipeId == 10544 then   -- (the vest: the scenes with a switch need the tunic)
             row.desc.onClick()
             break
         end
@@ -982,7 +977,7 @@ end
 local function playerState(env)
     local ui = env.window.profitUi
     ui.n, ui.last = 7, 7
-    ui.folds.cheaper, ui.folds.never = false, true
+    ui.folds.unjudged = true
     ui.ways[8172] = "make"
     env.addon.db.profile.profit.sort = "sale"
     env.addon.CharStore:Get().lastTab = "shopping"
@@ -1223,8 +1218,8 @@ T.section("nothing on top while items are loading", function()
     env.walk:Start({})
     T.check("the walk ends", drive(env))
     local text = scene(_G.LPShotsDB.run, "profit") or ""
-    T.check("the list says loading", text:find("\nlist: loading, nothing on top yet\n", 1, true) ~= nil, text)
-    T.check("and nothing of Min profit", text:find("nothing reaches", 1, true) == nil, text)
+    T.check("the list says loading", text:find("\nlist: loading, nothing yet\n", 1, true) ~= nil, text)
+    T.check("and nothing of Min profit", text:find("nothing leaves", 1, true) == nil, text)
 end)
 
 T.section("cut short on the recipe the player has chosen: the switch as it was", function() withSwitch(function()
@@ -1293,26 +1288,12 @@ T.section("nothing reaches Min profit: said, and how it looks when something doe
     T.check("the walk ends", drive(env))
     local run = _G.LPShotsDB.run
     local text = scene(run, "profit") or ""
-    T.check("the fold opened by itself", text:find("\nlist: nothing reaches Min profit, fold open by itself\n", 1, true) ~= nil, text)
+    T.check("nothing leaves it: said", text:find("\nlist: nothing leaves Min profit\n", 1, true) ~= nil, text)
     text = scene(run, "profit-reached") or ""
     T.check("no Min profit", text:find("typed: 0g 0s 0c, saved 0c: ok\n", 1, true) ~= nil, text)
     T.check("drawn by the tab", text:find("\nredrawn by the tab's timer: yes\n", 1, true) ~= nil, text)
-    T.check("recipes on top", text:find("\nlist: 3 on top\n", 1, true) ~= nil, text)
+    T.check("recipes on top", text:find("\nlist: 2 leave Min profit\n", 1, true) ~= nil, text)
     T.eq("everything as before", kept(env), before)
-
-    -- the player closed or opened the fold himself
-    for _, case in ipairs({ { false, "closed" }, { true, "opened" } }) do
-        env = profitEnv(true)
-        env.addon.db.profile.profit.minLeave = 2000
-        env.window.profitUi.folds.cheaper = case[1]
-        env.window:Render()
-        env.walk:Start({})
-        drive(env)
-        text = scene(_G.LPShotsDB.run, "profit") or ""
-        T.check("the fold " .. case[2] .. " by hand",
-            text:find("\nlist: nothing reaches Min profit, fold " .. case[2] .. " by hand\n", 1, true) ~= nil, text)
-        T.eq("and so it stays", env.window.profitUi.folds.cheaper, case[1])
-    end
 end)
 
 T.section("nothing earns at all: the scene that needs it is skipped", function()
@@ -1325,22 +1306,20 @@ T.section("nothing earns at all: the scene that needs it is skipped", function()
     for id, copper in pairs(sells) do PSELL[id] = copper end
     local text = report(_G.LPShotsDB.run)
     T.check("skipped, and why",
-        text:find("\nprofit-reached: skipped (nothing on top at Min profit 0)\n", 1, true) ~= nil, text)
+        text:find("\nprofit-reached: skipped (nothing earns)\n", 1, true) ~= nil, text)
     T.eq("his own amount is back", env.addon.db.profile.profit.minLeave, 1000)
 end)
 
 T.section("the order of two does not depend on what stands on top", function()
     local vest, never = PSELL[8211], PSELL[9201]
-    PSELL[8211], PSELL[9201] = 6500, 100   -- (at no Min profit the leggings alone earn)
+    PSELL[8211], PSELL[9201] = 7500, 100   -- (at 10s the leggings alone, at no Min profit the vest too)
     for _, case in ipairs({
         { "one on top", 1000 },
         { "nothing drawn, nothing chosen", 50000 },
-        { "the fold closed by hand", 1000, false },
     }) do
         local env = profitEnv(true)
         env.addon.db.profile.profit.minLeave = case[2]
         env.window.profitUi.sel = nil
-        env.window.profitUi.folds.cheaper = case[3]
         env.window:Render()
         if case[2] == 50000 then T.eq("fixture: no recipe chosen", env.window.profitPanel.data, nil) end
         local before = kept(env)
@@ -1348,16 +1327,21 @@ T.section("the order of two does not depend on what stands on top", function()
         T.check("the walk ends: " .. case[1], drive(env))
         local run = _G.LPShotsDB.run
         local reached = scene(run, "profit-reached") or ""
-        T.check("fixture: one on top at no Min profit: " .. case[1], reached:find("\nlist: 1 on top\n", 1, true) ~= nil, reached)
+        T.check("fixture: two at no Min profit: " .. case[1], reached:find("\nlist: 2 leave Min profit\n", 1, true) ~= nil, reached)
         local two = scene(run, "order-two") or ""
         T.check("two recipes: " .. case[1], two:find("| x50  [Remove]\n", 1, true) ~= nil
             and two:find("| x20  [Remove]\n", 1, true) ~= nil, two)
         T.eq("everything as before: " .. case[1], kept(env), before)
-        if case[2] == 50000 then
-            T.check("an order at his own amount: skipped, and why",
-                report(run):find("\norder-50: skipped (0 of 1 recipes can be added)\n", 1, true) ~= nil, report(run))
-        end
+        T.check("one recipe: " .. case[1], (scene(run, "order-50") or ""):find("| x50  [Remove]\n", 1, true) ~= nil,
+            scene(run, "order-50"))
     end
+    PSELL[8211] = 6500   -- (the leggings alone earn at all)
+    local env = profitEnv(true)
+    env.walk:Start({})
+    drive(env)
+    T.check("one that earns: no order of two, and why",
+        report(_G.LPShotsDB.run):find("\norder-two: skipped (1 of 2 recipes can be added)\n", 1, true) ~= nil,
+        report(_G.LPShotsDB.run))
     PSELL[8211], PSELL[9201] = vest, never
 end)
 
@@ -1427,7 +1411,7 @@ T.section("the walk types into the Min profit boxes itself and checks what comes
     local mixed = scene(run, "profit-min-1g-2s-3c") or ""
     T.check("three coins", mixed:find("typed: 1g 2s 3c, saved 10203c: ok\n", 1, true) ~= nil, mixed)
     T.check("more than the recipe can leave is said", (scene(run, "profit-min-widest") or "")
-        :find("\nat max prices: no sum (under Min profit at any price)\n", 1, true) ~= nil, scene(run, "profit-min-widest"))
+        :find("\nno recipe shown\n", 1, true) ~= nil, scene(run, "profit-min-widest"))
     T.eq("his own amount is back", env.addon.db.profile.profit.minLeave, 1000)
     T.eq("in the boxes too", env.window.profitHead.minBox:GetCopper(), 1000)
     for _, key in ipairs({ "gold", "silver", "copper" }) do
@@ -1570,7 +1554,7 @@ T.section("a Profit state the player left is put back", function()
     local env = profitEnv(true)
     local ui = env.window.profitUi
     ui.sel, ui.n, ui.last = 10544, 7, 7
-    ui.folds.cheaper, ui.folds.never = false, true
+    ui.folds.unjudged = true
     ui.ways[8172] = "buy"
     env.addon.db.profile.profit.sort = "cost"
     env.window:Render()
@@ -1648,7 +1632,7 @@ end)
 T.section("planning another profession: each profession's Profit state is put back", function()
     local env = profitEnv(true, true)
     env.playerSkill = 143
-    local a = { sel = 111, n = 4, last = 4, folds = { cheaper = false, never = true }, ways = { [8172] = "buy" } }
+    local a = { sel = 111, n = 4, last = 4, folds = { unjudged = true }, ways = { [8172] = "buy" } }
     local b = { sel = 222, n = 2, last = 3, folds = {}, ways = {} }
     env.window.profitUis = { tailoring = a, alchemy = b }
     env.window.profitUi, env.window.profitUiKey = a, "tailoring"

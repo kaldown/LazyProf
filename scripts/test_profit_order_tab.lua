@@ -49,7 +49,7 @@ local JUDGE = { LEGGINGS, VEST, CLOAK, 9001, 9002, COAT }
 local PRICES = { [4304] = Today(499), [8153] = Today(33), [8171] = Today(691), [8150] = Today(283),
     [9101] = Vendor(900), [9102] = Today(50), [9103] = Today(5), [9104] = Today(5), [9105] = Today(5),
     [9106] = Today(5) }
-local SELL = { [8212] = 11585, [8211] = 8002, [8214] = 9017, [9201] = 1500, [9202] = 2000, [9203] = 11500 }
+local SELL = { [8212] = 11585, [8211] = 8100, [8214] = 9017, [9201] = 1500, [9202] = 2000, [9203] = 16000 }
 local STOCK = { [4304] = 100, [8150] = 18 }
 
 local function Yours(copper)
@@ -181,7 +181,7 @@ end
 
 -- A click on a recipe; its fold is opened first when it stands in a closed one.
 local function choose(env, name)
-    for _, fold in ipairs({ "cheaper", "never", "unjudged" }) do
+    for _, fold in ipairs({ "unjudged" }) do
         if recipeRow(env.window, name) then break end
         for _, row in ipairs(env.window.list.rows) do
             if row.desc.fold == fold and row.desc.toggle == "closed" then

@@ -51,7 +51,7 @@ local JUDGE = { LEGGINGS, VEST, CLOAK, 9001, 9002, COAT }
 local PRICES = { [4304] = Today(499), [8153] = Today(33), [8171] = Today(691), [8150] = Today(283),
     [9101] = Vendor(900), [9102] = Today(50), [9103] = Today(5), [9104] = Today(5), [9105] = Today(5),
     [9106] = Today(5) }
-local SELL = { [8212] = 11585, [8211] = 8002, [8214] = 9017, [9201] = 1500, [9202] = 2000, [9203] = 11500 }
+local SELL = { [8212] = 11585, [8211] = 8100, [8214] = 9017, [9201] = 1500, [9202] = 2000, [9203] = 11500 }
 local STOCK = { [4304] = 100, [8150] = 18 }
 
 local function Yours(copper)
@@ -190,7 +190,7 @@ end
 
 -- A click on a recipe; its fold is opened first when it stands in a closed one.
 local function choose(env, name)
-    for _, fold in ipairs({ "cheaper", "never", "unjudged" }) do
+    for _, fold in ipairs({ "unjudged" }) do
         if recipeRow(env.window, name) then break end
         for _, row in ipairs(env.window.list.rows) do
             if row.desc.fold == fold and row.desc.toggle == "closed" then
@@ -313,17 +313,17 @@ T.section("choosing a recipe", function()
     local window, panel = env.window, env.window.profitPanel
     choose(env, "Wild Leather Vest")
     T.eq("chosen", selected(window) .. " / " .. panel.name.text, "Wild Leather Vest / Wild Leather Vest")
-    T.eq("its figures", sums(window), "Vendor pays 80s 2c; Reagents 70s 28c; Profit 9s 74c")
+    T.eq("its figures", sums(window), "Vendor pays 81s; Reagents 70s 28c; Profit 10s 72c")
     window:Render()
     T.eq("kept over a redraw", selected(window), "Wild Leather Vest")
     T.eq("judged once in all", env.judges, 1)
-    -- its price rises: it loses money, but stays chosen
-    env.prices = { [8153] = Today(9000) }
+    -- its price rises: under Min profit it goes, and the first one of the list is chosen
+    env.prices = { [8153] = Today(2000) }
     env.addon.Profit:Invalidate()
     window:Render()
-    T.eq("still the chosen one", panel.name.text, "Wild Leather Vest")
+    T.eq("off the list: the first one", selected(window) .. " / " .. panel.name.text, "Fixed Belt / Fixed Belt")
     -- its recipe is gone from the book
-    env.prices, env.judge = {}, { LEGGINGS, 9002 }
+    env.prices, env.judge = {}, { LEGGINGS }
     env.addon.Profit:Invalidate()
     window:Render()
     T.eq("gone from the list: the first one", selected(window) .. " / " .. panel.name.text,
@@ -503,30 +503,31 @@ T.section("the titles sort", function()
     T.eq("the chosen recipe stays", window.profitPanel.name.text, "Wild Leather Leggings")
 end)
 
-T.section("folds", function()
+T.section("the fold of what has no price", function()
     local env = load()
     local window = env.window
+    env.prices = { [9102] = PInfo("none", nil, "none") }
+    env.addon.Profit:Invalidate()
+    window:Render()
+    local judges = env.judges
     local function fold()
-        for _, row in ipairs(window.list.rows) do if row.desc.fold == "cheaper" then return row end end
+        for _, row in ipairs(window.list.rows) do if row.desc.fold == "unjudged" then return row end end
     end
     local before = #window.list.rows
-    T.check("a fold for what needs cheaper reagents", fold() ~= nil, recipeNames(window))
     env.ui.fire(fold(), "OnClick", "LeftButton")
-    T.check("opened", #window.list.rows > before)
+    T.check("opened", #window.list.rows > before and window.profitUi.folds.unjudged == true)
     env.ui.fire(fold(), "OnClick", "LeftButton")
     T.eq("closed", #window.list.rows, before)
-    T.eq("nothing judged", env.judges, 1)
+    T.eq("nothing judged", env.judges, judges)
 end)
 
 T.section("Min profit filters the list", function()
     local env = load()
     local window, panel, money = env.window, env.window.profitPanel, env.window.profitHead.minBox
-    local saved = env.addon.db.profile.profit
+    local saved, Tab = env.addon.db.profile.profit, env.addon.ProfitTab
     local function outline()
         local out = {}
-        for i, row in ipairs(window.list.rows) do
-            out[i] = row.desc.text .. (row.desc.toggle and " (" .. row.desc.toggle .. ")" or "")
-        end
+        for i, row in ipairs(window.list.rows) do out[i] = row.desc.text end
         return table.concat(out, " | ")
     end
     local function typeMin(part, text)
@@ -537,9 +538,7 @@ T.section("Min profit filters the list", function()
         for key in text:gmatch(".") do box:type(key) end
         return box
     end
-    local function fold(name)
-        for _, row in ipairs(window.list.rows) do if row.desc.fold == name then return row end end
-    end
+    local MOST = " at today's prices. The most is 11s 99c: Wild Leather Leggings."
     -- the owner's prices, and nothing chosen yet
     env.prices = { [4304] = Today(504), [8153] = Today(187), [8171] = Today(684), [8150] = Today(290) }
     env.judge = { LEGGINGS, VEST }
@@ -547,54 +546,63 @@ T.section("Min profit filters the list", function()
     window.profitUi.sel = nil
     env.addon.Profit:Invalidate()
     window:Render()
-    T.eq("5g: fold lines alone", outline(), "No recipe with prices can leave 5g. | 2 never reach 5g (closed)")
+    T.eq("5g: a line alone", outline(), "Nothing leaves 5g" .. MOST)
     T.check("nothing drawn, nothing chosen: no panel", window.profitUi.sel == nil and not panel.shown
         and window.profitHead.shown)
 
     local gold = typeMin("gold", "1")
-    T.eq("typed: not before it rests", window.list.rows[1].desc.text, "No recipe with prices can leave 5g.")
+    T.eq("typed: not before it rests", outline(), "Nothing leaves 5g" .. MOST)
     env.ui.runTimers()
-    T.eq("1g: the fold opens by itself", outline(), "Nothing leaves 1g at today's prices. | 1 needs cheaper reagents (open)"
-        .. " | Wild Leather Leggings | 1 never reaches 1g (closed)")
-    T.eq("its first recipe is chosen", selected(window) .. " / " .. panel.name.text,
-        "Wild Leather Leggings / Wild Leather Leggings")
-    T.check("the panel shows", panel.shown)
+    T.eq("1g", outline() .. " " .. tostring(panel.shown), "Nothing leaves 1g" .. MOST .. " false")
     T.eq("the digits and the keyboard survive it", gold.text .. " " .. tostring(gold:HasFocus()), "1 true")
-    T.eq("nothing kept as his choice", window.profitUi.folds.cheaper, nil)
 
     typeMin("gold", "")
     typeMin("silver", "10")
     env.ui.runTimers()
-    T.eq("10s: it closes by itself", outline(), "Wild Leather Leggings | 1 needs cheaper reagents (closed)")
-    T.eq("the leggings stay chosen", selected(window) .. " / " .. panel.name.text,
-        "Wild Leather Leggings / Wild Leather Leggings")
+    T.eq("10s: the leggings, chosen", outline() .. " / " .. selected(window) .. " / " .. panel.name.text,
+        "Wild Leather Leggings / Wild Leather Leggings / Wild Leather Leggings")
+    Tab:OnCount(window, 50)
 
     typeMin("silver", "")
     typeMin("gold", "1")
     env.ui.runTimers()
-    local judges = env.judges
-    env.ui.fire(fold("cheaper"), "OnClick", "LeftButton")
-    T.eq("a click closes it", outline(), "Nothing leaves 1g at today's prices. | 1 needs cheaper reagents (closed)"
-        .. " | 1 never reaches 1g (closed)")
-    T.eq("closed by him", window.profitUi.folds.cheaper, false)
-    T.eq("the chosen recipe stays in the panel", panel.name.text, "Wild Leather Leggings")
-    env.ui.fire(fold("never"), "OnClick", "LeftButton")
-    T.eq("another opened", fold("never").desc.toggle .. " " .. tostring(window.profitUi.folds.never), "open true")
-    env.ui.fire(fold("never"), "OnClick", "LeftButton")
-    T.eq("and closed again", fold("never").desc.toggle .. " " .. tostring(window.profitUi.folds.never), "closed false")
-    T.eq("no click judges", env.judges, judges)
-    typeMin("silver", "1")
+    T.check("1g again: no recipe, no panel", outline() == "Nothing leaves 1g" .. MOST and not panel.shown)
+    typeMin("gold", "")
+    typeMin("silver", "10")
     env.ui.runTimers()
-    T.eq("it stays closed at the next Min profit", outline(), "Nothing leaves 1g 1s at today's prices. | "
-        .. "1 needs cheaper reagents (closed) | 1 never reaches 1g 1s (closed)")
-    env.ui.fire(fold("cheaper"), "OnClick", "LeftButton")
-    T.eq("a click opens it again", fold("cheaper").desc.toggle, "open")
+    T.eq("back at 10s: the same recipe and number", panel.name.text .. " " .. panel.data.n, "Wild Leather Leggings 50")
 
+    -- in the order it stays in the panel, with the max prices it was added with
+    env.ui.fire(panel.button, "OnClick")
+    local max = plain(reagent(window, "Thick Leather").desc.cols[4])
     typeMin("silver", "")
-    typeMin("gold", "5")
+    typeMin("gold", "1")
     env.ui.runTimers()
-    T.eq("5g: no recipe drawn", outline(), "No recipe with prices can leave 5g. | 2 never reach 5g (closed)")
-    T.eq("the panel still shows the leggings", tostring(panel.shown) .. " " .. panel.name.text, "true Wild Leather Leggings")
+    T.eq("in the order: shown, not listed", outline() .. " " .. tostring(panel.shown), "Nothing leaves 1g" .. MOST .. " true")
+    T.check("its max prices stand, and cannot be taken anew", plain(reagent(window, "Thick Leather").desc.cols[4]) == max
+        and panel.button.text == "Update max prices" and not panel.button:IsEnabled())
+end)
+
+T.section("a price of his own that empties the list can be cleared", function()
+    local env = load()
+    local window = env.window
+    env.judge = { LEGGINGS }
+    env.own[4304] = Yours(90000)
+    local judgement = env.addon.Profit.Judgement
+    env.addon.Profit.Judgement = function(...)
+        local result, head, stock, more = judgement(...)
+        head.yours = { (next(env.own)) }
+        head.yoursCount = #head.yours
+        return result, head, stock, more
+    end
+    env.addon.Profit:Invalidate()
+    window:Render()
+    local row = window.list.rows[2]
+    T.check("no recipe, and the line that clears it", not window.profitPanel.shown
+        and row.desc.text == "1 price of your own counts" and row.action:IsShown())
+    env.ui.fire(row.action, "OnClick", "LeftButton")
+    T.eq("cleared: the recipe is back", #env.yours .. " " .. env.yours[1].itemId .. " " .. window.list.rows[1].desc.text .. " "
+        .. #window.list.rows, "1 4304 Wild Leather Leggings 1")
 end)
 
 T.section("the shopping order", function()
@@ -876,6 +884,7 @@ T.section("a price of your own", function()
 
     -- an item nobody sells: the box starts empty
     env.prices = { [9102] = PInfo("none", nil, "none") }
+    env.addon.db.profile.profit.minLeave = 100
     env.addon.Profit:Invalidate()
     window:Render()
     env.addon.ProfitTab:OnRow(window, 9001)
@@ -1209,8 +1218,17 @@ local function small(judge, minLeave)
     return env, env.window
 end
 
+-- The leggings, the vest and, closed, the fold of a cloak without a price.
+local function withFold()
+    local env, window = small({ LEGGINGS, VEST, 9001 }, 0)
+    env.prices[9102] = PInfo("none", nil, "none")
+    env.addon.Profit:Invalidate()
+    window:Render()
+    return env, window
+end
+
 T.section("the list is as tall as its rows, the panel right under it", function()
-    local env, window = small({ LEGGINGS, VEST, CLOAK }, 0)
+    local env, window = withFold()
     local content = window.list.content
     T.eq("fixture: the leggings, the vest, a fold", #window.list.rows, 3)
     T.eq("as tall as its rows", listHeight(window), content.height)
@@ -1310,7 +1328,7 @@ T.section("a long list ends where a panel of the usual size fits", function()
 end)
 
 T.section("what does not move the panel", function()
-    local env, window = small({ LEGGINGS, VEST, CLOAK }, 0)
+    local env, window = withFold()
     local panel, Tab, ui = window.profitPanel, env.addon.ProfitTab, env.ui
     local function hideTop() return (Span(window, (reagent(window, "Cured Thick Hide")))) end
     local top, height, row = panelTop(window), listHeight(window), hideTop()
@@ -1466,7 +1484,7 @@ T.section("typing survives a switch and a redraw from a timer", function()
 end)
 
 T.section("a fold moves the panel by the rows it adds, up to the longest list", function()
-    local env, window = small({ LEGGINGS, VEST, CLOAK }, 0)
+    local env, window = withFold()
     local function fold()
         for _, row in ipairs(window.list.rows) do if row.desc.fold then return row end end
     end

@@ -42,14 +42,13 @@
 --
 -- window.profitUis[profKey] is the session's state of a profession, never saved;
 -- window.profitUi is the one shown (its key: window.profitUiKey):
---   sel      the chosen recipe's id. Kept while the recipe is known, wherever it goes in
---            the list; else the first recipe drawn is taken
+--   sel      the chosen recipe's id. Kept while the list has it (V.Listed) or the order;
+--            else the first recipe drawn is taken, and with none drawn there is no panel
 --   n        its number of crafts; the order's number when it was chosen from there
 --   last     the number typed last, for a recipe that is not in the order
 --   ordered  the order's number of it as drawn last: when that changes, n follows
 --   ways     [itemId] = "buy" | "make" chosen for recipes that are not in the order
---   folds    [name] = true | false: he opened or closed the fold "cheaper" | "never" |
---            "unjudged"; nil: as the list has it by itself (V.List)
+--   folds    { unjudged = true | false }: he opened or closed that fold
 --   editing, editingPlace, editingText   the price box: its item, the place of
 --            its row (the view's desc.place), and what is typed while it is drawn again;
 --            the box goes, with nothing saved, when a switch takes that row away
@@ -363,6 +362,13 @@ local function OrderedNumber(order, id)
     end
 end
 
+-- The chosen recipe's row, unless Min profit keeps it off the list. One in the order is
+-- shown all the same: its max prices are those it was added with.
+local function Shown(state, ui, order)
+    local row = RowById(state, ui.sel)
+    return row and (View().Listed(row) or OrderedNumber(order, row.recipe.id)) and row or nil
+end
+
 local function Choose(ui, id, order)
     ui.sel, ui.ordered = id, OrderedNumber(order, id)
     ui.n = ui.ordered or ui.last
@@ -374,7 +380,7 @@ end
 -- nothing. PlacePanel places it and draws its reagents.
 local function FillPanel(self, window, order)
     local panel, ui, state = window.profitPanel, window.profitUi, window.profitState
-    local row = RowById(state, ui.sel)
+    local row = Shown(state, ui, order)
     if not row then
         panel.data = nil
         return
@@ -441,8 +447,10 @@ function ProfitTab:Rows(window, profKey)
         sel = ui.sel, folds = ui.folds, order = order, icon = Icon,
         onRow = function(id) self:OnRow(window, id) end,
         onFold = function(name) self:OnFold(window, name) end,
+        onClearPrices = function(itemIds) self:OnClearPrices(window, itemIds) end,
     })
-    if not RowById(state, ui.sel) then
+    -- (With no other recipe to choose, one kept off the list is chosen again once it is back.)
+    if not Shown(state, ui, order) and (firstId or not RowById(state, ui.sel)) then
         Choose(ui, firstId, order)
         for _, row in ipairs(drawn) do
             if row.recipeId then row.selected = row.recipeId == ui.sel end
@@ -711,6 +719,13 @@ function ProfitTab:OnFold(window, name)
     for _, row in ipairs(window.list.rows) do
         if row.desc.fold == name then ui.folds[name] = row.desc.toggle ~= "open" end
     end
+    Redraw(window)
+end
+
+-- The prices of his own that count here (head.yours), forgotten.
+function ProfitTab:OnClearPrices(window, itemIds)
+    DropPriceError(window)
+    for _, itemId in ipairs(itemIds or {}) do LazyProf.ProfitPrices:SetYours(itemId, nil) end
     Redraw(window)
 end
 

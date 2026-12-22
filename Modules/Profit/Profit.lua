@@ -215,14 +215,14 @@ end
 -- prices are: the lowest age in days among Auctionator's (nil when none tells
 -- it), and whether there are prices but none of them is Auctionator's.
 local function CountPrices(itemIds)
-    local today, market, yours = 0, 0, 0
+    local today, market, yours = 0, 0, {}
     local age, auctionator, others = nil, false, false
     for _, itemId in ipairs(itemIds) do
         local info = LazyProf.ProfitPrices:BuyMarket(itemId)
         if info.kind == "market" then
             market = market + 1
             if info.yours then
-                yours = yours + 1
+                yours[#yours + 1] = itemId
             else
                 if info.ageDays == 0 then today = today + 1 end
                 if info.source:find("^Auctionator") then
@@ -362,7 +362,8 @@ function Profit.Judgement(profKey, book, how, opts)
         sources = Prices:Sources(),
         todayCount = today,
         marketCount = market,
-        yoursCount = yours,
+        yoursCount = #yours,
+        yours = yours,
         scan = { time = Prices:ScanTime(), age = age, now = LazyProf.Client:Now(), tsm = tsm },
         bagsOnly = (stockMeta or {}).bagsOnly,
         loading = Items:LoadingCount(),
