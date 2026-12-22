@@ -84,13 +84,13 @@
 -- Both ways of getting a reagent (every row but an odd one; the figures above read none of it):
 --   choices      one option per reagent of the recipe, in reagent order (the option
 --                shapes are described above `Option`), of the tree the row was judged on.
---   option.ways  { buy = option|nil, make = option|nil } on every option that buys or
---                makes, at every depth: the way taken and the one not taken, each with
---                its own cost; `make` is the best maker, `buy` is there only with a
---                usable price. Both options hold the same `ways`, so an option leads
---                back to itself: never walk one as plain nested data. The stock was not
---                looked at for the way not taken: its maker may need a bound reagent the
---                player has too few of.
+--   option.ways  { buy = option|nil, make = option|nil, bound = true|nil } on every option
+--                that buys or makes, at every depth: the way taken and the one not taken,
+--                each with its own cost; `make` is the best maker, `buy` is there only with
+--                a usable price, `bound` says the item can never be bought. Both options
+--                hold the same `ways`, so an option leads back to itself: never walk one
+--                as plain nested data. The stock was not looked at for the way not taken:
+--                its maker may need a bound reagent the player has too few of.
 --   auction      { S, vendorS, note, info, disagree }: E.Sale at the auction house,
 --                whatever ctx.mode is; nil while the crafted item is loading.
 --
@@ -239,7 +239,7 @@ end
 --   { how = "missing", missing = { kind, itemId, days }, info }
 -- `fixed` and `market` are the fixed and market cost of one unit (fractions);
 -- `unit` is their sum as a float (for the comparison only). An option that buys or
--- makes also has `ways` = { buy, make }, itself among them (see the header).
+-- makes also has `ways` = { buy, make, bound }, itself among them (see the header).
 local Option
 
 -- The option of making an item with this maker; nil when a reagent cannot be
@@ -298,7 +298,7 @@ Option = function(ctx, itemId, depth, path)
         end
     end
 
-    local ways = { buy = buy, make = best }
+    local ways = { buy = buy, make = best, bound = bound and true or nil }
     if buy then buy.ways = ways end
     if best then best.ways = ways end
 
@@ -457,6 +457,7 @@ end
 -- Takes `units` of an item: owned units first, then what an earlier craft of the
 -- same maker left over, then whole crafts of the maker (their reagents taken the
 -- same way), or units to buy. A bound reagent is never to buy: it is short.
+-- Plan.lua's Take does the same over plans: a change here belongs there as well.
 local function Take(state, itemId, option, units)
     local need = state.need
     local item = need.items[itemId]

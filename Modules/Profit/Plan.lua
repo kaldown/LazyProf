@@ -11,7 +11,7 @@
 --   P.Walk(picks, ways, stock) -> { items = { [itemId] = { need, have, buy } },
 --                                   makes = { [itemId] = { crafts, units, leftover } },
 --                                   short = { itemId, ... }, lack = { [itemId] = units },
---                                   order = { itemId, ... } }
+--                                   order = { itemId, ... } }      lack: units of each short item
 --   P.Maxes(picks, ways) -> { [itemId] = { max = copper | nil, by = recipe id } }
 --   P.Batch(plan, ways) -> crafts
 --   P.Sum(picks, ways, stock, priceOf) -> sum
@@ -28,7 +28,11 @@
 --          way    the cheaper way when the plan was built: "buy", "make", "bound" (cannot
 --                 be bought, comes from the stock) or "none" (no price, nobody makes it),
 --          max    whole copper, at least 1; nil when there is none,
---          vendor = true when buying it is buying from a vendor,
+--          vendor = true when buying it is buying from a vendor. A node can have both
+--                 `vendor` and `max` (making is cheaper, a vendor sells it too): "vendor"
+--                 stands for the price only while the node is bought,
+--          bound  = true when it can never be bought (soulbound), made or not; without it,
+--                 an item with no way to buy only lacks a price now. Never with a `max`,
 --          offer  = { buy = bool, make = bool }, only on the recipe's own reagents: a
 --                 material always follows its `way`,
 --          make   = { id = maker's recipe id, q = its lowest yield, needs = { text, ... } | nil
@@ -45,7 +49,9 @@
 -- limit); one that is cheapest at a vendor may cost the vendor's price. The materials of
 -- a reagent that can be made share its limit the same way, with a factor of their own:
 -- k2 = (limit - fixed) / market of the making. The factors are exact fractions, only a
--- max price is rounded, down. No max: a vendor's price (`vendor`), what would round to
+-- max price is rounded, down. A max is never above the exact figure: at prices of
+-- thousands of gold, where a fraction gets too long to be held, it can be a copper under.
+-- No max: a reagent cheapest at a vendor, one that cannot be bought, what would round to
 -- less than 1 copper, and every reagent of a recipe that cannot leave the wanted profit
 -- or cannot be judged.
 -- Ways offered. Buying: from a vendor when the price is within the limit, at the auction
@@ -90,15 +96,45 @@ LazyProf.ProfitPlan = P
 ---------------------------------------------------------------------------
 -- Building
 ---------------------------------------------------------------------------
--- fixed + k * market of an option in whole copper, rounded down; nil below 1. Not
--- reduced on the way: where the terms are too long to be held exactly the figure is
--- still right but for a copper, and whole copper cannot add up to over the budget.
-local function MaxOf(option, k)
-    local fixed, market = option.fixed, option.market
-    local top = fixed.n * k.d * market.d + k.n * market.n * fixed.d
-    local max = math.floor(top / (fixed.d * k.d * market.d))
-    return max >= 1 and max or nil
+-- Fractions whose value is never above the exact one. A number holds whole numbers
+-- exactly up to 2^53, and the terms of large prices can multiply to more. Both functions
+-- reduce before they multiply; where a term still reaches EXACT the fraction is replaced
+-- by one a hair lower that can be held. What is worked out from a value that is too low
+-- is too low as well (it is only added to, multiplied by what is not negative, and rounded
+-- down), so a max can come out a copper under the exact figure and never above it.
+local EXACT = 2 ^ 52
+local MARGIN = 2 ^ -49   -- more than the few roundings (2^-53 of `longest` each) of n / d
+
+-- n / d; `longest` is the largest term `n` was added up from.
+local function Held(E, n, d, longest)
+    if longest < EXACT and d < EXACT then return E.Frac(n, d) end
+    local value = n / d - longest / d * MARGIN
+    local parts = 2 ^ 50   -- a power of two: multiplying by it rounds nothing
+    while parts > 1 and math.abs(value) * parts >= 2 ^ 50 do parts = parts / 2 end
+    return E.Frac(math.floor(value * parts), parts)
 end
+
+-- a * b, neither of them negative.
+local function Times(E, a, b)
+    local across, back = E.Gcd(a.n, b.d), E.Gcd(b.n, a.d)
+    local n, d = (a.n / across) * (b.n / back), (a.d / back) * (b.d / across)
+    local product = Held(E, n, d, n)
+    return product.n < 0 and E.Frac(0, 1) or product
+end
+
+-- a + b; b may be negative.
+local function Plus(E, a, b)
+    local common = E.Gcd(a.d, b.d)
+    local left, right = a.n * (b.d / common), b.n * (a.d / common)
+    return Held(E, left + right, a.d / common * b.d, math.max(math.abs(left), math.abs(right)))
+end
+
+-- What a unit may cost by an option: fixed + k * market.
+local function Limit(E, option, k)
+    return Plus(E, option.fixed, Times(E, k, option.market))
+end
+
+local function Floor(f) return math.floor(f.n / f.d) end
 
 local function IsVendor(option)
     return option ~= nil and option.how == "buy" and option.kind == "fixed"
@@ -108,17 +144,20 @@ local WAY = { buy = "buy", make = "make", bound = "bound", missing = "none" }
 
 local Making
 
-local function Node(reagent, option, k)
+local function Node(E, reagent, option, k)
     local node = { item = reagent.itemId, n = reagent.count, way = WAY[option.how] }
-    if IsVendor(option.ways and option.ways.buy) then node.vendor = true end
-    if k and (option.how == "make" or option.how == "buy" and not IsVendor(option)) then
-        node.max = MaxOf(option, k)
+    local ways = option.ways
+    if IsVendor(ways and ways.buy) then node.vendor = true end
+    if option.how == "bound" or ways and ways.bound then node.bound = true end
+    if k and ways and not ways.bound and not IsVendor(option) then
+        local max = Floor(Limit(E, option, k))
+        if max >= 1 then node.max = max end
     end
     return node
 end
 
 -- How an option makes its item; the materials without max prices when `k` is nil.
-Making = function(option, k)
+Making = function(E, option, k)
     local maker = option.maker
     local make = { id = maker.id, q = maker.qmin, parts = {} }
     if maker.needs and #maker.needs > 0 then
@@ -126,8 +165,8 @@ Making = function(option, k)
         for i, tool in ipairs(maker.needs) do make.needs[i] = tool end
     end
     for i, part in ipairs(option.parts) do
-        local node = Node(maker.reagents[i], part.option, k)
-        if part.option.how == "make" then node.make = Making(part.option, k) end
+        local node = Node(E, maker.reagents[i], part.option, k)
+        if part.option.how == "make" then node.make = Making(E, part.option, k) end
         make.parts[i] = node
     end
     return make
@@ -148,29 +187,30 @@ end
 -- The factor the materials of a making share `limit` with; nil when what they cost at
 -- vendors is above it.
 local function Factor(E, making, limit)
-    local room = E.Add(limit, E.Mul(making.fixed, E.Frac(-1, 1)))
+    local room = Plus(E, limit, { n = -making.fixed.n, d = making.fixed.d })
     if room.n < 0 then return nil end
     if making.market.n == 0 then return E.Frac(1, 1) end
-    return E.Mul(room, E.Frac(making.market.d, making.market.n))
+    return Times(E, room, { n = making.market.d, d = making.market.n })
 end
 
 -- An own reagent of the recipe. `k` is nil when the recipe has no max prices.
 local function OwnNode(E, reagent, option, k)
-    local node = Node(reagent, option, k)
+    local node = Node(E, reagent, option, k)
     local ways = option.ways or {}
-    local limit = k and E.Add(option.fixed, E.Mul(k, option.market))
+    local limit = k and Limit(E, option, k)
     local offer = { buy = false, make = false }
     node.offer = offer
     if limit and ways.buy then
         if node.vendor then
-            offer.buy = ways.buy.price * limit.d <= limit.n
+            offer.buy = ways.buy.price <= Floor(limit)   -- a price is whole copper
         else
             offer.buy = node.max ~= nil
         end
     end
     if ways.make then
-        local k2 = limit and Factor(E, ways.make, limit)
-        node.make = Making(ways.make, k2)
+        -- the cheaper way's materials share by the recipe's own factor
+        local k2 = option == ways.make and k or limit and Factor(E, ways.make, limit)
+        node.make = Making(E, ways.make, k2)
         offer.make = k2 ~= nil and AllHaveMax(node.make.parts)
     end
     return node
@@ -193,6 +233,7 @@ local function Chosen(ways)
     return function(node) return P.Way(node, ways) end
 end
 
+-- The engine's Take (Engine.lua) over plans: a change here belongs there as well.
 local function Take(state, node, units)
     local walk, itemId = state.walk, node.item
     local item = walk.items[itemId]

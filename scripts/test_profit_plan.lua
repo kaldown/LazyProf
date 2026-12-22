@@ -278,6 +278,34 @@ T.section("ways: a reagent that cannot be bought", function()
         and P.Maxes({ { plan = plan, n = 1 } }, {})[60] == nil)
 end)
 
+T.section("max: what cannot be bought has none", function()
+    local recipes = { Recipe(1, 90, 1, { { 50, 1 } }), Recipe(2, 50, 1, { { 51, 2 } }) }
+    local function Of(prices, facts)
+        facts[90] = { sell = 1000, bind = 0 }
+        return PlanOf({ recipes = recipes, prices = prices, facts = facts, minLeave = 0 }).nodes[1]
+    end
+    local node = Of({ [51] = market(100) }, { [50] = BOUND })
+    T.check("soulbound and made: marked, no max", node.bound == true and node.max == nil and node.way == "make"
+        and node.offer.buy == false and node.offer.make, node.max)
+    T.eq("soulbound and made: its materials share what it may cost", node.make.parts[1].max, 500)
+    node = Of({ [51] = market(100) }, {})
+    T.check("no price and made: not marked, a max", node.bound == nil and node.max == 1000 and node.way == "make"
+        and node.offer.buy == false and node.offer.make, node.max)
+
+    -- the same one level down: 50 = 1 x 51, made from 2 x 52
+    recipes = { recipes[1], Recipe(2, 50, 1, { { 51, 1 } }), Recipe(3, 51, 1, { { 52, 2 } }) }
+    local part = Of({ [52] = market(100) }, { [51] = BOUND }).make.parts[1]
+    T.check("a soulbound material that is made: marked, no max", part.bound == true and part.max == nil
+        and part.make.parts[1].max == 500, part.max)
+    part = Of({ [52] = market(100) }, {}).make.parts[1]
+    T.check("a material without a price that is made: a max", part.bound == nil and part.max == 1000)
+
+    node = PlanOf({ recipes = { Recipe(1, 90, 1, { { 51, 1 }, { 60, 1 } }) }, prices = { [51] = market(100) },
+        facts = { [90] = { sell = 1000, bind = 0 }, [60] = BOUND }, stock = { [60] = 1 }, minLeave = 0 }).nodes[2]
+    T.check("soulbound and nobody makes it: marked as well", node.way == "bound" and node.bound == true
+        and node.max == nil)
+end)
+
 T.section("ways: which one is taken", function()
     local node = { item = 5, way = "make", offer = { buy = true, make = true } }
     T.eq("way: the cheaper one by itself", P.Way(node, {}), "make")
@@ -441,9 +469,10 @@ end
 
 -- Items 1 to 9 are reagents (some from a vendor, some without a price, some
 -- soulbound), 1 to 5 can be made from later ones, up to two makers each; 21 to 23
--- are sold. One world in six has prices of many gold.
-local function RandomWorld()
-    local top = Random(1, 6) == 1 and 3000000 or 900
+-- are sold. One world in six has prices of many gold; `top` sets the highest price,
+-- `most` the highest yield and count.
+local function RandomWorld(top, most)
+    top = top or Random(1, 6) == 1 and 3000000 or 900
     local prices, facts, recipes, stock, judge = {}, {}, {}, {}, {}
     for item = 1, 9 do
         local kind = Random(1, 20)
@@ -458,7 +487,7 @@ local function RandomWorld()
             local item = Random(from, 9)
             if not seen[item] then
                 seen[item] = true
-                reagents[#reagents + 1] = { item, Random(1, 6) }
+                reagents[#reagents + 1] = { item, Random(1, most or 6) }
             end
         end
         id = id + 1
@@ -466,7 +495,7 @@ local function RandomWorld()
         return id
     end
     for item = 1, 5 do
-        for _ = 1, Random(0, 2) do Add(item, item + 1, Random(1, 3)) end
+        for _ = 1, Random(0, 2) do Add(item, item + 1, Random(1, most or 3)) end
     end
     for item = 21, 23 do
         facts[item] = { sell = Random(200, 10 * top), bind = 0 }
@@ -541,7 +570,7 @@ end
 
 T.section("random worlds", function()
     local seen = { rows = 0, otherWay = 0, mixes = 0, orders = 0, switches = 0, unkept = 0, made = 0, soulbound = 0,
-        figures = 0 }
+        figures = 0, unbuyable = 0 }
     local bad = { walk = 0, cost = 0, batch = 0, promise = 0, noMax = 0, leftover = 0, order = 0, total = 0,
                   moved = 0, short = 0, saved = 0, figure = 0 }
     local function Bad(what, wrong) if wrong then bad[what] = bad[what] + 1 end end
@@ -572,7 +601,12 @@ T.section("random worlds", function()
                 for _, made in ipairs(row.made) do figures[made.itemId .. "make"] = made.orBuy end
                 for _, node in ipairs(plan.nodes) do
                     local figure = figures[node.item .. node.way]
-                    if figure then
+                    if ctx.bound(ctx.facts(node.item)) then
+                        seen.unbuyable = seen.unbuyable + 1
+                        Bad("figure", node.max ~= nil or figure ~= nil or not node.bound)
+                    elseif node.bound then
+                        Bad("figure", true)
+                    elseif figure then
                         seen.figures = seen.figures + 1
                         Bad("figure", (node.max or 0) ~= figure)
                     end
@@ -676,13 +710,179 @@ T.section("random worlds", function()
     None("a plan is the same after it was saved", "saved")
     T.check("random: ways that are not offered would break it", seen.unkept > 100, seen.unkept)
     T.check("random: enough was tried", seen.rows > 5000 and seen.mixes > 5000 and seen.orders > 1000
-        and seen.made > 1000 and seen.soulbound > 100 and seen.figures > 5000, seen.rows .. " recipes, " .. seen.mixes .. " mixes, "
+        and seen.made > 1000 and seen.soulbound > 100 and seen.figures > 5000 and seen.unbuyable > 100, seen.rows .. " recipes, " .. seen.mixes .. " mixes, "
         .. seen.orders .. " orders, " .. seen.made .. " made, " .. seen.soulbound .. " soulbound")
     T.check("random: the cheaper way is rarely not offered", seen.otherWay * 100 < seen.rows,
         seen.otherWay .. " of " .. seen.rows)
     print(string.format("      %d recipes (%d left out of the comparison with the engine), %d mixes of ways, "
         .. "%d orders, %d switches; %d mixes fail when every way counts as offered", seen.rows, seen.otherWay,
         seen.mixes, seen.orders, seen.switches, seen.unkept))
+end)
+
+---------------------------------------------------------------------------
+-- Very large prices, against exact arithmetic
+---------------------------------------------------------------------------
+-- Whole numbers of any length: digits in base 10^7, the lowest first.
+local BASE = 10000000
+local function Big(n)
+    local out = {}
+    repeat
+        out[#out + 1] = n % BASE
+        n = math.floor(n / BASE)
+    until n == 0
+    return out
+end
+local function Trim(a)
+    while #a > 1 and a[#a] == 0 do a[#a] = nil end
+    return a
+end
+local function BigAdd(a, b, sign)   -- a + b, or a - b with sign -1 (a not below b)
+    local out, carry = {}, 0
+    for i = 1, math.max(#a, #b) + 1 do
+        local digit = (a[i] or 0) + (sign or 1) * (b[i] or 0) + carry
+        carry = math.floor(digit / BASE)
+        out[i] = digit - carry * BASE
+    end
+    assert(carry == 0, "below zero")
+    return Trim(out)
+end
+local function BigMul(a, b)
+    local out = {}
+    for i = 1, #a + #b do out[i] = 0 end
+    for i = 1, #a do
+        local carry = 0
+        for j = 1, #b do
+            local digit = out[i + j - 1] + a[i] * b[j] + carry
+            carry = math.floor(digit / BASE)
+            out[i + j - 1] = digit - carry * BASE
+        end
+        out[i + #b] = carry
+    end
+    return Trim(out)
+end
+local function NotAbove(a, b)
+    if #a ~= #b then return #a < #b end
+    for i = #a, 1, -1 do if a[i] ~= b[i] then return a[i] < b[i] end end
+    return true
+end
+-- Fractions of them, never reduced.
+local function Exact(n) return { n = Big(n), d = Big(1) } end
+local function Plus(a, b, sign)
+    return { n = BigAdd(BigMul(a.n, b.d), BigMul(b.n, a.d), sign), d = BigMul(a.d, b.d) }
+end
+local function Times(a, b) return { n = BigMul(a.n, b.n), d = BigMul(a.d, b.d) } end
+local function Over(a, b) return { n = BigMul(a.n, b.d), d = BigMul(a.d, b.n) } end
+local function IsZero(a) return #a.n == 1 and a.n[1] == 0 end
+local function AtMost(copper, a) return NotAbove(BigMul(Big(copper), a.d), a.n) end
+
+T.section("exact arithmetic of this test", function()
+    local x = BigMul(Big(123456789012345), Big(987654321098765))   -- 121932631137021071359549253925
+    T.eq("exact: a product of thirty digits", table.concat({ x[5], x[4], x[3], x[2], x[1] }, " "),
+        "12 1932631 1370210 7135954 9253925")
+    T.check("exact: added, taken away, compared", NotAbove(BigAdd(x, Big(1), -1), x)
+        and not NotAbove(BigAdd(x, Big(1)), x) and NotAbove(BigAdd(BigAdd(x, Big(1)), Big(1), -1), x))
+    local third = Over(Exact(1), Exact(3))
+    T.check("exact: fractions", AtMost(2, Plus(Times(third, Exact(5)), third)) and AtMost(1, Over(Exact(5), Exact(3)))
+        and not AtMost(2, Over(Exact(5), Exact(3))) and IsZero(Plus(third, third, -1)))
+end)
+
+T.section("a figure a hair under a whole copper", function()
+    -- 50 is made from one 51 and seven 52. The sale times the price of 51 is one short of a
+    -- multiple of what the two cost, so the exact figure of 51 is 77873118.999999998, and a
+    -- plain division gives 77873119.
+    local prices, sale = { [51] = market(78245586), [52] = market(63421693) }, 519711657
+    local making = 78245586 + 7 * 63421693
+    T.check("a hair under: the exact figure is below the next copper", NotAbove(BigAdd(BigMul(Big(sale), Big(78245586)),
+        Big(1)), BigMul(Big(77873119), Big(making))) and sale * 78245586 / making == 77873119)
+    for name, price in pairs({ made = false, bought = market(500000000) }) do
+        prices[50] = price
+        local node = PlanOf({ recipes = { Recipe(1, 90, 1, { { 50, 1 } }), Recipe(2, 50, 1, { { 51, 1 }, { 52, 7 } }) },
+            facts = Sells(sale), minLeave = 0, prices = prices }).nodes[1]
+        T.check("a hair under, " .. name .. ": not rounded up", node.way == (price and "buy" or "make")
+            and (node.make.parts[1].max == 77873118 or node.make.parts[1].max == 77873117), node.make.parts[1].max)
+    end
+end)
+
+T.section("very large prices", function()
+    local seen = { max = 0, low = 0, vendor = 0 }
+    local above, farBelow, unkept = 0, 0, 0
+
+    -- What one unit costs at vendors and at the auction house, worked out from the prices alone.
+    local function CostOf(node, way, priceOf)
+        if way == "make" then
+            local fixedPart, marketPart = Exact(0), Exact(0)
+            for _, part in ipairs(node.make.parts) do
+                local f, m = CostOf(part, part.way, priceOf)
+                fixedPart = Plus(fixedPart, Times(f, Exact(part.n)))
+                marketPart = Plus(marketPart, Times(m, Exact(part.n)))
+            end
+            return Over(fixedPart, Exact(node.make.q)), Over(marketPart, Exact(node.make.q))
+        end
+        local price, kind = priceOf(node.item)
+        if kind == "market" then return Exact(0), Exact(price) end
+        return Exact(price), Exact(0)
+    end
+    local function Check(node, limit)
+        if not node.max then return end
+        seen.max = seen.max + 1
+        if not AtMost(node.max, limit) then above = above + 1 end
+        if AtMost(node.max + 1, limit) then seen.low = seen.low + 1 end
+        if AtMost(node.max + 2, limit) then farBelow = farBelow + 1 end
+    end
+    local function CheckParts(making, share, priceOf)
+        for _, part in ipairs(making.parts) do
+            local f, m = CostOf(part, part.way, priceOf)
+            Check(part, Plus(f, Times(share, m)))
+            if part.way == "make" then CheckParts(part.make, share, priceOf) end
+        end
+    end
+
+    -- Up to 9,000 gold a unit, up to eleven made or used at a time.
+    for _ = 1, 500 do
+        local rows, ctx, judge = RandomWorld(90000000, 11)
+        local priceOf = World.priceOf(ctx)
+        for _, id in ipairs(judge) do
+            local row = rows[id]
+            if row.group == "earns" or row.group == "falls" then
+                local pick = Pick(row, 1, ctx.stock)
+                local plan = pick.plan
+                local fixedPart, marketPart = Exact(0), Exact(0)
+                for _, node in ipairs(plan.nodes) do
+                    local f, m = CostOf(node, node.way, priceOf)
+                    fixedPart = Plus(fixedPart, Times(f, Exact(node.n)))
+                    marketPart = Plus(marketPart, Times(m, Exact(node.n)))
+                end
+                local share = IsZero(marketPart) and Exact(1)
+                    or Over(Plus(Exact(row.S - ctx.minLeave), fixedPart, -1), marketPart)
+                for _, node in ipairs(plan.nodes) do
+                    local f, m = CostOf(node, node.way, priceOf)
+                    local limit = Plus(f, Times(share, m))
+                    Check(node, limit)
+                    if node.vendor and node.offer.buy then
+                        seen.vendor = seen.vendor + 1
+                        if not AtMost(priceOf(node.item), limit) then above = above + 1 end
+                    end
+                    if node.offer.make then
+                        local makeFixed, makeMarket = CostOf(node, "make", priceOf)
+                        local room = Plus(limit, makeFixed, -1)   -- raises when vendors alone cost more
+                        CheckParts(node.make, IsZero(makeMarket) and Exact(1) or Over(room, makeMarket), priceOf)
+                    end
+                end
+                if plan.can then
+                    EachMix(plan, function(ways)
+                        pick.n = P.Batch(plan, ways)
+                        local left = LeftAtMax(pick, ways, P.Maxes({ pick }, ways), ctx, priceOf)
+                        if not left or left < 0 then unkept = unkept + 1 end
+                    end)
+                end
+            end
+        end
+    end
+    T.eq("large prices: no max, and no vendor's price offered, above the exact figure", above, 0)
+    T.eq("large prices: none more than a copper below it", farBelow, 0)
+    T.eq("large prices: a craft leaves the wanted profit", unkept, 0)
+    T.check("large prices: enough was tried", seen.max > 2000 and seen.vendor > 100, seen.max .. ", " .. seen.vendor)
+    print(string.format("      %d max prices, %d of them a copper lower than the exact figure", seen.max, seen.low))
 end)
 
 T.finish()
