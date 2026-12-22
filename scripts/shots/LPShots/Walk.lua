@@ -610,16 +610,27 @@ local function MoneyText(copper)
     return Report and Report.Money(copper) or (copper .. "c")
 end
 
+-- The Max price cells of the Profit tab's panel, joined; "-" for none.
+local function MaxPrices(window)
+    local panel, out = window.profitPanel, {}
+    if panel and panel.data then
+        for _, row in ipairs(panel.list.rows) do
+            local text = Plain(row.desc.cols and row.desc.cols[4])
+            if text ~= "" then out[#out + 1] = text end
+        end
+    end
+    return #out > 0 and table.concat(out, " / ") or "-"
+end
+
 -- An amount typed into the Min profit boxes, key by key as the player's keys
--- arrive, each timed; then the redraw the tab does when the typing rests, done
--- at once and timed too (all recipes are judged again). The report's lines about
--- it: whether what is saved is what was typed, how long both took, whether the box kept the keyboard through the redraws, and whether a
--- craft of the chosen recipe bought at its max prices leaves the amount.
+-- arrive, each timed. The tab draws it itself once the typing rests (0.3 s, a
+-- timer of its own): ReadMinProfit runs after that and reports.
 local function TypeMinProfit(self, gold, silver, copper)
     if not ProfitBase(self) then return false end
     local window, profit = self.window, self.addon.db.profile.profit
     local money = window.profitHead and window.profitHead.minBox
     if not (money and money.gold and type(profit) == "table") then return false end
+    local before = MaxPrices(window)
     local clock = _G.debugprofilestop
     local keys, slowest, kept = 0, 0, true
     for _, part in ipairs({ { "gold", gold }, { "silver", silver }, { "copper", copper } }) do
@@ -636,16 +647,28 @@ local function TypeMinProfit(self, gold, silver, copper)
         kept = kept and box:HasFocus()
         box:ClearFocus()
     end
-    local from = clock and clock()
-    window:RenderTab()
-    local judging = from and clock() - from
-    local wanted = gold * 10000 + silver * 100 + copper
+    self.typed = {
+        gold = gold, silver = silver, copper = copper, before = before, kept = kept,
+        keys = keys, slowest = clock and slowest,
+    }
+    return true
+end
+
+-- The report's lines about the amount typed: whether what is saved is what was
+-- typed, how long the slowest key took, whether the box kept the keyboard,
+-- whether the tab's timer drew it, the max prices before and after, and whether
+-- a craft of the chosen recipe bought at its max prices leaves the amount.
+local function ReadMinProfit(self)
+    local window, profit, typed = self.window, self.addon.db.profile.profit, self.typed
+    local wanted = typed.gold * 10000 + typed.silver * 100 + typed.copper
+    local after = MaxPrices(window)
     local lines = {
-        string.format("typed: %dg %ds %dc, saved %sc: %s", gold, silver, copper, tostring(profit.minLeave),
-            profit.minLeave == wanted and "ok" or "WRONG"),
-        "keys: " .. keys .. (clock and string.format(", slowest %.0f ms, then judged and drawn in %.0f ms", slowest, judging)
-            or ", not timed"),
-        "keyboard kept: " .. (kept and "yes" or "NO"),
+        string.format("typed: %dg %ds %dc, saved %sc: %s", typed.gold, typed.silver, typed.copper,
+            tostring(profit.minLeave), profit.minLeave == wanted and "ok" or "WRONG"),
+        "keys: " .. typed.keys .. (typed.slowest and string.format(", slowest %.0f ms", typed.slowest) or ", not timed"),
+        "keyboard kept: " .. (typed.kept and "yes" or "NO"),
+        "redrawn by the tab's timer: " .. (window.minTyped == nil and "yes" or "NO (still waiting)"),
+        "max prices: " .. typed.before .. " -> " .. after .. (typed.before == after and ": same" or ""),
     }
     local panel = window.profitPanel
     if panel and panel.data then
@@ -672,7 +695,7 @@ end
 for _, amount in ipairs({ { "10s", 0, 10, 0 }, { "1g-2s-3c", 1, 2, 3 }, { "widest", 9999, 99, 99 } }) do
     SCENES[#SCENES + 1] = { name = "profit-min-" .. amount[1], setup = function(self)
         return TypeMinProfit(self, amount[2], amount[3], amount[4])
-    end }
+    end, late = ReadMinProfit }
 end
 
 -- The box of a price of the player's own, over the first reagent that offers

@@ -1156,7 +1156,8 @@ T.section("the walk types into the Min profit boxes itself and checks what comes
     local ten = scene(run, "profit-min-10s") or ""
     T.check("the boxes show it", ten:find("min profit=0g 10s 0c |", 1, true) ~= nil, ten)
     T.check("what was typed is what is saved", ten:find("typed: 0g 10s 0c, saved 1000c: ok\n", 1, true) ~= nil, ten)
-    T.check("the time of the keys", ten:find("\nkeys: 4, slowest %d+ ms") ~= nil, ten)
+    T.check("the time of the keys", ten:find("\nkeys: 4, slowest %d+ ms\n") ~= nil, ten)
+    T.check("the tab's own timer drew it", ten:find("\nredrawn by the tab's timer: yes\n", 1, true) ~= nil, ten)
     T.check("the box kept the keyboard", ten:find("\nkeyboard kept: yes\n", 1, true) ~= nil, ten)
     T.check("a craft at the max prices leaves it", ten:find("\nat max prices: leaves 10s[^\n]*, Min profit 10s: ok\n") ~= nil, ten)
     local mixed = scene(run, "profit-min-1g-2s-3c") or ""
@@ -1168,6 +1169,46 @@ T.section("the walk types into the Min profit boxes itself and checks what comes
     for _, key in ipairs({ "gold", "silver", "copper" }) do
         T.check("no box keeps the keyboard: " .. key, not env.window.profitHead.minBox[key]:HasFocus())
     end
+end)
+
+T.section("the walk leaves the redraw after typing to the tab", function()
+    local env = profitEnv(true)
+    local window, renders = env.window, 0
+    local render, typedInto, run = window.RenderTab, env.addon.ProfitTab.OnMinLeave, env.ui.runTimers
+    window.RenderTab = function(...) renders = renders + 1 return render(...) end
+    env.addon.ProfitTab.OnMinLeave = function(...)
+        renders = 0
+        return typedInto(...)
+    end
+    -- Redraws since the last key, counted as the timers start to run.
+    local seen = {}
+    env.ui.runTimers = function()
+        if env.walk.running and window.minTyped then seen[#seen + 1] = renders end
+        return run()
+    end
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    T.eq("no redraw of the walk's own", table.concat(seen, ","), "0,0,0")
+    local mixed = scene(_G.LPShotsDB.run, "profit-min-1g-2s-3c") or ""
+    local before, after = mixed:match("\nmax prices: ([^\n]-) %-> ([^\n]-)\n")
+    T.check("max prices before and after", before ~= nil and before ~= after and after:sub(-6) ~= ": same", mixed)
+end)
+
+T.section("a redraw that does not come is reported", function()
+    local env = profitEnv(true)
+    local after = _G.C_Timer.After
+    _G.C_Timer.After = function(delay, fn)
+        if delay ~= 0.3 then after(delay, fn) end   -- the tab's own timer is lost
+    end
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    for _, name in ipairs({ "profit-min-10s", "profit-min-1g-2s-3c", "profit-min-widest" }) do
+        local text = scene(_G.LPShotsDB.run, name) or ""
+        T.check("still waiting: " .. name,
+            text:find("\nredrawn by the tab's timer: NO (still waiting)\n", 1, true) ~= nil, text)
+        T.check("the same max prices: " .. name, text:find("\nmax prices: [^\n]+ %-> [^\n]+: same\n") ~= nil, text)
+    end
+    T.eq("his own amount is back", env.addon.db.profile.profit.minLeave, 1000)
 end)
 
 T.section("a wrong amount is reported as wrong", function()
