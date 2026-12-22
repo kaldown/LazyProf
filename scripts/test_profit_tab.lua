@@ -745,28 +745,27 @@ T.section("a refused price's line goes with the tab", function()
     T.check("... from the list too", reagent(window, "Thick Leather") == list.rows[1])
 end)
 
+-- `count` more recipes that leave a lot, named "Belt 1", "Belt 2", ...: of two reagents, one
+-- of them from the auction house; added to `judge`, which is judged from now on.
+local function belts(env, count, judge)
+    for i = 1, count do
+        local id = 9500 + i
+        RECIPES[id] = Rec(id, "Belt " .. i, 9700 + i, { { 9101, 1 }, { 9102, 1 } })
+        SELL[9700 + i] = 30000 + i
+        judge[#judge + 1] = id
+    end
+    env.judge = judge
+    env.addon.Profit:Invalidate()
+    env.window:Render()
+end
+
 T.section("the clicked recipe stays in view", function()
     local env = load()
     local window = env.window
-    RECIPES[9300] = Rec(9300, "Second Coat", 9400, { { 4304, 16 }, { 8153, 2 }, { 8172, 2 },
-        { 9101, 1 }, { 9102, 1 }, { 9103, 3 }, { 9104, 3 }, { 9105, 3 }, { 9106, 3 } })
-    SELL[9400] = SELL[9203] + 100                      -- right above the other coat
-    env.addon.db.profile.profit.minLeave = 0           -- both coats stand with the belts
-    env.judge = { COAT, 9300 }
-    for i = 1, 8 do
-        RECIPES[9300 + i] = Rec(9300 + i, "Belt " .. i, 9400 + i, { { 9101, 1 } })
-        SELL[9400 + i] = 30000 + i
-        env.judge[#env.judge + 1] = 9300 + i
-    end
-    env.addon.Profit:Invalidate()
+    env.addon.db.profile.profit.minLeave = 0
     window.frame:SetSize(460, 660)
-    window:Render()
-    env.addon.ProfitTab:OnRow(window, 9301)            -- one reagent: the list is long
+    belts(env, 20, {})
     local frame = window.list.frame
-    local function height()
-        local _, top, _, bottom = Rect(frame, window.frame)
-        return bottom - top
-    end
     -- the chosen row within the list, in pixels from the list's top
     local function place()
         for _, row in ipairs(window.list.rows) do
@@ -777,30 +776,25 @@ T.section("the clicked recipe stays in view", function()
         end
     end
     frame:SetVerticalScroll(0)
-    local name = RECIPES[COAT].name
-    local row = recipeRow(window, name)
-    local before = height()
-    T.check("fixture: the row is in the visible part", -row.points[1][5] + row.height <= before)
-    choose(env, name)
-    T.check("fixture: the list got shorter than that", height() < -recipeRow(window, name).points[1][5] + 22,
-        before .. " to " .. height())
+    local cut
+    for _, row in ipairs(window.list.rows) do
+        local top = -row.points[1][5]
+        if top < frame.height and top + row.height > frame.height then cut = row end
+    end
+    T.check("fixture: a row half in view at the end", cut ~= nil)
+    env.ui.fire(cut, "OnClick", "LeftButton")
     local top, bottom = place()
-    T.eq("scrolled just so far that it shows", bottom, height())
+    T.eq("scrolled just so far that it shows", bottom, frame.height)
     T.check("whole", top >= 0)
     T.check("the scroll bar goes that far", frame.ScrollBar.max >= frame:GetVerticalScroll())
     frame:SetVerticalScroll(3)
     window:Render()
     T.eq("a redraw does not move the list", frame:GetVerticalScroll(), 3)
-    local other = recipeRow(window, "Second Coat")
-    local at = window.list.content.height - height() - 5    -- nearly at the end
+    local at = frame:GetVerticalScrollRange()
     frame:SetVerticalScroll(at)
-    T.check("fixture: in view there", -other.points[1][5] >= at and -other.points[1][5] + 22 <= at + height())
-    choose(env, "Second Coat")
+    env.ui.fire(window.list.rows[#window.list.rows], "OnClick", "LeftButton")
     T.eq("a recipe in view: no scroll", frame:GetVerticalScroll(), at)
-    choose(env, "Belt 7")
-    T.eq("a list that fits stands at its top", frame:GetVerticalScroll(), 0)
-    frame:SetVerticalScroll(30)
-    env.addon.ProfitTab:OnRow(window, 9308)            -- the first row, above the visible part
+    env.addon.ProfitTab:OnRow(window, window.list.rows[1].desc.recipeId)   -- above the visible part
     T.eq("above: up to its top", (place()), 0)
 end)
 
@@ -1007,7 +1001,7 @@ local function CheckLayout(name, window)
     local _, _, right, bottom = Rect(panel, frame)
     if right > frame.width - 20 and bottom > frame.height - 20 then bad[#bad + 1] = "panel over the grip" end
     local _, top, _, low = Rect(window.list.frame, frame)
-    if low - top < 110 then bad[#bad + 1] = "only " .. (low - top) .. " of list" end
+    if low - top < math.min(110, window.list.content.height) then bad[#bad + 1] = "only " .. (low - top) .. " of list" end
     -- no figure cut
     local function Figures(texts, what)
         for i, fs in ipairs(texts) do
@@ -1065,7 +1059,7 @@ T.section("the smallest window, every combination", function()
             for _, note in ipairs({ false, "price of Cured Thick Hide is from 21 Dec" }) do
                 window.profitPanel.data.note = note or nil
                 window.profitPanel.note:SetText(note or "")
-                window:Layout()
+                env.addon.ProfitTab:PlaceUnder(window)
                 local name = string.format("recipe %d, %d crafts, %s", id, n, note and "a note" or "no note")
                 CheckLayout(name, window)
                 CheckColumns(name .. ": the titles over the columns", window)
@@ -1101,9 +1095,244 @@ T.section("the planning view", function()
     local note = "price of Cured Thick Hide is from 21 Dec"
     env.window.profitPanel.data.note = note
     env.window.profitPanel.note:SetText(note)
-    env.window:Layout()
+    env.addon.ProfitTab:PlaceUnder(env.window)
     CheckLayout("nine reagents, 9999 crafts and a note", env.window)
     CheckColumns("nine reagents: the titles over the columns", env.window)
+end)
+
+-- The height of the list, and the panel under it ----------------------------------------
+
+-- top, bottom, height of a region in the window
+local function Span(window, region)
+    local _, top, _, bottom = Rect(region, window.frame)
+    return top, bottom, bottom - top
+end
+local function listHeight(window) return (select(3, Span(window, window.list.frame))) end
+local function panelTop(window) return (Span(window, window.profitPanel)) end
+local function gapUnderList(window) return panelTop(window) - select(2, Span(window, window.listBox)) end
+local CAP = 214   -- in a window 660 high: a panel with its note and six reagents fits under it
+
+local function small(judge, minLeave)
+    local env = load()
+    env.prices = { [8172] = Today(990), [8153] = Today(33, 1) }   -- a day old: the leggings have a note
+    env.addon.db.profile.profit.minLeave = minLeave or 0
+    env.window.frame:SetSize(460, 660)
+    env.judge = judge
+    env.addon.Profit:Invalidate()
+    env.window:Render()
+    return env, env.window
+end
+
+T.section("the list is as tall as its rows, the panel right under it", function()
+    local env, window = small({ LEGGINGS, VEST, CLOAK }, 0)
+    local content = window.list.content
+    T.eq("fixture: the leggings, the vest, a fold", #window.list.rows, 3)
+    T.eq("as tall as its rows", listHeight(window), content.height)
+    T.check("which is under five rows", content.height < 5 * 22 + 8)
+    T.eq("the panel right under its box", gapUnderList(window), 4)
+    T.check("nothing scrolls, no bar", window.list.frame:GetVerticalScrollRange() == 0
+        and not window.list.frame.ScrollBar.shown)
+    CheckLayout("three rows", window)
+
+    env.judge = { LEGGINGS, VEST }
+    env.addon.Profit:Invalidate()
+    window:Render()
+    T.eq("fixture: two rows", #window.list.rows, 2)
+    T.eq("two rows are two rows high", listHeight(window), 2 * 22 + 8)
+    T.eq("the panel follows", gapUnderList(window), 4)
+
+    -- a name on two lines counts as drawn
+    env.judge = { LEGGINGS, COAT }
+    env.prices[9102] = Today(1)
+    SELL[9203] = 40000
+    env.addon.Profit:Invalidate()
+    window:Render()
+    for _, row in ipairs(window.list.rows) do row.text.stringHeight = 24 end
+    window:Render()
+    SELL[9203] = 11500
+    T.eq("a wrapped name: 30 and 22", listHeight(window), 30 + 22 + 8)
+    T.eq("the panel under it", gapUnderList(window), 4)
+end)
+
+T.section("no recipe to choose: the list alone, as tall as its rows", function()
+    local env = load()
+    local window = env.window
+    window.frame:SetSize(460, 660)
+    env.judge = { LEGGINGS, VEST }
+    env.addon.db.profile.profit.minLeave = 50000
+    window.profitUi.sel = nil
+    env.addon.Profit:Invalidate()
+    window:Render()
+    T.check("fixture: lines only, no panel", window.profitUi.sel == nil and not window.profitPanel.shown)
+    T.eq("as tall as its rows", listHeight(window), window.list.content.height)
+    T.check("not down to the bottom", listHeight(window) < CAP)
+end)
+
+T.section("a long list ends where a panel of the usual size fits", function()
+    local env, window = small({ LEGGINGS }, 0)
+    local panel, Tab = window.profitPanel, env.addon.ProfitTab
+    belts(env, 29, { LEGGINGS })
+    T.eq("fixture: thirty rows", #window.list.rows, 30)
+    Tab:OnRow(window, LEGGINGS)
+    T.check("fixture: five reagent rows and a note", #panel.list.rows == 5 and panel.note.shown,
+        #panel.list.rows .. " " .. tostring(panel.note.text))
+    T.eq("the list's height", listHeight(window), CAP)
+    T.check("it scrolls", window.list.frame:GetVerticalScrollRange() > 0 and window.list.frame.ScrollBar.shown)
+    local top = panelTop(window)
+    T.eq("the panel under it", gapUnderList(window), 4)
+    CheckLayout("thirty rows", window)
+
+    Tab:OnRow(window, 9501)
+    T.check("fixture: two reagent rows, no note", #panel.list.rows == 2 and not panel.note.shown)
+    T.eq("a small recipe: the same height", listHeight(window), CAP)
+    T.eq("the panel's top has not moved", panelTop(window), top)
+    T.eq("only as high as it needs: its last part", select(2, Span(window, panel)),
+        select(2, Span(window, panel.list.frame)) + 28 + 4)
+    T.check("room is left at the bottom", select(2, Span(window, panel)) < 640 - 3 * 22)
+
+    -- six reagent rows and a note are what fits
+    RECIPES[9450] = Rec(9450, "Six Reagents", 9650, { { 8153, 2 }, { 9101, 1 }, { 9102, 1 }, { 9103, 3 },
+        { 9104, 3 }, { 9105, 3 } })
+    SELL[9650] = 40000
+    env.judge[#env.judge + 1] = 9450
+    env.addon.Profit:Invalidate()
+    window:Render()
+    Tab:OnRow(window, 9450)
+    T.check("fixture: six reagent rows and a note", #panel.list.rows == 6 and panel.note.shown)
+    T.eq("fixture: one with an old price's day under it", panel.list.content.height, 6 * 22 + 8 + 8)
+    T.eq("that day is all that does not fit", panel.list.frame.height, 6 * 22 + 8)
+    T.eq("the panel ends at the window's end", select(2, Span(window, panel)), 640)
+    env.prices[8153] = Today(33)
+    env.addon.Profit:Invalidate()
+    window:Render()
+    T.eq("six plain rows fit", panel.list.frame.height, panel.list.content.height)
+    T.check("without a bar", not panel.list.frame.ScrollBar.shown)
+
+    -- nine and the materials of one: what does not fit scrolls
+    env.judge[#env.judge + 1] = COAT
+    env.addon.db.profile.profit.minLeave = 0
+    env.addon.Profit:Invalidate()
+    window:Render()
+    Tab:OnRow(window, COAT)
+    T.eq("nine reagents: the panel's top", panelTop(window), top)
+    T.eq("its bottom stays off the window's edge", select(2, Span(window, panel)), 640)
+    T.check("its list scrolls", panel.list.frame.height < panel.list.content.height
+        and panel.list.frame.ScrollBar.shown)
+    CheckLayout("nine reagents under thirty rows", window)
+    Tab:OnRow(window, 9501)
+    T.check("a short table after it: no bar", not panel.list.frame.ScrollBar.shown)
+end)
+
+T.section("what does not move the panel", function()
+    local env, window = small({ LEGGINGS, VEST, CLOAK }, 0)
+    local panel, Tab, ui = window.profitPanel, env.addon.ProfitTab, env.ui
+    local function hideTop() return (Span(window, (reagent(window, "Cured Thick Hide")))) end
+    local top, height, row = panelTop(window), listHeight(window), hideTop()
+    choose(env, "Wild Leather Vest")
+    T.eq("a click on a recipe", panelTop(window), top)
+    choose(env, "Wild Leather Leggings")
+    T.eq("and back", panelTop(window), top)
+
+    local rows, asked = window.list.rows, env.tabStates
+    Tab:OnCount(window, 50)
+    T.eq("fifty crafts", panelTop(window), top)
+    T.eq("... the reagents neither", hideTop(), row)
+    local way = window.profitPanel.data.ways[8172] == "buy" and "make" or "buy"
+    Tab:OnWay(window, 8172, way)
+    T.eq("the other way", panelTop(window), top)
+    T.eq("... the row with the switch", hideTop(), row)
+    Tab:OnWay(window, 8172, way == "buy" and "make" or "buy")
+    T.eq("and back again", panelTop(window), top)
+    T.eq("... the row with the switch, back", hideTop(), row)
+    T.eq("the list as tall as before", listHeight(window), height)
+    T.check("and not drawn again, nothing asked", window.list.rows == rows and env.tabStates == asked)
+
+    -- the note comes and goes: its line is always kept (the note alone, by hand: with the
+    -- old price that brings it goes the day under that price)
+    T.check("fixture: a note", panel.note.shown)
+    panel.data.note = nil
+    Tab:PlaceUnder(window)
+    T.check("fixture: no note any more", not panel.note.shown)
+    T.eq("a note that goes", panelTop(window) .. " " .. hideTop(), top .. " " .. row)
+end)
+
+T.section("typing survives a switch and a redraw from a timer", function()
+    local env, window = small({ LEGGINGS, VEST }, 0)
+    local panel, Tab = window.profitPanel, env.addon.ProfitTab
+    local box = typeNumber(env, "12")
+    box:SetCursorPosition(1)
+    Tab:OnWay(window, 8172, "buy")
+    T.eq("the number over a switch", box.text .. "@" .. box:GetCursorPosition() .. " " .. tostring(box:HasFocus()),
+        "12@1 true")
+    C_Timer.After(0, function() window:RenderTab() end)
+    env.ui.runTimers()
+    T.eq("the number over a timer's redraw", box.text .. "@" .. box:GetCursorPosition() .. " " .. tostring(box:HasFocus()),
+        "12@1 true")
+    typeNumber(env, "")
+    Tab:OnWay(window, 8172, "make")
+    T.eq("an empty number stays empty", box.text, "")
+    box:ClearFocus()
+
+    local silver = window.profitHead.minBox.silver
+    silver:SetFocus()
+    silver:HighlightText()
+    silver:type("1")
+    silver:type("5")
+    silver:SetCursorPosition(1)
+    Tab:OnWay(window, 8172, "buy")
+    T.eq("Min profit over a switch", silver.text .. "@" .. silver:GetCursorPosition() .. " " .. tostring(silver:HasFocus()),
+        "15@1 true")
+    env.ui.runTimers()
+    T.eq("Min profit over the redraw it asked for", silver.text .. "@" .. silver:GetCursorPosition() .. " "
+        .. tostring(silver:HasFocus()), "15@1 true")
+    T.check("fixture: drawn", window.minTyped == nil and panel.shown)
+end)
+
+T.section("a fold moves the panel by the rows it adds, up to the longest list", function()
+    local env, window = small({ LEGGINGS, VEST, CLOAK }, 0)
+    local function fold()
+        for _, row in ipairs(window.list.rows) do if row.desc.fold then return row end end
+    end
+    local top, rows = panelTop(window), #window.list.rows
+    T.eq("fixture: closed", fold().desc.toggle, "closed")
+    env.ui.fire(fold(), "OnClick", "LeftButton")
+    T.eq("one recipe more", #window.list.rows, rows + 1)
+    T.eq("one row lower", panelTop(window), top + 22)
+    T.eq("right under the list", gapUnderList(window), 4)
+    T.check("nothing scrolls, no bar", not window.list.frame.ScrollBar.shown)
+    env.ui.fire(fold(), "OnClick", "LeftButton")
+    T.eq("closed: back", panelTop(window), top)
+
+    -- seven recipes and a fold of seven
+    local judge = { LEGGINGS, VEST }
+    for i = 1, 7 do
+        RECIPES[9460 + i] = Rec(9460 + i, "Dear " .. i, 9660 + i, { { 9102, 100 } })
+        SELL[9660 + i] = 4000 + i
+        judge[#judge + 1] = 9460 + i
+    end
+    belts(env, 5, judge)
+    T.check("fixture: short of the longest list", listHeight(window) < CAP and fold().desc.toggle == "closed")
+    env.ui.fire(fold(), "OnClick", "LeftButton")
+    T.check("fixture: more rows than fit", window.list.content.height > CAP)
+    T.eq("no taller than that", listHeight(window), CAP)
+    T.eq("the panel right under it", gapUnderList(window), 4)
+end)
+
+T.section("another window size", function()
+    local env, window = small({ LEGGINGS }, 0)
+    belts(env, 40, { LEGGINGS })
+    env.addon.ProfitTab:OnRow(window, LEGGINGS)
+    env.addon.ProfitTab:OnCount(window, 50)
+    window.frame:SetSize(600, 800)
+    env.ui.fire(window.resizeGrip, "OnMouseUp")
+    T.eq("140 higher: so is the list", listHeight(window), CAP + 140)
+    T.eq("the panel under it", gapUnderList(window), 4)
+    CheckLayout("600 x 800", window)
+    CheckColumns("600 x 800: the titles over the columns", window)
+    -- far too small (no window can be dragged to it): five rows stay
+    window.frame:SetSize(460, 480)
+    window:Render()
+    T.eq("five rows at least", listHeight(window), 5 * 22 + 8)
 end)
 
 -- What judges again and what only redraws ---------------------------------------------
@@ -1185,6 +1414,23 @@ end
 local function settle(env)
     for _ = 1, 5 do env.ui.runTimers() end
 end
+
+T.section("the leveling tabs stand where they stood", function()
+    local env = withEvents(load(), { below = true })
+    local window = env.window
+    window.frame:SetSize(460, 660)
+    local function At(region) return table.concat({ Rect(region, window.frame) }, ",") end
+    for _, visit in ipairs({ "before the Profit tab was shown", "after it" }) do
+        for i, name in ipairs({ "Crafts", "Shopping" }) do
+            env.ui.fire(window.tabs.buttons[i], "OnClick")
+            T.eq(name .. ": the list, " .. visit, At(window.list.frame), "10,206,430,640")
+            T.eq(name .. ": the cost, " .. visit, At(window.costBlock), "0,86,460,176")
+            T.eq(name .. ": the list's title, " .. visit, At(window.listTitle), "0,176,460,198")
+        end
+        env.ui.fire(window.tabs.buttons[3], "OnClick")
+        T.eq("fixture: Profit", window.tab, "profit")
+    end
+end)
 
 T.section("events at the cap, the Profit tab shown", function()
     local env = withEvents(load({ noItems = true }))

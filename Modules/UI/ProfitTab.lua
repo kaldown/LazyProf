@@ -9,13 +9,15 @@
 --   ProfitTab:Rows(window, profKey)    -> rows, {}: asks Profit:TabState once (the one
 --                                      place that does, GuideWindow:ProfitRows), fills the
 --                                      controls and the panel, returns the list's rows
---   ProfitTab:Layout(window, top, centre) -> listTop, bottom   places everything but the
---                                      list: the controls centred `centre` below the
+--   ProfitTab:Layout(window, top, centre) -> listTop, height   before the list is drawn:
+--                                      places the controls, centred `centre` below the
 --                                      body's top (the window hides its status line
---                                      there), the titles at `top`, the panel at the
---                                      bottom; the list goes from `listTop` to `bottom`
---                                      above the body's bottom. Draws the panel's list
---   ProfitTab:AfterRender(window)      after the list is drawn: its titles over its columns
+--                                      there), and the titles at `top`; the list's room
+--                                      starts at `listTop`. `height`: what the list had
+--                                      last, until it is drawn
+--   ProfitTab:PlaceUnder(window)       after the list is drawn: its titles over its columns,
+--                                      its height, the panel under it (draws the panel's
+--                                      list)
 --   ProfitTab:Hide(window)
 --   ProfitTab:WaitsFor(window, itemId) -> bool   does the panel lack this item's data?
 --
@@ -23,6 +25,16 @@
 -- window.profitPanel  .icon, .name, .stepper, .note, .sums, .titles, .list, .button, and
 --                     .data = what V.Panel gave for the last redraw (nil: no recipe)
 -- window.profitState, window.profitPrefs   the state and the choices last drawn
+-- window.profitPlace  .titlesTop, .listTop, .cap (the most the list may have), .height (what
+--                     it has)
+--
+-- Who is how high. The list is as tall as its rows, at most the cap: what a panel of the
+-- usual size (STANDARD_PANEL) leaves of the window, never less than five rows (MIN_LIST).
+-- The panel starts right under the list and is as high as it needs; when that is more than
+-- the window has, its reagents scroll. The cap goes by the window alone, and the panel keeps
+-- the room of the note and of the tallest sums whether it has them or not. So the panel's top
+-- moves only when the list's rows change, and a reagent's row stays under the mouse: neither
+-- another recipe nor OnCount nor OnWay (which leave the list alone) moves the panel.
 --
 -- window.profitUis[profKey] is the session's state of a profession, never saved;
 -- window.profitUi is the one shown (its key: window.profitUiKey):
@@ -83,8 +95,9 @@ local GROUP_GAP = 12           -- between "Sell to" with its buttons and "Min pr
 local MODE_WIDTH = 58          -- a "Sell to" button
 local LIST_LEFT = 10           -- the window's list: its left, and its scroll bar's room
 local LIST_RIGHT = 34
-local LIST_ROOM = 8            -- around the window's list: its box and the gap to it
-local MIN_LIST = 5 * 22 + 8    -- five recipes always show
+local LIST_BOX_INSET = 4       -- the window's list: its box reaches this far beyond it on every side
+local LIST_ROOM = 4 + LIST_BOX_INSET   -- from the titles to the list: a gap, then the box's edge
+local MIN_LIST = 5 * 22 + 8    -- five recipes always show (rows of 22, and 8 under a list's last row)
 local PANEL_INSET = 6          -- the panel is as far out as the list's box
 local PANEL_BOTTOM = 20        -- the window's resize grip stays free
 local PANEL_GAP = 4            -- between the list's box and the panel
@@ -96,6 +109,11 @@ local PART_GAP = 4             -- between the panel's parts
 local SCROLL_ROOM = 24         -- right of the panel's list
 local MIN_REAGENTS = 22 + 8    -- the panel's list never goes under one row
 local BUTTON_ROW = 28
+local SUMS_HEIGHT = 74         -- the sums at their tallest: large amount, note on two lines (Widgets/SumBoxes.lua)
+local TITLES_HEIGHT = 31       -- the reagents' titles with a small line under them
+local STANDARD_REAGENTS = 6 * 22 + 8
+local STANDARD_PANEL = PART_GAP + HEAD_HEIGHT + NOTE_HEIGHT + PART_GAP + SUMS_HEIGHT + PART_GAP + TITLES_HEIGHT
+    + STANDARD_REAGENTS + BUTTON_ROW + PART_GAP
 
 local QUESTION_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 local RED = { 1, 0.3, 0.3 }
@@ -355,7 +373,7 @@ local function Choose(ui, id, order)
 end
 
 -- Put the chosen recipe into the panel: its number, its way or the order changed. Judges
--- nothing. ProfitTab:Layout places it and draws its reagents.
+-- nothing. PlacePanel places it and draws its reagents.
 local function FillPanel(self, window, order)
     local panel, ui, state = window.profitPanel, window.profitUi, window.profitState
     local row = RowById(state, ui.sel)
@@ -462,7 +480,6 @@ local function PlaceTitles(titles, list, kind, left, top, width)
 end
 
 local function PlaceListTitles(window, top)
-    window.profitTitlesTop = top
     return PlaceTitles(window.profitHead.titles, window.list, "entry", LIST_LEFT, top,
         window.frame:GetWidth() - LIST_LEFT - LIST_RIGHT)
 end
@@ -485,8 +502,8 @@ local function RenderReagents(self, window, width)
     PriceBox.Restore(ui, list, Commit(self, window))
 end
 
--- Lay the panel out from its top; at most `most` high. -> its height
-local function LayoutPanel(self, window, most)
+-- Lay the panel out with its top `panelTop` under the body's; at most `most` high.
+local function LayoutPanel(self, window, panelTop, most)
     local panel = window.profitPanel
     local data = panel.data
     local width = window.frame:GetWidth() - 2 * PANEL_INSET
@@ -505,17 +522,15 @@ local function LayoutPanel(self, window, most)
     top = top + HEAD_HEIGHT
 
     panel.note:SetShown(data.note ~= nil)
-    if data.note then
-        PlaceAt(panel.note, panel, PAD, top + NOTE_HEIGHT / 2, 0)
-        panel.note:SetWidth(inner)
-        top = top + NOTE_HEIGHT
-    end
+    PlaceAt(panel.note, panel, PAD, top + NOTE_HEIGHT / 2, 0)
+    panel.note:SetWidth(inner)
     panel.hover:ClearAllPoints()
     panel.hover:SetPoint("TOPLEFT", panel, "TOPLEFT", PAD, -PART_GAP)
-    panel.hover:SetSize(math.max(1, craftLeft - LABEL_GAP - PAD), top - PART_GAP)
+    panel.hover:SetSize(math.max(1, craftLeft - LABEL_GAP - PAD), HEAD_HEIGHT + (data.note and NOTE_HEIGHT or 0))
 
-    top = top + PART_GAP
-    top = top + panel.sums:Layout(PAD, top, inner) + PART_GAP
+    -- (The room of the note and of the tallest sums is always kept: see the header.)
+    top = top + NOTE_HEIGHT + PART_GAP
+    top = top + math.max(SUMS_HEIGHT, panel.sums:Layout(PAD, top, inner)) + PART_GAP
 
     local listWidth = inner - SCROLL_ROOM
     RenderReagents(self, window, listWidth)
@@ -524,7 +539,8 @@ local function LayoutPanel(self, window, most)
     local height = math.min(panel.list.content:GetHeight(), room)
     panel.list.frame:ClearAllPoints()
     panel.list.frame:SetPoint("TOPLEFT", panel, "TOPLEFT", PAD, -top)
-    panel.list.frame:SetSize(listWidth, height)
+    panel.list.frame:SetWidth(listWidth)
+    panel.list:SetHeight(height)
     top = top + height
 
     panel.button:ClearAllPoints()
@@ -532,14 +548,24 @@ local function LayoutPanel(self, window, most)
     top = top + BUTTON_ROW + PART_GAP
 
     panel:ClearAllPoints()
-    panel:SetPoint("BOTTOMLEFT", window.body, "BOTTOMLEFT", PANEL_INSET, PANEL_BOTTOM)
+    panel:SetPoint("TOPLEFT", window.body, "TOPLEFT", PANEL_INSET, -panelTop)
     panel:SetSize(width, top)
     panel:Show()
-    return top
+end
+
+-- The panel under the list, which keeps the height it has.
+local function PlacePanel(self, window)
+    if not window.profitPanel.data then
+        self:HidePanel(window)
+        return
+    end
+    local place = window.profitPlace
+    local top = place.listTop + LIST_ROOM + place.height + LIST_BOX_INSET + PANEL_GAP
+    LayoutPanel(self, window, top, window.frame:GetHeight() - PANEL_BOTTOM - top)
 end
 
 function ProfitTab:Layout(window, top, centre)
-    local head, panel = window.profitHead, window.profitPanel
+    local head = window.profitHead
     local x = PlaceText(head.sellLabel, head, MARGIN, centre) + LABEL_GAP
     x = PlaceAt(head.sell.frame, head, x, centre, 2 * MODE_WIDTH) + GROUP_GAP
     x = PlaceText(head.minLabel, head, x, centre) + BOX_GAP
@@ -547,20 +573,21 @@ function ProfitTab:Layout(window, top, centre)
     PlaceText(head.perCraft, head, x, centre)
     head:Show()
 
-    local listTop = top + PlaceListTitles(window, top)
-    local bottom = PANEL_BOTTOM
-    if panel.data then
-        local most = window.frame:GetHeight() - listTop - LIST_ROOM - MIN_LIST - LIST_ROOM - PANEL_BOTTOM
-        bottom = bottom + LayoutPanel(self, window, most) + PANEL_GAP + LIST_ROOM / 2
-    else
-        self:HidePanel(window)
-    end
-    window.profitListHeight = window.frame:GetHeight() - listTop - LIST_ROOM - bottom
-    return listTop, bottom
+    local place = window.profitPlace or {}
+    window.profitPlace = place
+    place.titlesTop, place.listTop = top, top + PlaceListTitles(window, top)
+    place.cap = math.max(MIN_LIST, window.frame:GetHeight() - place.listTop - LIST_ROOM - LIST_BOX_INSET - PANEL_GAP
+        - STANDARD_PANEL - PANEL_BOTTOM)
+    place.height = math.min(place.height or place.cap, place.cap)
+    return place.listTop, place.height
 end
 
-function ProfitTab:AfterRender(window)
-    PlaceListTitles(window, window.profitTitlesTop)
+function ProfitTab:PlaceUnder(window)
+    local place, list = window.profitPlace, window.list
+    PlaceListTitles(window, place.titlesTop)
+    place.height = math.min(list.content:GetHeight(), place.cap)
+    list:SetHeight(place.height)
+    PlacePanel(self, window)
 end
 
 function ProfitTab:HidePanel(window)
@@ -597,13 +624,13 @@ end
 
 local function RedrawPanel(self, window)
     FillPanel(self, window, LazyProf.ProfitOrder:Get(window.profitUiKey))
-    window:Layout()
+    PlacePanel(self, window)
 end
 
--- The panel under the list is as high as its recipe needs, so the row just clicked may
--- have come to lie below the list's end: scroll no further than it takes to show it whole.
+-- The row just clicked may lie half beyond the list's end: scroll no further than it takes
+-- to show it whole.
 local function ShowChosen(window)
-    local list, height = window.list, window.profitListHeight
+    local list, height = window.list, window.profitPlace.height
     local top, bottom = 0, nil
     for _, row in ipairs(list.rows) do
         bottom = top + row:GetHeight()
@@ -616,7 +643,7 @@ local function ShowChosen(window)
     local now = frame:GetVerticalScroll()
     local scroll = math.max(math.min(now, range, top), bottom - height)
     if scroll == now then return end
-    -- The bar takes no value beyond its range, which the client works out later.
+    -- The bar takes no value beyond its range.
     if frame.ScrollBar then frame.ScrollBar:SetMinMaxValues(0, math.max(range, scroll)) end
     frame:SetVerticalScroll(scroll)
 end

@@ -898,4 +898,17 @@ T.section("the smallest window, three recipes, nine reagents, 9999 crafts", func
     CheckLayout("the largest window", env)
 end)
 
+T.section("where the order's sums and list stand", function()
+    for _, case in ipairs({ { "at the cap", nil, "0,52,460,132", "10,140,430,640" },
+        { "below the cap", { below = true }, "0,80,460,160", "10,168,430,640" } }) do
+        local env = load(case[2])
+        local window = env.window
+        window.frame:SetSize(460, 660)
+        fill(env, { "Wild Leather Leggings", 50 })
+        T.check("fixture: the order after the Profit tab, " .. case[1], window.orderShown)
+        T.eq("the sums, " .. case[1], table.concat({ Rect(window.orderHead, window.frame) }, ","), case[3])
+        T.eq("the list, " .. case[1], table.concat({ Rect(window.list.frame, window.frame) }, ","), case[4])
+    end
+end)
+
 T.finish()

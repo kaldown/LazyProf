@@ -1065,7 +1065,8 @@ function GuideWindow:LayoutOptions()
     return priceTop + OPTIONS_PRICE_LINE + OPTIONS_PAD_Y
 end
 
--- Stack the header's blocks from what is shown and give the list the rest.
+-- Stack the header's blocks from what is shown and give the list the rest
+-- (on the Profit tab: what its rows need, see below).
 function GuideWindow:Layout()
     local frame, body = self.frame, self.body
     local width = frame:GetWidth()
@@ -1102,12 +1103,14 @@ function GuideWindow:Layout()
     place(self.costBlock, hasCost, hasCost and self:LayoutCost(width) or nil)
     local hasNext = path ~= nil and self:NextShown()
     place(self.nextBlock, hasNext, hasNext and self:LayoutNext(width) or nil)
-    -- The Profit tab, while its state has a list: titles over the list, the
-    -- chosen recipe under it (Modules/UI/ProfitTab.lua).
-    local listBottom = LIST_BOTTOM
+    -- The Profit tab, while its state has a list: titles over the list. The
+    -- list is as tall as its rows there and the chosen recipe stands right
+    -- under it: both are placed once it is drawn (RenderList), until then it
+    -- keeps the height it had (Modules/UI/ProfitTab.lua).
+    local listHeight
     if self.profitHead then
         if self.tab == "profit" and self.profitHeadShown then
-            y, listBottom = LazyProf.ProfitTab:Layout(self, y, STATUS_CENTER)
+            y, listHeight = LazyProf.ProfitTab:Layout(self, y, STATUS_CENTER)
         else
             LazyProf.ProfitTab:Hide(self)
         end
@@ -1116,9 +1119,15 @@ function GuideWindow:Layout()
     place(self.listTitle, self.listTitleShown)
 
     -- (The list's box starts LIST_GAP under the header.)
+    local listTop = y + LIST_GAP + LIST_BOX_INSET
     self.list.frame:ClearAllPoints()
-    self.list.frame:SetPoint("TOPLEFT", body, "TOPLEFT", LIST_LEFT, -(y + LIST_GAP + LIST_BOX_INSET))
-    self.list.frame:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -LIST_RIGHT, listBottom)
+    self.list.frame:SetPoint("TOPLEFT", body, "TOPLEFT", LIST_LEFT, -listTop)
+    if listHeight then
+        self.list.frame:SetPoint("TOPRIGHT", body, "TOPRIGHT", -LIST_RIGHT, -listTop)
+        self.list.frame:SetHeight(listHeight)
+    else
+        self.list.frame:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -LIST_RIGHT, LIST_BOTTOM)
+    end
     self.list:SetWidth(math.max(100, width - LIST_LEFT - LIST_RIGHT - 4))
 end
 
@@ -1469,14 +1478,15 @@ function GuideWindow:Render()
 end
 
 -- Draw the list. Before it the order's list keeps what is being typed in it,
--- after it goes on; the Profit tab's titles go over the columns drawn.
+-- after it goes on; the Profit tab's titles go over the columns drawn, its
+-- list gets the height of its rows and the chosen recipe its place under it.
 function GuideWindow:RenderList(rows, toTop)
     local OrderTab = LazyProf.OrderTab
     if OrderTab then OrderTab:BeforeRender(self) end
     self.list:Render(rows, toTop)
     if OrderTab then OrderTab:AfterRender(self) end
     if self.tab == "profit" and self.profitHeadShown and LazyProf.ProfitTab then
-        LazyProf.ProfitTab:AfterRender(self)
+        LazyProf.ProfitTab:PlaceUnder(self)
     end
 end
 

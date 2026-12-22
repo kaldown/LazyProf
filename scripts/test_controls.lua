@@ -1019,6 +1019,14 @@ T.section("scroll bar only when something scrolls", function()
     T.check("sixty rows: the bar is there", bar.shown == true)
     list:Render(rows(3))
     T.check("back to three: hidden again", bar.shown == false)
+    list.frame.height = 20
+    list:Render(rows(3))
+    T.check("drawn into a frame too low for them: a bar", bar.shown == true)
+    list:SetHeight(list.content:GetHeight())
+    T.check("made as tall as its rows: no bar", bar.shown == false and list.frame.height == list.content.height)
+    list:SetHeight(list.content:GetHeight() - 10)
+    T.check("10 less: a bar with that range", bar.shown == true and bar.max == 10)
+    list.frame.height = 400
     local calls = ui.scrollRangeCalls
     list:Render(rows(3))
     T.eq("the range is read once per render", ui.scrollRangeCalls, calls + 1)

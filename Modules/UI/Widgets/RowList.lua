@@ -8,6 +8,9 @@
 --   list:Render(descriptors)    draw; rows are reused between renders
 --   list:Render(descriptors, true)   same, back at the top
 --   list.rows                   the rows of the last render, in order (row.desc is its descriptor)
+--   list:SetHeight(height)      for a frame without a bottom anchor, after Render: make it
+--                               this high (all rows show at list.content:GetHeight()) and
+--                               have the scroll bar go by it
 --
 -- Descriptor fields shared by the row kinds:
 --   kind      "line" | "cols" | "step" | "chips" | "actions" | "group" |
@@ -1854,6 +1857,16 @@ end
 function RowList:SetWidth(width)
     self.width = width
     self.content:SetWidth(width)
+end
+
+-- The frame's height, when it follows from what was drawn. In Render the
+-- stock handler read the range against the height before this one, so it is
+-- given the range that holds now: else a bar could stay with nothing to scroll.
+function RowList:SetHeight(height)
+    self.frame:SetHeight(height)
+    if self.barHides then
+        ScrollFrame_OnScrollRangeChanged(self.frame, 0, math.max(0, self.content:GetHeight() - height))
+    end
 end
 
 -- Tooltips of the rows go right of `frame` (see the header).
