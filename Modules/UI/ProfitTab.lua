@@ -1,98 +1,92 @@
 -- Modules/UI/ProfitTab.lua
--- The Profit tab of the LazyProf window (WoW Forever, always there): its head and the clicks of its list. Thin: every
--- figure and every text of the list comes from the profit view
--- (Modules/Profit/View.lua, LazyProf.ProfitView) over the state
--- Profit:TabState gives; this file places controls and passes clicks on.
+-- The Profit tab of the LazyProf window (WoW Forever): a line of controls, the recipe
+-- list under its column titles, and the chosen recipe in a panel under the list. Thin:
+-- every figure and every text comes from the profit view (Modules/Profit/View.lua) over
+-- the state Profit:TabState gives and the prices Profit.PriceNow gives; this file places
+-- frames and passes clicks on.
 --
---   ProfitTab:Build(window)            the head inside the window's body, hidden
---   ProfitTab:Rows(window, profKey)    -> rows, title: asks Profit:TabState once,
---                                      fills the head from that answer (V.Head) and
---                                      returns the list's rows (V.StateRows, V.Rows)
---                                      and the list title { title, right }. The one
---                                      place the state is asked for
---                                      (GuideWindow:ProfitRows)
---   ProfitTab:Layout(window, top, statusCentre) -> bottom   puts the status row on
---                                      the window's status line (centre `statusCentre`
---                                      below the body's top; the window hides its own
---                                      status there) and the other rows from `top` down
---                                      (heights from content); the window's list title
---                                      and list follow
---   ProfitTab:AfterRender(window)      after the list is drawn: a price box that was
---                                      open (window.profitUi.editing) is opened again,
---                                      and a number half typed in it or in the Crafts
---                                      box goes on where it was
+--   ProfitTab:Build(window)            the frames, once, inside the window's body, hidden
+--   ProfitTab:Rows(window, profKey)    -> rows, {}: asks Profit:TabState once (the one
+--                                      place that does, GuideWindow:ProfitRows), fills the
+--                                      controls and the panel, returns the list's rows
+--   ProfitTab:Layout(window, top, centre) -> listTop, bottom   places everything but the
+--                                      list: the controls centred `centre` below the
+--                                      body's top (the window hides its status line
+--                                      there), the titles at `top`, the panel at the
+--                                      bottom; the list goes from `listTop` to `bottom`
+--                                      above the body's bottom. Draws the panel's list
+--   ProfitTab:AfterRender(window)      after the list is drawn: its titles over its columns
+--   ProfitTab:Hide(window)
+--   ProfitTab:WaitsFor(window, itemId) -> bool   does the panel lack this item's data?
 --
--- The head, top down: status row ("N recipes you know" left, the prices' state
--- right; on the window's status line; prices that do not fit beside the count
--- go to the first row under it), "Sell to" (Vendor - sure / Auction - if it sells), "A craft must leave
--- at least" + amount box + a grey note, "Sort by" + dropdown and "Skip crafts that
--- cost over" + amount box (empty: none), the auction notice (auction mode). A row
--- whose right part does not fit beside its left part puts it on a line of its own.
--- head.spans[name] = { region, row, left, right, text } (pixels from the body's
--- left) says where each part went at the last Layout.
+-- window.profitHead   .sell, .minBox (controls), .titles (the list's column titles)
+-- window.profitPanel  .icon, .name, .stepper, .note, .sums, .titles, .list, .button, and
+--                     .data = what V.Panel gave for the last redraw (nil: no recipe)
+-- window.profitState, window.profitPrefs   the state and the choices last drawn
 --
--- window.profitUi (the session's, never saved): the state of the profession
--- shown; window.profitUis[profKey] keeps one per profession for the session
--- (ProfitTab:UseProfession; a switch drops `editing` and `priceError`):
---   open     recipe id of the open card (follows the recipe across redraws)
---   opened   true once a row was opened or closed by hand; while false the first
---            shown row is open
---   folds    [name] = true: the fold "lose" | "over" | "unjudged" is open
---   crafts   [recipeId] = n: the Crafts number of a card (1 to 9999; default 1)
---   editing  item id whose Today cell has the price box open
---   priceError  { itemId, text } of a refused price, shown under the reagent
---            table of the card with that item (else as the list's first row) at
---            the next redraw only
+-- window.profitUis[profKey] is the session's state of a profession, never saved;
+-- window.profitUi is the one shown (its key: window.profitUiKey):
+--   sel      the chosen recipe's id. Kept while the recipe is known, wherever it goes in
+--            the list; else the first recipe drawn is taken
+--   n        its number of crafts; the order's number when it was chosen from there
+--   last     the number typed last, for a recipe that is not in the order
+--   ordered  the order's number of it as drawn last: when that changes, n follows
+--   ways     [itemId] = "buy" | "make" chosen for recipes that are not in the order
+--   folds    [name] = true: the fold "lose" | "unjudged" is open
+--   editing, editingPlace, editingText   the price box: its item, which of the rows with
+--            that item, and what is typed while it is drawn again
+--   priceError   { itemId, text } of a refused price: a red line at the next redraw
 --
--- What each control does (settings are written only here, by the player):
---   Sell to          profile.profit.mode; the state's key changes, so the next
---                    redraw judges once (Profit:TabState's cache)
---   the Z box        Profit.ParseAmount (0 allowed) -> profile.profit.minLeave
---   Sort by          profile.profit.sort; redraw only
---   the cost box     empty clears profile.profit.maxCost, else ParseAmount (0
---                    refused); redraw only
---   a row, chevron   opens it (one open at a time) or closes it; redraw
---   a fold head      opens or closes the fold; redraw
---   Crafts box       profitUi.crafts[id]; redraw
---   Today cell       list:EditCell; Enter -> ParseAmount -> ProfitPrices:SetYours
---                    (empty clears; SetYours asks for the judgement again itself);
---                    a refused text leaves the price and says so under the table
--- A refused text in a box puts the old text back. Every redraw is the window's
--- RenderTab: nothing here plans a leveling path.
+-- What a click does. Only the first three have the recipes judged again (Profit:TabState
+-- sees that its inputs changed), nothing here plans a leveling path:
+--   OnMode(window, mode)         profile.profit.mode
+--   OnMinLeave(window, text)     profile.profit.minLeave (0 allowed)
+--   CommitPrice(window, itemId, text)   ProfitPrices:SetYours; empty clears it
+--   OnSort(window, key)          profile.profit.sort
+--   OnRow(window, id), OnFold(window, name), OnPrice(window, itemId, desc)
+--   OnCount(window, n)           every number typed; the panel only
+--   OnWay(window, itemId, way)   the order's way when the recipe is in the order, else
+--                                this session's; the panel only
+--   OnButton(window)             adds the recipe to the order, sets its number or takes
+--                                new max prices (LazyProf.ProfitOrder)
+-- Typing survives every redraw: the stepper and the amount box are never hidden by one,
+-- and the price box is opened again as it was.
 local ADDON_NAME, LazyProf = ...
 
 local ProfitTab = {}
 LazyProf.ProfitTab = ProfitTab
 
-local MAX_CRAFTS = 9999
-
 -- Geometry (first guesses until a screenshot).
 local MARGIN = 12
-local ROW_STATUS = 20          -- the status row
-local ROW_CONTROL = 28         -- a row with buttons or a box
-local ROW_SORT = 32            -- the row with the dropdown
-local ROW_NOTE = 16            -- a part moved to a line of its own (a text)
-local LABEL_GAP = 8            -- between a label and a button group / dropdown
-local LABEL_BOX_GAP = 12       -- between a label and an amount box (the box's art reaches left of it)
-local BOX_NOTE_GAP = 8         -- between a box and the grey note after it
-local PART_GAP = 12            -- between a row's left and right parts
-local TICK_SIZE, TICK_GAP = 14, 2
+local LABEL_GAP = 8            -- between a label and what it names
+local BOX_GAP = 12             -- between a label and an amount box (its art reaches left)
+local GROUP_GAP = 16           -- between "Sell to" with its buttons and "Min profit"
+local MODE_WIDTH = 64          -- a "Sell to" button
 local BOX_WIDTH = 56
-local DROPDOWN_WIDTH = 140
-local DROPDOWN_SHIFT = 16      -- the menu button's art starts this far right of its frame
-local SELL_WIDTHS = { vendor = 110, auction = 150 }
-local NOTICE_TOP, NOTICE_BOTTOM = 4, 4
-local NOTICE_PAD_X, NOTICE_PAD_Y = 8, 6
-local NOTICE_LINE = 12
-local TICK = "Interface\\RaidFrame\\ReadyCheck-Ready"
-local RED = { 1, 0.3, 0.3 }
-local HINT_COLOR = { 0.7, 0.7, 0.7 }
+local LIST_LEFT = 10           -- the window's list: its left, and its scroll bar's room
+local LIST_RIGHT = 34
+local LIST_ROOM = 8            -- around the window's list: its box and the gap to it
+local MIN_LIST = 5 * 22 + 8    -- five recipes always show
+local PANEL_INSET = 6          -- the panel is as far out as the list's box
+local PANEL_BOTTOM = 20        -- the window's resize grip stays free
+local PANEL_GAP = 4            -- between the list's box and the panel
+local PAD = 8                  -- inside the panel
+local HEAD_HEIGHT = 24         -- the panel's icon, name and number
+local ICON_SIZE = 20
+local NOTE_HEIGHT = 14
+local PART_GAP = 4             -- between the panel's parts
+local SCROLL_ROOM = 24         -- right of the panel's list
+local MIN_REAGENTS = 22 + 8    -- the panel's list never goes under one row
+local BUTTON_ROW = 28
 
--- The head's own words (the view has the rest).
+local QUESTION_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
+local RED = { 1, 0.3, 0.3 }
+local ORANGE = { 1, 0.5, 0 }
+local PRICE_COL = 3
+
 local TEXT = {
-    sellTo = "Sell to", vendor = "Vendor - sure", auction = "Auction - if it sells",
-    minLeave = "A craft must leave at least", minHint = "sets the pay at most figures",
-    sortBy = "Sort by", maxCost = "Skip crafts that cost over",
+    sellTo = "Sell to", vendor = "Vendor", auction = "Auction",
+    minProfit = "Min profit", perCraft = "per craft", craft = "Craft",
     zeroPrice = "a price must be more than 0c",
 }
 
@@ -101,244 +95,433 @@ local function Money(copper) return LazyProf.ProfitReport.Money(copper) end
 local function Trim(text) return ((text or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
 local function Settings() return LazyProf.db.profile.profit end
 
-local function Prefs()
-    local s = Settings()
-    return { sort = s.sort or "leaves", mode = s.mode or "vendor", maxCost = s.maxCost }
+local function Icon(itemId)
+    local _, _, icon = LazyProf.Utils.GetItemInfo(itemId)
+    return icon
 end
 
-local function NewUi() return { open = nil, opened = false, folds = {}, crafts = {}, editing = nil } end
+-- The session's state ------------------------------------------------------------------
 
--- The session's state of the list (of the profession shown last).
+local function NewUi() return { sel = nil, n = 1, last = 1, ways = {}, folds = {} } end
+
+local function DropEditing(ui)
+    ui.editing, ui.editingPlace, ui.editingText = nil, nil, nil
+end
+
 function ProfitTab:Ui(window)
     if not window.profitUi then window.profitUi = NewUi() end
     return window.profitUi
 end
 
--- The state of profKey's list becomes window.profitUi: each profession keeps
--- its own for the session (window.profitUis). At a switch a price box being
--- edited and a refused price's line are dropped, not kept.
+-- profKey's state becomes window.profitUi. At a switch a price being typed and a refused
+-- price's line are dropped.
 function ProfitTab:UseProfession(window, profKey)
     window.profitUis = window.profitUis or {}
-    if window.profitUiKey == profKey and window.profitUi then
-        window.profitUis[profKey] = window.profitUi   -- (a table put in its place is the one kept)
-        return window.profitUi
-    end
     local old = window.profitUi
-    if old then old.editing, old.editingText, old.priceError = nil, nil, nil end
-    local ui = window.profitUis[profKey] or NewUi()
-    ui.editing, ui.editingText, ui.priceError = nil, nil, nil
-    window.profitUis[profKey] = ui
-    window.profitUi, window.profitUiKey = ui, profKey
-    return ui
+    if not (window.profitUiKey == profKey and old) then
+        local ui = window.profitUis[profKey] or NewUi()
+        for _, state in ipairs({ old or ui, ui }) do
+            DropEditing(state)
+            state.priceError = nil
+        end
+        window.profitUi, window.profitUiKey = ui, profKey
+    end
+    window.profitUis[profKey] = window.profitUi
+    return window.profitUi
 end
 
 local function Redraw(window)
     window:RenderTab()
 end
 
--- Building ---------------------------------------------------------------------------
+-- Building -----------------------------------------------------------------------------
 
-local function Text(parent, font, color)
-    local fs = parent:CreateFontString(nil, "OVERLAY", LazyProf.Widgets.Fonts[font] or font)
+local function Text(parent, font, text)
+    local fs = parent:CreateFontString(nil, "OVERLAY", LazyProf.Widgets.Fonts[font])
     fs:SetJustifyH("LEFT")
     fs:SetWordWrap(false)
-    if color then fs:SetTextColor(color[1], color[2], color[3]) end
+    fs:SetText(text or "")
     return fs
 end
 
-function ProfitTab:Build(window)
-    if window.profitHead then return window.profitHead end
+-- The item's tooltip with the notes under it, right of the window.
+local function ShowPanelTip(window, owner)
+    local data = window.profitPanel.data
+    if not data then return end
+    GameTooltip:SetOwner(owner, "ANCHOR_NONE")
+    GameTooltip:SetPoint("TOP", owner, "TOP", 0, 0)
+    GameTooltip:SetPoint("LEFT", window.frame, "RIGHT", 2, 0)
+    if data.itemId then GameTooltip:SetItemByID(data.itemId) end
+    for i, line in ipairs(data.tooltip) do
+        if i > 1 or not data.itemId then
+            GameTooltip:AddLine(LazyProf.Widgets.Coins(line[1]), line[2] or 1, line[3] or 1, line[4] or 1, true)
+        end
+    end
+    GameTooltip:Show()
+end
+
+local function BuildHead(self, window)
     local Widgets = LazyProf.Widgets
     local head = CreateFrame("Frame", nil, window.body)
+    head:SetPoint("TOPLEFT", window.body, "TOPLEFT", 0, 0)
+    head:SetPoint("TOPRIGHT", window.body, "TOPRIGHT", 0, 0)
     head:SetHeight(1)
     head:Hide()
-    window.profitHead = head
-    head.spans = {}
 
-    head.known = Text(head, "strong")
-    head.prices = Text(head, "body")
-    head.prices:SetJustifyH("RIGHT")
-    head.tick = head:CreateTexture(nil, "ARTWORK")
-    head.tick:SetTexture(TICK)
-    head.tick:SetSize(TICK_SIZE, TICK_SIZE)
-
-    head.sellLabel = Text(head, "title")
-    head.sellLabel:SetText(TEXT.sellTo)
+    head.sellLabel = Text(head, "title", TEXT.sellTo)
     head.sell = Widgets.CreateButtonGroup(head, {
-        { text = TEXT.vendor, value = "vendor", width = SELL_WIDTHS.vendor },
-        { text = TEXT.auction, value = "auction", width = SELL_WIDTHS.auction },
-    }, function(value) self:OnMode(window, value) end)
-
-    head.minLabel = Text(head, "title")
-    head.minLabel:SetText(TEXT.minLeave)
+        { text = TEXT.vendor, value = "vendor", width = MODE_WIDTH },
+        { text = TEXT.auction, value = "auction", width = MODE_WIDTH, tooltip = View().AuctionTip() },
+    }, function(mode) self:OnMode(window, mode) end)
+    head.minLabel = Text(head, "title", TEXT.minProfit)
     head.minBox = Widgets.CreateAmountInput(head, nil, BOX_WIDTH, function(text)
         return self:OnMinLeave(window, text)
     end)
-    head.minHint = Text(head, "body", HINT_COLOR)
-    head.minHint:SetText(TEXT.minHint)
-
-    head.sortLabel = Text(head, "title")
-    head.sortLabel:SetText(TEXT.sortBy)
-    head.sort = Widgets.CreateDropdown(head, nil, DROPDOWN_WIDTH)
-    head.sort:SetOptions(function()
-        local sort = self:SortShown()
-        local options = {}
-        for i, option in ipairs(View().SortOptions(Settings().mode)) do
-            options[i] = { text = option.text, value = option.value, checked = option.value == sort }
-        end
-        return options
-    end, function(value) self:OnSort(window, value) end)
-    head.maxLabel = Text(head, "title")
-    head.maxLabel:SetText(TEXT.maxCost)
-    head.maxBox = Widgets.CreateAmountInput(head, nil, BOX_WIDTH, function(text)
-        return self:OnMaxCost(window, text)
-    end)
-
-    head.notice = Widgets.CreateBox(head, "potential")
-    head.noticeText = head.notice:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
-    head.noticeText:SetJustifyH("LEFT")
-    head.noticeText:SetJustifyV("TOP")
-    head.noticeText:SetWordWrap(true)
-    head.notice:Hide()
+    head.perCraft = Text(head, "body", TEXT.perCraft)
+    head.titles = Widgets.CreateColumnTitles(head, function(key) self:OnSort(window, key) end)
     return head
 end
 
--- The order shown: the saved one, read as "leaves" where the mode has no such order.
-function ProfitTab:SortShown()
-    local sort = Settings().sort or "leaves"
-    for _, option in ipairs(View().SortOptions(Settings().mode)) do
-        if option.value == sort then return sort, option.text end
-    end
-    local first = View().SortOptions(Settings().mode)[1]
-    return first.value, first.text
+local function BuildPanel(self, window)
+    local Widgets = LazyProf.Widgets
+    local panel = Widgets.CreateBox(window.body, "plain")
+    panel:Hide()
+    panel.icon = panel:CreateTexture(nil, "ARTWORK")
+    panel.icon:SetSize(ICON_SIZE, ICON_SIZE)
+    panel.name = Text(panel, "strong")
+    panel.note = Text(panel, "body")
+    panel.note:SetTextColor(ORANGE[1], ORANGE[2], ORANGE[3])
+    panel.hover = CreateFrame("Frame", nil, panel)
+    panel.hover:EnableMouse(true)
+    panel.hover:SetScript("OnEnter", function(owner) ShowPanelTip(window, owner) end)
+    panel.hover:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    panel.craftLabel = Text(panel, "title", TEXT.craft)
+    panel.stepper = Widgets.CreateStepper(panel, function(n) self:OnCount(window, n) end)
+    panel.sums = Widgets.CreateSumBoxes(panel)
+    panel.titles = Widgets.CreateColumnTitles(panel, function() end)
+    panel.list = Widgets.CreateRowList(panel, "LazyProfProfitReagents")
+    panel.list:SetTooltipAnchor(window.frame)
+    panel.button = Widgets.CreateButton(panel, "", function() self:OnButton(window) end)
+    return panel
 end
 
--- Filling ----------------------------------------------------------------------------
-
-local function Fill(self, window, headTexts)
-    local head = window.profitHead
-    local profit = Settings()
-    head.known:SetText(headTexts.known or "")
-    local prices = headTexts.prices or { text = "", color = HINT_COLOR }
-    head.prices:SetText(prices.text)
-    head.prices:SetTextColor(prices.color[1], prices.color[2], prices.color[3])
-    head.tick:SetShown(prices.tick and true or false)
-    head.sell:SetSelected(profit.mode or "vendor")
-    head.minBox:SetValueText(Money(profit.minLeave or 0))
-    head.maxBox:SetValueText(profit.maxCost and Money(profit.maxCost) or "")
-    local _, sortText = self:SortShown()
-    head.sort:SetText(sortText)
-    head.noticeText:SetText(headTexts.notice or "")
-    head.hasNotice = headTexts.notice ~= nil
+function ProfitTab:Build(window)
+    if window.profitHead then return end
+    window.profitHead = BuildHead(self, window)
+    window.profitPanel = BuildPanel(self, window)
 end
 
--- The open card's recipe id now.
-function ProfitTab:OpenId(window, state, prefs)
-    local ui = self:Ui(window)
-    if ui.opened then return ui.open end
-    return View().FirstShown(state, prefs)
-end
+-- Filling ------------------------------------------------------------------------------
 
--- The red line of a refused price: under the reagent table of the card that
--- shows the item's Today cell; as the list's first row when no card shows it.
-local function AddPriceError(rows, refused)
-    local card
-    for _, row in ipairs(rows) do
-        if row.kind == "cols" and row.card and row.itemId == refused.itemId then card = row.card; break end
-    end
-    local line = { kind = "line", text = refused.text, color = RED, wrap = true }
-    local at
-    if card then
-        for i, row in ipairs(rows) do
-            if row.card == card and (row.kind == "cols" or row.kind == "head") then at = i end
+-- The prices as the view asks for them, each item read once per redraw.
+local function PriceReader()
+    local known = {}
+    return function(itemId)
+        local now = known[itemId]
+        if not now then
+            now = LazyProf.Profit.PriceNow(itemId)
+            known[itemId] = now
         end
+        return now.price, now.kind, now
     end
-    if not at then
-        table.insert(rows, 1, line)
+end
+
+local function RowById(state, id)
+    for _, row in ipairs(id and state.result and state.result.rows or {}) do
+        if row.recipe.id == id then return row end
+    end
+end
+
+local function OrderedNumber(order, id)
+    for _, pick in ipairs(order.picks) do
+        if pick.id == id then return pick.n end
+    end
+end
+
+local function Choose(ui, id, order)
+    ui.sel, ui.ordered = id, OrderedNumber(order, id)
+    ui.n = ui.ordered or ui.last
+    DropEditing(ui)
+    ui.priceError = nil
+end
+
+-- The refused price's line under the item it was typed for, else first.
+local function AddPriceError(rows, refused)
+    local at = 1
+    for i, row in ipairs(rows) do
+        if row.itemId == refused.itemId then at = i + 1 break end
+    end
+    table.insert(rows, at, { kind = "line", text = refused.text, color = RED, wrap = true })
+end
+
+-- Put the chosen recipe into the panel: its number, its way or the order changed. Judges
+-- nothing. ProfitTab:Layout places it and draws its reagents.
+local function FillPanel(self, window, order)
+    local panel, ui, state = window.profitPanel, window.profitUi, window.profitState
+    local row = RowById(state, ui.sel)
+    if not row then
+        panel.data = nil
         return
     end
-    line.card = card
-    table.insert(rows, at + 1, line)
+    local ordered = OrderedNumber(order, ui.sel)
+    if ordered and ordered ~= ui.ordered then ui.n = ordered end
+    ui.ordered = ordered
+
+    local data = View().Panel(state, row, {
+        n = ui.n, ways = ui.ways, order = order, priceOf = PriceReader(),
+        houseKey = LazyProf.ProfitPrices:HouseKey(), icon = Icon,
+        onWay = function(itemId, way) self:OnWay(window, itemId, way) end,
+        onPrice = function(itemId, desc) self:OnPrice(window, itemId, desc) end,
+    })
+    ui.n = data.n
+    if ui.priceError then
+        AddPriceError(data.rows, ui.priceError)
+        ui.priceError = nil
+    end
+
+    local shownFor = window.profitUiKey .. ":" .. data.id
+    local another = panel.shownFor ~= shownFor
+    panel.shownFor, panel.data = shownFor, data
+    panel.toTop = panel.toTop or another
+
+    panel.icon:SetTexture(data.icon or QUESTION_ICON)
+    panel.name:SetText(data.name)
+    panel.note:SetText(data.note or "")
+    -- (What is being typed is the number of the recipe it was typed for.)
+    if another then panel.stepper:Reset(data.n, data.step) else panel.stepper:Set(data.n, data.step) end
+    panel.sums:Fill(data.cost)
+    panel.titles:Set(data.titles, data.titlesSorted)
+    LazyProf.Widgets.SetButton(panel.button, data.button.text)
+    panel.button:SetEnabled(data.button.enabled and true or false)
 end
 
 function ProfitTab:Rows(window, profKey)
     self:Build(window)
-    local V = View()
+    local V, head = View(), window.profitHead
     local ui = self:UseProfession(window, profKey)
-    local list = window.list
-    -- What is being typed goes on after the redraw (AfterRender): a price box
-    -- still open, or the Crafts number, unless it was just taken with Enter.
-    if ui.editing then
-        if list:EditingCell() and list.editBox then
-            ui.editingText = list.editBox:Typing()
-        else
-            ui.editing, ui.editingText = nil, nil
-        end
-    end
-    ui.craftsTyping = nil
-    for _, row in ipairs(list.rows or {}) do
-        local typing = row.inputSpec and not ui.craftsTaken and row.input:Typing()
-        if typing then ui.craftsTyping = { card = row.desc.card, typing = typing } end
-    end
-
     local state = LazyProf.Profit:TabState(profKey)
-    local prefs = Prefs()
-    local headTexts = V.Head(state, prefs)
+    local settings = Settings()
+    local prefs = { sort = settings.sort, mode = settings.mode or "vendor" }
+    window.profitState, window.profitPrefs = state, prefs
     window.profitHeadShown = state.kind == "ok"
-    Fill(self, window, headTexts)
 
     local info = LazyProf.Constants.PROFESSIONS[profKey or ""]
-    local stateRows, follows = V.StateRows(state, info and info.name)
-    local rows = {}
-    for _, row in ipairs(stateRows or {}) do rows[#rows + 1] = row end
-    local refused = ui.priceError
-    ui.priceError = nil
-    if follows and state.kind == "ok" then
-        local open = self:OpenId(window, state, prefs)
-        local view = V.Rows(state, prefs, {
-            open = open, folds = ui.folds, crafts = ui.crafts,
-            houseKey = LazyProf.ProfitPrices and LazyProf.ProfitPrices:HouseKey() or nil,
-            icon = function(itemId)
-                local _, _, icon = LazyProf.Utils.GetItemInfo(itemId)
-                return icon
-            end,
-            onRow = function(id) self:OnRow(window, id) end,
-            onFold = function(name) self:OnFold(window, name) end,
-            onCrafts = function(id, text) return self:OnCrafts(window, id, text) end,
-            onPrice = function(itemId, desc) self:OnPrice(window, itemId, desc) end,
-        })
-        for _, row in ipairs(view) do rows[#rows + 1] = row end
-        if refused then AddPriceError(rows, refused) end
+    local rows, follows = V.StateRows(state, info and info.name)
+    rows = rows or {}
+    if not (follows and state.kind == "ok") then
+        window.profitPanel.data = nil
+        return rows, {}
     end
-    window.profitState, window.profitPrefs = state, prefs
-    return rows, { title = headTexts.title, right = headTexts.counts }
+
+    head.sell:SetSelected(prefs.mode)
+    head.minBox:SetValueText(Money(settings.minLeave or 0))
+    local columns, sorted = V.Columns(state.head.mode or prefs.mode, prefs.sort)
+    head.titles:Set(columns, sorted)
+    local natural, floor = head.titles:NaturalWidths(), {}
+    for i = 2, #columns do floor[i - 1] = natural[columns[i].key] end
+    window.list:SetColumnFloor("entry", floor)
+
+    local order = LazyProf.ProfitOrder:Get(profKey)
+    local drawn, firstId = V.List(state, prefs, {
+        sel = ui.sel, folds = ui.folds, order = order, icon = Icon,
+        onRow = function(id) self:OnRow(window, id) end,
+        onFold = function(name) self:OnFold(window, name) end,
+    })
+    if not RowById(state, ui.sel) then
+        Choose(ui, firstId, order)
+        for _, row in ipairs(drawn) do
+            if row.recipeId then row.selected = row.recipeId == ui.sel end
+        end
+    end
+    for _, row in ipairs(drawn) do rows[#rows + 1] = row end
+    FillPanel(self, window, order)
+    return rows, {}
+end
+
+-- Placing ------------------------------------------------------------------------------
+
+-- `region` with its left edge at x, centred `centre` below the parent's top; -> its right.
+local function PlaceAt(region, parent, x, centre, width)
+    region:ClearAllPoints()
+    region:SetPoint("LEFT", parent, "TOPLEFT", x, -centre)
+    return x + width
+end
+
+local function PlaceText(fs, parent, x, centre)
+    local width = math.ceil(LazyProf.Widgets.OneLineWidth(fs))
+    fs:SetWidth(width)
+    return PlaceAt(fs, parent, x, centre, width)
+end
+
+-- The titles over the columns the list drew last, else as wide as they need.
+local function PlaceTitles(titles, list, kind, left, top, width)
+    local drawn, natural = list.columnWidths[kind], titles:NaturalWidths()
+    for i = 2, #titles.columns do
+        local column = titles.columns[i]
+        column.width = drawn and drawn[i - 1] or natural[column.key]
+    end
+    return titles:Layout(left, top, width - LazyProf.Widgets.RowListMetrics.ENTRY_EDGE)
+end
+
+local function PlaceListTitles(window, top)
+    window.profitTitlesTop = top
+    return PlaceTitles(window.profitHead.titles, window.list, "entry", LIST_LEFT, top,
+        window.frame:GetWidth() - LIST_LEFT - LIST_RIGHT)
+end
+
+-- The row with the price box: the ui.editingPlace-th one with that item and a price to type.
+local function PriceRow(list, itemId, place)
+    local seen = 0
+    for index, row in ipairs(list.rows) do
+        local button = row.desc.itemId == itemId and row.desc.colButtons and row.desc.colButtons[PRICE_COL]
+        if button and button.onClick then
+            seen = seen + 1
+            if seen == place then return index, row.desc end
+        end
+    end
+end
+
+local function OpenPriceBox(self, window, index, desc)
+    local list, itemId = window.profitPanel.list, desc.itemId
+    list:EditCell(index, PRICE_COL, desc.price and desc.cols[PRICE_COL] or "", function(text)
+        return self:CommitPrice(window, itemId, text)
+    end)
+end
+
+-- Draw the panel's reagents `width` wide; a price being typed goes on where it was.
+local function RenderReagents(self, window, width)
+    local panel, ui = window.profitPanel, window.profitUi
+    local list, titles = panel.list, panel.titles
+    if ui.editing then
+        if list:EditingCell() then ui.editingText = list.editBox:Typing() else DropEditing(ui) end
+    end
+    local natural, floor = titles:NaturalWidths(), {}
+    for i = 2, #titles.columns do floor[i - 1] = natural[titles.columns[i].key] end
+    list:SetColumnFloor("order", floor)
+    list:SetWidth(width)
+    list:Render(panel.data.rows, panel.toTop)
+    panel.toTop = nil
+    if not ui.editing then return end
+    local index, desc = PriceRow(list, ui.editing, ui.editingPlace)
+    if not index then
+        DropEditing(ui)
+        return
+    end
+    OpenPriceBox(self, window, index, desc)
+    if ui.editingText then list.editBox:ResumeTyping(ui.editingText) end
+end
+
+-- Lay the panel out from its top; at most `most` high. -> its height
+local function LayoutPanel(self, window, most)
+    local panel = window.profitPanel
+    local data = panel.data
+    local width = window.frame:GetWidth() - 2 * PANEL_INSET
+    local inner = width - 2 * PAD
+    local top = PART_GAP
+
+    local centre = top + HEAD_HEIGHT / 2
+    PlaceAt(panel.icon, panel, PAD, centre, ICON_SIZE)
+    local stepperLeft = width - PAD - panel.stepper:GetWidth()
+    PlaceAt(panel.stepper, panel, stepperLeft, centre, 0)
+    local craftLeft = stepperLeft - LABEL_GAP - math.ceil(LazyProf.Widgets.OneLineWidth(panel.craftLabel))
+    PlaceText(panel.craftLabel, panel, craftLeft, centre)
+    local nameLeft = PAD + ICON_SIZE + LABEL_GAP
+    PlaceAt(panel.name, panel, nameLeft, centre, 0)
+    panel.name:SetWidth(math.max(1, craftLeft - LABEL_GAP - nameLeft))
+    top = top + HEAD_HEIGHT
+
+    panel.note:SetShown(data.note ~= nil)
+    if data.note then
+        PlaceAt(panel.note, panel, PAD, top + NOTE_HEIGHT / 2, 0)
+        panel.note:SetWidth(inner)
+        top = top + NOTE_HEIGHT
+    end
+    panel.hover:ClearAllPoints()
+    panel.hover:SetPoint("TOPLEFT", panel, "TOPLEFT", PAD, -PART_GAP)
+    panel.hover:SetSize(math.max(1, craftLeft - LABEL_GAP - PAD), top - PART_GAP)
+
+    top = top + PART_GAP
+    top = top + panel.sums:Layout(PAD, top, inner) + PART_GAP
+
+    local listWidth = inner - SCROLL_ROOM
+    RenderReagents(self, window, listWidth)
+    top = top + PlaceTitles(panel.titles, panel.list, "order", PAD, top, listWidth)
+    local room = math.max(MIN_REAGENTS, most - top - BUTTON_ROW - PART_GAP)
+    local height = math.min(panel.list.content:GetHeight(), room)
+    panel.list.frame:ClearAllPoints()
+    panel.list.frame:SetPoint("TOPLEFT", panel, "TOPLEFT", PAD, -top)
+    panel.list.frame:SetSize(listWidth, height)
+    top = top + height
+
+    panel.button:ClearAllPoints()
+    panel.button:SetPoint("RIGHT", panel, "TOPRIGHT", -PAD, -(top + BUTTON_ROW / 2))
+    top = top + BUTTON_ROW + PART_GAP
+
+    panel:ClearAllPoints()
+    panel:SetPoint("BOTTOMLEFT", window.body, "BOTTOMLEFT", PANEL_INSET, PANEL_BOTTOM)
+    panel:SetSize(width, top)
+    panel:Show()
+    return top
+end
+
+function ProfitTab:Layout(window, top, centre)
+    local head, panel = window.profitHead, window.profitPanel
+    local x = PlaceText(head.sellLabel, head, MARGIN, centre) + LABEL_GAP
+    x = PlaceAt(head.sell.frame, head, x, centre, 2 * MODE_WIDTH) + GROUP_GAP
+    x = PlaceText(head.minLabel, head, x, centre) + BOX_GAP
+    x = PlaceAt(head.minBox, head, x, centre, BOX_WIDTH) + LABEL_GAP
+    PlaceText(head.perCraft, head, x, centre)
+    head:Show()
+
+    local listTop = top + PlaceListTitles(window, top)
+    local bottom = PANEL_BOTTOM
+    if panel.data then
+        local most = window.frame:GetHeight() - listTop - LIST_ROOM - MIN_LIST - LIST_ROOM - PANEL_BOTTOM
+        bottom = bottom + LayoutPanel(self, window, most) + PANEL_GAP + LIST_ROOM / 2
+    else
+        self:HidePanel(window)
+    end
+    return listTop, bottom
 end
 
 function ProfitTab:AfterRender(window)
-    local ui = window.profitUi
-    local crafts = ui and ui.craftsTyping
-    if crafts then
-        ui.craftsTyping = nil
-        for _, row in ipairs(window.list.rows) do
-            if row.inputSpec and row.desc.card == crafts.card then row.input:ResumeTyping(crafts.typing) end
-        end
-    end
-    if not (ui and ui.editing) then return end
-    for index, row in ipairs(window.list.rows) do
-        local desc = row.desc
-        if desc.itemId == ui.editing and desc.kind == "cols" and desc.colButtons and desc.colButtons[2] then
-            local itemId, typing = ui.editing, ui.editingText
-            window.list:EditCell(index, 2, desc.cols[2] or "", function(text)
-                return self:CommitPrice(window, itemId, text)
-            end)
-            if typing then window.list.editBox:ResumeTyping(typing) end
-            return
-        end
-    end
-    ui.editing, ui.editingText = nil, nil
+    PlaceListTitles(window, window.profitTitlesTop)
 end
 
--- Clicks -----------------------------------------------------------------------------
+function ProfitTab:HidePanel(window)
+    local panel = window.profitPanel
+    if not panel:IsShown() then return end
+    DropEditing(self:Ui(window))
+    panel.list:Render({})        -- (closes a price box)
+    panel.shownFor = nil         -- (the next recipe's number is set afresh)
+    panel:Hide()
+end
+
+function ProfitTab:Hide(window)
+    if not window.profitHead then return end
+    self:HidePanel(window)
+    window.profitHead:Hide()
+end
+
+-- Rows the panel draws without an icon or a price wait for the item's data; no judgement
+-- does, so its arrival is worth a redraw.
+function ProfitTab:WaitsFor(window, itemId)
+    local panel = window.profitPanel
+    local data = panel and panel:IsShown() and panel.data
+    if not data then return false end
+    if data.itemId == itemId and not data.icon then return true end
+    for _, row in ipairs(data.rows) do
+        if row.itemId == itemId and (not row.icon or row.cols[PRICE_COL] == "loading") then return true end
+    end
+    return false
+end
+
+-- Clicks -------------------------------------------------------------------------------
+
+local function RedrawPanel(self, window)
+    FillPanel(self, window, LazyProf.ProfitOrder:Get(window.profitUiKey))
+    window:Layout()
+end
 
 function ProfitTab:OnMode(window, mode)
     Settings().mode = mode
@@ -353,68 +536,81 @@ function ProfitTab:OnMinLeave(window, text)
     return true
 end
 
-function ProfitTab:OnSort(window, value)
-    Settings().sort = value
+function ProfitTab:OnSort(window, key)
+    Settings().sort = key
     Redraw(window)
-end
-
-function ProfitTab:OnMaxCost(window, text)
-    if Trim(text) == "" then
-        Settings().maxCost = nil
-        Redraw(window)
-        return true
-    end
-    local copper = LazyProf.Profit.ParseAmount(text)
-    if not copper or copper <= 0 then return false end
-    Settings().maxCost = copper
-    Redraw(window)
-    return true
 end
 
 function ProfitTab:OnRow(window, id)
     local ui = self:Ui(window)
-    local current = self:OpenId(window, window.profitState or {}, window.profitPrefs or Prefs())
-    ui.open = (current ~= id) and id or nil
-    ui.opened = true
+    if ui.sel == id then return end
+    Choose(ui, id, LazyProf.ProfitOrder:Get(window.profitUiKey))
     Redraw(window)
 end
 
 function ProfitTab:OnFold(window, name)
     local ui = self:Ui(window)
-    ui.folds[name] = not ui.folds[name]
+    ui.folds[name] = not ui.folds[name] or nil
     Redraw(window)
 end
 
-function ProfitTab:OnCrafts(window, id, text)
-    local digits = Trim(text)
-    local n = digits:find("^%d+$") and tonumber(digits)
-    if not (n and n >= 1 and n <= MAX_CRAFTS) then return false end
+function ProfitTab:OnCount(window, n)
     local ui = self:Ui(window)
-    ui.crafts[id] = n
-    ui.craftsTaken = true
-    Redraw(window)
-    ui.craftsTaken = nil
-    return true
+    ui.n, ui.last = n, n
+    RedrawPanel(self, window)
 end
 
--- A Today cell: a box over it holding the price shown there.
+function ProfitTab:OnWay(window, itemId, way)
+    local data = window.profitPanel.data
+    if data and data.inOrder then
+        LazyProf.ProfitOrder:SetWay(window.profitUiKey, itemId, way)
+    else
+        self:Ui(window).ways[itemId] = way
+    end
+    RedrawPanel(self, window)
+end
+
+function ProfitTab:OnButton(window)
+    local panel, ui, profKey = window.profitPanel, self:Ui(window), window.profitUiKey
+    local data, O = panel.data, LazyProf.ProfitOrder
+    if not (data and data.button.enabled) then return end
+    local action, done = data.button.action, false
+    if action == "add" then
+        done = O:Add(profKey, { id = data.id, name = data.name, n = data.n, mode = data.mode, plan = data.plan },
+            data.ways)
+        if done then
+            window.shoppingView = "order"
+            for itemId in pairs(data.ways) do ui.ways[itemId] = nil end   -- the order has them now
+        end
+    elseif action == "count" then
+        done = O:SetCount(profKey, data.id, data.n)
+    elseif action == "update" then
+        done = O:Update(profKey, data.id, data.plan, data.mode)
+    end
+    if not done then return end
+    panel.stepper:Reset(data.n, data.step)   -- a number half typed was not the one taken
+    Redraw(window)
+end
+
+-- A Price cell: a box over it holding the price shown there. desc: the row clicked, when
+-- the item has several.
 function ProfitTab:OnPrice(window, itemId, desc)
-    local list = window.list
-    for index, row in ipairs(list.rows) do
-        if row.desc == desc then
-            self:Ui(window).editing = itemId
-            list:EditCell(index, 2, desc.cols and desc.cols[2] or "", function(text)
-                return self:CommitPrice(window, itemId, text)
-            end)
+    local ui, place = self:Ui(window), 1
+    while true do
+        local index, found = PriceRow(window.profitPanel.list, itemId, place)
+        if not index then return end
+        if desc == nil or found == desc then
+            ui.editing, ui.editingPlace, ui.editingText = itemId, place, nil
+            OpenPriceBox(self, window, index, found)
             return
         end
+        place = place + 1
     end
 end
 
 function ProfitTab:CommitPrice(window, itemId, text)
-    local ui = self:Ui(window)
-    ui.editing, ui.editingText = nil, nil
-    local Prices = LazyProf.ProfitPrices
+    local ui, Prices = self:Ui(window), LazyProf.ProfitPrices
+    DropEditing(ui)
     if Trim(text) == "" then
         Prices:SetYours(itemId, nil)
         Redraw(window)
@@ -430,123 +626,4 @@ function ProfitTab:CommitPrice(window, itemId, text)
     Prices:SetYours(itemId, copper)
     Redraw(window)
     return true
-end
-
--- Layout -----------------------------------------------------------------------------
-
--- Put a font string at `left` (pixels from the body's left) on the line whose
--- centre is `centre` below the head's top, as wide as its text.
-local function PlaceText(head, name, fs, rowKey, left, centre, width, anchor)
-    width = width or LazyProf.Widgets.OneLineWidth(fs)
-    fs:ClearAllPoints()
-    fs:SetPoint("LEFT", anchor or head, "TOPLEFT", left, -centre)
-    fs:SetWidth(width)
-    fs:Show()
-    head.spans[name] = { region = fs, row = rowKey, left = left, right = left + width, text = true }
-    return left + width
-end
-
-local function PlaceFrame(head, name, frame, rowKey, left, centre, width, region)
-    frame:ClearAllPoints()
-    frame:SetPoint("LEFT", head, "TOPLEFT", left, -centre)
-    head.spans[name] = { region = region or frame, row = rowKey, left = left, right = left + width }
-end
-
-function ProfitTab:Layout(window, top, statusCentre)
-    local head = window.profitHead
-    local width = window.frame:GetWidth()
-    local Widgets = LazyProf.Widgets
-    local right = width - MARGIN
-    head.spans = {}
-    local y = 0
-
-    -- Status, on the window's status line: known left, prices right (on the
-    -- head's first row when they do not fit beside it).
-    local body = window.body
-    local knownEnd = PlaceText(head, "known", head.known, 1, MARGIN, statusCentre, nil, body)
-    local tickRoom = head.tick:IsShown() and (TICK_SIZE + TICK_GAP) or 0
-    local pricesW = Widgets.OneLineWidth(head.prices)
-    local pricesRow, pricesCentre, pricesAnchor = 1, statusCentre, body
-    if knownEnd + PART_GAP + tickRoom + pricesW > right then
-        pricesRow, pricesCentre, pricesAnchor = 2, y + ROW_STATUS / 2, head
-        pricesW = math.min(pricesW, right - MARGIN - tickRoom)
-        y = y + ROW_STATUS
-    end
-    PlaceText(head, "prices", head.prices, pricesRow, right - pricesW, pricesCentre, pricesW, pricesAnchor)
-    head.tick:ClearAllPoints()
-    head.tick:SetPoint("RIGHT", pricesAnchor, "TOPLEFT", right - pricesW - TICK_GAP, -pricesCentre)
-
-    -- Sell to
-    local centre = y + ROW_CONTROL / 2
-    local x = PlaceText(head, "sellLabel", head.sellLabel, 3, MARGIN, centre)
-    local groupW = SELL_WIDTHS.vendor + SELL_WIDTHS.auction
-    PlaceFrame(head, "sell", head.sell.frame, 3, x + LABEL_GAP, centre, groupW)
-    y = y + ROW_CONTROL
-
-    -- A craft must leave at least [box] sets the pay at most figures
-    centre = y + ROW_CONTROL / 2
-    x = PlaceText(head, "minLabel", head.minLabel, 4, MARGIN, centre)
-    PlaceFrame(head, "minBox", head.minBox, 4, x + LABEL_BOX_GAP, centre, BOX_WIDTH)
-    head.minBox:SetSize(BOX_WIDTH, 20)
-    x = x + LABEL_BOX_GAP + BOX_WIDTH + BOX_NOTE_GAP
-    local hintW = Widgets.OneLineWidth(head.minHint)
-    y = y + ROW_CONTROL
-    if x + hintW > right then
-        PlaceText(head, "minHint", head.minHint, 5, MARGIN, y + ROW_NOTE / 2, math.min(hintW, right - MARGIN))
-        y = y + ROW_NOTE
-    else
-        PlaceText(head, "minHint", head.minHint, 4, x, centre)
-    end
-
-    -- Sort by [dropdown]     Skip crafts that cost over [box]
-    centre = y + ROW_SORT / 2
-    x = PlaceText(head, "sortLabel", head.sortLabel, 6, MARGIN, centre)
-    local artLeft = x + LABEL_GAP
-    PlaceFrame(head, "sort", head.sort.frame, 6, artLeft - DROPDOWN_SHIFT, centre, DROPDOWN_WIDTH)
-    head.spans.sort.left, head.spans.sort.right = artLeft, artLeft + DROPDOWN_WIDTH
-    head.sort:Show()
-    local maxW = Widgets.OneLineWidth(head.maxLabel)
-    local boxLeft = right - BOX_WIDTH
-    local rowKey = 6
-    if boxLeft - LABEL_BOX_GAP - maxW < artLeft + DROPDOWN_WIDTH + PART_GAP then
-        y = y + ROW_SORT
-        rowKey = 7
-        centre = y + ROW_CONTROL / 2
-        PlaceText(head, "maxLabel", head.maxLabel, rowKey, MARGIN, centre)
-        boxLeft = MARGIN + maxW + LABEL_BOX_GAP
-        y = y + ROW_CONTROL
-    else
-        PlaceText(head, "maxLabel", head.maxLabel, rowKey, boxLeft - LABEL_BOX_GAP - maxW, centre)
-        y = y + ROW_SORT
-    end
-    PlaceFrame(head, "maxBox", head.maxBox, rowKey, boxLeft, centre, BOX_WIDTH)
-    head.maxBox:SetSize(BOX_WIDTH, 20)
-
-    -- The auction notice: a framed text as tall as it wraps.
-    if head.hasNotice then
-        local boxWidth = width - 2 * MARGIN
-        head.noticeText:ClearAllPoints()
-        head.noticeText:SetWidth(boxWidth - 2 * NOTICE_PAD_X)
-        head.noticeText:SetPoint("TOPLEFT", head.notice, "TOPLEFT", NOTICE_PAD_X, -NOTICE_PAD_Y)
-        local textHeight = math.max(NOTICE_LINE, head.noticeText:GetStringHeight() or 0)
-        local boxHeight = textHeight + 2 * NOTICE_PAD_Y
-        head.notice:ClearAllPoints()
-        head.notice:SetPoint("TOPLEFT", head, "TOPLEFT", MARGIN, -(y + NOTICE_TOP))
-        head.notice:SetSize(boxWidth, boxHeight)
-        head.notice:Show()
-        y = y + NOTICE_TOP + boxHeight + NOTICE_BOTTOM
-    else
-        head.notice:Hide()
-    end
-
-    head:ClearAllPoints()
-    head:SetPoint("TOPLEFT", window.body, "TOPLEFT", 0, -top)
-    head:SetPoint("TOPRIGHT", window.body, "TOPRIGHT", 0, -top)
-    head:SetHeight(y)
-    head:Show()
-    return top + y
-end
-
-function ProfitTab:Hide(window)
-    if window.profitHead then window.profitHead:Hide() end
 end

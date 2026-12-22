@@ -323,8 +323,9 @@ function Profit.Judgement(profKey, book, how, opts)
     return result, head, stock, breakdown
 end
 
--- What one of an item costs right now, by the rules the engine buys by, from the
--- same price reading and item facts as the judgement; it judges nothing.
+-- What BUYING one of an item costs right now, by the rules the engine buys by, from
+-- the same price reading and item facts as the judgement; it judges nothing. Ask it
+-- for items that are bought only: it says nothing of what a crafted item sells for.
 --   { price = whole copper | nil, kind = "fixed" | "market" | "bound" | "none",
 --     info = PriceInfo | nil, old = bool }
 -- A market price too old to use has old = true and no price (info.price holds

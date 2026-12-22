@@ -10,21 +10,21 @@
 -- What it may touch (and nothing else): the window's tab, More options, the
 -- click of a Crafts step, the "Recipe details" and "Other recipes" buttons
 -- of an opened step, a row's hover, the list's scroll offset, and planning
--- when it opened planning itself. On the Profit tab also: the open row, its
--- folds, "Sell to" and "Sort by" (through the tab's own handlers), and a
--- price box opened over a Today cell with nothing typed in it.
+-- when it opened planning itself. On the Profit tab also: the chosen recipe,
+-- the folds and "Sell to" (through the tab's own handlers).
 --
 -- It never presses Use, Reset, a craft / buy choice, Buy or "Shopping list"
 -- (it sets the tab itself), and never changes the target, the strategy,
--- selling, the search or a size, nor on the Profit tab the amounts or any
--- price of the player's own.
+-- selling, the search or a size, nor on the Profit tab the
+-- least profit, the number of crafts, how a reagent is got, a price of the
+-- player's own or the shopping order.
 --
 -- When it ends (or is stopped by combat) it puts back what it changed. The
 -- saved settings and the choice of tab go first, each written directly and
 -- each step on its own, so that one failing step skips no other; then the
 -- views: More options, the open step, the scroll offsets, recipe details,
--- the Other recipes panel and the Profit tab's open row and folds (a price
--- being typed in is lost: its box is closed).
+-- the Other recipes panel and the Profit tab's chosen recipe, number and
+-- folds (a price being typed in is lost: its box is closed).
 
 local ADDON_NAME, NS = ...
 
@@ -144,7 +144,9 @@ end
 -- <amount>", a chips row "chips | <text> [<tag, or ok>] ; ...", an actions row
 -- "actions | [<button>] ...", a frame's head "group | <title> | <total>", a
 -- recipe of the Other recipes panel "pick | <name> | <sub-line> | <right> |
--- <right2>" (the empty ones left out), a line with badges (a Shopping note)
+-- <right2>" (the empty ones left out), a recipe of the Profit tab "entry |
+-- <name>, a star when its tooltip has notes | <x its number in the order> |
+-- <money> | ...", a line with badges (a Shopping note)
 -- "line | <text> [1][2]<text after them>", from their descriptors (a badge
 -- is a frame of its own, not a text of the row); any other row its texts as
 -- drawn, left to right (its descriptor's when the client gives no regions).
@@ -167,15 +169,12 @@ local function RowLine(index, row)
     if kind == "step" then
         head = "step " .. Plain(desc.badge and desc.badge.text)
         parts = { Plain(desc.text), Plain(desc.tag), Plain(desc.sub), Plain(desc.amount) }
-    elseif kind == "recipe" then
-        local outcomes = {}
-        for _, o in ipairs(desc.outcomes or {}) do
-            outcomes[#outcomes + 1] = Plain(o.caption) .. " " .. Plain(o.text) .. (o.under and (" (" .. Plain(o.under) .. ")") or "")
+    elseif kind == "entry" then
+        parts = { Plain(desc.text) .. (desc.mark and " *" or "") }
+        if desc.suffix then parts[#parts + 1] = Plain(desc.suffix) end
+        for _, cell in ipairs(desc.cells or {}) do
+            parts[#parts + 1] = Plain(type(cell) == "table" and cell.text or cell)
         end
-        local tags = {}
-        for _, tag in ipairs(desc.tags or {}) do tags[#tags + 1] = Plain(tag) end
-        parts = { Plain(desc.text), Plain(desc.sub), table.concat(outcomes, "; "),
-            "tags " .. (#tags > 0 and table.concat(tags, ", ") or "none") }
     elseif kind == "pick" then
         parts = {}
         for _, key in ipairs({ "text", "sub", "right", "right2" }) do
@@ -220,7 +219,8 @@ local function RowLine(index, row)
             line = line .. "  [" .. Plain(button:GetText()) .. "]"
         end
     end
-    if desc.open or ((kind == "recipe" or kind == "group") and desc.toggle == "open") then line = line .. "  (opened)" end
+    if desc.open or (kind == "group" and desc.toggle == "open") then line = line .. "  (opened)" end
+    if kind == "entry" and desc.selected then line = line .. "  (chosen)" end
     for _, text in ipairs(cut) do
         line = line .. "  TRUNC:\"" .. text .. "\""
     end
@@ -293,25 +293,26 @@ end
 local function ProfitUiSnapshot(window)
     local out = {}
     for key, ui in pairs(ProfitUiTables(window)) do
-        out[key] = { open = ui.open, opened = ui.opened, folds = Copy(ui.folds), crafts = Copy(ui.crafts) }
+        out[key] = { sel = ui.sel, n = ui.n, last = ui.last, ordered = ui.ordered,
+            ways = Copy(ui.ways), folds = Copy(ui.folds) }
     end
     return out
 end
 
 -- Every profession's state back as found, in place (a state the walk made
--- is a fresh one again): open row, hand-opened flag, folds, Crafts numbers;
--- no price box.
+-- is a fresh one again): the chosen recipe and its number, the ways of its
+-- reagents, the folds; no price box.
 local function PutProfitUiBack(self)
     for key, ui in pairs(ProfitUiTables(self.window)) do
-        local found = self.before.profitUis[key]
+        local found = self.before.profitUis[key] or {}
         ui.editing, ui.editingText, ui.priceError = nil, nil, nil
-        ui.open = found and found.open or nil
-        ui.opened = found and found.opened or false
-        ui.folds, ui.crafts = Copy(found and found.folds), Copy(found and found.crafts)
+        ui.sel, ui.ordered = found.sel, found.ordered
+        ui.n, ui.last = found.n or 1, found.last or 1
+        ui.ways, ui.folds = Copy(found.ways), Copy(found.folds)
     end
 end
 
--- "Sell to" and "Sort by" written back directly (they are saved settings);
+-- "Sell to" and the order written back directly (they are saved settings);
 -- the judgement is asked for again when the mode changed.
 local function PutProfitSettingsBack(self)
     local addon, before = self.addon, self.before
@@ -326,7 +327,7 @@ end
 -- Other recipes panel, the Profit tab as found, the tab and More options as
 -- asked. (Recipe details is closed when the walk opened it; shown before the
 -- walk, it stays.) Says whether that tab is the one shown: the Crafts tab
--- is not there at the profession's cap, the Profit tab not without its option.
+-- is not there at the profession's cap, the Profit tab only on WoW Forever.
 local function Base(self, tab, advanced)
     local addon, window = self.addon, self.window
     if self.hovered then
@@ -460,31 +461,24 @@ SCENES[#SCENES + 1] = { name = "crafts-more", setup = function(self) return Base
 SCENES[#SCENES + 1] = { name = "shopping-more", setup = function(self) return Base(self, "shopping", true) end }
 
 -- The Profit tab (only where it is shown). Each scene starts from the state
--- the walk found (Base) and changes at most the open row, the folds, "Sell
--- to" or "Sort by", through the tab's own handlers; Base and Restore put
--- them back.
+-- the walk found (Base) and changes at most the chosen recipe, the folds or
+-- "Sell to", through the tab's own handlers; Base and Restore put them back.
 local function ProfitBase(self)
     return Base(self, "profit", false) and self.addon.ProfitTab ~= nil
 end
 
--- The recipe rows of the list above its folds, in order.
-local function ProfitRecipeRows(window)
-    local out = {}
-    for _, row in ipairs(Rows(window)) do
-        local d = row.desc or {}
-        if d.kind == "group" then break end
-        if d.kind == "recipe" then out[#out + 1] = row end
-    end
-    return out
-end
-
 SCENES[#SCENES + 1] = { name = "profit", setup = function(self) return ProfitBase(self) end }
-SCENES[#SCENES + 1] = { name = "profit-open-2", setup = function(self)
+-- The first recipe of the list that is not the chosen one, chosen.
+SCENES[#SCENES + 1] = { name = "profit-other-recipe", setup = function(self)
     if not ProfitBase(self) then return false end
-    local row = ProfitRecipeRows(self.window)[2]
-    if not row then return false end
-    if row.desc.toggle ~= "open" then row.desc.onClick() end
-    return true
+    for _, row in ipairs(Rows(self.window)) do
+        local d = row.desc or {}
+        if d.kind == "entry" and not d.selected then
+            d.onClick()
+            return true
+        end
+    end
+    return false
 end }
 SCENES[#SCENES + 1] = { name = "profit-folds", setup = function(self)
     if not ProfitBase(self) then return false end
@@ -501,11 +495,6 @@ SCENES[#SCENES + 1] = { name = "profit-folds", setup = function(self)
     end
     return found
 end }
-SCENES[#SCENES + 1] = { name = "profit-return", setup = function(self)
-    if not ProfitBase(self) then return false end
-    self.addon.ProfitTab:OnSort(self.window, "return")
-    return true
-end }
 -- The other way of selling than the player's: auction for a player who sells
 -- to a vendor, else vendor (then shot as profit-vendor).
 SCENES[#SCENES + 1] = { name = "profit-auction", setup = function(self)
@@ -516,23 +505,11 @@ SCENES[#SCENES + 1] = { name = "profit-auction", setup = function(self)
     self.addon.ProfitTab:OnMode(self.window, other)
     return true, "profit-" .. other
 end }
--- The price box over the first Today cell that is a button, nothing typed.
-SCENES[#SCENES + 1] = { name = "profit-price-box", setup = function(self)
-    if not ProfitBase(self) then return false end
-    for _, row in ipairs(Rows(self.window)) do
-        local d = row.desc or {}
-        if d.kind == "cols" and d.itemId and d.colButtons and d.colButtons[2] then
-            self.addon.ProfitTab:OnPrice(self.window, d.itemId, d)
-            return self.window.list:EditingCell() ~= nil
-        end
-    end
-    return false
-end }
 SCENES[#SCENES + 1] = { name = "profit-bottom",
     setup = function(self) return ProfitBase(self) end,
     late = function(self) return ScrollToEnd(self.window) end }
--- Where the Profit tab does not exist (the option off, another client) these
--- scenes leave no line in the report.
+-- Where the Profit tab does not exist (another client) these scenes leave no
+-- line in the report.
 for _, scene in ipairs(SCENES) do
     if scene.name:sub(1, 7) == "profit-" or scene.name == "profit" then scene.profit = true end
 end
@@ -622,24 +599,46 @@ local function Describe(self)
     if title and title:IsShown() then
         Add(self, "list:", (shown(title.title) or "") .. " | " .. (shown(title.right) or ""))
     end
-    -- The Profit tab's head, as texts, and the title over its list.
-    local head = window.profitHead
-    if window.tab == "profit" and head and head:IsShown() then
-        local profit = self.addon.db.profile.profit or {}
-        local Report = self.addon.ProfitReport
-        local function money(copper)
-            if copper == nil then return "none" end
-            return Report and Report.Money and Plain(Report.Money(copper)) or tostring(copper)
+    -- The Profit tab: its settings and the titles over its list.
+    local head, chosen = window.profitHead, window.profitPanel
+    local onProfit = window.tab == "profit" and head and head:IsShown()
+    local function titles(columnTitles)
+        local parts = {}
+        for _, cell in ipairs(columnTitles.cells) do
+            if cell:IsShown() then
+                local sub = shown(cell.sub)
+                parts[#parts + 1] = (shown(cell.text) or "") .. (sub and (" (" .. sub .. ")") or "")
+            end
         end
-        local tab = self.addon.ProfitTab
-        Add(self, "profit head:", (shown(head.known) or "") .. " | " .. (shown(head.prices) or "")
-            .. " | mode=" .. tostring(profit.mode) .. " Z=" .. money(profit.minLeave or 0)
-            .. " sort=" .. tostring(tab and tab.SortShown and (tab:SortShown()) or profit.sort)
-            .. " max=" .. money(profit.maxCost))
-        local counts = title and title:IsShown() and shown(title.right) or ""
-        Add(self, "profit title:", (title and title:IsShown() and shown(title.title) or "") .. " | " .. counts)
+        return table.concat(parts, " | ")
+    end
+    if onProfit then
+        local profit = self.addon.db.profile.profit or {}
+        Add(self, "profit head: sell to=" .. tostring(profit.mode) .. " | min profit="
+            .. Plain(head.minBox:GetText()) .. " | order=" .. tostring(profit.sort))
+        Add(self, "profit titles:", titles(head.titles))
     end
     ListLines(self, window.list)
+    -- The chosen recipe under the list: its name, number, note and button,
+    -- a line per box of its sum, its titles, then its reagents as a list.
+    if onProfit and chosen and chosen:IsShown() then
+        rect("profit panel", chosen)
+        Add(self, "chosen:", (shown(chosen.name) or "") .. " | x" .. Plain(chosen.stepper.box:GetText())
+            .. " | " .. (shown(chosen.note) or "no note") .. " | [" .. Plain(chosen.button:GetText()) .. "]"
+            .. (chosen.button:IsEnabled() and "" or " (off)"))
+        for _, box in ipairs(chosen.sums.boxes) do
+            if box.frame:IsShown() then
+                local parts = { shown(box.caption) or "", shown(box.amount) or "" }
+                for _, note in ipairs(box.notes or {}) do
+                    local label, amount = shown(note.label), shown(note.amount)
+                    if label then parts[#parts + 1] = label .. (amount and (" " .. amount) or "") end
+                end
+                Add(self, "chosen sum:", table.concat(parts, " | "))
+            end
+        end
+        Add(self, "chosen titles:", titles(chosen.titles))
+        ListLines(self, chosen.list)
+    end
     -- The Other recipes panel beside the window, while it shows: its title,
     -- then its list the same way.
     local other = OtherPanel(self.addon)

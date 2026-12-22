@@ -30,9 +30,11 @@
 --   nextBlock   Crafts tab: the line that says what to do before crafting
 --               (Views.NextStep), in a framed box, with a "Shopping list"
 --               button when there is something to fetch or buy
---   profitHead  Profit tab: its head (Modules/UI/ProfitTab.lua), while the
---               profit state has a list; its status row takes the status
---               line's place (the window's status is hidden on that tab)
+--   profitHead  Profit tab, while the profit state has a list: its controls
+--               in the status line's place (the window's status is hidden on
+--               that tab) and the titles over the list's columns; the chosen
+--               recipe (profitPanel) stands under the list
+--               (Modules/UI/ProfitTab.lua)
 --   listTitle   the title over the list (Views.ListTitle) with a rule under
 --               it; hidden while there is none
 -- The list itself sits in a dark box (listBox) a little larger than it.
@@ -1021,7 +1023,7 @@ function GuideWindow:Layout()
 
     -- (Not on the Profit tab, nor on Shopping at the cap: ApplyTabs.)
     local top = self.levelingTop
-    -- On the Profit tab the head's status row stands on the status line.
+    -- On the Profit tab its controls stand on the status line.
     self.status:SetShown(self.tab ~= "profit")
     advanced = advanced and top
     self.moreBtn:SetShown(path ~= nil and top)
@@ -1032,12 +1034,14 @@ function GuideWindow:Layout()
     place(self.costBlock, hasCost, hasCost and self:LayoutCost(width) or nil)
     local hasNext = path ~= nil and self:NextShown()
     place(self.nextBlock, hasNext, hasNext and self:LayoutNext(width) or nil)
-    -- The Profit tab's head (Modules/UI/ProfitTab.lua), while its state has a list.
+    -- The Profit tab, while its state has a list: titles over the list, the
+    -- chosen recipe under it (Modules/UI/ProfitTab.lua).
+    local listBottom = LIST_BOTTOM
     if self.profitHead then
         if self.tab == "profit" and self.profitHeadShown then
-            y = LazyProf.ProfitTab:Layout(self, y, STATUS_CENTER)
+            y, listBottom = LazyProf.ProfitTab:Layout(self, y, STATUS_CENTER)
         else
-            self.profitHead:Hide()
+            LazyProf.ProfitTab:Hide(self)
         end
     end
     place(self.listTitle, self.listTitleShown)
@@ -1045,7 +1049,7 @@ function GuideWindow:Layout()
     -- (The list's box starts LIST_GAP under the header.)
     self.list.frame:ClearAllPoints()
     self.list.frame:SetPoint("TOPLEFT", body, "TOPLEFT", LIST_LEFT, -(y + LIST_GAP + LIST_BOX_INSET))
-    self.list.frame:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -LIST_RIGHT, LIST_BOTTOM)
+    self.list.frame:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -LIST_RIGHT, listBottom)
     self.list:SetWidth(math.max(100, width - LIST_LEFT - LIST_RIGHT - 4))
 end
 
@@ -1308,19 +1312,16 @@ function GuideWindow:ProfitShown()
     return self:ProfitProfession() ~= nil
 end
 
--- Does the Profit tab show `itemId` (a reagent row or chip) without its icon
--- (the item's data had not arrived when it was drawn)? Then its arrival is
--- worth a redraw, never a judgement of its own (LazyProf:ProfitItemInfo).
+-- Does the Profit tab show `itemId` without its icon or its price (the item's
+-- data had not arrived when it was drawn)? Then its arrival is worth a
+-- redraw, never a judgement of its own (LazyProf:ProfitItemInfo).
 function GuideWindow:ProfitWaitsForIcon(itemId)
     if not (self.list and self:ProfitShown()) then return false end
     for _, row in ipairs(self.list.rows or {}) do
         local desc = row.desc or {}
         if desc.itemId == itemId and not desc.icon then return true end
-        for _, chip in ipairs(desc.chips or {}) do
-            if chip.itemId == itemId and not chip.icon then return true end
-        end
     end
-    return false
+    return LazyProf.ProfitTab:WaitsFor(self, itemId)
 end
 
 -- Drawing ------------------------------------------------------------------------
@@ -1396,7 +1397,7 @@ function GuideWindow:Render()
     self:AfterListRender()
 end
 
--- After the list is drawn: the Profit tab opens again a price box a redraw closed.
+-- After the list is drawn: the Profit tab's titles go over the columns it drew.
 function GuideWindow:AfterListRender()
     if self.tab == "profit" and self.profitHeadShown and LazyProf.ProfitTab then
         LazyProf.ProfitTab:AfterRender(self)
@@ -1507,8 +1508,8 @@ end
 -- Rows of the Profit tab and the title over them: the one place they are
 -- asked for, only while the Profit tab is shown (Render and RenderTab, never
 -- while the window is hidden: Refresh waits for it to show). The state is
--- asked of Profit:TabState once here; the head's texts come from the same
--- answer (ProfitTab:Rows).
+-- asked of Profit:TabState once here; the chosen recipe comes from the same
+-- answer (ProfitTab:Rows). The tab has no list title of its own.
 function GuideWindow:ProfitRows()
     local key = self:ProfitProfession()
     if not (key and LazyProf.ProfitTab and LazyProf.Profit and LazyProf.ProfitView) then
@@ -1525,7 +1526,7 @@ function GuideWindow:RenderTab(toTop)
     local rows, title = self:TabRows()
     -- A title (or the line before the list) that comes or goes moves the list.
     local hadNext = self.nextBlock:IsShown()
-    -- (The Profit tab's head follows its state: laid out at every redraw.)
+    -- (The Profit tab follows its state: laid out at every redraw.)
     if self:SetListTitle(title) or hadNext ~= (self:NextShown() and true or false) or self.tab == "profit" then
         self:Layout()
     end

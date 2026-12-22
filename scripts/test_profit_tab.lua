@@ -1,64 +1,89 @@
 -- scripts/test_profit_tab.lua
 --
--- The Profit tab in the window (WoW Forever, always there): its
--- head (status, Sell to, the amount a craft must leave, the order, the cost
--- amount, the auction notice), the list drawn from the profit view, and what
--- each click changes. The real window on the fake UI; the real Profit:TabState
--- and its cache, with the book, the requirement and the judgement stubbed: the
--- judgement runs the real engine on the recipes and prices of the owner's
--- reports (vendor, a craft must leave 10s) and is counted.
+-- The Profit tab in the window (WoW Forever, always there): the controls, the recipe
+-- list under its titles, the chosen recipe under the list, what each click changes and
+-- what it does not. The real window on the fake UI; the real Profit:TabState and its
+-- cache, Profit.PriceNow and shopping order, with the book, the requirement, the prices
+-- and the judgement stubbed: the judgement runs the real engine on recipes and prices of
+-- real reports (vendor, a craft must leave 10s) and is counted.
 --
 -- Run from the addon root:  lua5.1 scripts/test_profit_tab.lua
 
 package.path = "./?.lua;" .. package.path
 local W = require("scripts.lib.window")
-local fakeui = require("scripts.lib.fakeui")
 local T = require("scripts.lib.check").new()
 
 local PROFIT_FILES = { "Modules/Profit/Report.lua", "Modules/Profit/Engine.lua", "Modules/Profit/Items.lua",
     "Modules/Profit/Profit.lua" }
+date = date or os.date   -- a global of the game
 
--- The recipes and prices of the reports (as in test_profit_view) -------------------
+-- The recipes and prices ------------------------------------------------------------
 
+local NOW = 1700000000
 local function PInfo(kind, price, source, age)
     return { kind = kind, price = price, source = source, ageDays = age, tooOld = false, disagree = false }
 end
-local function Today(p) return PInfo("market", p, "Auctionator, today", 0) end
+local function Today(p, age) return PInfo("market", p, "Auctionator", age or 0) end
 local function Vendor(p) return PInfo("fixed", p, "vendor (list)", nil) end
 local NAMES = { [4304] = "Thick Leather", [8172] = "Cured Thick Hide", [8153] = "Wildvine", [8171] = "Thick Hide",
-    [8150] = "Deeprock Salt", [9101] = "Fixed Thread", [9102] = "Auction Dye" }
+    [8150] = "Deeprock Salt", [9101] = "Fixed Thread", [9102] = "Auction Dye", [8212] = "Wild Leather Leggings",
+    [8211] = "Wild Leather Vest" }
 local function NameOf(id) return NAMES[id] or ("item " .. id) end
 local function Rec(id, name, output, reagents)
     local r = { id = id, name = name, learned = true, output = output, qmin = 1, qmax = 1, reagents = {} }
     for i, pair in ipairs(reagents) do r.reagents[i] = { itemId = pair[1], count = pair[2] } end
     return r
 end
+local LEGGINGS, VEST, CLOAK, COAT = 10572, 10544, 10574, 9003
 local RECIPES = {
-    [10572] = Rec(10572, "Wild Leather Leggings", 8212, { { 4304, 16 }, { 8153, 2 }, { 8172, 2 } }),
+    [LEGGINGS] = Rec(LEGGINGS, "Wild Leather Leggings", 8212, { { 4304, 16 }, { 8153, 2 }, { 8172, 2 } }),
     [10482] = Rec(10482, "Cured Thick Hide", 8172, { { 8171, 1 }, { 8150, 1 } }),
-    [10544] = Rec(10544, "Wild Leather Vest", 8211, { { 4304, 12 }, { 8153, 2 }, { 8172, 1 } }),
-    [10574] = Rec(10574, "Wild Leather Cloak", 8214, { { 4304, 16 }, { 8153, 2 }, { 8172, 2 } }),
+    [VEST] = Rec(VEST, "Wild Leather Vest", 8211, { { 4304, 12 }, { 8153, 2 }, { 8172, 1 } }),
+    [CLOAK] = Rec(CLOAK, "Wild Leather Cloak", 8214, { { 4304, 16 }, { 8153, 2 }, { 8172, 2 } }),
     [9001] = Rec(9001, "Never Cloak", 9201, { { 9101, 1 }, { 9102, 1 } }),
     [9002] = Rec(9002, "Fixed Belt", 9202, { { 9101, 1 } }),
+    -- made up, for the room it takes: nine reagents, one of them made
+    [COAT] = Rec(COAT, "Embroidered Ceremonial Coat of the Nine Weavers", 9203, { { 4304, 16 }, { 8153, 2 },
+        { 8172, 2 }, { 9101, 1 }, { 9102, 1 }, { 9103, 3 }, { 9104, 3 }, { 9105, 3 }, { 9106, 3 } }),
 }
-local JUDGE = { 10572, 10544, 10574, 9001, 9002 }
+local JUDGE = { LEGGINGS, VEST, CLOAK, 9001, 9002, COAT }
 local PRICES = { [4304] = Today(499), [8153] = Today(33), [8171] = Today(691), [8150] = Today(283),
-    [9101] = Vendor(900), [9102] = Today(50) }
-local SELL = { [8212] = 11585, [8211] = 8002, [8214] = 9017, [9201] = 1500, [9202] = 2000 }
+    [9101] = Vendor(900), [9102] = Today(50), [9103] = Today(5), [9104] = Today(5), [9105] = Today(5),
+    [9106] = Today(5) }
+local SELL = { [8212] = 11585, [8211] = 8002, [8214] = 9017, [9201] = 1500, [9202] = 2000, [9203] = 11500 }
 local STOCK = { [4304] = 100, [8150] = 18 }
 
+local function Yours(copper)
+    return { kind = "market", price = copper, source = "your price", yours = true, ageDays = 0, tooOld = false,
+        disagree = false }
+end
+
+-- What the client answers for an item: its name first, its icon tenth.
+local function ItemInfo(name, icon) return name, nil, nil, nil, nil, nil, nil, nil, nil, icon end
+
 -- The window with the Profit tab at the cap (Tailoring at 300 reads the book above).
+--   env.prices   price infos laid over PRICES; env.own  the player's own (CommitPrice)
+--   env.unknown  [itemId] = true: PriceNow finds its data still loading
+--   env.judges, env.tabStates   counted
 local function load(opts)
     opts = opts or {}
     local env = W.load(opts.family or "forever", PROFIT_FILES)
     local addon = env.addon
     env.line = "tailoring"
     env.addon.Client.GetLine = function() return env.line, 300, 300 end
-    addon.db.profile.profit = { minLeave = 1000, mode = "vendor", sort = "leaves" }
+    addon.Client.ItemFacts = function(_, id)
+        if env.unknown[id] then return nil end
+        return { sell = SELL[id] or 0, bind = 0 }
+    end
+    addon.Client.Now = function() return NOW end
+    addon.Client.GetItemInfo = function(_, id)
+        if not opts.noItems then return ItemInfo(NameOf(id), "icon" .. id) end
+    end
+    addon.db.profile.profit = { minLeave = 1000, mode = "vendor", sort = "profit" }
     env.house = opts.house == nil and "EU-PvP-Alliance" or (opts.house or nil)
-    env.judges, env.tabStates, env.yours = 0, 0, {}
+    env.judges, env.tabStates, env.yours, env.own, env.prices, env.unknown = 0, 0, {}, {}, {}, {}
 
-    local book = { savedAt = 1, count = 6, recipes = {} }
+    local book = { savedAt = 1, count = 7, recipes = {} }
     addon.ProfitBook = {
         Capture = function() return book, { ms = 1 } end,
         All = function() return { tailoring = book, alchemy = book } end,
@@ -66,10 +91,19 @@ local function load(opts)
         Learned = function() return {} end,
     }
     addon.Pathfinder.Requirement = function() return env.requirement end
+    local function PriceOf(id)
+        local house = addon.CharStore:Get().profitHouse
+        local own = env.yoursAt and house and env.yoursAt[house]
+        return own and own[id] or env.own[id] or env.prices[id] or PRICES[id]
+            or { kind = "none", source = "none", tooOld = false, disagree = false }
+    end
     addon.ProfitPrices = {
         HouseKey = function() return env.house end,
+        BeginRun = function() end,
+        Lookup = function(_, id) return PriceOf(id) end,
         SetYours = function(_, itemId, copper)
             env.yours[#env.yours + 1] = { itemId = itemId, copper = copper }
+            env.own[itemId] = copper and Yours(copper) or nil
             addon.Profit:Invalidate()
             return true
         end,
@@ -87,24 +121,19 @@ local function load(opts)
             for _, id in ipairs(env.realItems) do met[id] = Items:Facts(id) or false end
             names, nameless, waiting = addon.Profit.NameReader(met)
         end
-        local function PriceOf(id)
-            local house = addon.CharStore:Get().profitHouse
-            local own = env.yoursAt and house and env.yoursAt[house]
-            return (own and own[id]) or (env.prices or PRICES)[id] or { kind = "none", source = "none" }
-        end
         local result = E.Judge({
             mode = o.mode, minLeave = o.minLeave, cutPercent = 5, staleDays = 3,
-            recipes = RECIPES, judge = JUDGE,
+            recipes = RECIPES, judge = env.judge or JUDGE,
             price = PriceOf,
-            market = function() return { kind = "none", source = "none" } end,
+            market = function(id) return (env.sales or {})[id] or { kind = "none", source = "none" } end,
             facts = function(id) return { sell = SELL[id] or 0, bind = 0 } end,
             bound = function() return false end,
-            stock = STOCK,
+            stock = env.owned or STOCK,
         })
         local head = { mode = o.mode, minLeave = o.minLeave, book = { learned = #JUDGE }, loading = 0, names = names,
-            nameless = nameless, namelessSet = waiting,
+            nameless = nameless, namelessSet = waiting, scan = { time = NOW - 60, age = 0, now = NOW },
             sources = { auctionator = true }, todayCount = 4, marketCount = 4, yoursCount = 0 }
-        return result, head, STOCK
+        return result, head, env.owned or STOCK, {}
     end
     local tabState = addon.Profit.TabState
     addon.Profit.TabState = function(self, ...)
@@ -120,34 +149,61 @@ local function plain(text) return W.plain(text) end
 
 local function recipeRow(window, name)
     for i, row in ipairs(window.list.rows) do
-        if row.desc.kind == "recipe" and row.desc.text == name then return row, i end
+        if row.desc.kind == "entry" and row.desc.text == name then return row, i end
     end
 end
 
-local function openRecipes(window)
+local function recipeNames(window)
+    local out = {}
+    for _, row in ipairs(window.list.rows) do out[#out + 1] = row.desc.text end
+    return table.concat(out, ", ")
+end
+
+local function selected(window)
     local out = {}
     for _, row in ipairs(window.list.rows) do
-        if row.desc.kind == "recipe" and row.desc.toggle == "open" then out[#out + 1] = row.desc.text end
+        if row.desc.selected then out[#out + 1] = row.desc.text end
     end
     return table.concat(out, ",")
 end
 
-local function rowWithText(window, needle)
-    for i, row in ipairs(window.list.rows) do
-        local text = row.desc.text
-        if type(text) == "string" and text:find(needle, 1, true) then return row, i end
+local function reagent(window, name)
+    for i, row in ipairs(window.profitPanel.list.rows) do
+        if row.desc.text == name then return row, i end
     end
 end
 
-local function chipsText(window)
-    for _, row in ipairs(window.list.rows) do
-        if row.desc.kind == "chips" then
-            local list = {}
-            for i, c in ipairs(row.desc.chips) do list[i] = c.text .. " [" .. tostring(c.tag or "ok") .. "]" end
-            return table.concat(list, ", ")
-        end
+-- "Vendor pays 1g 15s; Reagents 1g; Profit 15s" of the boxes as drawn.
+local function sums(window)
+    local out = {}
+    for i, box in ipairs(window.profitPanel.sums.boxes) do
+        out[i] = plain(box.caption.text) .. " " .. plain(box.amount.text)
     end
+    return table.concat(out, "; ")
 end
+
+local function button(window)
+    local b = window.profitPanel.button
+    return b.text .. (b.enabled and "" or " (off)")
+end
+
+local function choose(env, name)
+    local row = assert(recipeRow(env.window, name), name .. " is not in the list")
+    env.ui.fire(row, "OnClick", "LeftButton")
+end
+
+local function typeNumber(env, text)
+    local box = env.window.profitPanel.stepper.box
+    box:SetFocus()
+    box:HighlightText()
+    if text == "" then box:erase() end
+    for key in text:gmatch(".") do box:type(key) end
+    return box
+end
+
+local function press(env) env.ui.fire(env.window.profitPanel.button, "OnClick") end
+
+local function order(env) return env.addon.ProfitOrder:Get("tailoring") end
 
 local function enter(ui, box, text)
     box:SetFocus()
@@ -155,40 +211,33 @@ local function enter(ui, box, text)
     ui.fire(box, "OnEnterPressed")
 end
 
-T.section("the head and the list on the reports' figures", function()
+T.section("as it opens", function()
     local env = load()
-    local window, head = env.window, env.window.profitHead
+    local window, head, panel = env.window, env.window.profitHead, env.window.profitPanel
     T.eq("the Profit tab shown", window.tab, "profit")
-    T.check("the head is built and shown", head ~= nil and head.shown)
+    T.check("the controls and the panel shown", head:IsVisible() and panel:IsVisible())
     T.eq("one judgement", env.judges, 1)
-    T.eq("known", head.known.text, "5 recipes you know")
-    T.eq("prices", head.prices.text, "Prices: Auctionator, today")
-    T.check("prices ticked", head.tick.shown)
-    T.eq("Sell to label", head.sellLabel.text, "Sell to")
-    T.eq("Sell to buttons", head.sell.buttons.vendor.text .. " / " .. head.sell.buttons.auction.text,
-        "Vendor - sure / Auction - if it sells")
-    T.eq("vendor selected", head.sell:GetSelected(), "vendor")
-    T.eq("Z label", head.minLabel.text, "A craft must leave at least")
-    T.eq("Z box", plain(head.minBox:GetText()), "10s")
-    T.eq("Z box width", head.minBox.width, 56)
-    T.eq("Z hint", head.minHint.text, "sets the pay at most figures")
-    T.eq("Sort label", head.sortLabel.text, "Sort by")
-    T.eq("Sort shows", head.sort.button.overrideText, "Leaves most")
-    T.eq("cost label", head.maxLabel.text, "Skip crafts that cost over")
-    T.eq("cost box empty", head.maxBox:GetText(), "")
-    T.eq("cost box width", head.maxBox.width, 56)
-    T.check("no notice in vendor mode", not head.notice.shown)
-    T.eq("list title", window.listTitle.title.text, "Your recipes - most profitable first")
-    T.check("list title counts", (window.listTitle.right.text or ""):find("earn", 1, true) ~= nil,
-        window.listTitle.right.text)
-    T.check("the head sits between the status line and the list title",
-        -head.points[1][5] >= 52 and -window.listTitle.points[1][5] == -head.points[1][5] + head.height)
-    local legs = recipeRow(window, "Wild Leather Leggings")
-    T.check("the leggings drawn", legs ~= nil)
-    T.eq("the first row is open on first show", openRecipes(window), "Wild Leather Leggings")
-    T.check("its reagent table", rowWithText(window, "16 Thick Leather") ~= nil)
-    T.check("a Today cell is a button with a house key",
-        rowWithText(window, "16 Thick Leather").desc.colButtons[2] ~= nil)
+    T.eq("the controls' words", table.concat({ head.sellLabel.text, head.sell.buttons.vendor.text,
+        head.sell.buttons.auction.text, head.minLabel.text, plain(head.minBox:GetText()), head.perCraft.text }, " | "),
+        "Sell to | Vendor | Auction | Min profit | 10s | per craft")
+    T.eq("Vendor selected", head.sell:GetSelected(), "vendor")
+    T.check("no list title", not window.listTitle.shown)
+    local titles = {}
+    for i, column in ipairs(head.titles.columns) do titles[i] = head.titles.cells[i].text.text end
+    T.eq("the titles", table.concat(titles, " | "), "Recipe | Cost | Vendor pays | Profit")
+    T.eq("the first row is the chosen one", selected(window), "Wild Leather Leggings")
+    T.eq("its name", panel.name.text, "Wild Leather Leggings")
+    T.eq("its icon", panel.icon.texture, "icon8212")
+    T.eq("one craft", panel.stepper:Get(), 1)
+    T.eq("the sums", sums(window), "Vendor pays 1g 15s 85c; Reagents 99s 98c; Profit 15s 87c")
+    T.eq("the button", button(window), "Add 1 to Shopping")
+    T.check("the reagents", reagent(window, "Thick Leather") and reagent(window, "Thick Hide"))
+    T.eq("nothing in the order", #order(env).picks, 0)
+    local tip = head.sell.buttons.auction
+    env.ui.fire(tip, "OnEnter")
+    T.check("Auction says what it counts", env.ui.tooltip:Text():find("Potential, not sure", 1, true) ~= nil,
+        env.ui.tooltip:Text())
+    T.check("without the word today", not env.ui.tooltip:Text():lower():find("today", 1, true))
 end)
 
 T.section("asked once per redraw, never on another tab", function()
@@ -206,7 +255,8 @@ T.section("asked once per redraw, never on another tab", function()
     before = env.tabStates
     window:Render()
     T.eq("not asked on Shopping", env.tabStates - before, 0)
-    T.check("the head hidden on Shopping", not window.profitHead.shown)
+    T.check("nothing of it on Shopping", not window.profitHead.shown and not window.profitPanel.shown)
+    T.eq("the list goes down to the bottom again", window.list.frame.points[2][5], 20)
     window.frame:Hide()
     env.ui.fire(window.tabs.buttons[3], "OnClick")
     before = env.tabStates
@@ -214,367 +264,535 @@ T.section("asked once per redraw, never on another tab", function()
     T.eq("not asked while hidden", env.tabStates - before, 0)
 end)
 
-T.section("Sell to judges once and redraws", function()
+T.section("choosing a recipe", function()
+    local env = load()
+    local window, panel = env.window, env.window.profitPanel
+    choose(env, "Wild Leather Vest")
+    T.eq("chosen", selected(window) .. " / " .. panel.name.text, "Wild Leather Vest / Wild Leather Vest")
+    T.eq("its figures", sums(window), "Vendor pays 80s 2c; Reagents 70s 28c; Profit 9s 74c")
+    window:Render()
+    T.eq("kept over a redraw", selected(window), "Wild Leather Vest")
+    T.eq("judged once in all", env.judges, 1)
+    -- its price rises: it loses money and goes into the fold, but stays chosen
+    env.prices = { [8153] = Today(9000) }
+    env.addon.Profit:Invalidate()
+    window:Render()
+    T.eq("still the chosen one", panel.name.text, "Wild Leather Vest")
+    -- its recipe is gone from the book
+    env.prices, env.judge = {}, { LEGGINGS, 9002 }
+    env.addon.Profit:Invalidate()
+    window:Render()
+    T.eq("gone from the list: the first one", selected(window) .. " / " .. panel.name.text,
+        window.list.rows[1].desc.text .. " / " .. window.list.rows[1].desc.text)
+    env.judge = {}
+    env.addon.Profit:Invalidate()
+    window:Render()
+    T.check("no recipe at all: no panel, no error", not panel.shown and window.profitHead.shown)
+    T.eq("a line instead", recipeNames(window), "No recipe can be judged.")
+end)
+
+T.section("the number of crafts", function()
+    local env = load()
+    local window, panel = env.window, env.window.profitPanel
+    local listRows, asked = window.list.rows, env.tabStates
+    local box = typeNumber(env, "5")
+    T.eq("5: the sums follow at once", sums(window), "Vendor pays 5g 79s 25c; Reagents 4g 99s 90c; Profit 79s 35c")
+    T.eq("5: the button", button(window), "Add 5 to Shopping")
+    typeNumber(env, "0")
+    T.eq("0 stays in the box", box.text, "0")
+    T.check("0: the figures stay", sums(window):find("^Vendor pays 5g 79s 25c") ~= nil, sums(window))
+    typeNumber(env, "")
+    T.eq("empty stays empty", box.text, "")
+    T.eq("empty: the figures stay", button(window), "Add 5 to Shopping")
+    box:type("5")
+    box:type("0")
+    T.eq("50", button(window) .. " / " .. box.text, "Add 50 to Shopping / 50")
+    T.check("50: the sums", sums(window):find("^Vendor pays 57g 92s 50c") ~= nil, sums(window))
+    T.check("still typing", box:HasFocus())
+    T.check("the list is not drawn again, nothing asked or judged", window.list.rows == listRows
+        and env.tabStates == asked and env.judges == 1)
+    choose(env, "Wild Leather Vest")
+    T.eq("the number goes with him to the next recipe", panel.stepper:Get() .. " " .. button(window),
+        "50 Add 50 to Shopping")
+    T.eq("in the box", box.text, "50")
+    env.ui.fire(panel.stepper.plus, "OnClick")
+    T.eq("[+]", button(window), "Add 51 to Shopping")
+    -- half typed when another recipe is chosen
+    typeNumber(env, "")
+    choose(env, "Wild Leather Leggings")
+    T.eq("a number half typed does not go on in the next recipe", box.text, "51")
+end)
+
+T.section("a redraw while something is typed", function()
+    local env = load()
+    local window, head, panel = env.window, env.window.profitHead, env.window.profitPanel
+    local box = typeNumber(env, "12")
+    window:Render()
+    box:type("3")
+    T.eq("the number goes on", box.text .. " " .. button(window), "123 Add 123 to Shopping")
+    typeNumber(env, "")
+    window:Render()
+    T.check("an empty number stays empty", box.text == "" and box:HasFocus())
+    box:ClearFocus()
+
+    local min = head.minBox
+    min:SetFocus()
+    min:HighlightText()
+    min:type("1")
+    min:type("5")
+    min:SetCursorPosition(1)
+    window:Render()
+    window:RenderTab()
+    T.eq("Min profit: text and cursor stay", min.text .. "@" .. min:GetCursorPosition(), "15@1")
+    T.check("and the keyboard", min:HasFocus())
+    min:ClearFocus()
+
+    env.ui.fire(reagent(window, "Thick Leather").colButtons[3], "OnClick", "LeftButton")
+    local price = panel.list.editBox
+    T.check("a price box", price ~= nil and price.shown and price:HasFocus())
+    price:HighlightText()
+    price:type("4")
+    price:type("s")
+    price:SetCursorPosition(1)
+    window:Render()
+    T.check("the price box is open after a redraw", panel.list:EditingCell() ~= nil and price:HasFocus())
+    T.eq("with text and cursor", price.text .. "@" .. price:GetCursorPosition(), "4s@1")
+    price:type("5")
+    T.eq("typing goes on", price.text, "45s")
+    typeNumber(env, "7")
+    T.eq("the panel redrawn for a number keeps no lost price box", env.judges, 1)
+end)
+
+T.section("Sell to and Min profit", function()
     local env = load()
     local window, head = env.window, env.window.profitHead
+    env.sales = { [8212] = Today(20000) }
     env.ui.fire(head.sell.buttons.auction, "OnClick")
-    T.eq("mode saved", env.addon.db.profile.profit.mode, "auction")
-    T.eq("one more judgement", env.judges, 2)
-    T.check("the notice shows", head.notice.shown)
-    T.check("the notice text", (head.noticeText.text or ""):find("Potential, not sure.", 1, true) == 1)
-    T.eq("notice box style", head.notice.style, "potential")
-    T.eq("auction sort options in the menu", #fakeui.openMenu(head.sort.button).radios, 3)
+    T.eq("saved", env.addon.db.profile.profit.mode, "auction")
+    T.eq("judged once", env.judges, 2)
+    local titles = {}
+    for i, column in ipairs(head.titles.columns) do titles[i] = column.text end
+    T.eq("auction titles", table.concat(titles, " | "), "Recipe | Cost | If sold | If unsold")
+    T.check("auction boxes", sums(window):find("^If sold ") ~= nil, sums(window))
     env.ui.fire(head.sell.buttons.vendor, "OnClick")
-    T.eq("back to vendor", env.addon.db.profile.profit.mode, "vendor")
-    T.check("notice gone", not head.notice.shown)
-end)
+    T.eq("back: judged once more", env.judges, 3)
 
-T.section("the order and the cost amount judge nothing", function()
-    local env = load()
-    local window, head = env.window, env.window.profitHead
-    local menu = fakeui.openMenu(head.sort.button)
-    T.eq("two orders in vendor mode", #menu.radios, 2)
-    T.check("leaves checked", menu.radios[1].isSelected() and not menu.radios[2].isSelected())
-    menu.radios[2].setSelected()
-    T.eq("sort saved", env.addon.db.profile.profit.sort, "return")
-    T.eq("title", window.listTitle.title.text, "Your recipes - best return first")
-    T.eq("Sort shows", head.sort.button.overrideText, "Best return")
-    T.eq("no judgement", env.judges, 1)
-
-    enter(env.ui, head.maxBox, "5000")
-    T.eq("cost amount saved", env.addon.db.profile.profit.maxCost, 5000)
-    T.check("counts name it", (window.listTitle.right.text or ""):find("over 50s", 1, true) ~= nil,
-        window.listTitle.right.text)
-    T.eq("box shows it as the view writes money", plain(head.maxBox:GetText()), "50s")
-    enter(env.ui, head.maxBox, "0")
-    T.eq("0 refused", env.addon.db.profile.profit.maxCost, 5000)
-    T.eq("old text back", plain(head.maxBox:GetText()), "50s")
-    enter(env.ui, head.maxBox, "abc")
-    T.eq("abc refused", env.addon.db.profile.profit.maxCost, 5000)
-    enter(env.ui, head.maxBox, "  ")
-    T.eq("empty clears", env.addon.db.profile.profit.maxCost, nil)
-    T.eq("box empty", head.maxBox:GetText(), "")
-    T.eq("still no judgement", env.judges, 1)
-end)
-
-T.section("the amount a craft must leave", function()
-    local env = load()
-    local head = env.window.profitHead
-    enter(env.ui, head.minBox, "5s")
-    T.eq("saved", env.addon.db.profile.profit.minLeave, 500)
-    T.eq("judged again", env.judges, 2)
-    T.eq("box", plain(head.minBox:GetText()), "5s")
+    enter(env.ui, head.minBox, "20s")
+    T.eq("saved in copper", env.addon.db.profile.profit.minLeave, 2000)
+    T.eq("judged once", env.judges, 4)
     enter(env.ui, head.minBox, "abc")
-    T.eq("refused", env.addon.db.profile.profit.minLeave, 500)
-    T.eq("old text back", plain(head.minBox:GetText()), "5s")
-    T.eq("no judgement for a refused text", env.judges, 2)
+    T.eq("refused: kept", env.addon.db.profile.profit.minLeave, 2000)
+    T.eq("refused: not judged", env.judges, 4)
+    T.eq("the box shows the amount again", plain(head.minBox:GetText()), "20s")
     enter(env.ui, head.minBox, "0")
-    T.eq("0 allowed", env.addon.db.profile.profit.minLeave, 0)
-    T.eq("box 0", plain(head.minBox:GetText()), "0c")
+    T.eq("nothing is allowed", env.addon.db.profile.profit.minLeave, 0)
 end)
 
-T.section("one row open at a time, the first only until a hand click", function()
+T.section("the titles sort", function()
     local env = load()
-    local window = env.window
-    local vest = recipeRow(window, "Wild Leather Vest")
-    env.ui.fire(vest, "OnClick", "LeftButton")
-    T.eq("the vest opened, the leggings closed", openRecipes(window), "Wild Leather Vest")
-    T.eq("no judgement", env.judges, 1)
-    vest = recipeRow(window, "Wild Leather Vest")
-    env.ui.fire(vest, "OnClick", "LeftButton")
-    T.eq("closed by hand", openRecipes(window), "")
-    window:Render()
-    T.eq("the first does not open again", openRecipes(window), "")
-    env.addon.db.profile.profit.sort = "return"
-    window:Render()
-    T.eq("nor after another order", openRecipes(window), "")
-    local legs = recipeRow(window, "Wild Leather Leggings")
-    env.ui.fire(legs.chevron, "OnClick", "LeftButton")
-    T.eq("the chevron opens", openRecipes(window), "Wild Leather Leggings")
-    T.eq("open follows the recipe", window.profitUi.open, 10572)
+    local window, cells = env.window, env.window.profitHead.titles.cells
+    env.ui.fire(cells[2], "OnClick")
+    T.eq("saved", env.addon.db.profile.profit.sort, "cost")
+    T.eq("lowest cost first", window.list.rows[1].desc.text, "Fixed Belt")
+    env.ui.fire(cells[3], "OnClick")
+    T.eq("saved: sale", env.addon.db.profile.profit.sort, "sale")
+    T.eq("highest first", window.list.rows[1].desc.text, "Wild Leather Leggings")
+    env.ui.fire(cells[1], "OnClick")
+    T.eq("the name does not sort", env.addon.db.profile.profit.sort, "sale")
+    T.eq("nothing judged", env.judges, 1)
+    T.eq("the chosen recipe stays", window.profitPanel.name.text, "Wild Leather Leggings")
 end)
 
 T.section("folds", function()
     local env = load()
     local window = env.window
-    local function foldRow()
-        for _, row in ipairs(window.list.rows) do
-            if row.desc.kind == "group" and row.desc.fold then return row end
-        end
+    local function fold()
+        for _, row in ipairs(window.list.rows) do if row.desc.fold == "lose" then return row end end
     end
-    local fold = foldRow()
-    T.check("a fold head", fold ~= nil)
-    local name = fold.desc.fold
-    local count = #window.list.rows
-    env.ui.fire(fold, "OnClick", "LeftButton")
-    T.eq("opened", window.profitUi.folds[name], true)
-    T.check("more rows", #window.list.rows > count)
-    env.ui.fire(foldRow(), "OnClick", "LeftButton")
-    T.eq("closed again", window.profitUi.folds[name], false)
-    T.eq("as before", #window.list.rows, count)
-    T.eq("no judgement", env.judges, 1)
+    local before = #window.list.rows
+    T.check("a fold for what loses money", fold() ~= nil, recipeNames(window))
+    env.ui.fire(fold(), "OnClick", "LeftButton")
+    T.check("opened", #window.list.rows > before)
+    env.ui.fire(fold(), "OnClick", "LeftButton")
+    T.eq("closed", #window.list.rows, before)
+    T.eq("nothing judged", env.judges, 1)
 end)
 
-T.section("the number of crafts", function()
+T.section("the shopping order", function()
     local env = load()
+    local window, panel = env.window, env.window.profitPanel
+    window.profitUi.ways = { [8172] = "buy", [77] = "buy" }
+    env.own[8172] = Yours(900)
+    env.addon.Profit:Invalidate()
+    window:Render()
+    env.judges = 1
+    typeNumber(env, "50")
+    local typing = typeNumber(env, "")
+    press(env)
+    local pick = order(env).picks[1]
+    T.eq("added with the number that counted", pick and (pick.id .. " x" .. pick.n .. " " .. pick.mode),
+        LEGGINGS .. " x50 vendor")
+    T.check("with its plan", pick and pick.plan and pick.plan.id == LEGGINGS)
+    T.eq("the ways shown go with it", order(env).ways[8172], window.profitPanel.data.ways[8172])
+    T.eq("and are his order's now", window.profitUi.ways[8172], nil)
+    T.eq("another item's way stays", window.profitUi.ways[77], "buy")
+    T.eq("Shopping will show the order", window.shoppingView, "order")
+    T.eq("the button", button(window), "In Shopping (off)")
+    T.eq("the box shows the number", typing.text, "50")
+    T.eq("the list says it", recipeRow(window, "Wild Leather Leggings").desc.suffix, "x50")
+    press(env)
+    T.eq("pressed again: nothing", #order(env).picks, 1)
+
+    typeNumber(env, "30")
+    T.eq("another number", button(window), "Set to 30")
+    press(env)
+    T.eq("set", order(env).picks[1].n .. " " .. button(window), "30 In Shopping (off)")
+    T.eq("nothing judged so far", env.judges, 1)
+
+    env.prices = { [4304] = Today(450) }
+    env.addon.Profit:Invalidate()
+    window:Render()
+    T.eq("prices moved", button(window), "Update max prices")
+    local old = order(env).picks[1].plan
+    press(env)
+    T.check("a new plan", not env.addon.ProfitPlan.Same(old, order(env).picks[1].plan))
+    T.eq("done", button(window), "In Shopping (off)")
+    T.eq("the number stays", order(env).picks[1].n, 30)
+
+    -- the number changed on the other tab
+    env.addon.ProfitOrder:SetCount("tailoring", LEGGINGS, 12)
+    window:Render()
+    T.eq("the panel follows the order", panel.stepper.box.text .. " " .. button(window), "12 In Shopping (off)")
+    choose(env, "Wild Leather Vest")
+    T.eq("a recipe not in the order: the number typed last", button(window), "Add 30 to Shopping")
+    choose(env, "Wild Leather Leggings")
+    T.eq("one in the order: its own", button(window), "In Shopping (off)")
+
+    -- a refusal changes nothing
+    choose(env, "Wild Leather Vest")
+    local add, redraws = env.addon.ProfitOrder.Add, 0
+    env.addon.ProfitOrder.Add = function() return false end
+    window.shoppingView = nil
+    local render = window.RenderTab
+    window.RenderTab = function(...) redraws = redraws + 1 return render(...) end
+    press(env)
+    T.check("refused: nothing", window.shoppingView == nil and redraws == 0 and button(window) == "Add 30 to Shopping")
+    env.addon.ProfitOrder.Add = add
+    press(env)
+    T.eq("added: one redraw", redraws, 1)
+end)
+
+T.section("make or buy", function()
+    local env = load()
+    env.prices = { [8172] = Today(990) }
+    env.addon.Profit:Invalidate()
+    env.window:Render()
     local window = env.window
-    local row = rowWithText(window, "Crafts")
-    T.eq("one craft at first", row.input:GetText(), "1")
-    enter(env.ui, row.input, "10")
-    T.eq("kept for the recipe", window.profitUi.crafts[10572], 10)
-    T.eq("chips of ten", chipsText(window),
-        "160 Thick Leather [buy 60], 20 Wildvine [buy 20], 20 Thick Hide [buy 20], 20 Deeprock Salt [buy 2]")
-    T.eq("box shows 10", rowWithText(window, "Crafts").input:GetText(), "10")
-    for _, bad in ipairs({ "0", "10000", "2.5", "abc", "1e3", "0x10", "+5", "-1" }) do
-        enter(env.ui, rowWithText(window, "Crafts").input, bad)
-        T.eq(bad .. " refused", window.profitUi.crafts[10572], 10)
-    end
-    enter(env.ui, rowWithText(window, "Crafts").input, "9999")
-    T.eq("9999 taken", window.profitUi.crafts[10572], 9999)
-    T.eq("no judgement", env.judges, 1)
+    local judged = env.judges
+    local function way() return plain(reagent(window, "Cured Thick Hide").desc.cols[2]) end
+    local function switch() env.ui.fire(reagent(window, "Cured Thick Hide").colPlates[2], "OnClick", "LeftButton") end
+    T.eq("made, as it is cheaper", way(), "make 2")
+    switch()
+    T.eq("bought", way(), "buy 2")
+    T.eq("kept for the session", window.profitUi.ways[8172], "buy")
+    T.eq("not in an order", order(env).ways[8172], nil)
+    window:Render()
+    T.eq("over a redraw too", way(), "buy 2")
+    press(env)
+    T.eq("added so", order(env).ways[8172], "buy")
+    switch()
+    T.eq("in the order: the order's way", way() .. " " .. order(env).ways[8172], "make 2 make")
+    T.eq("not the session's", window.profitUi.ways[8172], nil)
+    T.eq("nothing judged", env.judges, judged)
 end)
 
 T.section("a price of your own", function()
     local env = load()
-    local window = env.window
-    local row, index = rowWithText(window, "16 Thick Leather")
-    env.ui.fire(row.colButtons[2], "OnClick", "LeftButton")
-    local r, c = window.list:EditingCell()
-    T.eq("editing the Today cell", tostring(r) .. "," .. tostring(c), index .. ",2")
-    local box = window.list.editBox
-    T.eq("holding today's price", plain(box:GetText()), "4s 99c")
-    enter(env.ui, box, "4s 50c")
-    T.eq("set", #env.yours == 1 and (env.yours[1].itemId .. "=" .. tostring(env.yours[1].copper)), "4304=450")
+    local window, panel = env.window, env.window.profitPanel
+    local function open(name) env.ui.fire(reagent(window, name).colButtons[3], "OnClick", "LeftButton") end
+    open("Thick Leather")
+    T.eq("the box holds the price", plain(panel.list.editBox.text), "4s 99c")
+    enter(env.ui, panel.list.editBox, "4s 50c")
+    T.eq("set once", #env.yours .. " " .. env.yours[1].itemId .. " " .. env.yours[1].copper, "1 4304 450")
     T.eq("judged once", env.judges, 2)
-    T.eq("box closed", window.list:EditingCell(), nil)
+    T.eq("shown", plain(reagent(window, "Thick Leather").desc.cols[3]), "4s 50c")
+    T.check("as his own", (reagent(window, "Thick Leather").desc.colSubs[3] or ""):find("yours", 1, true) ~= nil)
+    T.eq("no box left", panel.list:EditingCell(), nil)
 
-    row = rowWithText(window, "16 Thick Leather")
-    env.ui.fire(row.colButtons[2], "OnClick", "LeftButton")
-    enter(env.ui, window.list.editBox, "")
-    T.eq("empty clears", #env.yours == 2 and (env.yours[2].itemId .. "=" .. tostring(env.yours[2].copper)), "4304=nil")
+    open("Thick Leather")
+    enter(env.ui, panel.list.editBox, "0")
+    T.eq("0 refused: not judged", env.judges, 2)
+    local _, at = reagent(window, "Thick Leather")
+    local line = panel.list.rows[at + 1].desc
+    T.eq("a red line under the item", line.kind .. " " .. line.text, "line a price must be more than 0c")
+    window:Render()
+    T.check("gone at the next redraw", panel.list.rows[at + 1].desc.kind ~= "line")
+    open("Thick Leather")
+    enter(env.ui, panel.list.editBox, "")
+    T.eq("empty clears it", tostring(env.yours[2].copper) .. " " .. plain(reagent(window, "Thick Leather").desc.cols[3]),
+        "nil 4s 99c")
 
-    row = rowWithText(window, "16 Thick Leather")
-    env.ui.fire(row.colButtons[2], "OnClick", "LeftButton")
-    local judges = env.judges
-    enter(env.ui, window.list.editBox, "abc")
-    T.eq("abc: no price set", #env.yours, 2)
-    T.eq("abc: no judgement", env.judges, judges)
-    local red, at = rowWithText(window, "did not understand 'abc'")
-    T.check("a red line", red ~= nil and red.desc.color[1] == 1 and red.desc.color[2] < 0.5)
-    local _, tableEnd = rowWithText(window, "16 Thick Leather")
-    local lastCols = 0
-    for i, rr in ipairs(window.list.rows) do if rr.desc.kind == "cols" then lastCols = i end end
-    T.check("under the table", at and tableEnd and at == lastCols + 1, tostring(at) .. " after " .. lastCols)
-    T.eq("in the card", red and red.desc.card, "profit:10572")
-    fakeui.openMenu(window.profitHead.sort.button).radios[2].setSelected()
-    T.check("gone at the next redraw", rowWithText(window, "did not understand") == nil)
+    -- an item nobody sells: the box starts empty
+    env.prices = { [9102] = PInfo("none", nil, "none") }
+    env.addon.Profit:Invalidate()
+    window:Render()
+    env.addon.ProfitTab:OnRow(window, 9001)
+    open("Auction Dye")
+    T.eq("no price: an empty box", panel.list.editBox.text, "")
+    enter(env.ui, panel.list.editBox, "50c")
+    T.eq("and it counts", plain(reagent(window, "Auction Dye").desc.cols[3]), "50c")
 end)
 
--- Prices, bags and item data redraw the tab at any moment: what is being typed stays.
-T.section("a redraw while a number is typed", function()
+T.section("prices as the window reads them", function()
     local env = load()
-    local window = env.window
-    env.ui.fire(rowWithText(window, "16 Thick Leather").colButtons[2], "OnClick", "LeftButton")
-    window.list.editBox:type("1")
-    window:Refresh()
-    window.list.editBox:type("2s")
-    T.eq("the price goes on where it was", window.list.editBox:GetText(), "12s")
-    window.list.editBox:SetCursorPosition(1)
-    window:Refresh()
-    window.list.editBox:type("5")
-    T.eq("at the cursor", window.list.editBox:GetText(), "152s")
-    env.ui.fire(window.list.editBox, "OnEnterPressed")
-    T.eq("and is the price saved", env.yours[1] and env.yours[1].copper, 15200)
-
-    env.ui.fire(rowWithText(window, "16 Thick Leather").colButtons[2], "OnClick", "LeftButton")
-    window:Refresh()
-    window.list.editBox:type("3s")
-    T.eq("nothing typed yet: the first key still replaces the price", window.list.editBox:GetText(), "3s")
-    env.ui.fire(window.list.editBox, "OnEscapePressed")
-
-    local box = rowWithText(window, "Crafts").input
-    box:SetFocus()
-    box:type("2")
-    window:Refresh()
-    box = rowWithText(window, "Crafts").input
-    T.check("the Crafts box keeps the keyboard", box:HasFocus())
-    box:type("5")
-    T.eq("and what was typed", box:GetText(), "25")
-    T.eq("not taken before Enter", window.profitUi.crafts[10572], nil)
-    env.ui.fire(box, "OnEnterPressed")
-    T.eq("taken with Enter", window.profitUi.crafts[10572], 25)
-    box = rowWithText(window, "Crafts").input
-    T.check("the box is done", not box:HasFocus() and box:GetText() == "25", box:GetText())
-    box:SetFocus()
-    box:type("9")
-    env.ui.fire(box, "OnEscapePressed")
-    window:Refresh()
-    T.eq("Escape: nothing comes back", rowWithText(window, "Crafts").input:GetText(), "25")
-    box = rowWithText(window, "Crafts").input
-    box:SetFocus()
-    box:type("9")
-    env.addon.ProfitTab:OnRow(window, 10544)
-    box = rowWithText(window, "Crafts").input
-    T.check("another recipe's card: not carried over", box:GetText() == "1" and not box:HasFocus(), box:GetText())
+    env.prices = { [8153] = Today(33, 2), }
+    env.addon.Profit:Invalidate()
+    env.window:Render()
+    local vine, day = reagent(env.window, "Wildvine").desc, env.addon.ProfitView.DayText(NOW, 2)
+    T.eq("an older day under the price", plain(vine.cols[3]) .. " " .. vine.colSubs[3]:gsub("|c%x%x%x%x%x%x%x%x", "")
+        :gsub("|r", ""), "33c " .. day)
+    T.check("the note names it", env.window.profitPanel.note.shown
+        and env.window.profitPanel.note.text:find("price of ", 1, true) == 1, env.window.profitPanel.note.text)
 end)
 
-T.section("a refused price whose card is not shown: the list's first row", function()
-    local env = load()
-    local window = env.window
-    env.addon.ProfitTab:CommitPrice(window, 99999, "abc")
-    local first = window.list.rows[1].desc
-    T.eq("first row", first.text, "did not understand 'abc'")
-    T.check("red, in no card", first.color[1] == 1 and first.card == nil)
+T.section("no house key: no price to type", function()
+    local env = load({ house = false })
+    local cell = reagent(env.window, "Thick Leather").desc.colButtons[3]
+    T.check("the cell does nothing", not (cell and cell.onClick))
 end)
 
-T.section("each profession keeps its own list state", function()
+T.section("each profession keeps its own", function()
     local env = load()
     local window = env.window
+    choose(env, "Wild Leather Vest")
+    typeNumber(env, "5")
+    env.ui.fire(reagent(window, "Thick Leather").colButtons[3], "OnClick", "LeftButton")
     local function switch(key)
         env.line = key
         window:Update(W.path({ professionKey = key, profession = key, steps = {}, gaps = {}, totalCost = 0,
             nothingLeft = true, actualSkill = 300, currentSkill = 300 }))
     end
-    local function foldOpen()
-        for _, row in ipairs(window.list.rows) do
-            if row.desc.kind == "group" and row.desc.fold and row.desc.toggle == "open" then return row.desc.fold end
-        end
-    end
-    -- Tailoring: the vest opened by hand, a fold open, a refused price, a price box open.
-    env.ui.fire(recipeRow(window, "Wild Leather Vest"), "OnClick", "LeftButton")
-    for _, row in ipairs(window.list.rows) do
-        if row.desc.kind == "group" and row.desc.fold then env.ui.fire(row, "OnClick", "LeftButton"); break end
-    end
-    local fold = foldOpen()
-    T.check("tailoring: a fold open", fold ~= nil)
-    local row = rowWithText(window, "12 Thick Leather")
-    env.ui.fire(row.colButtons[2], "OnClick", "LeftButton")
-    enter(env.ui, window.list.editBox, "abc")
-    T.check("tailoring: the red line", rowWithText(window, "did not understand") ~= nil)
-    row = rowWithText(window, "12 Thick Leather")
-    env.ui.fire(row.colButtons[2], "OnClick", "LeftButton")
-    window.list.editBox:SetText("4s")
-    T.check("tailoring: a box open", window.list:EditingCell() ~= nil)
-    env.addon.ProfitTab:CommitPrice(window, 99999, "xyz")   -- a red line waiting for the next redraw
-
     switch("alchemy")
-    T.eq("alchemy shown", window:ProfitProfession(), "alchemy")
-    T.eq("alchemy: its first row open", openRecipes(window), "Wild Leather Leggings")
-    T.eq("alchemy: no fold open", foldOpen(), nil)
-    T.eq("alchemy: no box open", window.list:EditingCell(), nil)
-    T.check("alchemy: no red line", rowWithText(window, "did not understand") == nil)
-
+    T.eq("another: its first recipe", window.profitPanel.name.text, "Wild Leather Leggings")
+    T.eq("and one craft", window.profitPanel.stepper:Get(), 1)
+    T.eq("its box", window.profitPanel.stepper.box.text, "1")
+    T.eq("no price box", window.profitPanel.list:EditingCell(), nil)
     switch("tailoring")
-    T.eq("tailoring again: the vest open", openRecipes(window), "Wild Leather Vest")
-    T.eq("tailoring again: its fold open", foldOpen(), fold)
-    T.eq("tailoring again: no box open", window.list:EditingCell(), nil)
-    T.check("tailoring again: no red line", rowWithText(window, "did not understand") == nil)
+    T.eq("back: the one chosen, with its number", window.profitPanel.name.text .. " " .. window.profitPanel.stepper:Get(),
+        "Wild Leather Vest 5")
+    T.eq("the price box is not opened again", window.profitPanel.list:EditingCell(), nil)
+    T.check("two states", window.profitUis.alchemy ~= nil and window.profitUis.tailoring == window.profitUi)
 end)
 
 T.section("the status line on the Profit tab and on the others", function()
     local env = load()
-    local window, head = env.window, env.window.profitHead
-    T.check("Profit: the window's status hidden", not window.status.shown)
-    T.check("Profit: the count on the status line", head.known.points[1][2] == window.body
-        and head.known.points[1][5] == -38 and head.known.shown)
-    T.check("Profit: the prices on it too", head.prices.points[1][2] == window.body and head.prices.points[1][5] == -38)
-    T.check("Profit: no More options switch", not window.moreBtn.shown)
+    local window = env.window
+    T.check("hidden on Profit", not window.status.shown)
     env.ui.fire(window.tabs.buttons[2], "OnClick")
-    T.check("Shopping: the status line back", window.status.shown)
-    T.check("Shopping: the head hidden", not head:IsVisible())
+    T.check("shown on Shopping", window.status.shown)
     env.ui.fire(window.tabs.buttons[3], "OnClick")
-    env.requirement = "noAddon"
-    env.addon.Profit:Invalidate()
-    window:Render()
-    T.check("a notice: the status line hidden too", not window.status.shown and not head:IsVisible())
-    T.check("a notice: nothing clickable on the line", not window.moreBtn.shown)
+    T.check("hidden again", not window.status.shown and window.profitPanel.shown)
 end)
 
 T.section("no profession: nothing of an old judgement stays", function()
     local env = load()
-    local window = env.window
-    T.check("a state at first", window.profitState ~= nil)
-    env.line = nil   -- no profession window line any more
-    window:ProfitRows()
-    T.eq("state cleared", window.profitState, nil)
-    T.eq("prefs cleared", window.profitPrefs, nil)
+    env.line = nil
+    env.window.ProfitProfession = function() return nil end
+    env.window.tab = "profit"
+    local rows = env.window:ProfitRows()
+    env.window:Layout()
+    T.eq("no rows", #rows, 0)
+    T.check("no state, nothing shown", env.window.profitState == nil and not env.window.profitHead.shown
+        and not env.window.profitPanel.shown)
 end)
 
-T.section("no house key: no cell is a button", function()
-    local env = load({ house = false })
-    local row = rowWithText(env.window, "16 Thick Leather")
-    T.check("no button", row and not (row.desc.colButtons and row.desc.colButtons[2]))
-end)
-
--- At the smallest size every text of the head has its room, nothing overlaps
--- on a row, nothing leaves the window, and the list keeps 200.
-local function checkFit(env, label)
-    local window, head = env.window, env.window.profitHead
-    local width = window.frame:GetWidth()
-    local Widgets = env.addon.Widgets
-    for name, span in pairs(head.spans) do
-        if span.region and span.region.shown ~= false then
-            if span.text then
-                local need = Widgets.OneLineWidth(span.region)
-                T.check(label .. ": " .. name .. " has its room", (span.region.width or 0) >= need,
-                    tostring(span.region.width) .. " < " .. need)
-            end
-            T.check(label .. ": " .. name .. " inside the window", span.left >= 12 and span.right <= width - 12,
-                span.left .. "-" .. span.right)
-        end
-    end
-    for a, sa in pairs(head.spans) do
-        for b, sb in pairs(head.spans) do
-            if a < b and sa.row == sb.row and sa.region.shown ~= false and sb.region.shown ~= false then
-                T.check(label .. ": " .. a .. " and " .. b .. " apart", sa.right <= sb.left or sb.right <= sa.left,
-                    sa.left .. "-" .. sa.right .. " / " .. sb.left .. "-" .. sb.right)
-            end
-        end
-    end
-    local top = -window.list.frame.points[1][5]
-    T.check(label .. ": the list keeps 200", window.frame:GetHeight() - top - 20 >= 200,
-        window.frame:GetHeight() - top - 20)
-end
-
-T.section("the smallest window", function()
+T.section("states without a list", function()
     local env = load()
     local window = env.window
-    T.eq("460 wide", window.frame:GetWidth(), 460)
-    window.frame:SetHeight(660)
+    local function only(text)
+        T.eq("one line: " .. text, recipeNames(window), text)
+        T.check("no titles, no controls, no panel", not window.profitHead.shown and not window.profitPanel.shown)
+    end
+    env.requirement = "noAddon"
+    env.addon.Profit:Invalidate()
     window:Render()
-    checkFit(env, "vendor")
-    env.ui.fire(window.profitHead.sell.buttons.auction, "OnClick")
-    env.addon.db.profile.profit.maxCost = 1234567
+    only(env.addon.GuideText.RequirementNotice("noAddon"))
+    T.eq("a click on nothing does nothing", pcall(env.addon.ProfitTab.OnButton, env.addon.ProfitTab, window), true)
+    env.requirement = nil
+    env.addon.Profit.Judgement = function() error("boom", 0) end
+    env.addon.Profit:Invalidate()
     window:Render()
-    checkFit(env, "auction")
+    only("The profit list could not be worked out: boom. Run /lp diag profit and paste what it shows.")
 end)
 
 T.section("combat hides it with the window", function()
     local env = load()
     local window = env.window
     env.ui.event("PLAYER_REGEN_DISABLED")
-    env.ui.combat = true
-    T.check("hidden", not window.frame.shown)
-    T.check("its head is not visible", not window.profitHead:IsVisible())
-    env.ui.combat = false
+    T.check("hidden in combat", not window.profitHead:IsVisible() and not window.profitPanel:IsVisible())
     env.ui.event("PLAYER_REGEN_ENABLED")
-    T.check("back", window.frame.shown and window.profitHead:IsVisible())
+    T.check("back", window.profitHead:IsVisible() and window.profitPanel:IsVisible())
 end)
 
 T.section("Classic: nothing of it", function()
     local env = load({ family = "classic" })
     T.eq("Classic: no Profit tab", env.window.tab, "path")
-    T.eq("Classic: no head built", env.window.profitHead, nil)
+    T.check("Classic: nothing built", env.window.profitHead == nil and env.window.profitPanel == nil)
     T.eq("Classic: nothing judged", env.judges, 0)
 end)
 
-T.section("a notice instead of a list", function()
+-- Where things are --------------------------------------------------------------------
+
+-- The rectangle of a region from its anchors: left, top, right, bottom, downwards from
+-- the window's top left corner.
+local function Rect(region, frame)
+    if region == frame then return 0, 0, frame.width, frame.height end
+    local left, right, top, bottom, midX, midY
+    for _, point in ipairs(region.points) do
+        local at, to, toAt, x, y = point[1], point[2], point[3], point[4], point[5]
+        if type(to) ~= "table" then to, toAt, x, y = region.parent, at, to, toAt end
+        local l, t, r, b = Rect(to, frame)
+        if at == "ALL" then return l, t, r, b end
+        toAt, x, y = toAt or at, x or 0, y or 0
+        local px = toAt:find("LEFT") and l or toAt:find("RIGHT") and r or (l + r) / 2
+        local py = toAt:find("TOP") and t or toAt:find("BOTTOM") and b or (t + b) / 2
+        px, py = px + x, py - y
+        if at:find("LEFT") then left = px elseif at:find("RIGHT") then right = px else midX = px end
+        if at:find("TOP") then top = py elseif at:find("BOTTOM") then bottom = py else midY = py end
+    end
+    if #region.points == 0 then left, top = Rect(region.parent, frame) end   -- a scrolled list's content
+    local width, height = region.width or 0, region.height or 0
+    if region.kind == "FontString" and height == 0 then height = 12 end
+    if not left then left = right and right - width or midX - width / 2 end
+    if not right then right = left + width end
+    if not top then top = bottom and bottom - height or midY - height / 2 end
+    if not bottom then bottom = top + height end
+    return left, top, right, bottom
+end
+
+local function Whole(fs) return fs.width == nil or fs.width >= fs:GetUnboundedStringWidth() end
+
+local function CheckLayout(name, window)
+    local frame, head, panel = window.frame, window.profitHead, window.profitPanel
+    local bad = {}
+    local function Apart(parts, l, t, r, b)
+        local rects = {}
+        for i, part in ipairs(parts) do
+            local x1, y1, x2, y2 = Rect(part[2], frame)
+            rects[i] = { x1, y1, x2, y2 }
+            if x1 < l or y1 < t or x2 > r or y2 > b then
+                bad[#bad + 1] = string.format("%s outside (%d,%d,%d,%d)", part[1], x1, y1, x2, y2)
+            end
+            for j = 1, i - 1 do
+                local o = rects[j]
+                if x1 < o[3] and o[1] < x2 and y1 < o[4] and o[2] < y2 then
+                    bad[#bad + 1] = part[1] .. " over " .. parts[j][1]
+                end
+            end
+        end
+    end
+    Apart({ { "sell label", head.sellLabel }, { "sell", head.sell.frame }, { "min label", head.minLabel },
+        { "min box", head.minBox }, { "per craft", head.perCraft }, { "titles", head.titles },
+        { "list box", window.listBox }, { "panel", panel } }, 0, 24, frame.width, frame.height)
+    local parts = { { "icon", panel.icon }, { "name", panel.name }, { "craft", panel.craftLabel },
+        { "stepper", panel.stepper }, { "reagent titles", panel.titles }, { "reagents", panel.list.frame },
+        { "button", panel.button } }
+    if panel.note.shown then parts[#parts + 1] = { "note", panel.note } end
+    for i, box in ipairs(panel.sums.boxes) do parts[#parts + 1] = { "box " .. i, box.frame } end
+    Apart(parts, Rect(panel, frame))
+    -- the resize grip's corner
+    local _, _, right, bottom = Rect(panel, frame)
+    if right > frame.width - 20 and bottom > frame.height - 20 then bad[#bad + 1] = "panel over the grip" end
+    local _, top, _, low = Rect(window.list.frame, frame)
+    if low - top < 110 then bad[#bad + 1] = "only " .. (low - top) .. " of list" end
+    -- no figure cut
+    local function Figures(texts, what)
+        for i, fs in ipairs(texts) do
+            if fs.shown ~= false and not Whole(fs) then bad[#bad + 1] = what .. " " .. i .. " cut: " .. fs.text end
+        end
+    end
+    for _, row in ipairs(window.list.rows) do if row.desc.kind == "entry" then Figures(row.cells, "cell") end end
+    for _, row in ipairs(panel.list.rows) do if row.desc.kind == "cols" then Figures(row.cols, "figure") end end
+    for _, box in ipairs(panel.sums.boxes) do
+        Figures({ box.amount }, "sum")
+        for _, note in ipairs(box.notes) do Figures({ note.amount }, "note") end
+    end
+    for _, titles in ipairs({ head.titles, panel.titles }) do
+        for i, column in ipairs(titles.columns) do
+            local cell = titles.cells[i]
+            if cell.text:GetUnboundedStringWidth() > cell.width then bad[#bad + 1] = "title cut: " .. column.text end
+        end
+    end
+    T.eq(name, table.concat(bad, "; "), "")
+end
+
+-- Is every title right over its column?
+local function CheckColumns(name, window)
+    local frame, wrong = window.frame, {}
+    local function Compare(titles, row, texts, spansFrom)
+        for i = 2, #titles.columns do
+            local _, _, titleRight = Rect(titles.cells[i], frame)
+            local _, _, right = Rect(texts[i - 1], frame)
+            -- (a ticked number stands left of its tick)
+            if titleRight ~= right and not (spansFrom and spansFrom[i - 1]) then
+                wrong[#wrong + 1] = titles.columns[i].text .. " " .. titleRight .. "/" .. right
+            end
+        end
+    end
+    Compare(window.profitHead.titles, window.list.rows[1], window.list.rows[1].cells)
+    for _, row in ipairs(window.profitPanel.list.rows) do
+        if row.desc.kind == "cols" then
+            Compare(window.profitPanel.titles, row, row.cols, row.desc.colChecks)
+        end
+    end
+    T.eq(name, table.concat(wrong, "; "), "")
+end
+
+T.section("the smallest window, every combination", function()
     local env = load()
-    env.requirement = "noAddon"
+    env.prices = { [8172] = Today(990) }
     env.addon.Profit:Invalidate()
+    local window = env.window
+    window.frame:SetSize(460, 660)
+    window:Render()
+    for _, id in ipairs({ LEGGINGS, COAT }) do
+        for _, n in ipairs({ 1, 9999 }) do
+            env.addon.ProfitTab:OnRow(window, id)
+            env.addon.ProfitTab:OnCount(window, n)
+            for _, note in ipairs({ false, "price of Cured Thick Hide is from 21 Dec" }) do
+                window.profitPanel.data.note = note or nil
+                window.profitPanel.note:SetText(note or "")
+                window:Layout()
+                local name = string.format("recipe %d, %d crafts, %s", id, n, note and "a note" or "no note")
+                CheckLayout(name, window)
+                CheckColumns(name .. ": the titles over the columns", window)
+            end
+        end
+    end
+    T.check("nine reagents: the panel's list scrolls", window.profitPanel.list.content.height
+        >= window.profitPanel.list.frame.height)
+    T.check("names give way to figures", window.profitPanel.name.width > 0)
+    env.addon.db.profile.profit.mode = "auction"
+    env.sales = { [8212] = Today(20000), [9203] = Today(1234567) }
+    window:Render()
+    CheckLayout("at auction, 9999 crafts", window)
+    CheckColumns("at auction: the titles over the columns", window)
+    window.frame:SetSize(640, 900)
+    window:Render()
+    CheckLayout("the largest window", window)
+end)
+
+T.section("the planning view", function()
+    local env = load()
+    env.playerSkill, env.playerCap = 300, 300
+    env.window:OpenPlanning("tailoring")
+    T.eq("Profit there too", env.window.tab, "profit")
+    env.window.frame:SetSize(460, 660)
     env.window:Render()
-    T.check("the head's controls hidden", not env.window.profitHead.shown)
-    T.check("the notice line", #env.window.list.rows == 1 and env.window.list.rows[1].desc.kind == "line")
+    CheckLayout("under the profession's dropdown", env.window)
+    local _, row = Rect(env.window.planRow, env.window.frame)
+    local _, _, _, controls = Rect(env.window.profitHead.sell.frame, env.window.frame)
+    T.check("the controls over it", controls <= row, controls .. " " .. row)
 end)
 
 -- What judges again and what only redraws ---------------------------------------------
@@ -611,14 +829,20 @@ local function withEvents(env, opts)
     end
     if not opts.realItems then
         addon.ProfitItems = { LoadingCount = function() return #(env.loadingIds or {}) end,
-            LoadingIds = function() return env.loadingIds or {} end }
+            LoadingIds = function() return env.loadingIds or {} end, BeginRun = function() end,
+            IsLoading = function() return false end, Bound = function() return false end,
+            Facts = function(_, id)
+                if not env.unknown[id] then return { sell = SELL[id] or 0, bind = 0 } end
+            end }
     end
     env.factsAsked, env.itemFacts, env.itemNames = {}, {}, {}
     addon.Client.ItemFacts = function(_, id)
         env.factsAsked[id] = (env.factsAsked[id] or 0) + 1
         return env.itemFacts[id]
     end
-    addon.Client.GetItemInfo = function(_, id) return env.itemNames[id] end
+    addon.Client.GetItemInfo = function(_, id)
+        return ItemInfo(env.itemNames[id], env.itemIcons and env.itemIcons[id] or nil)
+    end
     addon.Client.AuctionHouseKey = function() return env.newHouse end
     addon.SaleValue.OnItemInfo = function() return false end
     addon.PriceManager.OnAuctionHouseVisited = function() end
@@ -652,7 +876,7 @@ local function settle(env)
 end
 
 T.section("events at the cap, the Profit tab shown", function()
-    local env = withEvents(load())
+    local env = withEvents(load({ noItems = true }))
     local addon, window = env.addon, env.window
     T.eq("the Profit tab shown", window.tab, "profit")
 
@@ -711,11 +935,18 @@ T.section("events at the cap, the Profit tab shown", function()
     settle(env)
     T.eq("own price: one judgement", env.judges, 1)
     env.judges = 0
-    addon.ProfitTab:OnSort(window, "return")
-    addon.ProfitTab:OnMaxCost(window, "5g")
-    addon.ProfitTab:OnRow(window, 10574)
+    addon.ProfitTab:OnSort(window, "cost")
+    addon.ProfitTab:OnRow(window, VEST)
+    addon.ProfitTab:OnFold(window, "lose")
+    addon.ProfitTab:OnCount(window, 7)
+    addon.ProfitTab:OnWay(window, 8172, "buy")
+    press(env)
+    addon.ProfitTab:OnWay(window, 8172, "make")
+    addon.ProfitTab:OnCount(window, 8)
+    press(env)
     settle(env)
-    T.eq("sort, cost amount, row click: no judgement", env.judges, 0)
+    T.eq("really in the order", order(env).picks[1] and order(env).picks[1].n, 8)
+    T.eq("sort, row, fold, number, way, button: no judgement", env.judges, 0)
     T.eq("no planner call from any of them", env.planner, 0)
 
     env.judges, env.redraws = 0, 0
@@ -773,7 +1004,7 @@ T.section("events below the cap", function()
     env.loadingIds = nil
     env.judges, env.redraws = 0, 0
     env.addon.ProfitTab:CommitPrice(env.window, 4304, "4s")
-    env.addon.ProfitTab:OnSort(env.window, "return")
+    env.addon.ProfitTab:OnSort(env.window, "cost")
     env.addon.ProfitTab:OnRow(env.window, 10574)
     settle(env)
     T.eq("own price, sort, row click: no planner call", env.planner, 0)
@@ -839,20 +1070,15 @@ T.section("a name that arrives after the judgement, nothing loading", function()
     env.realItems = {}
     env = withEvents(env, { realItems = true })
     for id, name in pairs(NAMES) do if id ~= 4304 and id ~= 9102 then env.itemNames[id] = name end end
-    env.prices = {}
-    for id, info in pairs(PRICES) do env.prices[id] = info end
-    env.prices[9102] = nil   -- the Never Cloak cannot be judged: "no price for <Auction Dye>"
+    env.prices = { [9102] = PInfo("none", nil, "none") }   -- the Never Cloak cannot be judged: "no price for <Auction Dye>"
     env.addon.Profit:Invalidate()
     env.window:Render()
     T.eq("nothing loading", env.addon.ProfitItems:LoadingCount(), 0)
-    T.check("the chip without the name", (chipsText(env.window) or ""):find("16 item 4304", 1, true) ~= nil,
-        chipsText(env.window))
+    T.check("the reagent without its name", reagent(env.window, "item 4304") ~= nil)
     local function reasonText()
         for _, row in ipairs(env.window.list.rows) do
-            local d = row.desc
-            for _, field in ipairs({ "sub", "text" }) do
-                if type(d[field]) == "string" and d[field]:find("9102", 1, true) then return d[field] end
-                if type(d[field]) == "string" and d[field]:find("Auction Dye", 1, true) then return d[field] end
+            for _, line in ipairs(row.desc.tooltip or {}) do
+                if line[1]:find("9102", 1, true) or line[1]:find("Auction Dye", 1, true) then return line[1] end
             end
         end
     end
@@ -867,22 +1093,49 @@ T.section("a name that arrives after the judgement, nothing loading", function()
     env.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 9102, true)
     settle(env)
     T.eq("one judgement for the two names", env.judges, 1)
-    T.check("the chip names it", (chipsText(env.window) or ""):find("16 Thick Leather", 1, true) ~= nil,
-        chipsText(env.window))
+    T.check("the reagent has its name", reagent(env.window, "Thick Leather") ~= nil)
     T.check("the reason line names it", (reasonText() or ""):find("Auction Dye", 1, true) ~= nil,
         tostring((reasonText())))
+end)
+
+T.section("item data only the chosen recipe waits for", function()
+    -- (The hide's own price is asked by the panel alone here: the judgement knew it.)
+    local env = withEvents(load({ noItems = true }))
+    env.itemIcons = {}
+    for id, name in pairs(NAMES) do
+        if id ~= 8212 then env.itemNames[id], env.itemIcons[id] = name, "icon" .. id end
+    end
+    env.unknown[8153] = true
+    env.window:Render()
+    T.eq("loading", reagent(env.window, "Wildvine").desc.cols[3], "loading")
+    env.judges, env.redraws = 0, 0
+    env.unknown[8153] = nil
+    for _ = 1, 3 do env.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 8153, true) end
+    T.eq("nothing at once", counts(env), "judges=0 redraws=0 scans=0 planner=0")
+    settle(env)
+    T.eq("one redraw for them, no judgement", counts(env), "judges=0 redraws=1 scans=0 planner=0")
+    T.eq("the price", plain(reagent(env.window, "Wildvine").desc.cols[3]), "33c")
+    env.redraws = 0
+    env.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 8153, true)
+    settle(env)
+    T.eq("nothing waits any more", counts(env), "judges=0 redraws=0 scans=0 planner=0")
+    T.check("no icon yet", env.window.profitPanel.icon.texture ~= "icon8212")
+    env.itemNames[8212], env.itemIcons[8212] = "Wild Leather Leggings", "icon8212"
+    env.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 8212, true)
+    settle(env)
+    T.eq("the icon of the chosen recipe", env.window.profitPanel.icon.texture, "icon8212")
 end)
 
 T.section("the auction house opened with another key", function()
     local env = withEvents(load())
     env.yoursAt = { ["eu-pvp Horde"] = { [4304] = { kind = "market", price = 400, source = "yours", yours = true,
         ageDays = 0, tooOld = false, disagree = false } } }
-    T.eq("today's price before", plain(rowWithText(env.window, "16 Thick Leather").desc.cols[2]), "4s 99c")
+    T.eq("the price before", plain(reagent(env.window, "Thick Leather").desc.cols[3]), "4s 99c")
     env.newHouse = "eu-pvp Horde"
     env.addon:OnAuctionHouseShown()
     settle(env)
     T.eq("one judgement, one redraw", env.judges .. "/" .. env.redraws, "1/1")
-    T.eq("the own price of the new house", plain(rowWithText(env.window, "16 Thick Leather").desc.cols[2]), "4s")
+    T.eq("the own price of the new house", plain(reagent(env.window, "Thick Leather").desc.cols[3]), "4s")
 end)
 
 -- The auction addon says its prices changed (its scan ended, a search was made).

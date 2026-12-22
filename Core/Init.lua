@@ -282,8 +282,8 @@ function LazyProf:OnTradeSkillClose()
 end
 
 function LazyProf:OnBagUpdate()
-    -- The stock the profit judgement counted may have changed: dropped (a
-    -- counter bump, judged only when the Profit tab is drawn).
+    -- The stock the profit judgement counted may have changed: dropped, with
+    -- the price reading (judged only when the Profit tab is drawn).
     self:InvalidateProfit()
     -- PERFORMANCE FIX (GitHub Issue #3): Don't trigger full recalculation on bag changes.
     -- A change of stock never plans again by itself: the shown route stays and only its
@@ -375,7 +375,7 @@ end
 
 -- The Profit tab (WoW Forever) ---------------------------------------------------
 -- Its figures come from one cached judgement (Profit:TabState); what changes
--- an input of it drops the cache (Profit:Invalidate, a counter bump) and,
+-- an input of it drops the cache and the price reading (Profit:Invalidate) and,
 -- when the Profit tab is the tab shown, asks for one redraw, which judges
 -- again. Nothing here plans a leveling path, and nothing judges while the
 -- Profit tab is not shown (it is judged when it is drawn next).
