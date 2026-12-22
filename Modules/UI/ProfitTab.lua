@@ -752,10 +752,13 @@ function ProfitTab:OnWay(window, itemId, way)
 end
 
 function ProfitTab:OnButton(window)
+    local panel = window.profitPanel
+    local clicked = panel.data and panel.data.id
     ShowMinLeave(window)   -- never max prices of the amount before
-    local panel, ui, profKey = window.profitPanel, self:Ui(window), window.profitUiKey
+    local ui, profKey = self:Ui(window), window.profitUiKey
     local data, O = panel.data, LazyProf.ProfitOrder
-    if not (data and data.button.enabled) then return end
+    -- (The amount just typed may have put another recipe in its place: not the one clicked.)
+    if not (data and data.id == clicked and data.button.enabled) then return end
     local action, done = data.button.action, false
     local hadError = DropPriceError(window)
     if action == "add" then

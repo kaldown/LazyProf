@@ -583,6 +583,24 @@ T.section("Min profit filters the list", function()
         and panel.button.text == "Update max prices" and not panel.button:IsEnabled())
 end)
 
+T.section("a click on the button while Min profit is typed never adds another recipe", function()
+    local env = load()
+    local window, panel, money = env.window, env.window.profitPanel, env.window.profitHead.minBox
+    local Order = env.addon.ProfitOrder
+    env.addon.ProfitTab:OnRow(window, VEST)
+    T.eq("fixture: the vest, with 10s 72c", panel.name.text .. " " .. button(window), "Wild Leather Vest Add 1 to Shopping")
+    money.silver:SetFocus()
+    money.silver:HighlightText()
+    money.silver:type("1")
+    money.silver:type("1")
+    env.ui.fire(panel.button, "OnClick")
+    T.check("11s hides the vest, another recipe is chosen", recipeRow(window, "Wild Leather Vest") == nil
+        and panel.shown and panel.name.text ~= "Wild Leather Vest", recipeNames(window))
+    T.eq("nothing is added", Order:Count("tailoring"), 0)
+    env.ui.fire(panel.button, "OnClick")
+    T.eq("a click on what is shown now adds it", Order:Get("tailoring").picks[1].id, panel.data.id)
+end)
+
 T.section("a price of his own that empties the list can be cleared", function()
     local env = load()
     local window = env.window
