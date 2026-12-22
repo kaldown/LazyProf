@@ -1416,44 +1416,32 @@ end)
 T.section("order rows", function()
     local ui, W, list = loadRows()
     local BIG = "999g 99s 99c"
-    local made, typed = {}, nil
-    local plate = { plate = true, onClick = function(b) made[#made + 1] = b end, tooltip = { { text = "Click to buy it" } } }
+    local typed
     list:Render({
         { kind = "cols", layout = "order", icon = "i", text = "Cured Thick Hide", goldCol = 4,
-          cols = { "0", "make 100", BIG, BIG }, colButtons = { [2] = plate }, colChecks = { [1] = true },
+          cols = { "0", "make 100", BIG, BIG }, colChecks = { [1] = true },
           colSubs = { [3] = "vendor" }, colColors = { [4] = { 1, 0.82, 0 } } },
         { kind = "cols", layout = "order", icon = "i", indent = 1, text = "A Very Long Reagent Name That Cannot Fit",
           goldCol = 4, alpha = 0.3, cols = { "103", "697", "3s 50c", BIG } },
     })
     local row, dim = list.rows[1], list.rows[2]
     local function colAt(r, i) return r.cols[i].width .. "@" .. -r.cols[i].points[#r.cols[i].points][4] end
-    -- ("999g 99s 99c" is 90 on the fake UI, "make 100" 48 and 16 of plate; 6 of air.)
+    -- ("999g 99s 99c" is 90 on the fake UI, "make 100" 48; 6 of air, the floor of Buy 56.)
     T.eq("order: max price", colAt(row, 4), "96@4")
     T.eq("order: price", colAt(row, 3), "96@100")
-    T.eq("order: buy", row.cellSpans[2].width .. "@" .. row.cellSpans[2].right, "70@196")
-    T.eq("order: have", row.cellSpans[1].width .. "@" .. row.cellSpans[1].right, "36@266")
+    T.eq("order: buy", row.cellSpans[2].width .. "@" .. row.cellSpans[2].right, "56@196")
+    T.eq("order: have", row.cellSpans[1].width .. "@" .. row.cellSpans[1].right, "36@252")
     local function spanAt(r, i) return r.cellSpans[i].width .. "@" .. r.cellSpans[i].right end
     for i = 1, 4 do
         T.eq("order: column " .. i .. " aligned in an indented row", spanAt(dim, i), spanAt(row, i))
     end
-    T.eq("order: reported", table.concat(list.columnWidths.order, ","), "36,70,96,96")
+    T.eq("order: reported", table.concat(list.columnWidths.order, ","), "36,56,96,96")
     T.check("order: no entry columns", list.columnWidths.entry == nil)
     T.check("order: the largest price whole", whole(row.cols[3]), row.cols[3]:GetUnboundedStringWidth())
     T.check("order: the largest max price whole", whole(row.cols[4]), row.cols[4]:GetUnboundedStringWidth())
     T.eq("order: an indent level is 14", dim.points[1][4], 14)
     T.check("order: the tick", row.colTicks[1].shown)
     T.check("order: a small grey line", row.colSubs[3].shown and row.colSubs[3].text == "vendor")
-
-    -- The plate: a stock button with the cell's text.
-    local button = row.colPlates[2]
-    T.check("plate: a stock button", button and button.shown and button.template == "UIPanelButtonTemplate")
-    T.eq("plate: the cell's text", button.text, "make 100")
-    T.check("plate: the text is not drawn twice", not row.cols[2].shown)
-    T.check("plate: inside its column", button.width <= 70 and -button.points[1][4] == 196 and button.height <= row.height)
-    ui.fire(button, "OnClick", "LeftButton")
-    T.eq("plate: its click", made[1], "LeftButton")
-    ui.fire(button, "OnEnter")
-    T.check("plate: its tooltip", ui.tooltip:Text():find("Click to buy it", 1, true) ~= nil, ui.tooltip:Text())
 
     -- The gold column: behind the text, the row's whole height, one band.
     T.check("gold: shown", row.gold.shown and row.gold.layer ~= "OVERLAY")
@@ -1487,18 +1475,15 @@ T.section("order rows", function()
     list:Render({ { kind = "cols", layout = "order", text = "Wildvine", cols = { "0", "100", "28c", "40c" } } })
     local reused = list.rows[1]
     T.check("order reuse: the same frame", reused == row)
-    T.check("order reuse: no plate", not reused.colPlates[2].shown and reused.cols[2].shown and reused.cols[2].text == "100")
+    T.check("order reuse: its own text", reused.cols[2].shown and reused.cols[2].text == "100")
     T.check("order reuse: no gold", not reused.gold.shown)
     T.check("order reuse: full strength", reused.alpha == 1)
-    ui.fire(reused, "OnClick", "LeftButton")
-    T.check("order reuse: no plate click left", reused.colPlates[2].scripts.OnClick == nil and #made == 1)
 
-    -- Another layout in the same frame keeps neither.
-    list:Render({ { kind = "cols", layout = "order", text = "a", goldCol = 4, cols = { "0", "make 1", "", "" },
-        colButtons = { [2] = plate } } })
+    -- Another layout in the same frame keeps no gold.
+    list:Render({ { kind = "cols", layout = "order", text = "a", goldCol = 4, cols = { "0", "make 1", "", "" } } })
     list:Render({ { kind = "cols", text = "Wool", cols = { "1", "2", "3", "4c" }, mark = "vendor" } })
     local plain = list.rows[1]
-    T.check("other layout: no plate, no gold", not plain.colPlates[2].shown and not plain.gold.shown)
+    T.check("other layout: no gold", not plain.gold.shown)
     T.eq("other layout: 18 high", plain.height, 18)
     T.eq("other layout: its own columns", column(plain, 4), "84@56")
 end)
@@ -1966,13 +1951,13 @@ T.section("fitted columns", function()
     list:Render({ reagent({ "1", "5", "1c", "2c" }) })
     T.eq("order fit: the default floors", widths("order"), "36,56,60,60")
     list:Render({
-        reagent({ "0", "make 9999", HUGE, HUGE }, { colButtons = { [2] = { plate = true } } }),
+        reagent({ "0", "make 9999", HUGE, HUGE }),
         reagent({ "1", "5", "1c", "2c" }, { indent = 2, colSubs = { [1] = "in the bank" } }),
     })
     -- (the line under Have: 11 letters, 66, and 6)
-    T.eq("order fit: plate, line under a value, amounts", widths("order"), "72,76,96,96")
+    T.eq("order fit: a number to make, line under a value, amounts", widths("order"), "72,60,96,96")
     local top, under = list.rows[1], list.rows[2]
-    T.check("order fit: the plate's label inside it", top.colPlates[2].width >= 54 + 16, top.colPlates[2].width)
+    T.check("order fit: the number to make whole", whole(top.cols[2]))
     for _, row in ipairs(list.rows) do
         T.check("order fit: prices whole", whole(row.cols[3]) and whole(row.cols[4]))
     end
@@ -1988,14 +1973,26 @@ T.section("fitted columns", function()
     T.check("fit: other layouts untouched", list.columnWidths.order == nil and list.columnWidths.entry == nil
         and list.rows[1].cellSpans[4].width == 84 and list.rows[1].cellSpans[1].width == 36)
 
-    -- A plate without a text is no button at all.
-    local hit = 0
-    local spec = { plate = true, onClick = function() hit = hit + 1 end, tooltip = { { text = "buy" } } }
-    list:Render({ reagent({ "1", "make 1", "", "" }, { colButtons = { [2] = spec } }) })
-    list:Render({ reagent({ "1", "", "", "" }, { colButtons = { [2] = spec } }) })
-    local row = list.rows[1]
-    T.check("empty plate: no plate", not row.colPlates[2].shown)
-    T.check("empty plate: no cell button", not (row.colButtons[2] and row.colButtons[2].shown))
+    -- Held where it was scrolled to, when fewer rows would pull it down.
+    local many = {}
+    for i = 1, 10 do many[i] = reagent({ "1", "5", "1c", "2c" }) end
+    list:Render(many)
+    list:SetHeight(100)
+    list.frame:SetVerticalScroll(128)
+    for i = 10, 8, -1 do many[i] = nil end
+    list:Render(many)
+    list:SetHeight(100)
+    T.eq("hold: fixture, 62 are left to scroll", list.frame:GetVerticalScrollRange(), 62)
+    list:HoldScroll(128)
+    T.eq("hold: as it was, with room for it", list.frame:GetVerticalScroll() .. " " .. list.frame:GetVerticalScrollRange(), "128 128")
+    T.eq("hold: the bar knows", list.frame.ScrollBar.max, 128)
+    list:Render(many)
+    list:HoldScroll(30)
+    T.eq("hold: no room added where there is enough", list.frame:GetVerticalScroll() .. " " .. list.content.height, "30 162")
+    list:Render({ many[1] })
+    list.frame:SetVerticalScroll(0)
+    list:HoldScroll(30)
+    T.eq("hold: nothing where all rows fit", list.frame:GetVerticalScroll() .. " " .. list.content.height, "0 30")
 
     -- A cut name of a row with an item is the item's tooltip alone.
     local long = "A Very Long Recipe Name That Cannot Possibly Fit In The Row At All"

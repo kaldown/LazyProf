@@ -171,7 +171,7 @@ function OV.Build(order, state, ctx)
         before[i] = summed[i]
     end
 
-    local titles, sorted = V.ReagentColumns(ctx.scan)
+    local titles, sorted = V.ReagentColumns(ctx.scan, true)
     return {
         count = count, picks = picks, titles = titles, titlesSorted = sorted, sum = sum,
         cost = V.Boxes(sum, auction and "auction" or "vendor", auction and "Sells for" or nil,

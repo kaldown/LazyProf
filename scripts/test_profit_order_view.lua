@@ -78,10 +78,11 @@ local function TableText(rows)
         local cells = {}
         for c = 1, 4 do
             cells[c] = row.cols[c] .. (row.colChecks[c] and "OK" or "")
-                .. (row.colButtons[c] and row.colButtons[c].plate and "*" or "")
                 .. (row.colSubs[c] and "(" .. row.colSubs[c] .. ")" or "")
         end
-        out[i] = ("  "):rep(row.indent) .. row.text .. ": " .. table.concat(cells, " | ") .. (row.dimmed and " dim" or "")
+        out[i] = ("  "):rep(row.indent) .. row.text
+            .. (row.switch and (row.switch.way == "make" and " {Buy|MAKE}" or " {BUY|Make}") or "")
+            .. ": " .. table.concat(cells, " | ")
     end
     return table.concat(out, "\n")
 end
@@ -94,7 +95,7 @@ end
 local PICTURE = table.concat({
     "Thick Leather: 103 | 937 | 3s 50c | 4s 80c",
     "Wildvine: 0 | 140 | 28c | 38c",
-    "Cured Thick Hide: 0 | make 120* | 9s 90c | 11s 62c",
+    "Cured Thick Hide {Buy|MAKE}: 0 | make 120 | 9s 90c | 11s 62c",
     "  Thick Hide: 0 | 120 | 5s 68c | 7s 79c",
     "  Deeprock Salt: 18 | 102 | 2s 79c | 3s 82c" }, "\n")
 local MAXES = "4s 80c, 38c, 11s 62c, 7s 79c, 3s 82c"
@@ -112,6 +113,8 @@ T.section("50 leggings and 20 vests", function()
     T.eq("not empty", data.empty, nil)
     local titles = {}
     for i, title in ipairs(data.titles) do titles[i] = title.text end
+    T.eq("the title of the max prices", data.titles[5].tooltip[1],
+        "The most to pay for one, so that a craft still leaves the Min profit it was added with.")
     T.eq("titles", table.concat(titles, " ") .. " " .. data.titlesSorted, "Reagent Have Buy Price Max price max")
 
     local row = data.picks[1]
@@ -119,7 +122,7 @@ T.section("50 leggings and 20 vests", function()
         and row.icon == "icon8212" and row.stepper.step == 1 and row.action.text == "Remove")
     row.stepper.onChange(49)
     data.picks[2].action.onClick()
-    data.rows[3].colButtons[2].onClick()
+    data.rows[3].switch.onWay("buy")
     T.eq("clicks", table.concat(clicks, "; "), "count 10572 49; remove 10544; 8172 buy")
     T.eq("who sets a max", data.rows[1].colButtons[4].tooltip[1][1], "Set by Wild Leather Vest")
 end)
@@ -295,7 +298,14 @@ T.section("a recipe that keeps its own way", function()
     local order = Both()
     order.picks[2].plan.nodes[3].offer.make = false
     local data = Drawn(order)
-    T.eq("one button row with both", TableText({ data.rows[3] }), "Cured Thick Hide: 0 | make 100*(buy 20) | 9s 90c | 11s 62c")
+    T.eq("made and bought: one row with both, each material once", TableText(data.rows), table.concat({
+        "Thick Leather: 103 | 937 | 3s 50c | 4s 80c",
+        "Wildvine: 0 | 140 | 28c | 38c",
+        "Cured Thick Hide {Buy|MAKE}: 0 | make 100(buy 20) | 9s 90c | 11s 62c",
+        "  Thick Hide: 0 | 100 | 5s 68c | 8s 17c",
+        "  Deeprock Salt: 18 | 82 | 2s 79c | 4s 1c" }, "\n"))
+    T.eq("bought too: a price that counts", Color(data.rows[3].colColors[3]), WHITE)
+    for _, row in ipairs(data.rows) do T.eq("nothing dimmed: " .. row.text, row.alpha, nil) end
     local total = 0
     for _, row in ipairs(data.rows) do total = total + (row.toBuy or 0) * row.price end
     T.eq("the sums agree", total, data.sum.stillToBuy)
@@ -494,7 +504,7 @@ T.section("random orders", function()
         local maxes = P.Maxes(order.picks, ways)
         for _, row in ipairs(data.rows) do
             local entry = maxes[row.itemId]
-            if entry and not row.dimmed and row.max ~= entry.max then bad.moved = bad.moved + 1 end
+            if entry and row.max ~= entry.max then bad.moved = bad.moved + 1 end
         end
         local buys = {}
         for _, row in ipairs(data.rows) do

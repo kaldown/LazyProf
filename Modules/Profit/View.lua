@@ -65,7 +65,8 @@
 --       pale). "-" in all three without a sum, or when something that cannot be bought is
 --       short. saleCaption nil: "Vendor pays" / "If sold". plain: no gold frame for the profit.
 --       The notes "to buy", "at max prices" and "unsold" carry a tooltip.
---   V.ReagentColumns(scan) -> columns, sortedKey     titles of the reagent table
+--   V.ReagentColumns(scan, inOrder) -> columns, sortedKey     titles of the reagent table;
+--       inOrder: of the order's, whose max prices are those each recipe was added with
 --   V.Reagents(picks, ways, sum, ctx) -> rows        the reagent table of one recipe or an
 --       order; sum = P.Sum(picks, ways, ctx.stock, ctx.priceOf).
 --       ctx = { plans = picks that count for the max prices (default picks), priceOf, stock,
@@ -73,13 +74,21 @@
 --       loading(itemId) -> bool (optional), onWay(itemId, way), onPrice(itemId, desc) }
 --       priceOf(itemId) -> copper | nil, kind, now (Profit.PriceNow's table)
 --       `cols` rows of layout "order": cells Have, Buy, Price, Max price, and as numbers
---       have, toBuy, toMake (only in the row with the counts of its item), price, max;
---       `dimmed` = a material of the way not taken. An own reagent he can make is followed
---       by the materials, whichever way is chosen. An item at several places has its counts
---       once: at the own reagent, else at the first material in use. Its way is one for the
---       table; what recipes that do not offer it still get the other way stands under it.
---       Max price: the lowest over ctx.plans for what is bought, else what it would be with
---       the way switched, "-" when that way is not offered; "vendor" when bought there.
+--       have, toBuy, toMake (only in the row with the counts of its item), price, max; `place`
+--       names the row's place in the table and stays the same between redraws.
+--       Only what the ways chosen use has a row: an own reagent, and under one that is made
+--       its materials. An item at several places has its counts once: at the own reagent,
+--       else at its first material. Its way is one for the table; what recipes that do not
+--       offer it still get the other way stands under it.
+--       `switch` { way, onWay, tooltip }: on every own reagent both ways are offered for,
+--       whatever the stock covers. Buy: units to buy, "make N" in grey (no button), a tick
+--       when neither is left to do.
+--       Price: colBoxes[3] exactly where a click types a price of his own (an auction price,
+--       "no price", one too old to count; only with ctx.houseKey), "yours" on one he typed.
+--       Red: above the max with units to buy.
+--       Max price: the lowest over ctx.plans for what is bought; for what is only made, what
+--       it would be bought ready, in a dimmer gold beside a grey price ("-" when buying is
+--       not offered); "vendor" when bought there.
 --   V.Panel(state, row, ui) -> panel                 the chosen recipe
 --       ui = { n, ways = { [itemId] = way }, order, priceOf, houseKey, icon, names, onWay,
 --       onPrice, recipeOf (optional: V.RecipeReader's; without it a changed recipe of a made
@@ -105,7 +114,7 @@ local WHITE = { 1, 1, 1 }
 local PALE = { 1, 0.85, 0.45 }
 local RED = { 1, 0.3, 0.3 }
 local BLUE = { 0.45, 0.75, 1 }
-local ORANGE_CODE, GOLD_CODE = "|cffff8000", "|cffffd100"
+local ORANGE_CODE = "|cffff8000"
 
 function V.Unsold(row)
     return row.vendorS - row.C
@@ -169,7 +178,7 @@ function V.StateRows(state, profName)
 end
 
 local GOLD = { 1, 0.82, 0 }
-local DIMMED = 0.6            -- a way that is not taken: its max prices stay readable
+local DIM_GOLD = { 0.62, 0.52, 0.14 }   -- the max of what is made, not bought (a guess until a screenshot)
 local MOST_CRAFTS = 9999
 local MONTHS = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
 
@@ -662,34 +671,39 @@ end
 
 -- The reagent table -----------------------------------------------------------------
 
-function V.ReagentColumns(scan)
+local MAX_TIP = "The most to pay for one, so that a craft still leaves your Min profit."
+local ORDER_MAX_TIP = "The most to pay for one, so that a craft still leaves the Min profit it was added with."
+local SWITCH_TIP = "Buy it ready, or make it from the reagents listed under it."
+local TOO_DEAR_TIP = "Above its max price: too dear now."
+
+function V.ReagentColumns(scan, inOrder)
     return {
         { key = "name", text = "Reagent" },
         { key = "have", text = "Have" },
         { key = "buy", text = "Buy" },
         { key = "price", text = "Price", sub = V.ScanText(scan),
           tooltip = { "Last price update.", "A search updates only the items it found." } },
-        { key = "max", text = "Max price", sub = "each" },
+        { key = "max", text = "Max price", sub = "each", tooltip = { inOrder and ORDER_MAX_TIP or MAX_TIP } },
     }, "max"
 end
 
 -- The places items are used at: the recipes' own reagents, and under each the materials
 -- of making it, merged by item. place = { item, nodes, used (by the ways chosen now),
--- depth, own = the own reagent it stands under (itself for one), parts = { place, ... } }.
+-- depth, key = the items from the own reagent down to it, parts = { place, ... } }.
 local function Places(picks, ways)
     local P, places = Plans(), {}
-    local function Put(list, node, used, depth, own)
+    local function Put(list, node, used, depth, above)
         local place
         for _, other in ipairs(list) do if other.item == node.item then place = other end end
         if not place then
-            place = { item = node.item, nodes = {}, used = false, depth = depth, parts = {} }
-            place.own = own or place
+            place = { item = node.item, nodes = {}, used = false, depth = depth, parts = {},
+                key = (above and above.key .. "/" or "") .. node.item }
             list[#list + 1] = place
         end
         place.nodes[#place.nodes + 1] = node
         place.used = place.used or used
         for _, part in ipairs(node.make and node.make.parts or {}) do
-            Put(place.parts, part, used and P.Way(node, ways) == "make", depth + 1, place.own)
+            Put(place.parts, part, used and P.Way(node, ways) == "make", depth + 1, place)
         end
     end
     for _, pick in ipairs(picks) do
@@ -705,6 +719,12 @@ end
 
 local function Offers(place, way)
     return AnyNode(place, function(node) return node.offer ~= nil and node.offer[way] end)
+end
+
+-- Can one recipe get it either way? (One that only buys it and one that only makes it leave
+-- nothing to switch.)
+local function OffersBoth(place)
+    return AnyNode(place, function(node) return node.offer ~= nil and node.offer.buy and node.offer.make end)
 end
 
 local function IsBound(node) return node.bound or node.way == "bound" end
@@ -748,46 +768,48 @@ local function MadeMax(plans, ways, itemId)
     return entry
 end
 
--- The Max price of a place: function(place) -> copper | "vendor" | nil, by.
+-- The items these ways get ready-made at some place, bought or from the stock: a set.
+local function GotReady(picks, ways)
+    local P, ready = Plans(), {}
+    local function Go(node)
+        if P.Way(node, ways) ~= "make" then
+            ready[node.item] = true
+        else
+            for _, part in ipairs(node.make.parts) do Go(part) end
+        end
+    end
+    for _, pick in ipairs(picks) do
+        for _, node in ipairs(pick.plan.nodes) do Go(node) end
+    end
+    return ready
+end
+
+-- The Max price of a place in use: function(place) -> copper | "vendor" | nil, by.
 local function MaxReader(picks, plans, ways, kindOf)
     local P = Plans()
-    local bought, kept = P.Maxes(picks, ways), {}
-    local function With(itemId, way)   -- the ways with one of them switched, and their max prices
-        local key = itemId .. way
-        if not kept[key] then
-            local switched = {}
-            for id, chosen in pairs(ways) do switched[id] = chosen end
-            switched[itemId] = way
-            kept[key] = { ways = switched, maxes = P.Maxes(plans, switched) }
-        end
-        return kept[key]
-    end
-    local now = { ways = ways, maxes = P.Maxes(plans, ways) }
+    local bought, now = P.Maxes(picks, ways), P.Maxes(plans, ways)
 
-    local function Under(place, set)   -- with `set`, under which the place is in use
-        local entry = set.maxes[place.item]
-        if not entry and AnyNode(place, function(node) return P.Way(node, set.ways) == "make" end) then
-            entry = MadeMax(plans, set.ways, place.item)
-        end
-        if entry then return entry.max, entry.by end
-        if AnyNode(place, function(node) return node.vendor end) and kindOf(place.item) == "fixed" then
-            return "vendor"
-        end
+    -- What the item's max would be with its way switched to buying.
+    local function BoughtReady(itemId)
+        local switched = {}
+        for id, chosen in pairs(ways) do switched[id] = chosen end
+        switched[itemId] = "buy"
+        return P.Maxes(plans, switched)[itemId]
     end
 
     return function(place)
         if AnyNode(place, IsBound) then return nil end
-        if not place.used then   -- a material of the way not taken
-            if not Offers(place.own, "make") then return nil end
-            return Under(place, With(place.own.item, "make"))
-        end
         local made = AnyNode(place, function(node) return P.Way(node, ways) == "make" end)
-        if made and place.own == place and not bought[place.item] then   -- his own to switch
+        if made and place.depth == 0 and not bought[place.item] then   -- his own to switch
             if not Offers(place, "buy") then return nil end
-            local entry = With(place.item, "buy").maxes[place.item]
+            local entry = BoughtReady(place.item)
             if entry then return entry.max, entry.by end
         end
-        return Under(place, now)
+        local entry = now[place.item] or made and MadeMax(plans, ways, place.item)
+        if entry then return entry.max, entry.by end
+        if AnyNode(place, function(node) return node.vendor end) and kindOf(place.item) == "fixed" then
+            return "vendor"
+        end
     end
 end
 
@@ -814,8 +836,8 @@ local function WhereLines(where)
     return #lines > 0 and lines or nil
 end
 
--- The Price cell: what one costs now.
-local function PutPrice(desc, place, ctx, toBuy, max)
+-- The Price cell: what one costs now. made: none of it is bought.
+local function PutPrice(desc, place, ctx, toBuy, max, made)
     local itemId = place.item
     local price, kind, now = ctx.priceOf(itemId)
     local info, scan = now and now.info, ctx.scan
@@ -831,11 +853,11 @@ local function PutPrice(desc, place, ctx, toBuy, max)
             lines[2] = { "Counted at the " .. Money(price) .. " a vendor pays for it." }
         end
     elseif price then
-        text, color = Money(price), WHITE
-        if place.used and toBuy > 0 and type(max) == "number" and price > max then color = RED end
+        text, color = Money(price), made and GREY or WHITE
+        if toBuy > 0 and type(max) == "number" and price > max then color = RED end
         if kind == "fixed" then typed = false end
         if info and info.yours then
-            sub = GOLD_CODE .. "yours|r"
+            sub = "yours"
         elseif kind == "market" and IsOlder(info, scan) then
             sub = ORANGE_CODE .. (DateOf(info, scan) or "no date") .. "|r"
         elseif kind == "market" and info and (info.source or ""):find("^TSM") and not (scan and scan.tsm) then
@@ -849,20 +871,30 @@ local function PutPrice(desc, place, ctx, toBuy, max)
     desc.cols[3], desc.colColors[3], desc.colSubs[3] = text, color, sub
 
     if #lines == 0 and info and info.source and info.source ~= "none" then lines[1] = { info.source } end
+    if color == RED then lines[#lines + 1] = { TOO_DEAR_TIP } end
     local onClick
     if typed and ctx.houseKey and ctx.onPrice then
         lines[#lines + 1] = { "Click to type your own price" }
         onClick = function() ctx.onPrice(itemId, desc) end
+        desc.colBoxes[3] = info and info.yours and "yours" or true
     end
     if #lines > 0 then desc.colButtons[3] = { tooltip = lines, onClick = onClick } end
 end
 
--- The Buy cell of the one place that has the counts of an item.
+-- The Buy cell of the one place that has the counts of an item, and the switch after its name.
 local function PutBuy(desc, place, ways, sum, ctx)
     local itemId, P = place.item, Plans()
     local item, make = sum.items[itemId], sum.makes[itemId]
     local toBuy, toMake = item and item.buy or 0, make and make.units or 0
     desc.toBuy, desc.toMake = toBuy, toMake
+    -- the way chosen for the item; a recipe that does not offer it keeps its own
+    local way = ways[itemId]
+    if not (way and Offers(place, way)) then way = P.Way(place.nodes[1], ways) end
+    if way ~= "make" then way = "buy" end
+    if OffersBoth(place) then
+        desc.switch = { way = way, tooltip = { { SWITCH_TIP } },
+            onWay = function(other) if ctx.onWay then ctx.onWay(itemId, other) end end }
+    end
     if toBuy == 0 and toMake == 0 then
         for _, short in ipairs(sum.short) do
             if short == itemId then
@@ -873,27 +905,13 @@ local function PutBuy(desc, place, ways, sum, ctx)
         desc.colChecks[2] = true
         return
     end
-    -- the way chosen for the item; a recipe that does not offer it keeps its own
-    local way = ways[itemId]
-    if not (way and Offers(place, way)) then way = P.Way(place.nodes[1], ways) end
-    if way ~= "make" then way = "buy" end
-    local switch = Offers(place, "buy") and Offers(place, "make")
-    local units = way == "make" and toMake or toBuy
-    if units == 0 then   -- the stock covers what is got the chosen way
-        way, switch = way == "make" and "buy" or "make", false
-        units = way == "make" and toMake or toBuy
-    end
-    if way == "make" then
-        desc.cols[2] = "make " .. units
+    -- (The stock may cover what is got the chosen way: then the other one's units show.)
+    if toMake > 0 and (way == "make" or toBuy == 0) then
+        desc.cols[2], desc.colColors[2] = "make " .. toMake, GREY
         if toBuy > 0 then desc.colSubs[2] = "buy " .. toBuy end
     else
-        desc.cols[2] = switch and "buy " .. units or tostring(units)
+        desc.cols[2] = tostring(toBuy)
         if toMake > 0 then desc.colSubs[2] = "make " .. toMake end
-    end
-    if switch then
-        local other = way == "make" and "buy" or "make"
-        desc.colButtons[2] = { plate = true, tooltip = { { "Click to " .. other .. " it instead" } },
-            onClick = function() if ctx.onWay then ctx.onWay(itemId, other) end end }
     end
 end
 
@@ -906,47 +924,48 @@ function V.Reagents(picks, ways, sum, ctx)
         return kind
     end
     local MaxOf = MaxReader(picks, plans, ways, KindOf)
+    local ready = GotReady(picks, ways)
 
-    -- The place with the counts of an item: an own reagent, else its first material in use,
-    -- else its first material.
+    -- The places in use, and of each item the one with its counts: an own reagent, else its
+    -- first material.
     local holder, drawn = {}, {}
     local function List(place)
+        if not place.used then return end
         drawn[#drawn + 1] = place
         for _, part in ipairs(place.parts) do List(part) end
     end
-    for _, place in ipairs(tree) do List(place) end
-    for _, place in ipairs(tree) do holder[place.item] = place end
-    for _, used in ipairs({ true, false }) do
-        for _, place in ipairs(drawn) do
-            if place.used == used and not holder[place.item] then holder[place.item] = place end
-        end
+    for _, place in ipairs(tree) do
+        List(place)
+        holder[place.item] = place
     end
+    for _, place in ipairs(drawn) do holder[place.item] = holder[place.item] or place end
 
     local rows = {}
     for i, place in ipairs(drawn) do
         local itemId = place.item
+        local made = not ready[itemId]
         local desc = { kind = "cols", layout = "order", goldCol = 4, indent = place.depth, itemId = itemId,
             text = ctx.nameOf(itemId), icon = ctx.icon and ctx.icon(itemId) or nil,
-            alpha = not place.used and DIMMED or nil, dimmed = not place.used or nil,
-            cols = { "", "", "", "" }, colColors = {}, colSubs = {}, colChecks = {}, colButtons = {} }
+            place = place.key, cols = { "", "", "", "" },
+            colColors = {}, colSubs = {}, colChecks = {}, colButtons = {}, colBoxes = {} }
         rows[i] = desc
         if holder[itemId] == place then
             local have = ctx.stock and ctx.stock[itemId] or 0
             desc.cols[1], desc.have = tostring(have), have
             local lines = have > 0 and WhereLines(ctx.breakdown and ctx.breakdown[itemId])
             if lines then desc.colButtons[1] = { tooltip = lines } end
-            if place.used then PutBuy(desc, place, ways, sum, ctx) end
+            PutBuy(desc, place, ways, sum, ctx)
         end
 
         local max, by = MaxOf(place)
         desc.cols[4] = type(max) == "number" and Money(max) or max or "-"
-        desc.colColors[4] = type(max) == "number" and GOLD or GREY
+        desc.colColors[4] = type(max) == "number" and (made and DIM_GOLD or GOLD) or GREY
         desc.max = type(max) == "number" and max or nil
         if desc.max and by and (#picks > 1 or by ~= picks[1].plan.id) and #plans > 1 then
             desc.colButtons[4] = { tooltip = { { "Set by " .. ctx.recipeName(by) } } }
         end
         local item = sum.items[itemId]
-        PutPrice(desc, place, ctx, item and item.buy or 0, max)
+        PutPrice(desc, place, ctx, item and item.buy or 0, max, made)
 
         for _, node in ipairs(place.nodes) do
             local needs = node.make and node.make.needs

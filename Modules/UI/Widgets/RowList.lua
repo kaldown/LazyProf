@@ -11,6 +11,9 @@
 --   list:SetHeight(height)      for a frame without a bottom anchor, after Render: make it
 --                               this high (all rows show at list.content:GetHeight()) and
 --                               have the scroll bar go by it
+--   list:HoldScroll(scroll)     after Render (and SetHeight): scrolled to `scroll` again, where
+--                               fewer rows would have pulled the rest down; the missing room
+--                               is empty, under the last row. Nothing when all rows fit
 --
 -- Descriptor fields shared by the row kinds:
 --   kind      "line" | "cols" | "step" | "chips" | "actions" | "group" |
@@ -60,11 +63,7 @@
 --   high when any cell has one, row.colSubs[i]), colChecks[i] (a green tick
 --   after the number, inside its column, row.colTicks[i]), colButtons[i] =
 --   { onClick, tooltip } (the cell is a button: onClick(mouseButton), a
---   tooltip as `tooltip` above; row.colButtons[i]); with plate = true it is
---   drawn as one, a small stock button with the cell's text in place of the
---   text (row.colPlates[i]; rightClick as on `button`; no button of either
---   kind while the cell's text is empty; plate is going, for a choice between
---   two ways use `switch`). goldCol = i: a faint
+--   tooltip as `tooltip` above; row.colButtons[i]). goldCol = i: a faint
 --   gold ground behind column i over the whole height of the row (row.gold),
 --   so that rows that all have it show one gold band. tag: a small grey plate
 --   after the name (e.g. "make"); the name gives way to it. row.cellSpans[i]
@@ -151,7 +150,7 @@
 -- Fitted columns ("entry" rows, and "cols" rows of layout "order"): all rows
 -- of one kind in a render share their column widths. A column is the widest
 -- thing in it (a cell's text with its coins, the line under it, a tick's
--- room, a plate's button, a box) and 6 pixels of air, and never under its floor.
+-- room, a box) and 6 pixels of air, and never under its floor.
 --   list:SetColumnFloor("entry", { w1, w2, w3 })      kept until set again;
 --   list:SetColumnFloor("order", { w1, w2, w3, w4 })  what the caller's titles
 --       need. Never set: RowListMetrics.ENTRY_FLOORS (56 each) and
@@ -287,8 +286,6 @@ local SWITCH_GAP = 6           -- between the name and the switch
 local SWITCH_NAME_FLOOR = 70   -- a name cut to less has the switch under it
 local SWITCH_DROP = 18         -- how far under the name the switch stands then
 local SWITCH_BOTTOM = 3        -- and the room the row keeps under it
-local PLATE_HEIGHT = 18
-local PLATE_PAD = 16
 local PICKED_HEIGHT = DEFAULT_HEIGHT.picked
 local PICKED_ICON = 16
 local PICKED_SUB_TOP = 21      -- the second line's top
@@ -458,11 +455,6 @@ local function ClearRowScripts(row)
         cell:SetScript("OnClick", nil)
         cell:SetScript("OnEnter", nil)
         cell:Hide()
-    end
-    for _, plate in pairs(row.colPlates or {}) do
-        plate:SetScript("OnClick", nil)
-        plate:SetScript("OnEnter", nil)
-        plate:Hide()
     end
     for _, box in pairs(row.cellBoxes or {}) do
         box:Hide()
@@ -929,7 +921,7 @@ KINDS.cols = {
         row.mark:SetPoint("LEFT", row, "RIGHT", -COL_MARK_WIDTH + 4, 0)
         -- Placed per render: a pooled row serves every layout.
         row.cols, row.colTicks, row.colSubs, row.colButtons, row.cellSpans = {}, {}, {}, {}, {}
-        row.colPlates, row.cellBoxes = {}, {}
+        row.cellBoxes = {}
         for i = 1, MAX_COLUMNS do
             local col = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
             col:SetJustifyH("RIGHT")
@@ -1063,39 +1055,7 @@ KINDS.cols = {
                 row.cellSpans[i] = { right = right, width = widths[i], y = boxed and y or rise,
                     box = boxed and { right = right + CELL_BOX_EDGE, width = boxWidth } or nil }
                 local spec = desc.colButtons and desc.colButtons[i]
-                local plate = row.colPlates[i]
-                -- (A plate without a text is no button at all.)
-                if spec and spec.plate and value == "" then spec = nil end
-                if spec and spec.plate then
-                    -- The cell's text on a small stock button.
-                    if not plate then
-                        plate = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-                        plate:SetNormalFontObject(Font("GameFontNormalSmall"))
-                        plate:SetHighlightFontObject(Font("GameFontHighlightSmall"))
-                        plate:SetScript("OnLeave", function() GameTooltip:Hide() end)
-                        row.colPlates[i] = plate
-                    end
-                    local plateW = math.ceil(Widgets.OneLineWidth(col)) + PLATE_PAD
-                    plate:SetSize(math.min(plateW, widths[i] - checkRoom), PLATE_HEIGHT)
-                    plate:SetText(Coins(value))
-                    plate:ClearAllPoints()
-                    plate:SetPoint("RIGHT", row, "RIGHT", -(right + checkRoom), y)
-                    if spec.rightClick then
-                        plate:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-                    else
-                        plate:RegisterForClicks("LeftButtonUp")
-                    end
-                    plate:SetScript("OnClick", function(_, mouseButton)
-                        if spec.onClick then spec.onClick(mouseButton) end
-                    end)
-                    plate:SetScript("OnEnter", function(self)
-                        if spec.tooltip then ShowTooltip(self, { tooltip = spec.tooltip }) end
-                    end)
-                    plate:Show()
-                    col:Hide()
-                    if cellButton then cellButton:Hide() end
-                elseif spec then
-                    if plate then plate:Hide() end
+                if spec then
                     if not cellButton then
                         cellButton = CreateFrame("Button", nil, row)
                         local glow = cellButton:CreateTexture(nil, "HIGHLIGHT")
@@ -1114,9 +1074,8 @@ KINDS.cols = {
                         if spec.tooltip then ShowTooltip(self, { tooltip = spec.tooltip }) end
                     end)
                     cellButton:Show()
-                else
-                    if plate then plate:Hide() end
-                    if cellButton then cellButton:Hide() end
+                elseif cellButton then
+                    cellButton:Hide()
                 end
                 right = right + widths[i]
             else
@@ -1126,7 +1085,6 @@ KINDS.cols = {
                 sub:SetText("")
                 sub:Hide()
                 if cellButton then cellButton:Hide() end
-                if row.colPlates[i] then row.colPlates[i]:Hide() end
                 ApplyCellBox(row, i, nil)
             end
         end
@@ -1755,8 +1713,6 @@ local function OrderCellWidth(list, desc, i)
     local font = desc.colFonts and desc.colFonts[i]
         or (desc.header and "GameFontNormalSmall" or "GameFontHighlightSmall")
     local width = TextWidth(list, text, font)
-    local button = desc.colButtons and desc.colButtons[i]
-    if button and button.plate and width > 0 then width = width + PLATE_PAD end
     if desc.colChecks and desc.colChecks[i] then width = width + COL_CHECK_ROOM end
     local subWidth = TextWidth(list, desc.colSubs and desc.colSubs[i], "GameFontDisableSmall")
     if list.boxedColumns[i] and not desc.header then
@@ -1867,6 +1823,19 @@ function RowList:SetHeight(height)
     if self.barHides then
         ScrollFrame_OnScrollRangeChanged(self.frame, 0, math.max(0, self.content:GetHeight() - height))
     end
+end
+
+-- The rows stay where `scroll` had them (see the header).
+function RowList:HoldScroll(scroll)
+    local height = self.frame:GetHeight() or 0
+    local range = self.content:GetHeight() - height
+    if range <= 0 or scroll <= 0 then return end
+    if scroll > range then
+        -- (The stock handler takes whole pixels only, rounded down.)
+        self.content:SetHeight(height + math.ceil(scroll))
+        if self.barHides then ScrollFrame_OnScrollRangeChanged(self.frame, 0, math.ceil(scroll)) end
+    end
+    self.frame:SetVerticalScroll(scroll)
 end
 
 -- Tooltips of the rows go right of `frame` (see the header).

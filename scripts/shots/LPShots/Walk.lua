@@ -146,9 +146,11 @@ local function ChildFrames(row)
             if type(frame) == "table" then add(frame.tag) end
         end
     end
-    -- (By column, with gaps: not every cell has a button.)
-    local plates = type(row.colPlates) == "table" and row.colPlates or {}
-    for i = 1, 4 do add(plates[i]) end
+    local switch = row.switch
+    if type(switch) == "table" and switch.IsShown and switch:IsShown() then
+        add(switch.buy)
+        add(switch.make)
+    end
     return out
 end
 
@@ -159,9 +161,10 @@ end
 -- <right2>" (the empty ones left out), a recipe of the Profit tab "entry |
 -- <name>, a star when its tooltip has notes | <x its number in the order> |
 -- <money> | ...", a row of a reagent table with a max price "cols | <name>
--- [<tag>] | <have> | <buy, or [<button>]> | <price> | <max price>", the small
--- line under a value in brackets after it, "(indent <n>)" and "(dimmed)" at
--- the end, a recipe of the shopping order "picked | <name> | <tag> | x<number>
+-- [<tag>] {BUY|Make} | <have> | <buy> | <price> | <max price>": the switch only
+-- where there is one, the part in use in capitals; a value in a box as
+-- "[<price>]"; the small line under a value in brackets after it, "(indent
+-- <n>)" at the end, a recipe of the shopping order "picked | <name> | <tag> | x<number>
 -- | <sub-line>  [Remove]", a line with badges (a Shopping note)
 -- "line | <text> [1][2]<text after them>", from their descriptors (a badge
 -- is a frame of its own, not a text of the row); any other row its texts as
@@ -193,10 +196,12 @@ local function RowLine(index, row)
         end
     elseif kind == "cols" and desc.layout == "order" then
         parts = { Plain(desc.text) .. ((desc.tag and desc.tag ~= "") and (" [" .. Plain(desc.tag) .. "]") or "") }
+        if desc.switch then
+            parts[1] = parts[1] .. (desc.switch.way == "make" and " {Buy|MAKE}" or " {BUY|Make}")
+        end
         for i, col in ipairs(desc.cols or {}) do
             local value = Plain(col)
-            local button = desc.colButtons and desc.colButtons[i]
-            if button and button.plate and value ~= "" then value = "[" .. value .. "]" end
+            if desc.colBoxes and desc.colBoxes[i] then value = "[" .. value .. "]" end
             if desc.colChecks and desc.colChecks[i] then value = value == "" and "ok" or (value .. " ok") end
             local sub = Plain(desc.colSubs and desc.colSubs[i])
             if sub ~= "" then value = value .. " (" .. sub .. ")" end
@@ -254,9 +259,8 @@ local function RowLine(index, row)
     if desc.open or (kind == "group" and desc.toggle == "open") then line = line .. "  (opened)" end
     if kind == "entry" and desc.selected then line = line .. "  (chosen)" end
     if kind == "picked" and desc.action then line = line .. "  [" .. Plain(desc.action.text) .. "]" end
-    if kind == "cols" and desc.layout == "order" then
-        if (desc.indent or 0) > 0 then line = line .. "  (indent " .. desc.indent .. ")" end
-        if desc.alpha and desc.alpha < 1 then line = line .. "  (dimmed)" end
+    if kind == "cols" and desc.layout == "order" and (desc.indent or 0) > 0 then
+        line = line .. "  (indent " .. desc.indent .. ")"
     end
     for _, text in ipairs(cut) do
         line = line .. "  TRUNC:\"" .. text .. "\""

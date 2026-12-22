@@ -35,6 +35,10 @@
 -- the room of the note and of the tallest sums whether it has them or not. So the panel's top
 -- moves only when the list's rows change, and a reagent's row stays under the mouse: neither
 -- another recipe nor OnCount nor OnWay (which leave the list alone) moves the panel.
+-- From its first click on, a Buy / Make switch also holds the reagents' column widths (its
+-- own place goes by them where a name is cut) and how far they are scrolled, both until
+-- another recipe is chosen (panel.held). Only a table that fits once it is shorter goes to
+-- its top.
 --
 -- window.profitUis[profKey] is the session's state of a profession, never saved;
 -- window.profitUi is the one shown (its key: window.profitUiKey):
@@ -46,8 +50,9 @@
 --   ways     [itemId] = "buy" | "make" chosen for recipes that are not in the order
 --   folds    [name] = true | false: he opened or closed the fold "cheaper" | "never" |
 --            "unjudged"; nil: as the list has it by itself (V.List)
---   editing, editingPlace, editingText   the price box: its item, which of the rows with
---            that item, and what is typed while it is drawn again
+--   editing, editingPlace, editingText   the price box: its item, the place of
+--            its row (the view's desc.place), and what is typed while it is drawn again;
+--            the box goes, with nothing saved, when a switch takes that row away
 --   priceError   { itemId, text } of a refused price: a red line under the item until the
 --            next click or edit in the tab
 --
@@ -167,15 +172,11 @@ function PriceBox.AddError(ui, rows)
     table.insert(rows, at, { kind = "line", text = refused.text, color = RED, wrap = true })
 end
 
--- The row with the price box: the place-th one with that item and a price to type.
+-- The row at `place` (nil: the first one) with that item and a price to type.
 local function PriceRow(list, itemId, place)
-    local seen = 0
     for index, row in ipairs(list.rows) do
         local button = row.desc.itemId == itemId and row.desc.colButtons and row.desc.colButtons[PRICE_COL]
-        if button and button.onClick then
-            seen = seen + 1
-            if seen == place then return index, row.desc end
-        end
+        if button and button.onClick and (place == nil or row.desc.place == place) then return index, row.desc end
     end
 end
 
@@ -204,21 +205,15 @@ end
 
 -- desc: the row clicked, when the item has several.
 function PriceBox.Open(ui, list, itemId, desc, commit, redraw)
-    local place = 1
-    while true do
-        local index, found = PriceRow(list, itemId, place)
-        if not index then return end
-        if desc == nil or found == desc then
-            if PriceBox.DropError(ui) then
-                redraw()
-                index, found = PriceRow(list, itemId, place)
-            end
-            ui.editing, ui.editingPlace, ui.editingText = itemId, place, nil
-            OpenAt(list, index, found, commit)
-            return
-        end
-        place = place + 1
+    local index, found = PriceRow(list, itemId, desc and desc.place)
+    if not index then return end
+    local place = found.place
+    if PriceBox.DropError(ui) then
+        redraw()
+        index, found = PriceRow(list, itemId, place)
     end
+    ui.editing, ui.editingPlace, ui.editingText = itemId, place, nil
+    OpenAt(list, index, found, commit)
 end
 
 function PriceBox.Take(ui, itemId, text)
@@ -402,6 +397,7 @@ local function FillPanel(self, window, order)
     local another = panel.shownFor ~= shownFor
     panel.shownFor, panel.data = shownFor, data
     panel.toTop = panel.toTop or another
+    if another then panel.held = nil end
 
     panel.icon:SetTexture(data.icon or QUESTION_ICON)
     panel.name:SetText(data.name)
@@ -497,7 +493,10 @@ local function RenderReagents(self, window, width)
     local list, titles = panel.list, panel.titles
     PriceBox.Keep(ui, list)
     local natural, floor = titles:NaturalWidths(), {}
-    for i = 2, #titles.columns do floor[i - 1] = natural[titles.columns[i].key] end
+    local held = panel.held and panel.held.widths or {}
+    for i = 2, #titles.columns do
+        floor[i - 1] = math.max(natural[titles.columns[i].key], held[i - 1] or 0)
+    end
     list:SetColumnFloor("order", floor)
     list:SetWidth(width)
     list:Render(panel.data.rows, panel.toTop)
@@ -535,6 +534,10 @@ local function LayoutPanel(self, window, panelTop, most)
     top = top + NOTE_HEIGHT + PART_GAP
     top = top + math.max(SUMS_HEIGHT, panel.sums:Layout(PAD, top, inner)) + PART_GAP
 
+    -- (In a window of another height the reagents scroll as they come.)
+    local hold = panel.held and panel.held.most == most and not panel.toTop
+    local scroll = panel.list.frame:GetVerticalScroll()
+    panel.most = most
     local listWidth = inner - SCROLL_ROOM
     RenderReagents(self, window, listWidth)
     top = top + PlaceTitles(panel.titles, panel.list, "order", PAD, top, listWidth)
@@ -544,6 +547,7 @@ local function LayoutPanel(self, window, panelTop, most)
     panel.list.frame:SetPoint("TOPLEFT", panel, "TOPLEFT", PAD, -top)
     panel.list.frame:SetWidth(listWidth)
     panel.list:SetHeight(height)
+    if hold then panel.list:HoldScroll(scroll) end
     top = top + height
 
     panel.button:ClearAllPoints()
@@ -714,7 +718,9 @@ end
 
 function ProfitTab:OnWay(window, itemId, way)
     local ui, O, profKey = self:Ui(window), LazyProf.ProfitOrder, window.profitUiKey
+    local panel = window.profitPanel
     DropPriceError(window)
+    panel.held = { widths = panel.list.columnWidths.order, most = panel.most }
     if O:Find(profKey, ui.sel) then
         O:SetWay(profKey, itemId, way)
         ui.ways[itemId] = nil     -- the choice made last holds

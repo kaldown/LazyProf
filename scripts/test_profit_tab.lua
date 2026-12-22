@@ -27,7 +27,7 @@ local function Today(p, age) return PInfo("market", p, "Auctionator", age or 0) 
 local function Vendor(p) return PInfo("fixed", p, "vendor (list)", nil) end
 local NAMES = { [4304] = "Thick Leather", [8172] = "Cured Thick Hide", [8153] = "Wildvine", [8171] = "Thick Hide",
     [8150] = "Deeprock Salt", [9101] = "Fixed Thread", [9102] = "Auction Dye", [8212] = "Wild Leather Leggings",
-    [8211] = "Wild Leather Vest" }
+    [8211] = "Wild Leather Vest", [9660] = "Runed Ceremonial Thread of the Nine Weavers" }
 local function NameOf(id) return NAMES[id] or ("item " .. id) end
 local function Rec(id, name, output, reagents)
     local r = { id = id, name = name, learned = true, output = output, qmin = 1, qmax = 1, reagents = {} }
@@ -42,6 +42,7 @@ local RECIPES = {
     [CLOAK] = Rec(CLOAK, "Wild Leather Cloak", 8214, { { 4304, 16 }, { 8153, 2 }, { 8172, 2 } }),
     [9001] = Rec(9001, "Never Cloak", 9201, { { 9101, 1 }, { 9102, 1 } }),
     [9002] = Rec(9002, "Fixed Belt", 9202, { { 9101, 1 } }),
+    [9461] = Rec(9461, "Ceremonial Thread", 9660, { { 9104, 400000 } }),
     -- made up, for the room it takes: nine reagents, one of them made
     [COAT] = Rec(COAT, "Embroidered Ceremonial Coat of the Nine Weavers", 9203, { { 4304, 16 }, { 8153, 2 },
         { 8172, 2 }, { 9101, 1 }, { 9102, 1 }, { 9103, 3 }, { 9104, 3 }, { 9105, 3 }, { 9106, 3 } }),
@@ -660,14 +661,23 @@ T.section("make or buy", function()
     local window = env.window
     local judged = env.judges
     local function way() return plain(reagent(window, "Cured Thick Hide").desc.cols[2]) end
-    local function switch() env.ui.fire(reagent(window, "Cured Thick Hide").colPlates[2], "OnClick", "LeftButton") end
+    local calls, OnWay = 0, env.addon.ProfitTab.OnWay
+    env.addon.ProfitTab.OnWay = function(...) calls = calls + 1 return OnWay(...) end
+    local function top() return reagent(window, "Cured Thick Hide").points[1][5] end
+    local function switch()
+        local row = reagent(window, "Cured Thick Hide")
+        local before, at = calls, top()
+        env.ui.fire(row.switch[row.desc.switch.way == "make" and "buy" or "make"], "OnClick", "LeftButton")
+        T.eq("a click: one call, the row where it was", calls - before .. " " .. top(), "1 " .. at)
+    end
     T.eq("made, as it is cheaper", way(), "make 2")
     switch()
-    T.eq("bought", way(), "buy 2")
+    T.eq("bought", way(), "2")
+    T.check("bought: no materials", reagent(window, "Thick Hide") == nil and reagent(window, "Deeprock Salt") == nil)
     T.eq("kept for the session", window.profitUi.ways[8172], "buy")
     T.eq("not in an order", order(env).ways[8172], nil)
     window:Render()
-    T.eq("over a redraw too", way(), "buy 2")
+    T.eq("over a redraw too", way(), "2")
     press(env)
     T.eq("added so", order(env).ways[8172], "buy")
     switch()
@@ -696,12 +706,12 @@ T.section("make or buy of a changed recipe in the order", function()
     window.profitUi.ways[8172] = "buy"     -- left from another recipe
     window:Render()
     T.eq("the order's way, not the session's", way(), "make 2")
-    env.ui.fire(reagent(window, "Cured Thick Hide").colPlates[2], "OnClick", "LeftButton")
-    T.eq("switched: the order has it", way() .. " " .. tostring(order(env).ways[8172]), "buy 2 buy")
+    env.ui.fire(reagent(window, "Cured Thick Hide").switch.buy, "OnClick", "LeftButton")
+    T.eq("switched: the order has it", way() .. " " .. tostring(order(env).ways[8172]), "2 buy")
     T.eq("nothing of it in the session", window.profitUi.ways[8172], nil)
     press(env)
     T.eq("updated: in the order", button(window), "In Shopping (off)")
-    T.eq("the way confirmed is the way kept", way() .. " " .. tostring(order(env).ways[8172]), "buy 2 buy")
+    T.eq("the way confirmed is the way kept", way() .. " " .. tostring(order(env).ways[8172]), "2 buy")
     T.eq("still nothing in the session", window.profitUi.ways[8172], nil)
 end)
 
@@ -1026,10 +1036,12 @@ end
 -- Is every title right over its column?
 local function CheckColumns(name, window)
     local frame, wrong = window.frame, {}
-    local function Compare(titles, row, texts, spansFrom)
+    -- (texts: a value in a box, and the plain ones of its column, stand 8 left of the column's end.)
+    local function Compare(titles, row, texts, spansFrom, boxed)
         for i = 2, #titles.columns do
             local _, _, titleRight = Rect(titles.cells[i], frame)
             local _, _, right = Rect(texts[i - 1], frame)
+            if boxed and boxed[i - 1] then right = right + 8 end
             -- (a ticked number stands left of its tick)
             if titleRight ~= right and not (spansFrom and spansFrom[i - 1]) then
                 wrong[#wrong + 1] = titles.columns[i].text .. " " .. titleRight .. "/" .. right
@@ -1039,7 +1051,8 @@ local function CheckColumns(name, window)
     Compare(window.profitHead.titles, window.list.rows[1], window.list.rows[1].cells)
     for _, row in ipairs(window.profitPanel.list.rows) do
         if row.desc.kind == "cols" then
-            Compare(window.profitPanel.titles, row, row.cols, row.desc.colChecks)
+            Compare(window.profitPanel.titles, row, row.cols, row.desc.colChecks,
+                window.profitPanel.list.boxedColumns)
         end
     end
     T.eq(name, table.concat(wrong, "; "), "")
@@ -1246,7 +1259,7 @@ T.section("a long list ends where a panel of the usual size fits", function()
     window:Render()
     Tab:OnRow(window, 9450)
     T.check("fixture: six reagent rows and a note", #panel.list.rows == 6 and panel.note.shown)
-    T.eq("fixture: one with an old price's day under it", panel.list.content.height, 6 * 22 + 8 + 8)
+    T.eq("fixture: one with an old price's day under it", panel.list.content.height, 6 * 22 + 12 + 8)
     T.eq("that day is all that does not fit", panel.list.frame.height, 6 * 22 + 8)
     T.eq("the panel ends at the window's end", select(2, Span(window, panel)), 640)
     env.prices[8153] = Today(33)
@@ -1301,6 +1314,97 @@ T.section("what does not move the panel", function()
     Tab:PlaceUnder(window)
     T.check("fixture: no note any more", not panel.note.shown)
     T.eq("a note that goes", panelTop(window) .. " " .. hideTop(), top .. " " .. row)
+end)
+
+T.section("the switch stays under the mouse where a name is cut", function()
+    local LONG = 9460
+    local env, window = small({ LEGGINGS, VEST }, 0)
+    local panel, Tab, ui = window.profitPanel, env.addon.ProfitTab, env.ui
+    -- made, "make 40" and the 16000000 of its material widen Buy
+    RECIPES[LONG] = Rec(LONG, "Weavers' Coat", 9661, { { 9660, 40 } })
+    env.prices[9660], SELL[9661] = Today(900), 90000000
+    env.judge[#env.judge + 1] = LONG
+    env.addon.Profit:Invalidate()
+    window:Render()
+    Tab:OnRow(window, LONG)
+    local function row() return panel.list.rows[1] end
+    local function widths() return table.concat(panel.list.columnWidths.order, ",") end
+    local function left() return (Rect(row().switch.buy, window.frame)) end
+    local function click(part) ui.fire(row().switch[part], "OnClick", "LeftButton") end
+    if row().desc.switch.way == "buy" then click("make") end
+    T.eq("fixture: made, with a material", #panel.list.rows, 2)
+    T.check("fixture: the name is cut", not Whole(row().text), row().text.text)
+    local at, wide = left(), widths()
+    click("buy")
+    T.eq("fixture: bought", #panel.list.rows, 1)
+    T.eq("Buy: the switch where it was", left() .. " " .. widths(), at .. " " .. wide)
+    window:Render()
+    T.eq("over a redraw", left(), at)
+    click("make")
+    T.eq("Make: where it was", left(), at)
+    click("buy")
+    Tab:OnRow(window, VEST)
+    Tab:OnRow(window, LONG)
+    T.eq("fixture: still bought", row().desc.switch.way, "buy")
+    T.check("another recipe: the columns shrink again", widths() ~= wide, widths())
+end)
+
+T.section("a switch in a table scrolled to its end", function()
+    local env, window = small({ LEGGINGS }, 0)
+    local panel, Tab, ui = window.profitPanel, env.addon.ProfitTab, env.ui
+    local LAST = 9470
+    -- ten reagents, the last one made
+    RECIPES[LAST] = Rec(LAST, "Ten Reagents", 9670, { { 4304, 1 }, { 8153, 1 }, { 9101, 1 }, { 9102, 1 }, { 9103, 1 },
+        { 9104, 1 }, { 9105, 1 }, { 9106, 1 }, { 8171, 1 }, { 8172, 1 } })
+    env.prices[8172], SELL[9670] = Today(2000), 90000
+    belts(env, 29, { LEGGINGS, LAST })
+    Tab:OnRow(window, LAST)
+    local frame = panel.list.frame
+    local function hide() return (reagent(window, "Cured Thick Hide")) end
+    local function y() return (Span(window, hide())) - frame:GetVerticalScroll() end
+    local function click(part) ui.fire(hide().switch[part], "OnClick", "LeftButton") end
+    T.eq("fixture: made", hide().desc.switch.way, "make")
+    frame:SetVerticalScroll(frame:GetVerticalScrollRange())
+    T.check("fixture: it scrolls", frame:GetVerticalScroll() > 0)
+    local at, scroll = y(), frame:GetVerticalScroll()
+    click("buy")
+    T.eq("Buy: the row under the mouse", y(), at)
+    T.check("... within what scrolls", frame:GetVerticalScrollRange() >= scroll)
+    window:Render()
+    T.eq("over a redraw", y(), at)
+    click("make")
+    T.eq("Make: the same", y(), at)
+    click("buy")
+    Tab:OnRow(window, LEGGINGS)
+    T.eq("another recipe: from its top", frame:GetVerticalScroll(), 0)
+    T.eq("... with no room kept", frame:GetVerticalScrollRange(), 0)
+end)
+
+T.section("a price box over a switch", function()
+    local env, window = small({ LEGGINGS }, 0)
+    local panel, ui, set = window.profitPanel, env.ui, #env.yours
+    local function click(part) ui.fire(reagent(window, "Cured Thick Hide").switch[part], "OnClick", "LeftButton") end
+    local function open(name)
+        ui.fire(reagent(window, name).colButtons[3], "OnClick", "LeftButton")
+        return panel.list.editBox
+    end
+    if reagent(window, "Cured Thick Hide").desc.switch.way == "buy" then click("make") end
+    local box = open("Thick Leather")
+    local row = reagent(window, "Thick Leather")
+    T.eq("over the box drawn", box.width .. "@" .. -box.points[1][4],
+        row.cellSpans[3].box.width .. "@" .. row.cellSpans[3].box.right)
+    box:SetText("3s 7")
+    window:RenderTab()
+    T.eq("half typed, over a bag's redraw", panel.list:EditingCell() and panel.list.editBox.text, "3s 7")
+    click("buy")
+    T.eq("half typed, over a switch", panel.list:EditingCell() and panel.list.editBox.text, "3s 7")
+    click("make")
+    open("Thick Hide"):SetText("9s")
+    click("buy")
+    T.eq("its row went: closed", panel.list:EditingCell(), nil)
+    T.eq("... nothing saved, no error", #env.yours - set .. " " .. tostring(window.profitUi.priceError), "0 nil")
+    click("make")
+    T.eq("... and it stays closed", panel.list:EditingCell(), nil)
 end)
 
 T.section("typing survives a switch and a redraw from a timer", function()

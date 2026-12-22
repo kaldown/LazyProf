@@ -1035,7 +1035,7 @@ T.section("the new Profit scenes: what each one shows", function()
     T.check("a recipe of the order", order:find("| Wild Leather Leggings | x1  [Remove]\n", 1, true) ~= nil, order)
     T.check("the table's titles, the scan under Price",
         order:find("| Reagent | Have | Buy | Price (no scan) | Max price (each)\n", 1, true) ~= nil, order)
-    T.check("a reagent: five cells", order:find("cols h=%d+ | item 4304 | %d+ | %w+ | 4s 99c[^|\n]* | [^|\n]+\n") ~= nil, order)
+    T.check("a reagent: five cells", order:find("cols h=%d+ | item 4304 | %d+ | %w+ | %[4s 99c%][^|\n]* | [^|\n]+\n") ~= nil, order)
     T.check("a material under it", order:find("item 8171 |[^\n]*%(indent 1%)") ~= nil, order)
     T.check("the leveling list is not there", order:find("Gloves", 1, true) == nil)
     for _, name in ipairs({ "shopping", "shopping-more" }) do
@@ -1044,7 +1044,7 @@ T.section("the new Profit scenes: what each one shows", function()
     end
 end)
 
-T.section("a make / buy button is reported as one", function()
+T.section("a Buy / Make switch is reported", function()
     PPRICES[8172] = Today(990)
     local env = profitEnv(false)
     addOrder(env)
@@ -1052,7 +1052,10 @@ T.section("a make / buy button is reported as one", function()
     T.check("the walk ends", drive(env))
     PPRICES[8172] = nil
     local order = scene(_G.LPShotsDB.run, "order") or ""
-    T.check("the plate in brackets", order:find("| %[make %d+%]") ~= nil, order)
+    T.check("after the name, the part in use in capitals",
+        order:find("| item 8172 {Buy|MAKE} | 0 | make %d+ | %[9s 90c%] | ") ~= nil, order)
+    T.check("nothing is dimmed", order:find("(dimmed)", 1, true) == nil, order)
+    T.check("no switch where there is no choice", order:find("item 4304 {", 1, true) == nil, order)
 end)
 
 -- What was written besides the probe's own orders (which must be gone again).

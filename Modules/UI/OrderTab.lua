@@ -21,7 +21,10 @@
 -- they are first needed.
 -- window.orderUi      the session's state for the profession shown (window.orderUiKey),
 --                     dropped when the order is no longer shown: editing, editingPlace,
---                     editingText, priceError as in ProfitTab.PriceBox
+--                     editingText, priceError as in ProfitTab.PriceBox; held = the column
+--                     widths and the list's height at the last click on a Buy / Make switch:
+--                     the switch stays under the mouse, so the columns get no narrower and the
+--                     list keeps its scroll, until the order's recipes change
 --
 -- What a click does. None has the recipes judged again but a new price of the player's own:
 --   OnView(window, view)               "leveling" | "order"
@@ -146,6 +149,12 @@ function OrderTab:Rows(window, profKey)
     local order = Order():Get(profKey)
     local head, OV = Head(window), LazyProf.ProfitOrderView
     head.filled = #order.picks > 0
+    local recipes = {}
+    for i, pick in ipairs(order.picks) do recipes[i] = pick.id end
+    recipes = table.concat(recipes, ",")
+    if ui.recipes ~= recipes then ui.held = nil end
+    ui.recipes = recipes
+    window.list:SetColumnFloor("order", ui.held and ui.held.widths or LazyProf.Widgets.RowListMetrics.ORDER_FLOORS)
     if not head.filled then
         return { { kind = "line", text = OV.Build(order).empty, color = TITLE, wrap = true } }
     end
@@ -183,6 +192,7 @@ function OrderTab:BeforeRender(window)
         ui.fresh = nil
         return
     end
+    ui.scroll = window.list.frame:GetVerticalScroll()
     PriceBox().Keep(ui, window.list)
     for _, row in ipairs(window.list.rows) do
         local typing = row.desc.kind == "picked" and row.stepper:Typing()
@@ -201,6 +211,9 @@ function OrderTab:AfterRender(window)
                 row.stepper:ResumeTyping(typing.text)
             end
         end
+    end
+    if ui.held and ui.scroll and ui.held.height == window.list.frame:GetHeight() then
+        window.list:HoldScroll(ui.scroll)
     end
     PriceBox().Restore(ui, window.list, CommitTo(self, window))
 end
@@ -282,6 +295,7 @@ end
 
 function OrderTab:OnWay(window, itemId, way)
     DropPriceError(window)
+    window.orderUi.held = { widths = window.list.columnWidths.order, height = window.list.frame:GetHeight() }
     Order():SetWay(window.orderUiKey, itemId, way)
     -- The choice made last holds on the Profit tab too.
     local profit = window.profitUis and window.profitUis[window.orderUiKey]

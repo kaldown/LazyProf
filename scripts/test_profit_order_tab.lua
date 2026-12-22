@@ -460,8 +460,9 @@ T.section("whole batches", function()
         e.recipes[10482] = hide
     end })
     fill(env, { "Wild Leather Leggings", 10 })
-    if item(env, "Cured Thick Hide").desc.cols[2]:find("^buy") then
-        env.ui.fire(item(env, "Cured Thick Hide").colPlates[2], "OnClick")
+    local switch = item(env, "Cured Thick Hide").desc.switch
+    if switch and switch.way == "buy" then
+        env.ui.fire(item(env, "Cured Thick Hide").switch.make, "OnClick")
     end
     T.eq("fixture: a batch is three", pickRow(env, "Wild Leather Leggings").desc.stepper.step, 3)
     env.ui.fire(pickRow(env, "Wild Leather Leggings").stepper.minus, "OnClick")
@@ -477,11 +478,41 @@ T.section("make or buy for the whole order", function()
     local row = item(env, "Cured Thick Hide")
     T.eq("made for both", plain(row.desc.cols[2]), "make 120")
     env.window.profitUi.ways[8172] = "make"
-    env.ui.fire(row.colPlates[2], "OnClick")
-    T.eq("bought for both", plain(item(env, "Cured Thick Hide").desc.cols[2]), "buy 120")
+    env.ui.fire(row.switch.buy, "OnClick")
+    T.eq("bought for both", plain(item(env, "Cured Thick Hide").desc.cols[2]), "120")
+    T.check("... and no materials", item(env, "Deeprock Salt") == nil)
     T.eq("the order's way", order(env).ways[8172], "buy")
     T.eq("the choice made last holds on Profit too", env.window.profitUi.ways[8172], nil)
     T.eq("no judgement", env.judges, judges)
+end)
+
+T.section("the switch of the order stays under the mouse", function()
+    local env = load({ setup = function(e) e.prices[8172] = Today(990) end })
+    env.window.frame:SetSize(460, 660)
+    fill(env, { "Wild Leather Leggings", 9999 }, { "Wild Leather Vest", 9999 })
+    local window, list = env.window, env.window.list
+    local function hide() return item(env, "Cured Thick Hide") end
+    local function widths() return table.concat(list.columnWidths.order, ",") end
+    local function at()
+        local left, top = Rect(hide().switch.buy, list.content)
+        return left .. " " .. top - list.frame:GetVerticalScroll()
+    end
+    T.eq("fixture: made", hide().desc.switch.way, "make")
+    local wide, before = widths(), at()
+    env.ui.fire(hide().switch.buy, "OnClick")
+    T.eq("Buy: columns and switch as before", widths() .. " " .. at(), wide .. " " .. before)
+    env.ui.fire(hide().switch.make, "OnClick")
+    T.eq("Make: the same", widths() .. " " .. at(), wide .. " " .. before)
+    -- a list shorter than its rows, scrolled to its end
+    list.frame.height = list.content.height - 100
+    list.frame:SetVerticalScroll(100)
+    before = at()
+    env.ui.fire(hide().switch.buy, "OnClick")
+    T.check("fixture: shorter", item(env, "Deeprock Salt") == nil)
+    T.eq("scrolled: the switch where it was", at(), before)
+    T.eq("... with room to be there", list.frame:GetVerticalScrollRange(), 100)
+    env.addon.OrderTab:OnRemove(window, VEST)
+    T.eq("another set of recipes: nothing held", window.orderUi.held, nil)
 end)
 
 T.section("a price of your own", function()
@@ -854,8 +885,6 @@ local function CheckLayout(name, env)
         if row.desc.kind == "cols" then
             for i, fs in ipairs(row.cols) do
                 if fs.shown ~= false and not Whole(fs) then bad[#bad + 1] = "figure cut: " .. fs.text end
-                local plate = row.colPlates[i]
-                if plate and plate.shown and plate.width < #plate.text * 6 then bad[#bad + 1] = "plate cut: " .. plate.text end
                 local sub = row.colSubs[i]
                 if sub.shown and not Whole(sub) then bad[#bad + 1] = "small line cut: " .. sub.text end
             end
