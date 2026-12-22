@@ -44,7 +44,7 @@ LazyProf/
 │   │   ├── VendorMemory.lua   # Vendor prices seen at merchants
 │   │   └── PurchaseQueue.lua  # What to buy at a merchant, and buying it chunk by chunk
 │   └── UI/
-│       ├── Widgets/           # PanelShell, RowPool, RowList, Dropdown, Tabs, Controls, Slider, Kit
+│       ├── Widgets/           # PanelShell, RowPool, RowList, Dropdown, Tabs, Controls, Slider, Kit, SumBoxes
 │       ├── Arrow/             # ArrowManager.lua, Strategies/ArrowTooltip.lua
 │       ├── GuideWindow.lua    # The LazyProf window: header (target, cost boxes, More options), Crafts / Shopping tabs, planning mode
 │       ├── OtherRecipes.lua   # Panel beside the window: the other recipes for a step, with Use
@@ -223,7 +223,7 @@ The window has two modes: docked to the profession window (live), and undocked f
 
 **Purpose**: The frame building blocks: the frame code that differs per client (the minimap button / addon compartment entry aside).
 
-`PanelShell` (saved position and size, closed state, combat hide and restore), `RowPool` and `RowList` (a scrolling list drawn from row descriptors with reused rows; rows that share a `card` are drawn in one frame, a rail with numbered badges runs beside the steps, and the row kinds are `line`, `cols`, `sep` and the framed `step`, `chips` (reagent chips that wrap as wholes), `actions`, `group` (a group head with its total) and `pick`; its scroll bar shows only while something scrolls), `Dropdown` and `Tabs` (one implementation per client family), `Controls` (button group, number box, checkbox, search box, resize grip), `Kit` (the window's font roles, coin amounts with icons, tinted boxes, round badges, full-size buttons and text buttons) and `Slider` (a whole-number slider that tells moving the handle from letting it go).
+`PanelShell` (saved position and size, closed state, combat hide and restore), `RowPool` and `RowList` (a scrolling list drawn from row descriptors with reused rows; rows that share a `card` are drawn in one frame, a rail with numbered badges runs beside the steps, and the row kinds are `line`, `cols`, `sep` and the framed `step`, `chips` (reagent chips that wrap as wholes), `actions`, `group` (a group head with its total) and `pick`; its scroll bar shows only while something scrolls), `Dropdown` and `Tabs` (one implementation per client family), `Controls` (button group, number box, checkbox, search box, resize grip), `Kit` (the window's font roles, coin amounts with icons, tinted boxes, round badges, full-size buttons and text buttons), `SumBoxes` (boxes in a row that read as one sum, with signs between them and footnotes) and `Slider` (a whole-number slider that tells moving the handle from letting it go).
 
 ### MerchantPanel.lua
 

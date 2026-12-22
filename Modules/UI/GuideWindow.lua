@@ -92,17 +92,6 @@ local LEVEL_LABEL_GAP = 12        -- between "Level to" and the box (the box's a
 local LEVEL_GAP = 8               -- between the box, the two ends and the slider
 -- What it costs: the title line, then the boxes on one row, then footnotes.
 local COST_ROW_TOP = 26           -- the boxes' top in the block, under the title line
-local COST_OPERATOR_COLOR = { 0.85, 0.85, 0.85 } -- the signs: lighter than the grey notes
-local COST_OPERATOR = 16          -- the room of a sign between two boxes
-local COST_GAP = 4                -- between a box and a sign
-local COST_WEIGHTS = { spend = 1.15, back = 0.95, net = 1.2 }   -- shares of the row
-local COST_PAD_X, COST_PAD_Y = 8, 6   -- inside a box
-local COST_LINE = 12              -- a caption, note or footnote line (body font)
-local COST_AMOUNT_LINE = 16       -- an amount in the strong font
-local COST_TOTAL_LINE = 20        -- an amount in the total font
-local COST_SPACING = 2            -- between the lines of a box, and between footnotes
-local COST_NOTE_GAP = 6           -- between a note's label and its amount on one line
-local COST_FOOT_TOP = 4           -- between the boxes and the first footnote
 local COST_BOTTOM = 4             -- under the block's last line
 -- The line before the list: a framed text (and a button), as tall as its text.
 local NEXT_TOP = 4                -- above the box, in the block
@@ -122,8 +111,6 @@ local LIST_TITLE_RIGHT_COLOR = { 0.7, 0.7, 0.7 }
 -- scroll-down button.
 local LIST_LEFT, LIST_RIGHT, LIST_BOTTOM = 10, 30, 20
 
-local GOLD = { 1, 0.82, 0 }
-local WHITE = { 1, 1, 1 }
 local GREY = { 0.7, 0.7, 0.7 }
 
 -- Tabs by index (the order shown is ShownTabs'). key names the tab in saved
@@ -159,11 +146,8 @@ GuideWindow.tab = "path"       -- the tab shown (ApplyTabs: the choice in the st
 GuideWindow.chosenTab = nil   -- the player's choice: "path" | "shopping" | "profit" (nil: path)
 GuideWindow.target = nil      -- Views.Target of the view drawn last (the slider's model)
 GuideWindow.cost = { boxes = {}, operators = {}, footnotes = {} }   -- Views.CostBoxes of the view drawn last
--- The cost block's frames, made as they are needed:
---   costBoxes[i]      { frame, caption, amount, notes = { { label, amount } } }
---                     (a note that is only a text uses its label; its amount is hidden)
---   costOperators[i]  the sign after box i
---   costFoot[i]       footnote i
+-- The cost block's boxes, signs and footnotes: the tables of its sum boxes
+-- (Widgets/SumBoxes.lua), as costSums.boxes, .operators, .footnotes.
 GuideWindow.costBoxes = {}
 GuideWindow.costOperators = {}
 GuideWindow.costFoot = {}
@@ -760,11 +744,13 @@ function GuideWindow:Build()
     self.slider:SetPoint("RIGHT", self.sliderMax, "LEFT", -LEVEL_GAP, 0)
 
     -- What it costs: a title line like the list's, then the boxes, their
-    -- signs and the footnotes, made as they are needed (FillCost)
+    -- signs and the footnotes (Widgets/SumBoxes.lua)
     local costBlock = Block(body, COST_ROW_TOP)
     self.costBlock = costBlock
     TitleLine(costBlock, MARGIN, MARGIN, MARGIN, MARGIN)
-    self.costBoxes, self.costOperators, self.costFoot = {}, {}, {}
+    self.costSums = Widgets.CreateSumBoxes(costBlock)
+    self.costBoxes, self.costOperators, self.costFoot =
+        self.costSums.boxes, self.costSums.operators, self.costSums.footnotes
 
     -- Crafts tab: what to do before crafting, framed, under the cost
     local nextBlock = Block(body, NEXT_TOP + NEXT_LINE + 2 * NEXT_PAD_Y + NEXT_BOTTOM)
@@ -888,233 +874,20 @@ function GuideWindow:ProfessionOptions()
     return options
 end
 
--- Box `index` of the cost block: its frame (a box of the widget kit), its
--- caption and its amount, made the first time a cost has that many boxes.
-local function CostBox(self, index)
-    local box = self.costBoxes[index]
-    if box then return box end
-    local Widgets = LazyProf.Widgets
-    local frame = Widgets.CreateBox(self.costBlock, "plain")
-    box = { frame = frame, notes = {} }
-    box.caption = frame:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
-    box.caption:SetJustifyH("LEFT")
-    box.caption:SetJustifyV("TOP")
-    box.caption:SetWordWrap(true)
-    box.amount = frame:CreateFontString(nil, "OVERLAY", Widgets.Fonts.strong)
-    box.amount:SetJustifyH("LEFT")
-    box.amount:SetWordWrap(false)
-    self.costBoxes[index] = box
-    return box
-end
-
--- Note `index` of a box: a label and an amount (a note that is only a text
--- uses the label).
-local function CostNote(box, index)
-    local note = box.notes[index]
-    if note then return note end
-    local Widgets = LazyProf.Widgets
-    note = {
-        label = box.frame:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body),
-        amount = box.frame:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body),
-    }
-    note.label:SetJustifyH("LEFT")
-    note.label:SetJustifyV("TOP")
-    note.amount:SetJustifyH("RIGHT")
-    note.amount:SetWordWrap(false)
-    box.notes[index] = note
-    return note
-end
-
--- A font string of the cost block (a sign between boxes, a footnote), from
--- `list`, made the first time it is needed.
-local function CostText(self, list, index, font)
-    local text = list[index]
-    if text then return text end
-    text = self.costBlock:CreateFontString(nil, "OVERLAY", LazyProf.Widgets.Fonts[font])
-    text:SetJustifyH("LEFT")
-    text:SetJustifyV("TOP")
-    list[index] = text
-    return text
-end
-
--- Put a view's cost (Views.CostBoxes) into the cost block's frames; every
--- text goes through the coin icons. LayoutCost places and sizes them.
+-- Put a view's cost (Views.CostBoxes) into the cost block: its title line and
+-- the boxes under it. LayoutCost places and sizes them.
 function GuideWindow:FillCost(cost)
     local Coins = LazyProf.Widgets.Coins
     self.cost = cost
-    local block = self.costBlock
-    block.title:SetText(Coins(cost.title or ""))
-    block.right:SetText(Coins(cost.right or ""))
-
-    for i, data in ipairs(cost.boxes) do
-        local box = CostBox(self, i)
-        box.frame:SetStyle(data.strong and "current" or "plain")
-        box.caption:SetText(Coins(data.caption or ""))
-        SetColor(box.caption, data.strong and GOLD or GREY)
-        box.amount:SetText(Coins(data.amount or ""))
-        for n, item in ipairs(data.notes) do
-            local note = CostNote(box, n)
-            if item.text then
-                note.label:SetText(Coins(item.text))
-                note.label:SetWordWrap(true)
-                note.amount:SetText("")
-                note.amount:Hide()
-            else
-                note.label:SetText(Coins(item.label))
-                note.label:SetWordWrap(false)
-                note.amount:SetText(Coins(item.amount))
-                note.amount:Show()
-            end
-            SetColor(note.label, GREY)
-            SetColor(note.amount, GREY)
-            note.label:Show()
-        end
-        for n = #data.notes + 1, #box.notes do
-            box.notes[n].label:Hide()
-            box.notes[n].amount:Hide()
-        end
-        box.frame:Show()
-    end
-    for i = #cost.boxes + 1, #self.costBoxes do
-        self.costBoxes[i].frame:Hide()
-    end
-
-    for i, sign in ipairs(cost.operators) do
-        local op = CostText(self, self.costOperators, i, "large")
-        op:SetText(Coins(sign))
-        SetColor(op, COST_OPERATOR_COLOR)
-        op:Show()
-    end
-    for i = #cost.operators + 1, #self.costOperators do
-        self.costOperators[i]:Hide()
-    end
-
-    for i, foot in ipairs(cost.footnotes) do
-        local line = CostText(self, self.costFoot, i, "body")
-        line:SetWordWrap(true)
-        line:SetText(Coins(foot.text or ""))
-        SetColor(line, foot.color or GREY)
-        line:Show()
-    end
-    for i = #cost.footnotes + 1, #self.costFoot do
-        self.costFoot[i]:Hide()
-    end
+    self.costBlock.title:SetText(Coins(cost.title or ""))
+    self.costBlock.right:SetText(Coins(cost.right or ""))
+    self.costSums:Fill(cost)
 end
 
--- Lay a box's content out top down for a box `width` wide and return the
--- height it needs: the caption (wraps when it does not fit), the amount, the
--- notes. The result's amount is in the total font when it fits the inside in
--- it, else in the strong font. A note's label is at the left and its amount
--- at the right; when both do not fit the inside, the amount goes on a line
--- of its own, right-aligned. A note that is only a text wraps. Nothing is cut.
--- (Measured with GetUnboundedStringWidth, and with GetStringHeight
--- once a width is set and wrapping is on: WoW Forever,
--- Blizzard_APIDocumentationGenerated/SimpleFontStringAPIDocumentation.lua:398,
--- 325, SetWordWrap :720.)
-local function LayoutCostBox(box, data, width)
-    local Widgets = LazyProf.Widgets
-    local frame = box.frame
-    local inner = math.max(1, width - 2 * COST_PAD_X)
-    local y = COST_PAD_Y
-
-    box.caption:ClearAllPoints()
-    box.caption:SetWidth(inner)
-    box.caption:SetPoint("TOPLEFT", frame, "TOPLEFT", COST_PAD_X, -y)
-    y = y + math.max(COST_LINE, box.caption:GetStringHeight() or 0) + COST_SPACING
-
-    local amount, font, line = box.amount, "strong", COST_AMOUNT_LINE
-    if data.strong then
-        amount:SetFontObject(Widgets.Font("total"))
-        if Widgets.OneLineWidth(amount) <= inner then
-            font, line = "total", COST_TOTAL_LINE
-        end
-    end
-    amount:SetFontObject(Widgets.Font(font))
-    -- (After the font: a font object brings a colour of its own.)
-    SetColor(amount, data.amountColor or WHITE)
-    amount:ClearAllPoints()
-    amount:SetWidth(math.max(inner, math.ceil(Widgets.OneLineWidth(amount))))
-    amount:SetPoint("TOPLEFT", frame, "TOPLEFT", COST_PAD_X, -y)
-    y = y + line + COST_SPACING
-
-    for n, item in ipairs(data.notes) do
-        local note = box.notes[n]
-        note.label:ClearAllPoints()
-        note.amount:ClearAllPoints()
-        note.label:SetWidth(inner)
-        note.label:SetPoint("TOPLEFT", frame, "TOPLEFT", COST_PAD_X, -y)
-        if item.text then
-            y = y + math.max(COST_LINE, note.label:GetStringHeight() or 0) + COST_SPACING
-        else
-            local amountWidth = math.ceil(Widgets.OneLineWidth(note.amount))
-            note.amount:SetWidth(amountWidth)
-            if math.ceil(Widgets.OneLineWidth(note.label)) + COST_NOTE_GAP + amountWidth > inner then
-                y = y + COST_LINE + COST_SPACING
-            end
-            note.amount:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -COST_PAD_X, -y)
-            y = y + COST_LINE + COST_SPACING
-        end
-    end
-    return y - COST_SPACING + COST_PAD_Y
-end
-
--- Place the cost for a window `width` wide and return the block's height.
--- The boxes share one row from margin to margin, with a sign between two
--- (COST_OPERATOR each) and COST_GAP between the parts; what is left goes to
--- the boxes by COST_WEIGHTS (whole widths, the last box takes what rounding
--- leaves). The boxes of the row are as tall as the tallest. The footnotes
--- span the row under them and wrap.
+-- Place the cost for a window `width` wide, the boxes from margin to margin
+-- under the title line, and return the block's height.
 function GuideWindow:LayoutCost(width)
-    local cost, block = self.cost, self.costBlock
-    local boxes, signs = cost.boxes, #cost.operators
-    local rowWidth = width - 2 * MARGIN
-    local room = rowWidth - signs * COST_OPERATOR - (#boxes + signs - 1) * COST_GAP
-    local total = 0
-    for _, data in ipairs(boxes) do
-        total = total + (COST_WEIGHTS[data.key] or 1)
-    end
-    local widths, used = {}, 0
-    for i, data in ipairs(boxes) do
-        if i < #boxes then
-            widths[i] = math.floor(room * (COST_WEIGHTS[data.key] or 1) / total)
-            used = used + widths[i]
-        else
-            widths[i] = room - used
-        end
-    end
-
-    local rowHeight = 0
-    for i, data in ipairs(boxes) do
-        rowHeight = math.max(rowHeight, LayoutCostBox(self.costBoxes[i], data, widths[i]))
-    end
-    local x = MARGIN
-    for i = 1, #boxes do
-        local frame = self.costBoxes[i].frame
-        frame:ClearAllPoints()
-        frame:SetPoint("TOPLEFT", block, "TOPLEFT", x, -COST_ROW_TOP)
-        frame:SetSize(widths[i], rowHeight)
-        x = x + widths[i] + COST_GAP
-        if i <= signs then
-            local op = self.costOperators[i]
-            op:ClearAllPoints()
-            op:SetPoint("CENTER", block, "TOPLEFT", x + COST_OPERATOR / 2, -(COST_ROW_TOP + rowHeight / 2))
-            x = x + COST_OPERATOR + COST_GAP
-        end
-    end
-
-    local y = COST_ROW_TOP + rowHeight
-    if #cost.footnotes > 0 then
-        y = y + COST_FOOT_TOP
-        for i = 1, #cost.footnotes do
-            local line = self.costFoot[i]
-            line:ClearAllPoints()
-            line:SetWidth(rowWidth)
-            line:SetPoint("TOPLEFT", block, "TOPLEFT", MARGIN, -y)
-            y = y + math.max(COST_LINE, line:GetStringHeight() or 0) + COST_SPACING
-        end
-        y = y - COST_SPACING
-    end
-    return y + COST_BOTTOM
+    return COST_ROW_TOP + self.costSums:Layout(MARGIN, COST_ROW_TOP, width - 2 * MARGIN) + COST_BOTTOM
 end
 
 -- Whether the line before the list shows: the Crafts tab, with a line to say,
