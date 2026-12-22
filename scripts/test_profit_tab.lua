@@ -896,8 +896,20 @@ T.section("new auction prices while the auction house is open", function()
     assert(loadfile("Modules/Pricing/Providers/Auctionator.lua"))("LazyProf", provider)
     env.addon.PriceProviders = provider.PriceProviders
     Listen()
+    local order = {}
+    env.addon.ProfitPrices.NoteScan = function() order[#order + 1] = "noted" end
+    local changed = env.addon.ProfitInputChanged
+    env.addon.ProfitInputChanged = function(...)
+        order[#order + 1] = "dropped"
+        return changed(...)
+    end
     env.addon:WatchAuctionPrices()
     T.check("asked to be told, under our name", caller == "LazyProf" and type(watched) == "function")
+    watched()
+    T.eq("the time noted before the judgement is dropped", table.concat(order, " "), "noted dropped")
+    env.addon.ProfitInputChanged = changed
+    settle(env)
+    env.judges, env.redraws = 0, 0
     for _ = 1, 4 do watched() end
     T.eq("nothing at once", counts(env), "judges=0 redraws=0 scans=0 planner=0")
     settle(env)

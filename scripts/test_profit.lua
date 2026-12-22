@@ -853,4 +853,138 @@ T.section("tab state: what the tab shows instead of rows", function()
     T.check("tab: judging cost nothing more", calls.n == n)
 end)
 
+T.section("when auction prices were updated", function()
+    local env = Setup()
+    local addon, Profit = env.addon, env.addon.Profit
+    local house = "eu-pvp Alliance"
+    addon.db.global.profitYourPrices = {}
+    addon.Client.AuctionHouseKey = function() return house end
+
+    local head = Profit:TabState("leatherworking").head
+    T.check("scan: nothing noted yet", head.scan.time == nil)
+    T.eq("scan: now", head.scan.now, 5000)
+    T.eq("scan: age of today's prices", head.scan.age, 0)
+    T.eq("scan: Auctionator, not TSM", head.scan.tsm, false)
+
+    -- The auction addon says its prices changed.
+    local watched
+    _G.Auctionator.API.v1.RegisterForDBUpdate = function(_, fn) watched = fn end
+    _G.LibStub = function() return { NewAddon = function(_, a) return a end } end
+    assert(loadfile("Core/Init.lua"))("LazyProf", addon)
+    addon:WatchAuctionPrices()
+    local calls = CountJudge(env)
+    local before = Profit:TabState("leatherworking")
+    watched()
+    T.eq("scan: noted under the house", addon.db.global.profitScans[house], 5000)
+    local after = Profit:TabState("leatherworking")
+    T.check("scan: the judgement is dropped", after ~= before)
+    T.eq("scan: and shows the time", after.head.scan.time, 5000)
+
+    -- The lowest age counts.
+    env.age = { [LEATHER] = 2, [HIDE] = 1, [WILDVINE] = 4 }
+    Profit:Invalidate()
+    T.eq("scan: the youngest price", Profit:TabState("leatherworking").head.scan.age, 1)
+    -- An own price counts for neither.
+    T.check("scan: own price set", addon.ProfitPrices:SetYours(LEATHER, 360) == true)
+    T.check("scan: own price set", addon.ProfitPrices:SetYours(WILDVINE, 60) == true)
+    env.age = { [HIDE] = 3 }
+    T.eq("scan: own prices give no age", Profit:TabState("leatherworking").head.scan.age, 3)
+
+    -- TSM only.
+    env.auction = {}
+    _G.TSM_API = { GetCustomPriceValue = function(source) if source == "DBMinBuyout" then return 400 end end }
+    Profit:Invalidate()
+    head = Profit:TabState("leatherworking").head
+    T.check("scan: TSM only", head.scan.tsm == true and head.scan.age == nil, Dump(head.scan))
+    _G.TSM_API = nil
+
+    -- No market price at all (the own ones do not count).
+    Profit:Invalidate()
+    head = Profit:TabState("leatherworking").head
+    T.check("scan: no prices", head.scan.tsm == false and head.scan.age == nil, Dump(head.scan))
+    T.check("scan: calls", calls.n > 0)
+end)
+
+T.section("tab state: the breakdown of the stock", function()
+    local env = Setup()
+    local breakdown = { [LEATHER] = { bags = 3 } }
+    env.addon.Inventory.ScanAll = function() return env.stock, breakdown, env.meta end
+    local s = env.addon.Profit:TabState("leatherworking")
+    T.check("breakdown: the second answer of the scan", s.breakdown == breakdown)
+end)
+
+T.section("a price as of now", function()
+    local env = Setup()
+    local addon, Profit = env.addon, env.addon.Profit
+    local OLD, BOUND, NONE, LOADING, FIXED, OWN = 901, 902, 903, 904, 905, 906
+    addon.db.global.profitYourPrices = {}
+    addon.Client.AuctionHouseKey = function() return "eu-pvp Alliance" end
+    env.window.leatherworking = {
+        [1] = Recipe(1, "Old", 801, { { OLD, 2 }, { LEATHER, 1 } }),
+        [2] = Recipe(2, "Bound", 802, { { BOUND, 1 }, { FIXED, 3 } }),
+        [3] = Recipe(3, "None", 803, { { NONE, 1 }, { OWN, 1 } }),
+        [4] = Recipe(4, "Loading", 804, { { LOADING, 1 }, { HIDE, 1 } }),
+        [5] = Recipe(5, "Sum", 805, { { LEATHER, 3 }, { FIXED, 2 }, { OWN, 1 }, { BOUND, 1 } }),
+    }
+    for id = 801, 805 do env.facts[id] = { sell = 100000, bind = 0 } end
+    env.facts[BOUND] = { sell = 40, bind = 1 }
+    env.facts[LOADING] = false
+    env.stock = { [BOUND] = 100 }
+    env.auction[LEATHER] = 350.25
+    env.auction[OLD], env.age[OLD] = 70.5, 5
+    env.auction[BOUND] = 999
+    env.auction[OWN] = 500
+    addon.db.global.characters[ME] = { professions = {}, craftChoices = {}, vendorPrices = { [FIXED] = 25 } }
+    T.check("now: own price set", addon.ProfitPrices:SetYours(OWN, 410) == true)
+
+    local calls = CountJudge(env)
+    local function Now(itemId) return Profit.PriceNow(itemId) end
+    local function is(name, itemId, kind, price, old)
+        local p = Now(itemId)
+        T.check("now: " .. name, p.kind == kind and p.price == price and p.old == old, Dump(p))
+        return p
+    end
+    is("a market price rounded up", LEATHER, "market", 351, false)
+    is("a vendor's price", FIXED, "fixed", 25, false)
+    local own = is("the player's own price", OWN, "market", 410, false)
+    T.check("now: ... said to be own", own.info.yours == true)
+    local old = is("an old price is none to use", OLD, "market", nil, true)
+    T.eq("now: ... but stays readable", old.info.price, 70.5)
+    is("bound: what a vendor pays", BOUND, "bound", 40, false)
+    is("no price", NONE, "none", nil, false)
+    is("data loading", LOADING, "none", nil, false)
+    T.eq("now: no judgement started", calls.n, 0)
+
+    local s = Profit:TabState("leatherworking")
+    T.eq("now: judged", s.kind, "ok")
+    local seen = 0
+    for _, row in ipairs(s.result.rows) do
+        for _, item in ipairs(row.items) do
+            local p = Now(item.itemId)
+            local name = "now: as the row holds it: " .. row.recipe.name .. " " .. item.itemId
+            seen = seen + 1
+            if p.old then
+                T.check(name, item.kind == p.kind and item.price == math.ceil(p.info.price) and p.price == nil,
+                    tostring(item.kind) .. " " .. tostring(item.price))
+            else
+                T.check(name, p.price == item.price and p.kind == (item.kind or "none"),
+                    tostring(item.kind) .. " " .. tostring(item.price) .. " / " .. Dump({ p.kind, p.price }))
+            end
+        end
+        if row.recipe.id == 5 then
+            local sum = 0
+            for _, reagent in ipairs(row.recipe.reagents) do
+                sum = sum + reagent.count * Now(reagent.itemId).price
+            end
+            T.eq("now: a sum equals the engine's cost", sum, row.C)
+        end
+    end
+    T.check("now: every reagent compared", seen >= 10, seen)
+
+    -- New prices are seen at once, before any new judgement.
+    env.auction[LEATHER] = 600
+    Profit:Invalidate()
+    is("the price after a change", LEATHER, "market", 600, false)
+end)
+
 T.finish()

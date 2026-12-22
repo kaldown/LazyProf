@@ -100,7 +100,12 @@ end
 function LazyProf:WatchAuctionPrices()
     local provider = self.PriceProviders and self.PriceProviders.auctionator
     if self.ClientFamily ~= "forever" or not (provider and provider.Watch) then return end
-    provider:Watch(function() LazyProf:ProfitInputChanged("new auction prices") end)
+    provider:Watch(function()
+        -- The time first: the redraw that follows shows it.
+        local prices = LazyProf.ProfitPrices
+        if prices and prices.NoteScan then prices:NoteScan() end
+        LazyProf:ProfitInputChanged("new auction prices")
+    end)
 end
 
 -- At an auction house: note whose house it is (the auctioneer's faction, not

@@ -386,4 +386,38 @@ T.section("your price", function()
     LazyProf.Client = { GetItemInfo = function() return nil end }
 end)
 
+T.section("scan time", function()
+    local houseKey = "eu-pvp Alliance"
+    local now = 5000
+    reset()
+    LazyProf.Client = { GetItemInfo = function() return nil end, Now = function() return now end,
+                        AuctionHouseKey = function() return houseKey end }
+    LazyProf.CharStore:Get().profitHouse = nil
+    local function scans() return LazyProf.db.global.profitScans end
+
+    T.check("scan: none yet", Prices:ScanTime() == nil)
+    Prices:NoteScan()
+    T.check("scan: noted under the house", scans() and scans()["eu-pvp Alliance"] == 5000)
+    T.eq("scan: read back", Prices:ScanTime(), 5000)
+
+    LazyProf.CharStore:Get().profitHouse = "eu-pvp Horde"
+    T.check("scan: another house has its own time", Prices:ScanTime() == nil)
+    now = 6000
+    Prices:NoteScan()
+    T.eq("scan: under the house visited last", Prices:ScanTime(), 6000)
+    T.eq("scan: the first house keeps its time", scans()["eu-pvp Alliance"], 5000)
+    LazyProf.CharStore:Get().profitHouse = nil
+    T.eq("scan: and reads it again", Prices:ScanTime(), 5000)
+
+    -- A hand-edited file.
+    scans()["eu-pvp Alliance"] = "yesterday"
+    T.check("scan: a text is no time", Prices:ScanTime() == nil)
+
+    houseKey = nil
+    LazyProf.db.global.profitScans = nil
+    T.check("scan: no house key: no error", pcall(Prices.NoteScan, Prices) and Prices:ScanTime() == nil)
+    T.check("scan: no house key: nothing saved", scans() == nil)
+    LazyProf.Client = { GetItemInfo = function() return nil end }
+end)
+
 T.finish()

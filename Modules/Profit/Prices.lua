@@ -18,6 +18,10 @@
 --                                  true | false, "noHouse" | "notPositive"; nil clears;
 --                                  under 1 copper is refused. Drops the run's memo;
 --                                  the caller then invalidates what it shows.
+--   ProfitPrices:NoteScan()        auction prices were updated now, at this house;
+--                                  nothing without a house key
+--   ProfitPrices:ScanTime()        when that was last noted for this house
+--                                  (server time), or nil
 --
 -- PriceInfo = { kind = "fixed" | "market" | "none", price = copper | nil,
 --               source = text, ageDays = n | nil, tooOld = bool, disagree = bool,
@@ -33,6 +37,7 @@
 -- never for Market (a sale price is never what the player typed). It counts as
 -- of today, is never too old and never disputed; a vendor's fixed price still
 -- wins over it.
+-- Scan times: db.global.profitScans[houseKey] = server time.
 -- Market: the first reader of MARKET_ORDER that answers. An Auctionator price
 -- whose age is not known is not today's: it comes after TSM and is too old.
 -- `disagree`: Auctionator's price and TSM's minimum buyout both exist and
@@ -140,6 +145,21 @@ function ProfitPrices:SetYours(itemId, copper)
     -- A price of the player's own changes what a craft costs: the Profit tab judges again.
     if LazyProf.Profit and LazyProf.Profit.Invalidate then LazyProf.Profit:Invalidate() end
     return true
+end
+
+function ProfitPrices:NoteScan()
+    local house = self:HouseKey()
+    local global = LazyProf.db and LazyProf.db.global
+    if not (house and global) then return end
+    global.profitScans = global.profitScans or {}
+    global.profitScans[house] = LazyProf.Client:Now()
+end
+
+function ProfitPrices:ScanTime()
+    local house = self:HouseKey()
+    local global = LazyProf.db and LazyProf.db.global
+    local time = house and global and global.profitScans and global.profitScans[house]
+    return type(time) == "number" and time or nil
 end
 
 ProfitPrices.MARKET_ORDER = { "yours", "auctionatorToday", "tsmMinBuyout", "auctionatorOlder" }

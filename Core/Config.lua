@@ -81,6 +81,8 @@ LazyProf.defaults = {
         -- [houseKey][itemId] = { price = copper, day = days since 1970 (UTC) }
         -- (Modules/Profit/Prices.lua; the leveling planner never reads them)
         profitYourPrices = {},
+        -- When auction prices were last updated, per auction house (server time)
+        profitScans = {},
     },
     char = {
         -- Per-character price cache

@@ -6,6 +6,7 @@
 --
 --   E.Frac(n, d), E.Add(a, b), E.Mul(a, b), E.Lcm(a, b)   exact fractions { n, d }
 --   E.Sale(R, ctx) -> { S, vendorS, note, disagree, loading, info }
+--   E.TooOld(info, ctx) -> whether a market price is too old to use
 --   E.Tree(R, ctx) -> { leaves, made, mixed, choices, missing }
 --   E.Cost(tree)   -> { batch, F_b, M_b } (nil while something is missing)
 --   E.Need(R, tree, crafts, stock) -> { items, makes, short }
@@ -161,6 +162,7 @@ local function TooOld(info, ctx)
     local stale = ctx.staleDays
     return stale ~= nil and info.ageDays ~= nil and info.ageDays >= stale
 end
+E.TooOld = TooOld
 
 function E.Sale(R, ctx)
     local result = { disagree = false }

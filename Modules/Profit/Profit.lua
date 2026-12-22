@@ -7,6 +7,7 @@
 --   Profit.ParseArgs(s)            { mode, minLeave, crafts } | nil, what to say
 --   Profit:RunDiagnostic(args)     the command
 --   Profit.Judgement(...)          the judgement as data (report and window)
+--   Profit.PriceNow(itemId)        what one of an item costs right now
 --   Profit.NameReader(met)         names(itemId), nameless list, waiting set
 --   Profit:Invalidate(), Profit:TabState(profKey, opts)   the Profit tab's
 --                                  state, judged once per changed input
@@ -158,18 +159,30 @@ end
 
 -- How many of the items have an auction-side price to buy at (own prices
 -- included), how many of those are Auctionator's of today (no other source
--- tells the age), and how many are the player's own.
+-- tells the age), and how many are the player's own. Then how fresh the others'
+-- prices are: the lowest age in days among Auctionator's (nil when none tells
+-- it), and whether there are prices but none of them is Auctionator's.
 local function CountPrices(itemIds)
     local today, market, yours = 0, 0, 0
+    local age, auctionator, others = nil, false, false
     for _, itemId in ipairs(itemIds) do
         local info = LazyProf.ProfitPrices:BuyMarket(itemId)
         if info.kind == "market" then
             market = market + 1
-            if info.yours then yours = yours + 1
-            elseif info.ageDays == 0 then today = today + 1 end
+            if info.yours then
+                yours = yours + 1
+            else
+                if info.ageDays == 0 then today = today + 1 end
+                if info.source:find("^Auctionator") then
+                    auctionator = true
+                    if info.ageDays and (not age or info.ageDays < age) then age = info.ageDays end
+                else
+                    others = true
+                end
+            end
         end
     end
-    return today, market, yours
+    return today, market, yours, age, others and not auctionator
 end
 
 local function BookFacts(book, recipes, reagentIds, met)
@@ -244,11 +257,14 @@ end
 Profit.NameReader = NameReader
 
 -- The judgement of a profession's learned recipes as data: the engine's result,
--- the head the report and the window read, and the stock it counted with (the
--- table given to the engine as ctx.stock). opts = { mode, minLeave, crafts }
+-- the head the report and the window read, the stock it counted with (the
+-- table given to the engine as ctx.stock) and where that stock is
+-- (Inventory:ScanAll's breakdown). opts = { mode, minLeave, crafts }
 -- (crafts only for the report; the window works its totals out per row).
 -- head.names is read lazily: an item without a name yet that the facts do not
 -- already wait for is added to head.nameless when its name is asked for.
+-- head.scan = { time = ProfitPrices:ScanTime(), now = server time, age, tsm }
+-- (age and tsm: see CountPrices).
 function Profit.Judgement(profKey, book, how, opts)
     local Prices, Items, Constants = LazyProf.ProfitPrices, LazyProf.ProfitItems, LazyProf.Constants
     Prices:BeginRun()
@@ -257,7 +273,7 @@ function Profit.Judgement(profKey, book, how, opts)
     local recipes = AllRecipes()
     local judge = LearnedIds(book, recipes)
     local facts, met = FactsReader()
-    local stock, _, stockMeta = LazyProf.Inventory:ScanAll()
+    local stock, breakdown, stockMeta = LazyProf.Inventory:ScanAll()
     local result = LazyProf.ProfitEngine.Judge({
         mode = opts.mode,
         minLeave = opts.minLeave,
@@ -274,7 +290,7 @@ function Profit.Judgement(profKey, book, how, opts)
     })
 
     local reagentIds = ReagentIds(judge, recipes)
-    local today, market, yours = CountPrices(reagentIds)
+    local today, market, yours, age, tsm = CountPrices(reagentIds)
     local books, oldBooks = SavedBooks()
     local names, nameless, waiting = NameReader(met)
     local head = {
@@ -295,6 +311,7 @@ function Profit.Judgement(profKey, book, how, opts)
         todayCount = today,
         marketCount = market,
         yoursCount = yours,
+        scan = { time = Prices:ScanTime(), age = age, now = LazyProf.Client:Now(), tsm = tsm },
         bagsOnly = (stockMeta or {}).bagsOnly,
         loading = Items:LoadingCount(),
         cooldownCalls = book.cooldownCalls,
@@ -303,7 +320,29 @@ function Profit.Judgement(profKey, book, how, opts)
         namelessSet = waiting,
         facts = BookFacts(book, recipes, reagentIds, met),
     }
-    return result, head, stock
+    return result, head, stock, breakdown
+end
+
+-- What one of an item costs right now, by the rules the engine buys by, from the
+-- same price reading and item facts as the judgement; it judges nothing.
+--   { price = whole copper | nil, kind = "fixed" | "market" | "bound" | "none",
+--     info = PriceInfo | nil, old = bool }
+-- A market price too old to use has old = true and no price (info.price holds
+-- it). An item that cannot be bought: what a vendor pays for it. An item whose
+-- data is loading: "none".
+function Profit.PriceNow(itemId)
+    local Items = LazyProf.ProfitItems
+    local facts = Items:Facts(itemId)
+    if not facts then return { kind = "none", old = false } end
+    local info = LazyProf.ProfitPrices:Lookup(itemId)
+    if Items.Bound(facts) then
+        return { kind = "bound", price = facts.sell or 0, info = info, old = false }
+    end
+    if not info.price then return { kind = "none", info = info, old = false } end
+    local old = info.kind == "market"
+        and LazyProf.ProfitEngine.TooOld(info, { staleDays = LazyProf.Constants.PRICE_STALE_DAYS })
+    if old then return { kind = info.kind, info = info, old = true } end
+    return { kind = info.kind, price = math.ceil(info.price), info = info, old = false }
 end
 
 -- The report as lines of text.
@@ -325,8 +364,8 @@ end
 --                                   defaulting to profile.profit)
 --
 -- States:
---   { kind = "ok", result, head, stock, profKey, ms }   ms: time of the judgement
---                                                       (nil without a clock)
+--   { kind = "ok", result, head, stock, breakdown, profKey, ms }
+--       breakdown: where the stock is; ms: time of the judgement (nil without a clock)
 --   { kind = "notice", key = "selfFound" | "noAddon" }   Pathfinder:Requirement's
 --                                                       checks; text: Text.RequirementNotice
 --   { kind = "noBook", profKey }    no saved book: its window was never opened
@@ -354,6 +393,9 @@ local kept   -- { key, generation, state }; state.waits: items the judgement wai
 
 function Profit:Invalidate()
     generation = generation + 1
+    -- The last run's price reading is dropped too, so PriceNow answers with the
+    -- new prices also when nothing is judged again.
+    if LazyProf.ProfitPrices and LazyProf.ProfitPrices.BeginRun then LazyProf.ProfitPrices:BeginRun() end
 end
 
 function Profit:Defer()
@@ -430,14 +472,15 @@ local function State(profKey, opts)
     end
 
     local started = Clock()
-    local result, head, stock = Profit.Judgement(profKey, book, how, { mode = opts.mode, minLeave = opts.minLeave })
+    local result, head, stock, breakdown = Profit.Judgement(profKey, book, how,
+        { mode = opts.mode, minLeave = opts.minLeave })
     local stopped = Clock()
     local ms = started and stopped and stopped - started or nil
     local waits = {}
     local Items = LazyProf.ProfitItems
     for _, itemId in ipairs((Items and Items.LoadingIds) and Items:LoadingIds() or {}) do waits[itemId] = true end
-    local state = { kind = "ok", result = result, head = head, stock = stock, profKey = profKey, ms = ms,
-                    waits = waits }
+    local state = { kind = "ok", result = result, head = head, stock = stock, breakdown = breakdown,
+                    profKey = profKey, ms = ms, waits = waits }
     kept = { key = key, generation = generation, state = state }
     LazyProf:Debug("ui", string.format("profit tab: judged %d recipes in %s ms",
         head.book.learned, ms and string.format("%.0f", ms) or "?"))
