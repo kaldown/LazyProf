@@ -68,8 +68,8 @@ local function SaleOf(pick, row, state, ctx)
     local recipe = ctx.recipeOf(pick.id)
     if recipe == nil or (recipe and state.kind == "ok" and not row) then return nil, "recipe not known" end
     -- Is the plan saved with it still made for what the game says it takes?
-    local fits, reason, owner = LazyProf.ProfitPlan.Fits(pick.plan, recipe, ctx.recipeOf)
-    if reason == "unread" then return nil, "open " .. owner .. " once to check this recipe" end
+    local fits, misfit, owner = LazyProf.ProfitPlan.Fits(pick.plan, recipe, ctx.recipeOf)
+    if misfit == "unread" then return nil, "open " .. owner .. " once to check this recipe" end
     if not fits then return nil, "recipe changed: update it on the Profit tab" end
     if not row then return nil end   -- nothing is judged: the state says why
     local reason = row.reason

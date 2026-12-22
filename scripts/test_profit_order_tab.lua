@@ -577,7 +577,8 @@ T.section("the state's fallback breaks as well: no error", function()
 end)
 
 T.section("a maker's profession not read since an update", function()
-    local env = load()
+    -- (The hide can be bought too: a plan without its maker could be taken.)
+    local env = load({ setup = function(e) e.prices[8172] = Today(990) end })
     both(env)
     env.secondBook("read")
     local function maxes()
@@ -617,6 +618,19 @@ T.section("a maker's profession not read since an update", function()
     env.requirement = nil
     env.window:Render()
     T.eq("the Profit tab", profitNote(), "Wild Leather Leggings: open Mining once to check max prices / Update max prices")
+
+    tab(env, PROFIT)
+    local O, updates = env.addon.ProfitOrder, 0
+    local update = O.Update
+    O.Update = function(...) updates = updates + 1 return update(...) end
+    T.check("the button is off", not env.window.profitPanel.button:IsEnabled())
+    env.addon.ProfitTab:OnButton(env.window)           -- (even if a click got through)
+    T.eq("a click writes nothing", updates, 0)
+    env.window.profitPanel.data.button.action = "update"
+    env.addon.ProfitTab:OnButton(env.window)
+    T.eq("nor does an action handed over with a disabled button", updates, 0)
+    O.Update = update
+    tab(env, SHOPPING)
 
     env.secondBook("read")
     T.eq("opened: the sums, to the copper", boxes(env), sums)

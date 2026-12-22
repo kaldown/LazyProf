@@ -915,7 +915,10 @@ function V.Panel(state, row, ui)
     local short = sum ~= nil and #sum.short > 0
     local addable = sum ~= nil and sum.profit ~= nil and not short and live ~= nil and live.can
     local button
-    if changed then
+    if unread then
+        -- (The plan of now lacks that maker: taking it would lose the max prices saved.)
+        button = { text = "Update max prices", enabled = false }
+    elseif changed then
         button = { text = "Update max prices", enabled = addable, action = "update" }
     elseif inOrder and n ~= saved.n then
         button = { text = "Set to " .. n, enabled = not short, action = "count" }

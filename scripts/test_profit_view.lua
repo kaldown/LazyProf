@@ -458,10 +458,21 @@ T.section("panel: the recipe of a made reagent changed", function()
         return known(id)
     end }))
     T.eq("maker not read: the button and the note", ButtonText(panel) .. ", " .. tostring(panel.note),
-        "Update max prices on update, open Tailoring once to check max prices")
+        "Update max prices off nil, open Tailoring once to check max prices")
     for _, line in ipairs(panel.tooltip) do
         T.check("maker not read: nothing called a change", not line[1]:find("changed", 1, true), line[1])
     end
+
+    -- ... and the recipe itself changed: that is known, and can be taken over
+    local less = World.recipe(LEGGINGS, 8212, 1, { { 4304, 15 }, { 8153, 2 }, { HIDE, 2 } }, { name = "Wild Leather Leggings" })
+    local other, otherRows, otherCtx = World.state({ recipes = { less } })
+    known = V.RecipeReader(other)
+    panel = V.Panel(other, otherRows[LEGGINGS], PanelUi(otherCtx, { order = order, recipeOf = function(id)
+        if id == 10482 then return false, "Tailoring" end
+        return known(id)
+    end }))
+    T.eq("maker not read, recipe changed: the button and the note", ButtonText(panel) .. ", " .. tostring(panel.note),
+        "Update max prices on update, recipe changed: update max prices")
 
     local asked = { kind = "ok", result = { recipes = {} }, unread = function(id) return id == 5 and "Mining" or nil end }
     local found, owner = V.RecipeReader(asked)(5)
