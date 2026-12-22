@@ -21,7 +21,8 @@
 --             (none or another: "line")
 --   height    row height (default per kind)
 --   indent    pixels from the left
---   bg        { r, g, b, a } background; hoverBg while the mouse is over it
+--   bg        { r, g, b, a } background; hoverBg while the mouse is over it.
+--             bgWide = true: from the list's left edge, also on an indented row
 --   alpha     row alpha (dimmed rows)
 --   icon      texture path
 --   onClick   function(mouseButton)
@@ -155,7 +156,10 @@
 -- Fitted columns ("entry" rows, and "cols" rows of layout "order"): all rows
 -- of one kind in a render share their column widths. A column is the widest
 -- thing in it (a cell's text with its coins, the line under it, a tick's
--- room, a box) and 6 pixels of air, and never under its floor.
+-- room, a box) and Widgets.COLUMN_AIR of air, and never under its floor. In the middle
+-- of the air stands a thin line, before every column (row.columnLines[i]); a name that
+-- reaches over empty columns has none in it. A "line" row between rows of layout "order"
+-- carries the lines on with columnLines = true, those right of its text.
 --   list:SetColumnFloor("entry", { w1, w2, w3[, w4] })   as many as given are drawn; kept until set again;
 --   list:SetColumnFloor("order", { w1, w2, w3, w4 })  what the caller's titles
 --       need. Never set: RowListMetrics.ENTRY_FLOORS (56 each) and
@@ -265,7 +269,7 @@ local EDIT_HEIGHT = 20
 -- The recipe list, the order's reagent table and its recipes (first guesses
 -- until a screenshot).
 local ENTRY_ICON = 16
-local FIT_PAD = 6              -- the air a fitted column keeps left of its widest
+local FIT_PAD = Widgets.COLUMN_AIR              -- the air a fitted column keeps left of its widest
 local NAME_FLOOR = 60          -- the least a name is meant to have (the columns win)
 local SUFFIX_GAP = 4
 local MARK_SIZE = 6
@@ -848,6 +852,15 @@ KINDS.line = {
             end
         end
 
+        -- The lines between the columns of the table it stands in.
+        local columns = desc.columnLines and row.rowList.columnWidths.order or {}
+        local edge = COL_EDGE
+        local textEnd = desc.columnLines and width - x - math.ceil(Widgets.OneLineWidth(row.text)) - FIT_PAD or 0
+        for i = MAX_COLUMNS, 1, -1 do
+            edge = edge + (columns[i] or 0)
+            Widgets.SetColumnLine(row, i, columns[i] and edge <= textEnd and edge or nil)
+        end
+
         -- A wrapped line is as tall as its text needs.
         if desc.wrap then
             row.text:SetWidth(math.max(40, width - x - rightOffset))
@@ -1098,7 +1111,10 @@ KINDS.cols = {
                     cellButton:Hide()
                 end
                 right = right + widths[i]
+                -- (Where the name reaches over empty columns there is none.)
+                Widgets.SetColumnLine(row, i, layout.fit and right <= textEnd and right or nil)
             else
+                Widgets.SetColumnLine(row, i, nil)
                 col:SetText("")
                 col:Hide()
                 tick:Hide()
@@ -1120,7 +1136,7 @@ KINDS.cols = {
             row.gold:ClearAllPoints()
             row.gold:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0 - edge, 0)
             row.gold:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0 - edge, 0)
-            row.gold:SetWidth(gold.right + gold.width - edge)
+            row.gold:SetWidth(gold.right + gold.width - edge - (layout.fit and math.floor(FIT_PAD / 2) or 0))
             row.gold:Show()
         elseif row.gold then
             row.gold:Hide()
@@ -1541,7 +1557,10 @@ KINDS.entry = {
         end
         local widths = row.rowList.columnWidths.entry
         local right = COL_EDGE
-        for i = #widths + 1, #row.cells do row.cells[i]:Hide() end
+        for i = #widths + 1, #row.cells do
+            row.cells[i]:Hide()
+            Widgets.SetColumnLine(row, i, nil)
+        end
         for i = #widths, 1, -1 do
             local cell, spec = row.cells[i], desc.cells and desc.cells[i]
             cell:ClearAllPoints()
@@ -1551,6 +1570,7 @@ KINDS.entry = {
             SetColor(cell, spec and spec.color, { 1, 1, 1 })
             cell:Show()
             right = right + widths[i]
+            Widgets.SetColumnLine(row, i, right)
         end
         local suffixW = 0
         row.suffix:SetText(Coins(desc.suffix or ""))
@@ -2013,6 +2033,9 @@ function RowList:Render(descriptors, toTop)
         row:SetAlpha(desc.alpha or 1)
         if not def.plain then
             SetBackground(row, desc.bg)
+            row.bg:ClearAllPoints()
+            row.bg:SetPoint("TOPLEFT", row, "TOPLEFT", desc.bgWide and -indent or 0, 0)
+            row.bg:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 0)
             SetRowScripts(row, desc)
         end
         -- Placed and shown before it is filled, so wrapped text is measured

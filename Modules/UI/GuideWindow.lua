@@ -76,7 +76,7 @@ LazyProf.GuideWindow = GuideWindow
 
 -- (The minimum is the default: a size saved smaller by an older build is
 -- raised to it, and the layout has one narrowest case to hold.)
-local DEFAULT_WIDTH = 520
+local DEFAULT_WIDTH = 560
 local MIN_WIDTH, MAX_WIDTH = 460, 640
 -- (With every block of the header shown - planning with More options and
 -- "Plan from skill 1", the line before the list, the cost's three boxes and

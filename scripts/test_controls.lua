@@ -1512,16 +1512,16 @@ T.section("order rows", function()
     })
     local row, dim = list.rows[1], list.rows[2]
     local function colAt(r, i) return r.cols[i].width .. "@" .. -r.cols[i].points[#r.cols[i].points][4] end
-    -- ("999g 99s 99c" is 90 on the fake UI, "make 100" 48; 6 of air, the floor of Buy 56.)
-    T.eq("order: max price", colAt(row, 4), "96@4")
-    T.eq("order: price", colAt(row, 3), "96@100")
-    T.eq("order: buy", row.cellSpans[2].width .. "@" .. row.cellSpans[2].right, "56@196")
-    T.eq("order: have", row.cellSpans[1].width .. "@" .. row.cellSpans[1].right, "36@252")
+    -- ("999g 99s 99c" is 90 on the fake UI, "make 100" 48; 13 of air.)
+    T.eq("order: max price", colAt(row, 4), "103@4")
+    T.eq("order: price", colAt(row, 3), "103@107")
+    T.eq("order: buy", row.cellSpans[2].width .. "@" .. row.cellSpans[2].right, "61@210")
+    T.eq("order: have", row.cellSpans[1].width .. "@" .. row.cellSpans[1].right, "36@271")
     local function spanAt(r, i) return r.cellSpans[i].width .. "@" .. r.cellSpans[i].right end
     for i = 1, 4 do
         T.eq("order: column " .. i .. " aligned in an indented row", spanAt(dim, i), spanAt(row, i))
     end
-    T.eq("order: reported", table.concat(list.columnWidths.order, ","), "36,56,96,96")
+    T.eq("order: reported", table.concat(list.columnWidths.order, ","), "36,61,103,103")
     T.check("order: no entry columns", list.columnWidths.entry == nil)
     T.check("order: the largest price whole", whole(row.cols[3]), row.cols[3]:GetUnboundedStringWidth())
     T.check("order: the largest max price whole", whole(row.cols[4]), row.cols[4]:GetUnboundedStringWidth())
@@ -1535,7 +1535,7 @@ T.section("order rows", function()
         local a, b = r.gold.points[1], r.gold.points[2]
         return a[1] .. " " .. a[4] .. " " .. a[5] .. " " .. b[1] .. " " .. b[4] .. " " .. b[5] .. " " .. r.gold.width
     end
-    T.eq("gold: top to bottom over the column and the edge", band(row), "TOPRIGHT 0 0 BOTTOMRIGHT 0 0 100")
+    T.eq("gold: top to bottom over the column and the edge", band(row), "TOPRIGHT 0 0 BOTTOMRIGHT 0 0 101")
     T.eq("gold: the same in an indented row", band(dim), band(row))
     T.eq("gold: no gap between the rows", -dim.points[1][5], -row.points[1][5] + row.height)
     T.check("gold: faint", row.gold.colorTexture[4] <= 0.25)
@@ -1549,8 +1549,8 @@ T.section("order rows", function()
 
     -- A price of one's own: the box over column 3.
     list:EditCell(2, 3, "3s 50c", function(text) typed = text return true end)
-    T.check("order: a cell can be edited", list.editBox and list.editBox.shown and list.editBox.width == 96
-        and -list.editBox.points[1][4] == 100)
+    T.check("order: a cell can be edited", list.editBox and list.editBox.shown and list.editBox.width == 103
+        and -list.editBox.points[1][4] == 107)
     local price = list.rows[2].cols[3]
     T.eq("order: the value under the box is out of sight", price.alpha, 0)
     list.editBox:SetText("4s")
@@ -1842,7 +1842,7 @@ T.section("order rows: figures line up with boxed ones", function()
         T.eq("no box in the render: row " .. n .. " at the column's edge", endOf(list.rows[n].cols[3]), 4 + 60)
     end
     T.eq("no box in the render: the word too", endOf(list.rows[2].colSubs[3]), 4 + 60)
-    T.eq("no box in the render: the column as wide as its figure", list.rows[1].cellSpans[3].width, 96)
+    T.eq("no box in the render: the column as wide as its figure", list.rows[1].cellSpans[3].width, 103)
 end)
 
 T.section("order rows: the switch under the name, words under the figures", function()
@@ -1988,6 +1988,69 @@ T.section("a picked row that stands for another recipe", function()
     T.eq("one row", #list.rows, 1)
 end)
 
+-- A thin line before every column, clear of the figures on both sides.
+T.section("lines between the columns", function()
+    local ui, W, list = loadRows()
+    local BIG = "888g 88s 88c"
+    -- from the row's right edge: where a figure starts and ends, and the line
+    local function check(label, row, cells, edges)
+        for i, cell in ipairs(cells) do
+            local line = row.columnLines and row.columnLines[i]
+            T.check(label .. ": a line before column " .. i, line and line.shown and line.width == 1)
+            local at = -line.points[1][4]
+            local start = -cell.points[1][4] + cell:GetUnboundedStringWidth()
+            T.check(label .. ": clear of figure " .. i, at - start >= 5, at - start)
+            if i > 1 then
+                T.check(label .. ": and of the one before", -cells[i - 1].points[1][4] - at >= 5, at)
+            end
+            T.check(label .. ": top to bottom", line.points[1][1] == "TOPRIGHT" and line.points[2][1] == "BOTTOMRIGHT")
+        end
+    end
+    list:SetColumnFloor("entry", { 40, 40, 40, 40 })
+    list:Render({ { kind = "entry", text = "A", cells = { { text = BIG }, { text = BIG }, { text = BIG }, { text = BIG } } },
+        { kind = "cols", layout = "order", goldCol = 4, text = "B", cols = { "1040", "make 1040", BIG, BIG }, colBoxes = { [3] = true } } })
+    check("recipes", list.rows[1], list.rows[1].cells)
+    check("reagents", list.rows[2], list.rows[2].cols)
+    list:SetColumnFloor("entry", { 40, 40, 40 })
+    list:Render({ { kind = "entry", text = "A", cells = { { text = BIG }, { text = BIG }, { text = BIG } } },
+        { kind = "cols", layout = "order", text = "The same at a second place", cols = { "", "", "1s", "2s" } },
+        { kind = "cols", text = "Leveling", cols = { "1", "2", "3", "4" } } })
+    T.check("a column less, a line less", not list.rows[1].columnLines[4].shown)
+    local lines = list.rows[2].columnLines
+    T.check("none where the name reaches", not (lines[1] and lines[1].shown) and not (lines[2] and lines[2].shown)
+        and lines[3].shown and lines[4].shown)
+    lines = list.rows[3].columnLines or {}
+    T.check("none in the leveling tables", not (lines[1] and lines[1].shown) and not (lines[4] and lines[4].shown))
+
+    -- A line of text inside the table carries on those right of it.
+    list:Render({ { kind = "cols", layout = "order", text = "B", indent = 1, cols = { "1", "2", "3s", "4s" } },
+        { kind = "line", text = ("x"):rep(38), columnLines = true, indent = 30, bg = { 1, 1, 1, 0.1 }, bgWide = true },
+        { kind = "line", text = "x" } })
+    local table_, inside, outside = list.rows[1], list.rows[2], list.rows[3]
+    local free = inside.width - 4 - inside.text:GetUnboundedStringWidth()
+    local through = 0
+    for i = 1, 4 do
+        local line = inside.columnLines[i]
+        local at = -table_.columnLines[i].points[1][4]
+        if line and line.shown then
+            through = through + 1
+            T.eq("inside: line " .. i .. " goes on", -line.points[1][4], at)
+            T.check("inside: clear of the text", at < free, at)
+        end
+    end
+    T.check("inside: some, not all", through > 0 and through < 4 and inside.columnLines[4].shown, through)
+    T.check("inside: shaded from the list's edge", inside.bg.points[1][4] == -30 and inside.bg.shown)
+    lines = outside.columnLines or {}
+    T.check("another line has none", not (lines[4] and lines[4].shown) and outside.bg.points[1][4] == 0)
+
+    -- The titles have theirs at the same places.
+    local titles = W.CreateColumnTitles(_G.UIParent, function() end)
+    titles:Set({ { key = "a", text = "A" }, { key = "b", text = "B", width = 70 }, { key = "c", text = "C", width = 80 } })
+    titles:Layout(0, 0, 400)
+    T.check("titles: no line before the names", not titles.columnLines[1])
+    T.eq("titles: before each column", titles.columnLines[2].points[1][4] .. " " .. titles.columnLines[3].points[1][4], "-144 -74")
+end)
+
 -- The money columns are as wide as what the render puts in them.
 T.section("fitted columns", function()
     local ui, W, list = loadRows()
@@ -2009,34 +2072,34 @@ T.section("fitted columns", function()
 
     local normal = { entry("73s 50c", "1g 15s 85c", "42s 35c"), entry("73s 50c", "1g 15s 85c", "42s 35c", { icon = "i" }) }
     list:Render(normal)
-    T.eq("fit: the figures and 6 of air", widths("entry"), "60,84,60")
-    T.check("fit: room for the name", room(list.rows[1]) >= 200, room(list.rows[1]))
-    T.check("fit: with an icon too", room(list.rows[2]) >= 186, room(list.rows[2]))
+    T.eq("fit: the figures and their air", widths("entry"), "67,91,67")
+    T.check("fit: room for the name", room(list.rows[1]) >= 180, room(list.rows[1]))
+    T.check("fit: with an icon too", room(list.rows[2]) >= 164, room(list.rows[2]))
     T.check("fit: the name is whole", whole(list.rows[1].text) and whole(list.rows[2].text))
     T.check("fit: no order columns", list.columnWidths.order == nil)
     uncut("fit")
 
     list:Render({ normal[1], entry("1c", BIG, "") })
-    T.eq("fit: one long figure widens its column for all rows", widths("entry"), "60,102,60")
-    T.eq("fit: in the first row too", list.rows[1].cells[2].width, 102)
+    T.eq("fit: one long figure widens its column for all rows", widths("entry"), "67,109,67")
+    T.eq("fit: in the first row too", list.rows[1].cells[2].width, 109)
     uncut("fit, long")
     list:Render(normal)
-    T.eq("fit: and narrows again", widths("entry"), "60,84,60")
+    T.eq("fit: and narrows again", widths("entry"), "67,91,67")
 
     -- Four figures, as many as the titles' floors are.
     local before = list.width
-    list:SetWidth(476)   -- the window at its default width
+    list:SetWidth(516)   -- the window at its default width
     list:SetColumnFloor("entry", { 50, 50, 50, 50 })
     local four = entry("73s 50c", "1g 44s 50c", "1g 3s 50c")
     four.cells[4], four.icon = { text = "42s 35c" }, "i"
     list:Render({ four })
     local row = list.rows[1]
-    T.check("fit: a fourth figure", widths("entry"):find("^60,84,%d+,60$") ~= nil and row.cells[4].shown
+    T.check("fit: a fourth figure", widths("entry"):find("^67,91,%d+,67$") ~= nil and row.cells[4].shown
         and row.cells[4].text:find("42", 1, true) ~= nil, widths("entry"))
     T.check("fit: beside four the name is whole at the default width", whole(row.text) and not row.text.wordWrap)
     list:SetColumnFloor("entry", { 50, 50, 50 })
     list:Render(normal)
-    T.check("fit: back to three, the fourth is gone", widths("entry") == "60,84,60" and not list.rows[1].cells[4].shown)
+    T.check("fit: back to three, the fourth is gone", widths("entry") == "67,91,67" and not list.rows[1].cells[4].shown)
     list:SetWidth(before)
     list.floors.entry = nil
     list:Render(normal)
@@ -2045,9 +2108,9 @@ T.section("fitted columns", function()
     T.eq("fit: the default floors", widths("entry"), "56,56,56")
     list:SetColumnFloor("entry", { 70, 40, 90 })
     list:Render({ entry("1c", "", "1g 15s 85c") })
-    T.eq("fit: floors given, an empty column keeps its own", widths("entry"), "70,40,90")
+    T.eq("fit: floors given, an empty column keeps its own", widths("entry"), "70,40,91")
     list:Render({ entry(BIG, "", "") })
-    T.eq("fit: a figure over its floor", widths("entry"), "102,40,90")
+    T.eq("fit: a figure over its floor", widths("entry"), "109,40,90")
 
     -- The columns win over the name.
     list:SetWidth(300)
@@ -2072,7 +2135,7 @@ T.section("fitted columns", function()
         reagent({ "1", "5", "1c", "2c" }, { indent = 2, colSubs = { [1] = "in the bank" } }),
     })
     -- (the line under Have: 11 letters, 66, and 6)
-    T.eq("order fit: a number to make, line under a value, amounts", widths("order"), "72,60,96,96")
+    T.eq("order fit: a number to make, line under a value, amounts", widths("order"), "79,67,103,103")
     local top, under = list.rows[1], list.rows[2]
     T.check("order fit: the number to make whole", whole(top.cols[2]))
     for _, row in ipairs(list.rows) do
@@ -2135,12 +2198,12 @@ T.section("column titles: natural widths", function()
     })
     local natural = titles:NaturalWidths()
     -- (the wider of title and line under it, and 6)
-    T.eq("natural: the line under a title", natural.name, 60)
-    T.eq("natural: the title", natural.cost, 30)
-    T.eq("natural: a long line under it", natural.price, 108)
+    T.eq("natural: the line under a title", natural.name, 67)
+    T.eq("natural: the title", natural.cost, 37)
+    T.eq("natural: a long line under it", natural.price, 115)
     titles:Set({ { key = "name", text = "Reagent" } })
     local again = titles:NaturalWidths()
-    T.check("natural: the columns set last only", again.name == 48 and again.cost == nil and again.price == nil)
+    T.check("natural: the columns set last only", again.name == 55 and again.cost == nil and again.price == nil)
 end)
 
 T.finish()

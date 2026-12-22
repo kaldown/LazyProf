@@ -1304,6 +1304,7 @@ T.section("the list is as tall as its rows, the panel right under it", function(
     T.eq("the panel follows", gapUnderList(window), 4)
 
     -- a name on two lines counts as drawn
+    window.frame:SetSize(520, 660)
     env.judge = { LEGGINGS, COAT }
     env.prices[9102] = Today(1)
     SELL[9203] = 40000

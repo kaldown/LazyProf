@@ -481,6 +481,18 @@ T.section("under each reagent the recipes it is for", function()
     T.check("two lines, each on one line", rows[at + 1].desc.use == 8171 and rows[at + 2].desc.use == 8171
         and rows[at + 3].desc.kind == "cols" and rows[at + 1].height == 15)
     T.eq("what they say", plain(rows[at + 1].text.text), "Wild Leather Leggings: 2 per craft (100 total)")
+    -- every second reagent shaded, its lines with it
+    local shades, kinds = {}, 0
+    for _, row in ipairs(rows) do
+        if row.desc.kind == "cols" and not row.desc.header then
+            kinds = kinds + 1
+            shades[kinds] = row.desc.bg ~= nil
+            T.eq("shade " .. kinds, shades[kinds], kinds % 2 == 0)
+        elseif row.desc.use then
+            T.eq("its lines the same", row.desc.bg ~= nil, shades[kinds])
+        end
+    end
+    T.eq("fixture: five reagents", kinds, 5)
     local name, line = Rect(rows[at].text, env.window.list.content), Rect(rows[at + 1].text, env.window.list.content)
     T.eq("level with the reagent's name", line, name)
     T.check("whole", rows[at + 1].text:GetUnboundedStringWidth() < rows[at + 1].width)

@@ -147,21 +147,27 @@ end
 -- The reagent rows, each with a line under it for every recipe it is for. (What was wrong
 -- with a typed price stays next to that price.)
 local USE_HEIGHT, USE_INDENT, LEVEL_INDENT = 15, 16, 14   -- level with the reagent's name
-local USE_COLOR = { 0.7, 0.7, 0.7 }
+local USE_COLOR = { 0.85, 0.85, 0.85 }
+local SHADE = { 1, 1, 1, 0.07 }   -- behind every second reagent and its lines
 local function AddReagents(rows, reagents)
-    local waiting
+    local waiting, shade
+    local function Put(row)
+        row.bg, row.bgWide = shade, true
+        rows[#rows + 1] = row
+    end
     local function Flush()
         for _, text in ipairs(waiting and waiting.uses or {}) do
-            rows[#rows + 1] = { kind = "line", text = text, color = USE_COLOR, height = USE_HEIGHT,
-                indent = USE_INDENT + LEVEL_INDENT * (waiting.indent or 0), use = waiting.itemId }
+            Put({ kind = "line", text = text, color = USE_COLOR, height = USE_HEIGHT, columnLines = true,
+                indent = USE_INDENT + LEVEL_INDENT * (waiting.indent or 0), use = waiting.itemId })
         end
     end
     for _, row in ipairs(reagents) do
         if row.kind == "cols" then
             Flush()
+            if waiting then shade = not shade and SHADE or nil end
             waiting = row
         end
-        rows[#rows + 1] = row
+        Put(row)
     end
     Flush()
 end

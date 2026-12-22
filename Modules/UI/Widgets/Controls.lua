@@ -535,7 +535,33 @@ end
 local TITLE_LINE = 14              -- a title (sizes: first guesses until a screenshot)
 local TITLE_SUB_LINE = 11          -- the small line under it
 local TITLE_PAD = 3                -- above and below
-local TITLE_AIR = 6                -- left of a column's widest text
+-- Table columns (these titles and the row list's fitted columns): the air left of a
+-- column's widest text, and the thin line in the middle of it.
+Widgets.COLUMN_AIR = 13
+local LINE_X = 6                   -- from the column's left edge
+local LINE_COLOR = { 0.90, 0.84, 0.70, 0.75 }
+local TITLE_AIR = Widgets.COLUMN_AIR
+
+-- region.columnLines[i]: the line at the left of column i, over the region's height.
+-- `edge` = the column's left edge, from the region's right; nil hides the line.
+function Widgets.SetColumnLine(region, i, edge)
+    region.columnLines = region.columnLines or {}
+    local line = region.columnLines[i]
+    if not edge then
+        if line then line:Hide() end
+        return
+    end
+    if not line then
+        line = region:CreateTexture(nil, "ARTWORK")
+        line:SetColorTexture(LINE_COLOR[1], LINE_COLOR[2], LINE_COLOR[3], LINE_COLOR[4])
+        line:SetWidth(1)
+        region.columnLines[i] = line
+    end
+    line:ClearAllPoints()
+    line:SetPoint("TOPRIGHT", region, "TOPRIGHT", LINE_X - edge, 0)
+    line:SetPoint("BOTTOMRIGHT", region, "BOTTOMRIGHT", LINE_X - edge, 0)
+    line:Show()
+end
 local TITLE_ARROW = 12             -- the arrow over the title the table is sorted by
 local TITLE_ARROWS = { up = "Interface\\Buttons\\Arrow-Up-Up", down = "Interface\\Buttons\\Arrow-Down-Up" }
 local TITLE_COLOR = { 0.9, 0.9, 0.9 }
@@ -643,8 +669,10 @@ function Widgets.CreateColumnTitles(parent, onClick)
             cell:ClearAllPoints()
             cell:SetPoint("TOPLEFT", self, "TOPLEFT", x, 0)
             cell:SetSize(cellWidth, height)
+            Widgets.SetColumnLine(self, i, i > 1 and width - x or nil)
             x = x + cellWidth
         end
+        for i = #self.columns + 1, #self.cells do Widgets.SetColumnLine(self, i, nil) end
         return height
     end
     return titles
