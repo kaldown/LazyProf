@@ -78,8 +78,8 @@
 --       else at its first material. Its way is one for the table; what recipes that do not
 --       offer it still get the other way stands under it.
 --       `switch` { way, onWay, tooltip }: on every own reagent both ways are offered for,
---       whatever the stock covers. Buy: units to buy, "make N" in grey (no button), a tick
---       when neither is left to do.
+--       whatever the stock covers. Buy: units to buy, "make N" in grey (no button); when
+--       neither is left to do, the units needed with a tick.
 --       Price: colBoxes[3] exactly where a click types a price of his own (an auction price,
 --       "no price", one too old to count; only with ctx.houseKey), "yours" on one he typed.
 --       Red: above the max with units to buy.
@@ -913,6 +913,8 @@ local function PutBuy(desc, place, ways, sum, ctx)
                 return
             end
         end
+        -- (All owned: how many it takes still shows, beside the tick.)
+        if item and item.need > 0 then desc.cols[2] = tostring(item.need) end
         desc.colChecks[2] = true
         return
     end

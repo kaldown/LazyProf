@@ -132,6 +132,48 @@ T.section("50 leggings and 20 vests", function()
     T.eq("who sets a max", data.rows[1].colButtons[4].tooltip[1][1], "Set by Wild Leather Vest")
 end)
 
+T.section("which recipe a reagent is for", function()
+    local function Uses(data)
+        local out = {}
+        for i, row in ipairs(data.rows) do
+            out[i] = row.text .. " = " .. table.concat(row.uses or { "none" }, "; "):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+        end
+        return table.concat(out, "\n")
+    end
+    local data = Drawn(Both())
+    T.eq("uses", Uses(data), table.concat({
+        "Thick Leather = Wild Leather Leggings: 16 per craft (800 total); Wild Leather Vest: 12 per craft (240 total)",
+        "Wildvine = Wild Leather Leggings: 2 per craft (100 total); Wild Leather Vest: 2 per craft (40 total)",
+        "Cured Thick Hide = Wild Leather Leggings: 2 per craft (100 total); Wild Leather Vest: 1 per craft (20 total)",
+        "Thick Hide = Wild Leather Leggings: 2 per craft (100 total); Wild Leather Vest: 1 per craft (20 total)",
+        "Deeprock Salt = Wild Leather Leggings: 2 per craft (100 total); Wild Leather Vest: 1 per craft (20 total)",
+    }, "\n"))
+    for _, row in ipairs(data.rows) do
+        local total, item = 0, data.sum.items[row.itemId]
+        for _, units in pairs(data.sum.uses[row.itemId]) do total = total + units end
+        T.eq("uses: together the need, " .. row.text, total, item.need)
+    end
+    -- 110 hides ready: the first recipe needs none made, the second 10.
+    data = Drawn(Both(), { stock = { [HIDE] = 110 } })
+    T.eq("uses: only what is still to be made", Uses(data):match("Thick Hide = [^\n]*", Uses(data):find("\nThick Hide")),
+        "Thick Hide = Wild Leather Vest: 1 per craft (10 total)")
+    data = Drawn(Both(), { stock = { [HIDE] = 120 } })
+    T.check("uses: none to make, no line", Uses(data):find("\nThick Hide = none\n", 1, true) ~= nil, Uses(data))
+    T.eq("uses: all owned, the number stays", data.rows[3].cols[2] .. tostring(data.rows[3].colChecks[2]), "120true")
+    -- a maker that gives three, in a craft that takes one
+    do
+        local maker = World.recipe(901, 900, 3, { { 4304, 1 } }, { name = "Maker" })
+        local user = World.recipe(902, 8212, 1, { { 900, 1 } }, { name = "User" })
+        local world = { recipes = { maker, user }, judge = { 902 }, stock = {}, names = { [900] = "Part" } }
+        local _, rows = World.state(world)
+        local text = Uses(Drawn(OrderOf(rows, { [900] = "make" }, { 902, 6 }), world))
+        T.check("uses: a share of a craft", text:find("User: 0.33 per craft (2 total)", 1, true) ~= nil, text)
+    end
+    local order = Both()
+    order.ways = { [HIDE] = "buy" }
+    T.check("uses: bought ready, no materials", Uses(Drawn(order)):find("Deeprock", 1, true) == nil)
+end)
+
 T.section("one removed, none left", function()
     local order = Both()
     table.remove(order.picks, 2)

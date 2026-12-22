@@ -144,6 +144,28 @@ local function Context(self, window, profKey, state)
     return ctx
 end
 
+-- The reagent rows, each with a line under it for every recipe it is for. (What was wrong
+-- with a typed price stays next to that price.)
+local USE_HEIGHT, USE_INDENT, LEVEL_INDENT = 15, 16, 14   -- level with the reagent's name
+local USE_COLOR = { 0.7, 0.7, 0.7 }
+local function AddReagents(rows, reagents)
+    local waiting
+    local function Flush()
+        for _, text in ipairs(waiting and waiting.uses or {}) do
+            rows[#rows + 1] = { kind = "line", text = text, color = USE_COLOR, height = USE_HEIGHT,
+                indent = USE_INDENT + LEVEL_INDENT * (waiting.indent or 0), use = waiting.itemId }
+        end
+    end
+    for _, row in ipairs(reagents) do
+        if row.kind == "cols" then
+            Flush()
+            waiting = row
+        end
+        rows[#rows + 1] = row
+    end
+    Flush()
+end
+
 function OrderTab:Rows(window, profKey)
     local ui = UseProfession(window, profKey)
     local order = Order():Get(profKey)
@@ -169,7 +191,7 @@ function OrderTab:Rows(window, profKey)
     end
     rows[#rows + 1] = TitleRow(data.titles, data.titlesSorted)
     PriceBox().AddError(ui, data.rows)
-    for _, row in ipairs(data.rows) do rows[#rows + 1] = row end
+    AddReagents(rows, data.rows)
     return rows
 end
 

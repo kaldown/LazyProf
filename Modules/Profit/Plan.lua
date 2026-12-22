@@ -68,14 +68,15 @@
 -- units first (one stock for all), then what an earlier craft of the same maker left over,
 -- then whole crafts of the maker. `makes`: crafts of the maker, the units they give and
 -- those nobody uses. `short`: items that cannot be bought and are not owned, `lack` how
--- many of each. `order`: every item of `items`, as they come up.
+-- many of each. `order`: every item of `items`, as they come up. `uses[itemId][i]`: how much
+-- of an item's `need` is for the i-th pick; together they are the need.
 -- P.Maxes: the lowest max among the places an item is bought at with these ways, and the
 -- recipe that sets it. A place without a max leaves the item without one. Places that buy
 -- from a vendor set nothing, and neither do the materials of a way that is not taken.
 -- P.Batch: the fewest crafts for which every maker's crafts are used up.
 --
 -- sum = { sale, unsold, cost, profit, unsoldProfit, stillToBuy, atMax, missing, leftover,
---         items, makes, short, order }
+--         items, makes, short, order, uses }
 --   priceOf(itemId) -> copper, kind = "fixed" | "market" | "bound" (then the vendor value),
 --                nil without a usable price; further values are not read.
 --   listed       the picks whose max prices count for `atMax`, the summed ones among them:
@@ -88,7 +89,7 @@
 --   missing      items without a price; then, and when a pick has no sale, every money
 --                field is nil.
 --   leftover     { [itemId] = units } made and not used, counted in `cost`.
---   items, makes, short, order   P.Walk over the stock.
+--   items, makes, short, order, uses   P.Walk over the stock.
 --
 -- P.Same: everything but the `way` of the recipe's own reagents (a scan can turn which one
 -- is cheaper and leave every figure as it was). P.Fits: the recipe still takes the reagents
@@ -248,11 +249,13 @@ local function Take(state, node, units)
     local item = walk.items[itemId]
     if not item then
         item = { need = 0, have = 0, buy = 0 }
-        walk.items[itemId] = item
+        walk.items[itemId], walk.uses[itemId] = item, {}
         walk.order[#walk.order + 1] = itemId
     end
     local owned = math.min(units, (state.stock[itemId] or 0) - item.have)
     item.need, item.have = item.need + units, item.have + owned
+    local uses = walk.uses[itemId]
+    uses[state.pick] = (uses[state.pick] or 0) + units
     local left = units - owned
     if left == 0 then return end
 
@@ -283,9 +286,10 @@ local function Take(state, node, units)
 end
 
 local function Walk(picks, wayOf, stock)
-    local walk = { items = {}, makes = {}, short = {}, lack = {}, order = {} }
+    local walk = { items = {}, makes = {}, short = {}, lack = {}, order = {}, uses = {} }
     local state = { walk = walk, wayOf = wayOf, stock = stock or {}, spare = {} }
-    for _, pick in ipairs(picks) do
+    for i, pick in ipairs(picks) do
+        state.pick = i
         for _, node in ipairs(pick.plan.nodes) do Take(state, node, node.n * pick.n) end
     end
     return walk
@@ -390,7 +394,7 @@ end
 function P.Sum(picks, ways, stock, priceOf, listed)
     local all, rest = P.Walk(picks, ways, nil), P.Walk(picks, ways, stock)
     local sum = { missing = {}, leftover = {}, items = rest.items, makes = rest.makes, short = rest.short,
-                  order = rest.order }
+                  order = rest.order, uses = rest.uses }
     for itemId, make in pairs(all.makes) do
         if make.leftover > 0 then sum.leftover[itemId] = make.leftover end
     end

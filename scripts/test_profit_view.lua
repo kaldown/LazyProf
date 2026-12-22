@@ -509,11 +509,11 @@ T.section("make or buy, and the prices he can type", function()
 
     local panel, ui = Table()
     T.eq("make: the table", TableText(panel.rows), table.concat({
-        "Thick Leather: 103 | OK | [5s 4c] | 76c",
+        "Thick Leather: 103 | 16OK | [5s 4c] | 76c",
         "Wildvine: 0 | 2 | [1s 87c] | 28c",
         "Cured Thick Hide {Buy|MAKE}: 0 | make 2 | [17s 50c](make 9s 74c) | -",
         "  Thick Hide: 0 | 2 | [6s 84c] | 1s 4c",
-        "  Deeprock Salt: 18 | OK | [2s 90c] | 44c" }, "\n"))
+        "  Deeprock Salt: 18 | 2OK | [2s 90c] | 44c" }, "\n"))
     T.eq("make: nothing to buy, nothing red", Colors(panel.rows[1]), "none, " .. WHITE .. ", " .. GOLD)
     T.eq("make: too dear", Colors(panel.rows[2]), "none, " .. RED .. ", " .. GOLD)
     T.eq("make: what is made is grey, too dear to buy: no max", Colors(panel.rows[3]), GREYED .. ", " .. GREYED .. ", " .. GREYED)
@@ -532,7 +532,7 @@ T.section("make or buy, and the prices he can type", function()
 
     panel = Table(nil, { ways = { [HIDE] = "buy" } })
     T.eq("buy: the table", TableText(panel.rows), table.concat({
-        "Thick Leather: 103 | OK | [5s 4c] | 76c",
+        "Thick Leather: 103 | 16OK | [5s 4c] | 76c",
         "Wildvine: 0 | 2 | [1s 87c] | 28c",
         "Cured Thick Hide {BUY|Make}: 0 | 2 | [17s 50c](make 9s 74c) | 1s 48c" }, "\n"))
     T.eq("buy: full gold", Colors(panel.rows[3]), "none, " .. RED .. ", " .. GOLD)
@@ -772,10 +772,10 @@ T.section("prices above the max, own and old ones", function()
     T.eq("price: above the max red", row.cols[3] .. " " .. Color(row.colColors[3]), "5s 40c " .. RED)
     dear.stock = { [4304] = 1000 }
     row = PanelOf(dear, LEGGINGS, { order = order }).rows[1]
-    T.check("price: nothing to buy: a tick, no red", row.colChecks[2] and row.cols[2] == "" and row.colButtons[2] == nil
+    T.check("price: nothing to buy: a tick beside the number, no red", row.colChecks[2] and row.cols[2] == "800" and row.colButtons[2] == nil
         and Color(row.colColors[3]) == WHITE and row.toBuy == 0)
     row = PanelOf({ stock = { [HIDE] = 100 } }, LEGGINGS).rows[3]
-    T.eq("made reagent owned: a tick, and the switch", RowText(row), "Cured Thick Hide {Buy|MAKE}: 100 | OK | 9s 90c(make 8s 47c) | 12s 19c")
+    T.eq("made reagent owned: a tick, and the switch", RowText(row), "Cured Thick Hide {Buy|MAKE}: 100 | 100OK | 9s 90c(make 8s 47c) | 12s 19c")
 
     local now = os.time({ year = 2026, month = 12, day = 21, hour = 12 })
     local yours = World.market(300)
@@ -871,7 +871,7 @@ T.section("notes", function()
     local soul = Special({ cooldown = true }, { { 51, 1 }, { 60, 2 } }, { stock = { [60] = 7 } })
     local panel = Note(soul, { n = 3 })
     T.eq("note: only so many crafts, then the cooldown", Notes(panel), "only 3 crafts: Soul cannot be bought; cooldown")
-    T.eq("note: enough for them", RowText(panel.rows[2]) .. ", " .. ButtonText(panel), "Soul: 7 | OK | - | -, Add 3 to Shopping on add")
+    T.eq("note: enough for them", RowText(panel.rows[2]) .. ", " .. ButtonText(panel), "Soul: 7 | 6OK | - | -, Add 3 to Shopping on add")
     panel = Note(soul, { n = 4 })
     T.eq("note: one craft more", panel.note .. ", " .. ButtonText(panel) .. ", " .. panel.rows[2].cols[2] .. ", "
         .. panel.cost.boxes[1].amount, "only 3 crafts: Soul cannot be bought, Add 4 to Shopping off add, -, -")

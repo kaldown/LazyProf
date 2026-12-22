@@ -1049,7 +1049,8 @@ T.section("the new Profit scenes: what each one shows", function()
     T.check("a recipe of the order", order:find("| Wild Leather Leggings | x1 | Each: cost ", 1, true) ~= nil, order)
     T.check("the table's titles, the scan under Price",
         order:find("| Reagent | Have | Buy | Price (no scan) | Max price (each)\n", 1, true) ~= nil, order)
-    T.check("a reagent: five cells", order:find("cols h=%d+ | item 4304 | %d+ | %w+ | %[4s 99c%][^|\n]* | [^|\n]+\n") ~= nil, order)
+    T.check("a reagent: five cells", order:find("cols h=%d+ | item 4304 | %d+ | [%w ]+ | %[4s 99c%][^|\n]* | [^|\n]+\n") ~= nil, order)
+    T.check("under it the recipe it is for", order:find("Wild Leather Leggings: 16 per craft (16 total)", 1, true) ~= nil, order)
     T.check("a material under it", order:find("item 8171 |[^\n]*%(indent 1%)") ~= nil, order)
     T.check("the leveling list is not there", order:find("Gloves", 1, true) == nil)
     for _, name in ipairs({ "shopping", "shopping-more" }) do

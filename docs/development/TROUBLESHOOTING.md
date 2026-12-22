@@ -401,11 +401,11 @@ list is chosen instead; one in your order stays, with the max prices it was adde
   `unsold`, what is left when the crafts go to a vendor. A box reads `-` when a
   price is missing: a sum is never shown smaller than it is.
 - The reagent table: `Have` (bags, and with Syndicator the bank, mail and alts; hover it),
-  `Buy` (the units still to get, or a tick), `Price` and `Max price`, both per unit. Under `Price`
+  `Buy` (the units still to get; when you have them all, the units needed with a tick), `Price` and `Max price`, both per unit. Under `Price`
   stands the time of the last price update, such as `22 Dec 23:50`.
 - A reagent you can buy or make has a switch after its name, `Buy` / `Make`; the lighter part is
   the way in use, a click on the other part changes it. On `Make` the `Buy` column says `make N`
-  (a tick when nothing is left to make), and its materials stand under it with their own prices and
+  (the number with a tick when nothing is left to make), and its materials stand under it with their own prices and
   max prices; its own price is then grey. When buying it ready-made would also leave `Min profit`, its
   max stands beside it in a darker gold; when it costs more than that, there is a `-`. On
   `Buy` the materials go, except those still in use: in an order, a recipe that cannot get the
@@ -451,6 +451,10 @@ them: `Shopping (2)`.
   order makes it, and what it sells for: `Each: cost 73s 50c, AH price 1g 44s 50c` (before the cut),
   or `vendor pays` for a recipe added with `Sell to` on `Vendor`. Where a vendor pays more than the
   auction house it says both; the boxes then count the vendor.
+- Under each reagent a line for every recipe it is for: `Wild Leather Leggings: 16 per craft (800
+  total)`. The totals count what you own as well; together they are what the order needs. Under a
+  material of something you make they count what is still to be made, so with some of it ready the
+  total is lower than crafts times `per craft`.
 - The max prices of a recipe are fixed when you add it. New prices move `Price`, the reagents'
   cost and the profit, never a max price or `at max prices`.
 - A reagent two recipes share shows the lower of their max prices; hover it for the recipe that

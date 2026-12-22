@@ -473,6 +473,19 @@ T.section("whole batches", function()
     T.eq("[-] a batch", saved(env), LEGGINGS .. " x6")
 end)
 
+T.section("under each reagent the recipes it is for", function()
+    local env = load({ setup = function(e) e.prices[8172] = Today(990) end })
+    both(env)
+    local rows, at = env.window.list.rows, nil
+    for i, row in ipairs(rows) do if row.desc.kind == "cols" and row.desc.text == "Thick Hide" then at = i end end
+    T.check("two lines, each on one line", rows[at + 1].desc.use == 8171 and rows[at + 2].desc.use == 8171
+        and rows[at + 3].desc.kind == "cols" and rows[at + 1].height == 15)
+    T.eq("what they say", plain(rows[at + 1].text.text), "Wild Leather Leggings: 2 per craft (100 total)")
+    local name, line = Rect(rows[at].text, env.window.list.content), Rect(rows[at + 1].text, env.window.list.content)
+    T.eq("level with the reagent's name", line, name)
+    T.check("whole", rows[at + 1].text:GetUnboundedStringWidth() < rows[at + 1].width)
+end)
+
 T.section("make or buy for the whole order", function()
     local env = load({ setup = function(e) e.prices[8172] = Today(990) end })
     both(env)
@@ -506,13 +519,13 @@ T.section("the switch of the order stays under the mouse", function()
     env.ui.fire(hide().switch.make, "OnClick")
     T.eq("Make: the same", widths() .. " " .. at(), wide .. " " .. before)
     -- a list shorter than its rows, scrolled to its end
-    list.frame.height = list.content.height - 100
-    list.frame:SetVerticalScroll(100)
+    list.frame.height = list.content.height - 200
+    list.frame:SetVerticalScroll(200)
     before = at()
     env.ui.fire(hide().switch.buy, "OnClick")
     T.check("fixture: shorter", item(env, "Deeprock Salt") == nil)
     T.eq("scrolled: the switch where it was", at(), before)
-    T.eq("... with room to be there", list.frame:GetVerticalScrollRange(), 100)
+    T.eq("... with room to be there", list.frame:GetVerticalScrollRange(), 200)
     env.addon.OrderTab:OnRemove(window, VEST)
     T.eq("another set of recipes: nothing held", window.orderUi.held, nil)
 end)
