@@ -619,6 +619,29 @@ T.section("a maker's profession not read since an update", function()
     env.window:Render()
     T.eq("the Profit tab", profitNote(), "Wild Leather Leggings: open Mining once to check max prices / Update max prices")
 
+    -- One recipe, one set of max prices: a second one, worked out without the maker, could
+    -- be paid together with the order's and leave less than Min profit.
+    env.prices[8172] = Today(400)
+    env.addon.Profit:Invalidate()
+    env.window:Render()
+    tab(env, PROFIT)
+    local data, order = env.window.profitPanel.data, env.addon.ProfitOrder:Get("tailoring")
+    local fixed, compared = env.addon.ProfitPlan.Maxes(order.picks, order.ways), 0
+    for _, row in ipairs(data.rows) do
+        if row.max and fixed[row.itemId] then   -- (a made one has the max of buying it)
+            compared = compared + 1
+            T.eq("the Profit tab: the order's max price of " .. row.text, row.max, fixed[row.itemId].max)
+        end
+    end
+    T.check("... of its own reagents and the hide's", compared >= 4, compared)
+    local amounts = {}
+    for i, box in ipairs(data.cost.boxes) do amounts[i] = box.amount end
+    T.eq("... and no sum, as in the order", table.concat(amounts, " "), "- - -")
+    env.prices[8172] = Today(990)
+    env.addon.Profit:Invalidate()
+    env.window:Render()
+    tab(env, SHOPPING)
+
     tab(env, PROFIT)
     local O, updates = env.addon.ProfitOrder, 0
     local update = O.Update
@@ -741,6 +764,26 @@ T.section("what the merchant panel is given", function()
     T.eq("another list does", nudges, 1)
     env.ui.fire(pickRow(env, RECIPES[COAT].name).stepper.plus, "OnClick")
     T.eq("a new number too", nudges, 2)
+end)
+
+T.section("the merchant panel and a recipe the game changed", function()
+    local env = load()
+    fill(env, { RECIPES[COAT].name, 2 })
+    local function rows()
+        local out = {}
+        for i, row in ipairs((env.window:MerchantRows())) do out[i] = row.itemId .. " " .. row.toBuy end
+        return table.concat(out, "; ")
+    end
+    T.eq("fixture: its thread", rows(), "9101 2")
+    env.recipes[COAT] = Rec(COAT, RECIPES[COAT].name, 9203, { { 4304, 16 }, { 9101, 1 } })
+    env.addon.Profit:Invalidate()
+    env.window:Render()
+    T.check("fixture: its row says so", picks(env):find("!recipe changed", 1, true) ~= nil, picks(env))
+    local judges = env.judges
+    T.eq("nothing is bought for it", rows(), "")
+    T.eq("asking judges nothing", env.judges, judges)
+    env.noBook = true
+    T.eq("no book to ask: as saved", rows(), "9101 2")
 end)
 
 T.section("Classic: nothing of it", function()

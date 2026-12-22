@@ -305,6 +305,6 @@ end
 function OrderTab:MerchantRows(profKey)
     return LazyProf.ProfitOrderView.MerchantRows(Order():Get(profKey), {
         priceOf = LazyProf.ProfitTab.PriceReader(), stock = (LazyProf.Inventory:ScanAll()),
-        nameOf = LazyProf.Profit.NameReader({}),
+        nameOf = LazyProf.Profit.NameReader({}), recipeOf = Try(LazyProf.Profit.SavedRecipes, profKey),
     }), ProfessionName(profKey)
 end

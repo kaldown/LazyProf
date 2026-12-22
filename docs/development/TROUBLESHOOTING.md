@@ -375,7 +375,8 @@ click the line to open it. A recipe that is in your order carries its number, su
   the buttons step by whole batches.
 - Three boxes: what the crafts sell for, minus the reagents, equals the profit. Under the reagents:
   `still to buy`, what the units you lack cost at the prices of now. Under the profit:
-  `at max prices`, what is left when every unit is bought at its max price. A box reads `-` when a
+  `at max prices`, what is left when every unit is bought at its max price; at auction instead
+  `unsold`, what is left when the crafts go to a vendor. A box reads `-` when a
   price is missing: a sum is never shown smaller than it is.
 - The reagent table: `Have` (bags, and with Syndicator the bank, mail and alts; hover it),
   `Buy`, `Price` and `Max price`, each per unit. Under `Price` stands the time of the last price
@@ -415,8 +416,8 @@ label counts them: `Shopping (2)`.
 | Text | Meaning |
 |------|---------|
 | `only N crafts: <reagent> cannot be bought` | The recipe needs a reagent that cannot be bought and your stock covers N crafts. Above N no sum is shown. |
-| `recipe changed: update max prices` (Profit tab), `recipe changed: update it on the Profit tab` (order) | The game's recipe no longer matches the saved one (a patch, or a reagent's own recipe now has a cooldown). No sum is shown until you update. |
-| `open <Profession> once to check ...` | A reagent is made with another profession whose recipe list was not read since a game update. Open that profession's window once; the sums come back with the same max prices. Until then `Update max prices` cannot be pressed. |
+| `recipe changed: update max prices` (Profit tab), `recipe changed: update it on the Profit tab` (order) | The game's recipe no longer matches the saved one (a patch, or a reagent's own recipe now has a cooldown). The order shows no sum, and the merchant panel buys nothing for it, until you update. |
+| `open <Profession> once to check ...` | A reagent is made with another profession whose recipe list was not read since a game update. Open that profession's window once; the sums come back with the same max prices. Until then both tabs show the saved max prices and no sum, and `Update max prices` cannot be pressed. |
 | `no price`, `no auction price`, `no price for <reagent>` | Nobody charges a price LazyProf knows: scan the auction house or type a price of your own. |
 | `too old` | The listing is older than LazyProf counts; its date stands small under the price. |
 | `prices disagree` | Two price sources are far apart for the crafted item (Auction only). |

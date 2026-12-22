@@ -399,6 +399,20 @@ T.section("at the merchant", function()
     T.eq("a vendor's from the start has no max", Rows(OrderOf(planned, { [HIDE] = "make" }, { LEGGINGS, 50 }), dear),
         "8153 Wildvine 100")
 
+    -- a recipe the game changed, or he does not know any more: nothing is bought for it
+    local vest = World.recipe(VEST, 8211, 1, { { 4304, 14 }, { 8153, 2 }, { HIDE, 1 } }, { name = "Wild Leather Vest" })
+    local salt = { prices = { [8150] = World.fixed(279) }, recipes = { vest } }
+    T.eq("a changed recipe: only the other's", Rows(Both(), salt), "8150 Deeprock Salt 82")
+    local known = World.ctx().recipes
+    T.eq("a forgotten recipe: only the other's", Rows(Both(), { prices = salt.prices },
+        { recipeOf = function(id) return id ~= VEST and known[id] or nil end }), "8150 Deeprock Salt 82")
+    T.eq("a maker not read since an update: as saved", Rows(Both(), { prices = salt.prices },
+        { recipeOf = function(id) if id == 10482 then return false, "Tailoring" end return known[id] end }),
+        "8150 Deeprock Salt 102")
+    -- ... and the max price is still the lowest the table shows, the changed recipe's too
+    T.eq("a changed recipe's max price still holds", Rows(Both(), { prices = { [8153] = World.fixed(39) },
+        recipes = { vest } }), "")
+
     local rows = OV.MerchantRows(Both(), { stock = {},
         priceOf = function(itemId) return 5, itemId == 8150 and "fixed" or "market" end })
     T.check("needs no judgement", #rows == 1 and rows[1].toBuy == 120 and rows[1].name == "item 8150")

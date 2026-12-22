@@ -424,8 +424,9 @@ T.section("panel: the button", function()
         "Update max prices on update, recipe changed: update max prices")
     T.eq("button: a changed recipe shows the plan of now", TableText(panel.rows), MADE_TABLE)
     panel = PanelOf({ prices = { [8153] = false } }, LEGGINGS, { order = Order50(nil, old) })
-    T.eq("button: that it changed goes before everything else", panel.note .. "; " .. panel.tooltip[3][1],
-        "recipe changed: update max prices; no price for Wildvine: scan the auction house, or open the merchant that sells it")
+    T.eq("button: changed, and a price missing", ButtonText(panel), "Update max prices off update")
+    T.eq("... the price first: without it nothing can be updated", panel.note .. "; " .. panel.tooltip[3][1],
+        "no price for Wildvine; recipe changed: update max prices")
 end)
 
 T.section("panel: the recipe of a made reagent changed", function()

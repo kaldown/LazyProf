@@ -35,15 +35,17 @@
 --         sum           P.Sum over the whole order
 --   OV.MerchantRows(order, ctx) -> { { itemId, name, toBuy }, ... }
 --       what the order still has to buy and a vendor's price counts for, in the order the
---       recipes need it; not what costs more than its max price in the order. ctx =
---       { priceOf, stock, nameOf }: no state, no judgement; without them as above.
+--       recipes need it; not what costs more than its max price in the order, nor for a
+--       recipe that is not known any more or changed since it was added. ctx =
+--       { priceOf, stock, nameOf, recipeOf }: no state, no judgement; without them as above
+--       (no recipeOf: nothing is known of the recipes, all count as saved).
 --
 -- What a recipe sells for is read from its judged row, by the mode it was added in and not
 -- by the one the Profit tab shows; that the row itself has no figures (nobody buys it the
 -- way the tab sells, too few of a reagent for a whole batch) does not matter here: the sum
 -- over the saved plans finds what lacks a price or is short. No row, nobody who pays, or a
--- saved plan that no longer fits the game's recipes, or cannot be checked against them: no sale, so no sums; the recipe's
--- number, its reagents and its max prices still show.
+-- saved plan that no longer fits the game's recipes, or cannot be checked against them: no
+-- sale, so no sums; the recipe's number, its reagents and its max prices still show.
 local ADDON_NAME, LazyProf = ...
 
 local OV = {}
@@ -178,9 +180,23 @@ function OV.Build(order, state, ctx)
     }
 end
 
+-- Does the game still make this recipe as saved, as far as the books can say?
+local function StillMade(pick, recipeOf)
+    if not recipeOf then return true end
+    local recipe = recipeOf(pick.id)
+    if recipe == nil then return false end
+    local fits, why = LazyProf.ProfitPlan.Fits(pick.plan, recipe, recipeOf)
+    return fits or why == "unread"
+end
+
 function OV.MerchantRows(order, ctx)
     local P, out, nameOf = LazyProf.ProfitPlan, {}, NameReader(ctx)
-    local walk, maxes = P.Walk(order.picks, order.ways, ctx.stock), P.Maxes(order.picks, order.ways)
+    local picks = {}
+    for _, pick in ipairs(order.picks) do
+        if StillMade(pick, ctx.recipeOf) then picks[#picks + 1] = pick end
+    end
+    -- (The max prices are those the table shows: of all recipes.)
+    local walk, maxes = P.Walk(picks, order.ways, ctx.stock), P.Maxes(order.picks, order.ways)
     for _, itemId in ipairs(walk.order) do
         local toBuy = walk.items[itemId].buy
         if toBuy > 0 then

@@ -323,14 +323,17 @@ local function CollectNotes(row, sum, plan, n, ctx)
     end
     local function From(itemId, info) Add(PriceDayNote(itemId, info, ctx)) end
 
-    -- first: only the first note is drawn, and this one says why another plan than the order's shows
+    -- First what he can act on, for only the first note is drawn. (A changed recipe cannot
+    -- be updated while a price is missing: then that comes first.)
+    local why = V.WhyNoCost(reason, sum and sum.missing, ctx)
+    local changed = ctx.changed and "recipe changed: update max prices" or nil
     if ctx.unread then
         Add("open " .. ctx.unread .. " once to check max prices")
-    elseif ctx.changed then
-        Add("recipe changed: update max prices")
+    elseif changed and #why == 0 then
+        Add(changed)
     end
-
-    for _, why in ipairs(V.WhyNoCost(reason, sum and sum.missing, ctx)) do Add(why.text, why.long) end
+    for _, reasonNote in ipairs(why) do Add(reasonNote.text, reasonNote.long) end
+    if changed then Add(changed) end
 
     -- prices that count, of an earlier day than the others
     if plan and ctx.priceOf then
@@ -879,7 +882,7 @@ function V.Panel(state, row, ui)
     local changed, unread = false, nil   -- unread: the saved plan could not be checked
     if saved then
         local fits, _, owner = P.Fits(saved.plan, row.recipe, ui.recipeOf)
-        changed, unread = not fits, owner
+        changed, unread = not fits and not owner, owner
     end
     local inOrder = saved ~= nil and not changed
 
@@ -903,8 +906,10 @@ function V.Panel(state, row, ui)
     local sum, rows, step = nil, {}, 1
     if plan then
         local pick = { plan = plan, n = n }
-        -- a recipe without figures in the list has none here
-        if row.group ~= "unjudged" then pick.sale = { S = row.S, vendorS = row.vendorS } end
+        -- a recipe without figures in the list has none here, nor has one that could not be
+        -- checked: its counts and the order's max prices alone, as the order shows it (a plan
+        -- of now would lack the maker and give the same reagents other max prices)
+        if row.group ~= "unjudged" and not unread then pick.sale = { S = row.S, vendorS = row.vendorS } end
         ctx.plans = { pick }   -- first: of two alike it is not said that another sets it
         for _, other in ipairs(others) do ctx.plans[#ctx.plans + 1] = other end
         sum = P.Sum({ pick }, ways, state.stock, ui.priceOf, ctx.plans)   -- the max prices the table shows
@@ -916,7 +921,7 @@ function V.Panel(state, row, ui)
     local addable = sum ~= nil and sum.profit ~= nil and not short and live ~= nil and live.can
     local button
     if unread then
-        -- (The plan of now lacks that maker: taking it would lose the max prices saved.)
+        -- (Taking the plan of now would lose the max prices saved.)
         button = { text = "Update max prices", enabled = false }
     elseif changed then
         button = { text = "Update max prices", enabled = addable, action = "update" }
