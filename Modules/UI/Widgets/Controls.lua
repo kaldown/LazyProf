@@ -312,6 +312,8 @@ end
 --                             not given). Calls nothing. What the player has
 --                             typed is never overwritten: the number is then
 --                             shown when the box is left
+--   stepper:Reset(value, step)   the same for another thing's number: what is
+--                             being typed belonged to the one before and ends
 --   stepper:Get()             the number in force: the last whole one, also
 --                             while the box is empty or half typed
 --   stepper:Typing(), stepper:ResumeTyping(typing)
@@ -322,7 +324,7 @@ end
 -- that leaves a whole number of 1 to 9999 in the box (no Enter needed), and at
 -- a button. Nothing, 0 or other text calls nothing; Enter, Escape and leaving
 -- the box then put the number in force back. [-] and [+] go to the next lower
--- or higher multiple of the step; at or under one step, [-] goes to the step.
+-- or higher multiple of the step; with no lower one left, [-] does nothing.
 local STEPPER_MAX = 9999
 -- (Sizes are first guesses until a screenshot.)
 local STEPPER_HEIGHT = 22
@@ -376,6 +378,12 @@ function Widgets.CreateStepper(parent, onChange)
         end
     end
 
+    function stepper:Reset(value, step)
+        box:ClearFocus()
+        box.typed = nil
+        self:Set(value, step)
+    end
+
     function stepper:Get()
         return self.value
     end
@@ -408,7 +416,8 @@ function Widgets.CreateStepper(parent, onChange)
         return button
     end
     stepper.minus = StepButton("-", "LEFT", function(value, step)
-        return math.max(step, (math.ceil(value / step) - 1) * step)
+        local lower = (math.ceil(value / step) - 1) * step
+        return lower >= 1 and lower or value
     end)
     stepper.plus = StepButton("+", "RIGHT", function(value, step)
         return (math.floor(value / step) + 1) * step
@@ -434,7 +443,8 @@ end
 --       parent's top left corner; returns its height: two lines when a column
 --       of the last Set has a `sub`, else one
 --   titles.cells[i]   { text, sub, hover } of column i
--- A title is not cut: one wider than its column reaches over to the left.
+-- A title is not cut: one wider than its column reaches over to the left, the
+-- first one to the right.
 local TITLE_LINE = 14              -- a title (sizes: first guesses until a screenshot)
 local TITLE_SUB_LINE = 11          -- the small line under it
 local TITLE_PAD = 3                -- above and below
