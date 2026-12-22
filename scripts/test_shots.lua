@@ -806,7 +806,10 @@ local function profitEnv(atCap, noWindow)
     return env
 end
 
-local PROFIT_SCENES = "profit,profit-2,profit-folds,profit-cost,profit-auction,profit-50,profit-price-box"
+local PROFIT_SCENES = "profit,profit-2,profit-folds,profit-cost,profit-auction,profit-50,"
+    .. "profit-min-10s,profit-min-1g-2s-3c,profit-min-widest,profit-price-box"
+-- The probe's own orders, taken away again.
+local ADDED_SCENES = "order-50,order-two"
 
 local function uiState(ui)
     local ways, folds = {}, {}
@@ -834,7 +837,9 @@ T.section("the Profit tab at the cap: its scenes, and the Crafts scenes are skip
     T.check("the walk starts", env.walk:Start({}))
     T.check("the walk ends", drive(env))
     local run = _G.LPShotsDB.run
-    T.eq("scenes shot", names(run), "as-found,shopping,shopping-more," .. PROFIT_SCENES)
+    T.eq("scenes shot", names(run), "as-found," .. PROFIT_SCENES .. "," .. ADDED_SCENES)
+    T.check("no picture of a Shopping tab with nothing on it", report(run):find("\nshopping: skipped\n", 1, true) ~= nil
+        and report(run):find("\nshopping-more: skipped\n", 1, true) ~= nil)
     local text = report(run)
     T.check("the Crafts scenes say skipped", text:find("\ncrafts: skipped\n", 1, true) ~= nil, text)
     T.check("so does the Crafts bottom", text:find("\ncrafts-bottom: skipped\n", 1, true) ~= nil)
@@ -881,7 +886,8 @@ T.section("the Profit tab below the cap: all scenes, the Crafts ones too", funct
     T.check("the walk ends", drive(env))
     local list = names(_G.LPShotsDB.run)
     T.check("Crafts scenes are there", list:find("crafts,crafts-open-1", 1, true) ~= nil, list)
-    T.check("the Profit scenes end the list", list:sub(-#PROFIT_SCENES) == PROFIT_SCENES, list)
+    local ending = PROFIT_SCENES .. "," .. ADDED_SCENES
+    T.check("the Profit scenes end the list", list:sub(-#ending) == ending, list)
     T.eq("the tab is back", env.window.tab, "path")
     T.eq("the choice is back", env.window.chosenTab, choice)
     T.eq("the Profit state is back", profitState(env), found)
@@ -977,7 +983,7 @@ local function spy(env)
     return writes
 end
 
-local ALL_PROFIT = PROFIT_SCENES .. ",order"
+local ALL_PROFIT = PROFIT_SCENES .. ",order," .. ADDED_SCENES
 
 T.section("the new Profit scenes: what each one shows", function()
     local env = profitEnv(false)
@@ -1044,6 +1050,13 @@ T.section("a make / buy button is reported as one", function()
     T.check("the plate in brackets", order:find("| %[make %d+%]") ~= nil, order)
 end)
 
+-- What was written besides the probe's own orders (which must be gone again).
+local function others(writes)
+    local out = {}
+    for _, name in ipairs(writes) do if name ~= "Add" then out[#out + 1] = name end end
+    return table.concat(out, ",")
+end
+
 T.section("a full walk keeps the settings, the session and the order, and writes nothing", function()
     for _, atCap in ipairs({ false, true }) do
         local env = profitEnv(atCap)
@@ -1055,14 +1068,14 @@ T.section("a full walk keeps the settings, the session and the order, and writes
         T.check("the walk ends", drive(env))
         local label = atCap and " (at the cap)" or " (below the cap)"
         T.eq("everything as before" .. label, kept(env), before)
-        T.eq("no writer was called" .. label, table.concat(writes, ","), "")
+        T.eq("nothing else was written" .. label, others(writes), "")
         T.check("the order scene" .. label, names(_G.LPShotsDB.run):find(",order", 1, true) ~= nil)
     end
 end)
 
 T.section("a walk cut short in each new scene keeps them too", function()
     local scenes = {}
-    for name in (ALL_PROFIT .. ",profit-bottom"):gmatch("[^,]+") do scenes[#scenes + 1] = name end
+    for name in (ALL_PROFIT .. ",profit-bottom,order-two-bottom"):gmatch("[^,]+") do scenes[#scenes + 1] = name end
     for _, name in ipairs(scenes) do
         for _, event in ipairs({ "PLAYER_LOGOUT", "PLAYER_REGEN_DISABLED" }) do
             local env = profitEnv(false)
@@ -1078,7 +1091,7 @@ T.section("a walk cut short in each new scene keeps them too", function()
             local label = name .. ", " .. event
             T.check("the walk stopped: " .. label, not env.walk.running)
             T.eq("everything as before: " .. label, kept(env), before)
-            T.eq("no writer was called: " .. label, table.concat(writes, ","), "")
+            T.eq("nothing else was written: " .. label, others(writes), "")
             T.check("no price box is left: " .. label, env.window.profitPanel.list:EditingCell() == nil)
         end
     end
@@ -1114,7 +1127,7 @@ T.section("Enter while the walk holds a price box open writes nothing", function
                 T.check("and no redraw brings it back: " .. label, list:EditingCell() == nil)
                 env.ui.event("SCREENSHOT_SUCCEEDED")
                 T.check("the walk ends: " .. label, drive(env))
-                T.eq("still nothing written: " .. label, table.concat(writes, ",") .. #env.yours, "0")
+                T.eq("still nothing written: " .. label, others(writes) .. #env.yours, "0")
                 PPRICES[4304] = leather
             end
         end
@@ -1130,6 +1143,103 @@ T.section("an empty order: no order scene and no line for it", function()
         T.check("no order scene", shot(run, "order") == nil, names(run))
         T.check("no line for it", report(run):find("\norder: skipped", 1, true) == nil)
     end
+end)
+
+T.section("the walk types into the Min profit boxes itself and checks what comes of it", function()
+    local env = profitEnv(true)
+    local clock = 0
+    _G.debugprofilestop = function() clock = clock + 7 return clock end
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    _G.debugprofilestop = nil
+    local run = _G.LPShotsDB.run
+    local ten = scene(run, "profit-min-10s") or ""
+    T.check("the boxes show it", ten:find("min profit=0g 10s 0c |", 1, true) ~= nil, ten)
+    T.check("what was typed is what is saved", ten:find("typed: 0g 10s 0c, saved 1000c: ok\n", 1, true) ~= nil, ten)
+    T.check("the time of the keys", ten:find("\nkeys: 4, slowest %d+ ms") ~= nil, ten)
+    T.check("the box kept the keyboard", ten:find("\nkeyboard kept: yes\n", 1, true) ~= nil, ten)
+    T.check("a craft at the max prices leaves it", ten:find("\nat max prices: leaves 10s[^\n]*, Min profit 10s: ok\n") ~= nil, ten)
+    local mixed = scene(run, "profit-min-1g-2s-3c") or ""
+    T.check("three coins", mixed:find("typed: 1g 2s 3c, saved 10203c: ok\n", 1, true) ~= nil, mixed)
+    T.check("more than the recipe can leave is said", (scene(run, "profit-min-widest") or "")
+        :find("\nat max prices: no sum (under Min profit at any price)\n", 1, true) ~= nil, scene(run, "profit-min-widest"))
+    T.eq("his own amount is back", env.addon.db.profile.profit.minLeave, 1000)
+    T.eq("in the boxes too", env.window.profitHead.minBox:GetCopper(), 1000)
+    for _, key in ipairs({ "gold", "silver", "copper" }) do
+        T.check("no box keeps the keyboard: " .. key, not env.window.profitHead.minBox[key]:HasFocus())
+    end
+end)
+
+T.section("a wrong amount is reported as wrong", function()
+    local env = profitEnv(true)
+    local real = env.addon.ProfitTab.OnMinLeave
+    env.addon.ProfitTab.OnMinLeave = function(self, window, copper) return real(self, window, copper + 1) end
+    env.walk:Start({})
+    drive(env)
+    T.check("the report says so", (scene(_G.LPShotsDB.run, "profit-min-10s") or "")
+        :find("saved 1001c: WRONG\n", 1, true) ~= nil, scene(_G.LPShotsDB.run, "profit-min-10s"))
+end)
+
+T.section("the walk fills an order of its own and takes it away again", function()
+    for _, own in ipairs({ false, true }) do
+        local env = profitEnv(true)
+        local label = own and " (the player has an order)" or " (his order is empty)"
+        if own then
+            addOrder(env, "profit")
+            env.window.profitUi.sel = 10572
+            env.window:Render()
+        end
+        local before = kept(env)
+        env.walk:Start({})
+        T.check("the walk ends" .. label, drive(env))
+        local run = _G.LPShotsDB.run
+        local fifty, two = scene(run, "order-50") or "", scene(run, "order-two") or ""
+        T.check("50 of the chosen recipe alone" .. label, fifty:find("| Wild Leather Leggings | x50  [Remove]\n", 1, true) ~= nil
+            and fifty:find("Wild Leather Vest", 1, true) == nil, fifty)
+        T.check("its sums" .. label, fifty:find("\norder sum: Vendor pays | 57g 92s 50c", 1, true) ~= nil, fifty)
+        T.check("two recipes" .. label, two:find("| x50  [Remove]\n", 1, true) ~= nil
+            and two:find("| x20  [Remove]\n", 1, true) ~= nil, two)
+        T.check("the report says whose they are" .. label, fifty:find("order filled by the probe, taken away after\n", 1, true) ~= nil)
+        T.eq("everything as before" .. label, kept(env), before)
+    end
+end)
+
+T.section("no order is filled while a merchant is open", function()
+    local env = profitEnv(true)
+    env.addon.Client.IsMerchantOpen = function() return true end
+    local writes = spy(env)
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    T.eq("nothing added", table.concat(writes, ","), "")
+    T.check("the report says why", report(_G.LPShotsDB.run):find("\norder-50: skipped (a merchant is open)\n", 1, true) ~= nil,
+        report(_G.LPShotsDB.run))
+end)
+
+T.section("the profit report is part of the walk's report", function()
+    local env = profitEnv(true)
+    local shown, printed, asked = 0, 0, nil
+    local addon = env.addon
+    addon.ShowDiagnosticOutput = function() shown = shown + 1 end
+    addon.Print = function() printed = printed + 1 end
+    local show, say = addon.ShowDiagnosticOutput, addon.Print
+    addon.Profit.RunDiagnostic = function(_, args)
+        asked = args .. "|" .. addon.db.profile.profit.minLeave .. "|" .. addon.db.profile.profit.mode
+        addon:Print("ready")
+        addon:ShowDiagnosticOutput("LazyProf profit\nline two")
+    end
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    T.eq("asked with his own settings", asked, "|1000|vendor")
+    T.check("its text", report(_G.LPShotsDB.run):find("\n== diag profit ==\nLazyProf profit\nline two\n", 1, true) ~= nil,
+        report(_G.LPShotsDB.run))
+    T.eq("no window opened, nothing said", shown .. "," .. printed, "0,0")
+    T.check("both functions are back", addon.ShowDiagnosticOutput == show and addon.Print == say)
+
+    addon.Profit.RunDiagnostic = function() error("boom") end
+    env.walk:Start({})
+    T.check("a failing report: the walk ends", drive(env))
+    T.check("and says it", report(_G.LPShotsDB.run):find("== diag profit ==\nfailed: ", 1, true) ~= nil)
+    T.check("both functions are back after it", addon.ShowDiagnosticOutput == show and addon.Print == say)
 end)
 
 T.section("the reagents' scroll offset is put back", function()

@@ -12,15 +12,20 @@
 -- of an opened step, a row's hover, the list's scroll offset, and planning
 -- when it opened planning itself. On the Profit tab also: the chosen recipe,
 -- the folds, "Sell to", a column title, the number of crafts (the session's
--- field alone) and a click on a price, whose box it disarms and closes. On the
--- Shopping tab: the shopping order instead of the leveling list.
+-- field alone), a click on a price, whose box it disarms and closes, and the
+-- Min profit boxes, into which it types amounts of its own. On the Shopping
+-- tab: the shopping order instead of the leveling list, and for the scenes
+-- "order-50" and "order-two" an order it fills itself with the add button
+-- while the player's own is set aside (not while a merchant is open: the
+-- merchant panel buys by the order).
 --
 -- It never presses Use, Reset, a craft / buy choice, Buy or "Shopping list"
 -- (it sets the tab itself), and never changes the target, the strategy,
--- selling, the search or a size, nor on the Profit tab the least profit, how
--- a reagent is got or a price of the player's own, nor the
--- shopping order: no add / set / update button, no Remove, no number or way
--- of a recipe that is in it.
+-- selling, the search or a size, nor on the Profit tab how a reagent is got or
+-- a price of the player's own, nor anything in the player's own shopping
+-- order.
+--
+-- After the last scene the text of "/lp diag profit" goes into the report.
 --
 -- When it ends (or is stopped by combat) it puts back what it changed. The
 -- saved settings and the choice of tab go first, each written directly and
@@ -349,14 +354,23 @@ local function PutProfitUiBack(self)
     end
 end
 
--- "Sell to" and the order written back directly (they are saved settings);
+-- The player's shopping order back in its place, when the walk had set it
+-- aside. (The order's functions never change a saved table in place.)
+local function PutOrderBack(self)
+    local aside = self.orderAside
+    if not aside then return end
+    self.orderAside = nil
+    self.addon.CharStore:Profession(aside.key).profitOrder = aside.order
+end
+
+-- "Sell to", the least profit and the sort written back directly (they are saved settings);
 -- the judgement is asked for again when the mode changed.
 local function PutProfitSettingsBack(self)
     local addon, before = self.addon, self.before
     local profit = addon.db.profile.profit
     if type(profit) ~= "table" or not before.profit then return end
     local changed = profit.mode ~= before.profit.mode
-    profit.mode, profit.sort = before.profit.mode, before.profit.sort
+    profit.mode, profit.sort, profit.minLeave = before.profit.mode, before.profit.sort, before.profit.minLeave
     if changed and addon.Profit and addon.Profit.Invalidate then addon.Profit:Invalidate() end
 end
 
@@ -380,6 +394,7 @@ local function Base(self, tab, advanced)
     local other = OtherPanel(addon)
     if other and other:ShownFrom() then other:Hide() end
     for key in pairs(window.expanded) do window.expanded[key] = nil end
+    PutOrderBack(self)
     PutProfitSettingsBack(self)
     PutProfitUiBack(self)
     if (addon.db.profile.showAdvanced and true or false) ~= (advanced and true or false) then
@@ -488,16 +503,21 @@ SCENES[#SCENES + 1] = { name = "other-recipes",
 SCENES[#SCENES + 1] = { name = "crafts-bottom",
     setup = function(self) return Base(self, "path", false) end,
     late = function(self) return ScrollToEnd(self.window) end }
-SCENES[#SCENES + 1] = { name = "shopping", setup = function(self) return Base(self, "shopping", false) end }
+-- The leveling list. At the profession's cap the tab has none: it is the
+-- shopping order, which has scenes of its own, or a line saying it is empty.
+local function LevelingList(self, advanced)
+    return Base(self, "shopping", advanced) and not self.window.orderShown
+end
+SCENES[#SCENES + 1] = { name = "shopping", setup = function(self) return LevelingList(self, false) end }
 SCENES[#SCENES + 1] = { name = "shopping-hover", setup = function(self)
-    if not Base(self, "shopping", false) then return false end
+    if not LevelingList(self, false) then return false end
     return Hover(self)
 end }
 SCENES[#SCENES + 1] = { name = "shopping-bottom",
-    setup = function(self) return Base(self, "shopping", false) end,
+    setup = function(self) return LevelingList(self, false) end,
     late = function(self) return ScrollToEnd(self.window) end }
 SCENES[#SCENES + 1] = { name = "crafts-more", setup = function(self) return Base(self, "path", true) end }
-SCENES[#SCENES + 1] = { name = "shopping-more", setup = function(self) return Base(self, "shopping", true) end }
+SCENES[#SCENES + 1] = { name = "shopping-more", setup = function(self) return LevelingList(self, true) end }
 
 -- The Profit tab (only where it is shown). Each scene starts from the state
 -- the walk found (Base) and changes at most the chosen recipe, the folds, the
@@ -576,6 +596,80 @@ SCENES[#SCENES + 1] = { name = "profit-50", setup = function(self)
     window:RenderTab()
     return true
 end }
+-- Copper of a text like "1g 17c".
+local function Copper(text)
+    local sum = 0
+    for n, unit in tostring(text):gmatch("(%d+)([gsc])") do
+        sum = sum + tonumber(n) * (unit == "g" and 10000 or unit == "s" and 100 or 1)
+    end
+    return sum
+end
+
+local function MoneyText(copper)
+    local Report = Addon() and Addon().ProfitReport
+    return Report and Report.Money(copper) or (copper .. "c")
+end
+
+-- An amount typed into the Min profit boxes, key by key as the player's keys
+-- arrive, each timed. The report's lines about it: whether what is saved is what
+-- was typed, how long the slowest key took (the recipes are judged again at
+-- each), whether the box kept the keyboard through the redraws, and whether a
+-- craft of the chosen recipe bought at its max prices leaves the amount.
+local function TypeMinProfit(self, gold, silver, copper)
+    if not ProfitBase(self) then return false end
+    local window, profit = self.window, self.addon.db.profile.profit
+    local money = window.profitHead and window.profitHead.minBox
+    if not (money and money.gold and type(profit) == "table") then return false end
+    local clock = _G.debugprofilestop
+    local keys, slowest, kept = 0, 0, true
+    for _, part in ipairs({ { "gold", gold }, { "silver", silver }, { "copper", copper } }) do
+        local box, text = money[part[1]], tostring(part[2])
+        box:SetFocus()
+        for i = 1, #text do
+            local from = clock and clock()
+            box:SetText(text:sub(1, i))
+            RunScript(box, "OnTextChanged", true)   -- (a text set by code is not the player's)
+            if from then slowest = math.max(slowest, clock() - from) end
+            keys = keys + 1
+            kept = kept and box:HasFocus()
+        end
+        box:ClearFocus()
+    end
+    local wanted = gold * 10000 + silver * 100 + copper
+    local lines = {
+        string.format("typed: %dg %ds %dc, saved %sc: %s", gold, silver, copper, tostring(profit.minLeave),
+            profit.minLeave == wanted and "ok" or "WRONG"),
+        "keys: " .. keys .. (clock and string.format(", slowest %.0f ms", slowest) or ", not timed"),
+        "keyboard kept: " .. (kept and "yes" or "NO"),
+    }
+    local panel = window.profitPanel
+    if panel and panel.data then
+        local sum
+        for _, box in ipairs(panel.sums.boxes) do
+            for _, note in ipairs(box.frame:IsShown() and box.notes or {}) do
+                if note.label:IsShown() and Plain(note.label:GetText()) == "at max prices" then
+                    sum = Plain(note.amount:GetText())
+                end
+            end
+        end
+        if sum then
+            local least = wanted * panel.data.n
+            lines[#lines + 1] = string.format("at max prices: leaves %s, Min profit %s: %s", sum, MoneyText(least),
+                (sum:sub(1, 1) ~= "-" and Copper(sum) >= least) and "ok" or "WRONG")
+        else
+            lines[#lines + 1] = "at max prices: no sum (" .. (panel.data.note or "no note") .. ")"
+        end
+    end
+    self.sceneLines = lines
+    return true
+end
+
+for _, amount in ipairs({ { "10s", 0, 10, 0 }, { "1g-2s-3c", 1, 2, 3 }, { "widest", 9999, 99, 99 } }) do
+    SCENES[#SCENES + 1] = { name = "profit-min-" .. amount[1], setup = function(self)
+        return TypeMinProfit(self, amount[2], amount[3], amount[4])
+    end }
+end
+
 -- The box of a price of the player's own, over the first reagent that offers
 -- it, shown with its commit taken away: Enter (the player's, meant for the
 -- chat) only closes it. It keeps the keyboard, as a box that loses it closes;
@@ -613,6 +707,49 @@ SCENES[#SCENES + 1] = { name = "order", order = true, setup = function(self)
     window:SelectTab("shopping")
     return window.orderShown == true
 end }
+
+-- An order of the walk's own: the player's is set aside (Base and Restore put
+-- it back), then recipes are added with the tab's own button, `counts` crafts of
+-- each: the chosen one first, then those of the list from the top. The
+-- Shopping tab then shows it. False when fewer can be added.
+local function FillOrder(self, counts, minLeave)
+    if not ProfitBase(self) then return false end
+    local addon, window = self.addon, self.window
+    if addon.Client.IsMerchantOpen and addon.Client:IsMerchantOpen() then return false, nil, "a merchant is open" end
+    local key, order = window:ProfitProfession(), addon.ProfitOrder
+    local panel, ui = window.profitPanel, window.profitUi
+    if not (key and order and addon.OrderTab and panel and panel.data and ui) then return false end
+    self.orderAside = { key = key, order = addon.CharStore:Profession(key).profitOrder }
+    addon.CharStore:Profession(key).profitOrder = nil
+    if minLeave then addon.db.profile.profit.minLeave = minLeave end
+    local function AddChosen(n)
+        ui.n, ui.last, ui.ordered = n, n, nil
+        window:RenderTab()
+        if not (panel.data and panel.button:IsEnabled()) then return end
+        RunScript(panel.button, "OnClick", "LeftButton")
+    end
+    AddChosen(counts[1])
+    local at = 1
+    while order:Count(key) < #counts and at <= 10 do
+        local row = EntryRows(window)[at]
+        if not row then break end
+        if not row.desc.selected and RunScript(row, "OnClick", "LeftButton") then
+            if not order:Find(key, ui.sel) then AddChosen(counts[order:Count(key) + 1]) end
+        end
+        at = at + 1
+    end
+    if order:Count(key) < #counts then return false end
+    window.shoppingView = "order"
+    window:SelectTab("shopping")
+    self.sceneLines = { "order filled by the probe, taken away after" }
+    return window.orderShown == true
+end
+SCENES[#SCENES + 1] = { name = "order-50", profit = true, setup = function(self) return FillOrder(self, { 50 }) end }
+-- Two recipes that share reagents, with no least profit so that both can be added.
+SCENES[#SCENES + 1] = { name = "order-two", profit = true, setup = function(self) return FillOrder(self, { 50, 20 }, 0) end }
+SCENES[#SCENES + 1] = { name = "order-two-bottom", profit = true,
+    setup = function(self) return FillOrder(self, { 50, 20 }, 0) end,
+    late = function(self) return ScrollToEnd(self.window) end }
 
 -- Whether the profession shown has recipes in the shopping order.
 local function HasOrder(self)
@@ -843,6 +980,7 @@ local function Restore(self)
     local addon, window, before = self.addon, self.window, self.before
     -- Saved settings and the choice of tab first, written directly.
     Step(self, "More options", function() addon.db.profile.showAdvanced = before.advanced end)
+    Step(self, "shopping order", function() PutOrderBack(self) end)
     Step(self, "Profit settings", function() PutProfitSettingsBack(self) end)
     Step(self, "remembered tab", function()
         local store = addon.CharStore and addon.CharStore:Get()
@@ -922,13 +1060,31 @@ local function Restore(self)
     end)
 end
 
+-- The text of "/lp diag profit" at the player's own settings: taken from the
+-- command itself, whose window and chat line stay away meanwhile.
+local function ProfitReport(self)
+    local addon = self.addon
+    local profit = addon.Profit
+    if not (profit and profit.RunDiagnostic and self.window.profitHead) then return end
+    local show, say, text = addon.ShowDiagnosticOutput, addon.Print, nil
+    addon.ShowDiagnosticOutput = function(_, output) text = output end
+    addon.Print = function(_, line) text = text or tostring(line) end
+    local ok, err = pcall(profit.RunDiagnostic, profit, "")
+    addon.ShowDiagnosticOutput, addon.Print = show, say
+    Add(self, "")
+    Add(self, "== diag profit ==")
+    if not ok then text = "failed: " .. tostring(err) end
+    for line in (tostring(text or "nothing") .. "\n"):gmatch("(.-)\n") do Add(self, line) end
+    Add(self, "")
+end
+
 local function Finish(self, why)
     if not self.running then return end
     self.running = false
     self.waiting, self.shot = nil, nil
     local ok, err = pcall(Restore, self)
     if not ok then Add(self, "restore failed:", tostring(err)) end
-    if why then Add(self, "stopped: " .. why) end
+    if why then Add(self, "stopped: " .. why) else ProfitReport(self) end
     local taken, bad = 0, 0
     for _, shot in ipairs(self.run.shots) do
         taken = taken + 1
@@ -973,6 +1129,8 @@ local function Shoot(self, scene)
     local index = #self.run.shots + 1
     Add(self, "")
     Add(self, string.format("== %02d %s ==", index, scene.name))
+    for _, line in ipairs(self.sceneLines or {}) do Add(self, line) end
+    self.sceneLines = nil
     local crop, screenW, screenH = Describe(self)
     local shot = {
         index = index, name = scene.name, result = "pending",
@@ -989,9 +1147,11 @@ local function Shoot(self, scene)
     end)
 end
 
-local function Skipped(self, scene, ok, err)
+local function Skipped(self, scene, ok, err, why)
+    self.sceneLines = nil
     Add(self, "")
-    Add(self, scene.name .. ": skipped" .. ((not ok) and (" (error: " .. tostring(err) .. ")") or ""))
+    Add(self, scene.name .. ": skipped" .. ((not ok) and (" (error: " .. tostring(err) .. ")")
+        or why and (" (" .. why .. ")") or ""))
 end
 
 Next = function(self)
@@ -1015,8 +1175,8 @@ Next = function(self)
             end
         end
         if scene.order then absent = not HasOrder(self) end
-        local ok, show, renamed = true, false, nil
-        if not absent then ok, show, renamed = pcall(scene.setup, self) end
+        local ok, show, renamed, why = true, false, nil, nil
+        if not absent then ok, show, renamed, why = pcall(scene.setup, self) end
         if renamed then scene = { name = renamed, late = scene.late } end
         if absent then
             -- nothing: no line either
@@ -1041,7 +1201,7 @@ Next = function(self)
             end)
             return
         else
-            Skipped(self, scene, ok, show)
+            Skipped(self, scene, ok, show, why)
         end
     end
 end
@@ -1089,7 +1249,7 @@ function Walk:Start(opts)
     self.addon, self.window = addon, window
     self.at = 0
     self.hovered, self.detailsOpened, self.openedPlanning = nil, false, false
-    self.waiting, self.shot = nil, nil
+    self.waiting, self.shot, self.sceneLines, self.orderAside = nil, nil, nil, nil
     self.run = { lines = {}, shots = {} }
 
     local version, build, _, toc = "?", "?", nil, "?"
@@ -1133,7 +1293,8 @@ function Walk:Start(opts)
         lastTab = addon.CharStore and addon.CharStore:Get().lastTab or nil,
         profitUis = ProfitUiSnapshot(window),
         profit = type(addon.db.profile.profit) == "table"
-            and { mode = addon.db.profile.profit.mode, sort = addon.db.profile.profit.sort } or nil,
+            and { mode = addon.db.profile.profit.mode, sort = addon.db.profile.profit.sort,
+                minLeave = addon.db.profile.profit.minLeave } or nil,
         advanced = addon.db.profile.showAdvanced,
         expanded = Copy(window.expanded),
         expandedTable = window.expanded,

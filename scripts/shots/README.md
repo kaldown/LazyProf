@@ -61,7 +61,7 @@ In this order; a view with nothing to show is skipped, and the report says so
 | `recipe-details` | Step 1 opened and its "Recipe details" pressed: the panel beside the window. |
 | `other-recipes` | The first step that has other recipes opened and its "Other recipes (N)" pressed: the panel beside the window. Skipped when no step has any, or when the LazyProf build has no such panel. |
 | `crafts-bottom` | The end of the Crafts tab (only when the list scrolls). |
-| `shopping` | The Shopping tab. |
+| `shopping` | The Shopping tab with the leveling list. Skipped, with the other `shopping` views, at the profession's cap: the tab is the shopping order there. |
 | `shopping-hover` | The tooltip of the first Shopping row that has one. |
 | `shopping-bottom` | The end of the Shopping tab (only when the list scrolls). |
 | `crafts-more`, `shopping-more` | Both tabs with More options. |
@@ -71,10 +71,16 @@ In this order; a view with nothing to show is skipped, and the report says so
 | `profit-cost` | A click on the column title "Cost": the list sorted by it (the sort is put back). |
 | `profit-auction` | "Sell to" set to auction (put back afterwards; the list is judged again each way). For a player who already sells at auction the scene sets vendor and is named `profit-vendor`. |
 | `profit-50` | 50 crafts of the chosen recipe: the number of the session alone, no button pressed. |
+| `profit-min-10s`, `profit-min-1g-2s-3c`, `profit-min-widest` | The walk types these amounts into the Min profit boxes, key by key. The report says whether what is saved is what was typed (`typed: ... ok` or `WRONG`), how long the slowest key took (`keys:`), whether the box kept the keyboard, and whether a craft at the max prices leaves the amount. The player's own amount is put back. |
 | `profit-price-box` | The box of a price of the player's own, over the first reagent that offers it. The walk types nothing, and Enter in this box saves nothing: it only closes it. The box holds the keyboard until the next view (a redraw meanwhile closes it). |
 | `profit-bottom` | The end of the Profit list (only when it scrolls). |
 | `order` | The Shopping tab with the shopping order (at the cap that tab is the order anyway; the `shopping*` scenes above show the leveling list below the cap). No line in the report while the order is empty. |
+| `order-50` | An order the walk fills itself with the button "Add 50 to Shopping", for the chosen recipe (the next one that can be added when it cannot). The player's own order is set aside and put back. Skipped while a merchant is open. |
+| `order-two`, `order-two-bottom` | The same with 50 crafts of one recipe and 20 of another, at no Min profit so that both can be added; the end of the list when it scrolls. |
 | `probe-panel` | The probe's own panel, after the walk. |
+
+After the last view the text of `/lp diag profit`, at the player's own settings, goes into the
+report under `== diag profit ==`: there is nothing to type or to paste.
 
 ## The report
 
@@ -141,9 +147,10 @@ Only the window's tab, More options, the click of a Crafts step, the "Recipe det
 recipes" buttons of an opened step, a row's hover, the list's scroll offset, and planning when it
 opened planning itself. It never presses Use, Reset, a craft / buy choice, Buy or "Shopping list"
 (it sets the tab itself), and never changes the target, the strategy, selling, the search or a
-size, nor on the Profit tab the least profit, how a reagent is got or a price of the player's
-own, nor the shopping order (no add / set / update button, Remove, number or way of an ordered
-recipe). On the Profit tab it does change, and put back, the chosen recipe, folds, sort, "Sell to"
+size, nor on the Profit tab how a reagent is got or a price of the player's own, nor anything in
+the player's own shopping order. For the `profit-min-*` views it types into the Min profit boxes,
+and for `order-50` and `order-two` it sets the player's order aside and fills one of its own;
+the amount and the order are put back right after, also when the walk is cut short. On the Profit tab it does change, and put back, the chosen recipe, folds, sort, "Sell to"
 (through the tab's own controls), the number of crafts of the session and it opens a price box
 that cannot save; a price half typed before the walk is lost (its box is closed). It also
 switches the Shopping tab to the order and back. At its end, or when combat, a reload or a logout
