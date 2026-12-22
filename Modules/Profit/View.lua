@@ -81,6 +81,10 @@
 --       Price: colBoxes[3] exactly where a click types a price of his own (an auction price,
 --       "no price", one too old to count; only with ctx.houseKey), "yours" on one he typed.
 --       Red: above the max with units to buy.
+--       Under it, for what he can make or makes: "make 8s 69c", what making one costs at the
+--       prices of now (its materials added up), green when that is less than the price. It is
+--       the same on either way; what goes into it is in the cell's tooltip. The day of an
+--       older price is then in the tooltip as well, and the price is orange.
 --       Max price: the lowest over ctx.plans for what is bought; for what is only made, what
 --       it would be bought ready, in a dimmer gold beside a grey price ("-" when buying is
 --       not offered, or costs more than that now); "vendor" when bought there.
@@ -110,6 +114,7 @@ local PALE = { 1, 0.85, 0.45 }
 local RED = { 1, 0.3, 0.3 }
 local BLUE = { 0.45, 0.75, 1 }
 local ORANGE_CODE = "|cffff8000"
+local GREEN_CODE = "|cff66ff66"
 
 function V.Unsold(row)
     return row.vendorS - row.C
@@ -765,9 +770,47 @@ local function WhereLines(where)
     return #lines > 0 and lines or nil
 end
 
--- The Price cell: what one costs now. made: none of it is bought.
-local function PutPrice(desc, place, ctx, toBuy, max, made)
-    local itemId = place.item
+-- What making one of a place's item costs at the prices of now, whole copper: the dearest
+-- of its makers' (recipes may plan it differently), nil without one or with a price missing.
+-- Then the same as tooltip lines.
+local function MakeCost(place, ways, ctx)
+    local P = Plans()
+    local UnitCost
+    local function CraftCost(make)
+        local cost = 0
+        for _, part in ipairs(make.parts) do
+            local one = UnitCost(part)
+            if not one then return nil end
+            cost = cost + part.n * one
+        end
+        return cost
+    end
+    UnitCost = function(node)
+        if node.make and P.Way(node, ways) == "make" then
+            local cost = CraftCost(node.make)
+            return cost and cost / node.make.q
+        end
+        return (ctx.priceOf(node.item))
+    end
+    local function Up(copper) return math.ceil(copper - 1e-6) end
+
+    local best, from
+    for _, node in ipairs(place.nodes) do
+        local cost = node.make and CraftCost(node.make)
+        if cost and (not best or cost / node.make.q > best) then best, from = cost / node.make.q, node.make end
+    end
+    if not best then return nil end
+    local lines = { { "Make one: " .. Money(Up(best)) .. (from.q > 1 and ", " .. from.q .. " at a time from" or "") } }
+    for _, part in ipairs(from.parts) do
+        lines[#lines + 1] = { part.n .. " x " .. ctx.nameOf(part.item) .. ": " .. Money(Up(part.n * UnitCost(part))) }
+    end
+    return Up(best), lines
+end
+
+-- The Price cell: what one costs now. made: none of it is bought. Of a reagent he can make,
+-- under the price what making one costs, whichever way is in use: the two figures to compare.
+local function PutPrice(desc, place, ways, ctx, toBuy, max, made)
+    local itemId, P = place.item, Plans()
     local price, kind, now = ctx.priceOf(itemId)
     local info, scan = now and now.info, ctx.scan
     local text, color, sub = "no price", GREY, nil
@@ -797,10 +840,25 @@ local function PutPrice(desc, place, ctx, toBuy, max, made)
         text = Money(math.ceil(info.price))
         sub = ORANGE_CODE .. (DateOf(info, scan) or "no date") .. "|r"
     end
+    if #lines == 0 and info and info.source and info.source ~= "none" then lines[1] = { info.source } end
+
+    local cost, costLines
+    if desc.switch or AnyNode(place, function(node) return P.Way(node, ways) == "make" end) then
+        cost, costLines = MakeCost(place, ways, ctx)
+    end
+    if cost then
+        -- (The line is taken: an older price is orange itself, its day in the tooltip.)
+        if sub and sub:find(ORANGE_CODE, 1, true) then
+            if color ~= RED then color = ORANGE end
+            lines[#lines + 1] = { "Price from " .. (DateOf(info, scan) or "a day nobody noted") }
+        end
+        sub = "make " .. Money(cost)
+        if desc.price and cost < desc.price then sub = GREEN_CODE .. sub .. "|r" end
+    end
     desc.cols[3], desc.colColors[3], desc.colSubs[3] = text, color, sub
 
-    if #lines == 0 and info and info.source and info.source ~= "none" then lines[1] = { info.source } end
     if color == RED then lines[#lines + 1] = { TOO_DEAR_TIP } end
+    for _, line in ipairs(costLines or {}) do lines[#lines + 1] = line end
     local onClick
     if typed and ctx.houseKey and ctx.onPrice then
         lines[#lines + 1] = { "Click to type your own price" }
@@ -898,7 +956,7 @@ function V.Reagents(picks, ways, sum, ctx)
             desc.colButtons[4] = { tooltip = { { "Set by " .. ctx.recipeName(by) } } }
         end
         local item = sum.items[itemId]
-        PutPrice(desc, place, ctx, item and item.buy or 0, max, made)
+        PutPrice(desc, place, ways, ctx, item and item.buy or 0, max, made)
 
         for _, node in ipairs(place.nodes) do
             local needs = node.make and node.make.needs

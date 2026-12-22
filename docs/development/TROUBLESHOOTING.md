@@ -407,6 +407,10 @@ list is chosen instead; one in your order stays, with the max prices it was adde
   `Buy` the materials go, except those still in use: in an order, a recipe that cannot get the
   reagent the chosen way keeps its own way, with its materials. When the name has too little room,
   the switch stands under it.
+- Under the price of such a reagent stands what making one costs, such as `make 8s 69c`: its
+  materials at their prices of now, added up. It is green when that is less than the price above
+  it, and stays there on either way. Hover the price for what goes into one. When the price above
+  is from an older day it is orange, with the day in the same tooltip.
 - `Add N to Shopping` puts the recipe with this number into your order.
 
 **Max price:** the most to pay for one unit so that a craft still leaves `Min profit` when every

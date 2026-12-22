@@ -1067,7 +1067,7 @@ T.section("a Buy / Make switch is reported", function()
     PPRICES[8172] = nil
     local order = scene(_G.LPShotsDB.run, "order") or ""
     T.check("after the name, the part in use in capitals",
-        order:find("| item 8172 {Buy|MAKE} | 0 | make %d+ | %[9s 90c%] | ") ~= nil, order)
+        order:find("| item 8172 {Buy|MAKE} | 0 | make %d+ | %[9s 90c%] %(make 9s 74c%) | ") ~= nil, order)
     T.check("nothing is dimmed", order:find("(dimmed)", 1, true) == nil, order)
     T.check("no switch where there is no choice", order:find("item 4304 {", 1, true) == nil, order)
 end)

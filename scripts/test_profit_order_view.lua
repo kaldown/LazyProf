@@ -78,7 +78,7 @@ local function TableText(rows)
         local cells = {}
         for c = 1, 4 do
             cells[c] = row.cols[c] .. (row.colChecks[c] and "OK" or "")
-                .. (row.colSubs[c] and "(" .. row.colSubs[c] .. ")" or "")
+                .. (row.colSubs[c] and "(" .. row.colSubs[c]:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") .. ")" or "")
         end
         out[i] = ("  "):rep(row.indent) .. row.text
             .. (row.switch and (row.switch.way == "make" and " {Buy|MAKE}" or " {BUY|Make}") or "")
@@ -95,7 +95,7 @@ end
 local PICTURE = table.concat({
     "Thick Leather: 103 | 937 | 3s 50c | 4s 80c",
     "Wildvine: 0 | 140 | 28c | 38c",
-    "Cured Thick Hide {Buy|MAKE}: 0 | make 120 | 9s 90c | 11s 62c",
+    "Cured Thick Hide {Buy|MAKE}: 0 | make 120 | 9s 90c(make 8s 47c) | 11s 62c",
     "  Thick Hide: 0 | 120 | 5s 68c | 7s 79c",
     "  Deeprock Salt: 18 | 102 | 2s 79c | 3s 82c" }, "\n")
 local MAXES = "4s 80c, 38c, 11s 62c, 7s 79c, 3s 82c"
@@ -301,7 +301,7 @@ T.section("a recipe that keeps its own way", function()
     T.eq("made and bought: one row with both, each material once", TableText(data.rows), table.concat({
         "Thick Leather: 103 | 937 | 3s 50c | 4s 80c",
         "Wildvine: 0 | 140 | 28c | 38c",
-        "Cured Thick Hide {Buy|MAKE}: 0 | make 100(buy 20) | 9s 90c | 11s 62c",
+        "Cured Thick Hide {Buy|MAKE}: 0 | make 100(buy 20) | 9s 90c(make 8s 47c) | 11s 62c",
         "  Thick Hide: 0 | 100 | 5s 68c | 8s 17c",
         "  Deeprock Salt: 18 | 82 | 2s 79c | 4s 1c" }, "\n"))
     T.eq("bought too: a price that counts", Color(data.rows[3].colColors[3]), WHITE)
