@@ -1341,4 +1341,247 @@ T.section("stepper", function()
     T.eq("stepper: from an empty box, from the last number", box.text .. " (" .. take() .. ")", "50 (50)")
 end)
 
+-- The rows of the recipe list, the reagent table with its max price and the
+-- picked recipes of an order. (With the kit: coins are measured as drawn.)
+local function loadRows()
+    local ui = fakeui.install({ family = "forever" })
+    local addon = { ClientFamily = "forever", Widgets = {} }
+    for _, path in ipairs({
+        "Modules/UI/Widgets/RowPool.lua",
+        "Modules/UI/Widgets/Kit.lua",
+        "Modules/UI/Widgets/Controls.lua",
+        "Modules/UI/Widgets/RowList.lua",
+    }) do
+        assert(loadfile(path))("LazyProf", addon)
+    end
+    local list = addon.Widgets.CreateRowList(CreateFrame("Frame", nil, UIParent), "TestRows")
+    list:SetWidth(416)
+    return ui, addon.Widgets, list
+end
+
+local function whole(fs) return fs.width >= fs:GetUnboundedStringWidth() end
+-- Where a region's left edge is, anchored from the row's left.
+local function left(region) return region.points[#region.points][4] end
+
+T.section("entry rows", function()
+    local ui, W, list = loadRows()
+    local BIG = "8888g 88s 88c"
+    local clicks = {}
+    local GREEN = { 0.4, 1, 0.4 }
+    local function cells(a, b, c)
+        return { { text = a }, { text = b }, { text = c, color = GREEN } }
+    end
+    list:Render({
+        { kind = "entry", icon = "i", text = "Wild Leather Leggings of the Very Long Name", suffix = "x50", mark = true,
+          selected = true, cells = cells(BIG, BIG, BIG), tooltip = { { text = "cooldown" } },
+          onClick = function(b) clicks[#clicks + 1] = b end },
+        { kind = "entry", text = "Short", cells = cells("73s 50c", "1g 15s 85c", "") },
+    })
+    local row, short = list.rows[1], list.rows[2]
+    T.eq("entry: 22 high", row.height, 22)
+    for i = 1, 3 do
+        T.check("entry: cell " .. i .. " holds the largest amount", whole(row.cells[i]),
+            row.cells[i].width .. " < " .. row.cells[i]:GetUnboundedStringWidth())
+        T.check("entry: cell " .. i .. " is coins", row.cells[i].text:find("|T", 1, true) ~= nil)
+    end
+    local w = W.RowListMetrics.ENTRY_CELL_WIDTH
+    T.eq("entry: the last cell at the edge", -row.cells[3].points[1][4], W.RowListMetrics.ENTRY_EDGE)
+    T.eq("entry: the middle one left of it", -row.cells[2].points[1][4], W.RowListMetrics.ENTRY_EDGE + w)
+    T.eq("entry: the first left of that", -row.cells[1].points[1][4], W.RowListMetrics.ENTRY_EDGE + 2 * w)
+    T.eq("entry: a cell's colour", row.cells[3].color[1], 0.4)
+    T.eq("entry: a cell without one is white", row.cells[1].color[2], 1)
+    T.eq("entry: an empty cell", short.cells[3].text, "")
+
+    T.check("entry: the name is cut", row.text.width < row.text:GetUnboundedStringWidth())
+    T.check("entry: the suffix is whole", row.suffix.shown and whole(row.suffix) and row.suffix.text == "x50")
+    T.check("entry: the mark after the name", row.mark.shown and left(row.mark) >= left(row.text) + row.text.width)
+    T.check("entry: the suffix after the mark", left(row.suffix) >= left(row.mark) + row.mark.width)
+    T.check("entry: name, mark and suffix end before the first cell",
+        left(row.suffix) + row.suffix.width <= 416 - W.RowListMetrics.ENTRY_EDGE - 3 * w)
+    T.check("entry: a short name is whole", whole(short.text))
+    T.check("entry: nothing extra on a plain row", not short.mark.shown and not short.suffix.shown
+        and not short.selected.shown and not short.icon.shown)
+    T.check("entry: the selected row is tinted", row.selected.shown and row.selected.colorTexture[1] == 1
+        and row.selected.colorTexture[2] > 0.7 and row.selected.colorTexture[3] < 0.3)
+
+    ui.fire(row, "OnEnter")
+    local tip = ui.tooltip:Text()
+    T.check("entry: a cut name is in the tooltip, the caller's lines too",
+        tip:find("Wild Leather Leggings of the Very Long Name", 1, true) ~= nil and tip:find("cooldown", 1, true) ~= nil, tip)
+    ui.fire(short, "OnEnter")
+    ui.tooltip.lines = {}
+    ui.fire(short, "OnEnter")
+    T.eq("entry: a whole name needs no tooltip", #ui.tooltip.lines, 0)
+    ui.fire(row, "OnClick", "LeftButton")
+    T.eq("entry: a click anywhere", clicks[1], "LeftButton")
+
+    list:Render({ { kind = "entry", text = "Bare", cells = cells("1c", "2c", "3c") } })
+    local reused = list.rows[1]
+    T.check("entry reuse: the same frame", reused == row)
+    T.check("entry reuse: nothing left over", not reused.mark.shown and not reused.suffix.shown
+        and not reused.selected.shown and not reused.icon.shown)
+    ui.tooltip.lines = {}
+    ui.fire(reused, "OnEnter")
+    T.eq("entry reuse: no tooltip left over", #ui.tooltip.lines, 0)
+    ui.fire(reused, "OnClick", "LeftButton")
+    T.eq("entry reuse: no click left over", #clicks, 1)
+
+    list:Render({ { kind = "entry", text = "Wild Leather Leggings of the Very Long Name", cells = cells(BIG, BIG, BIG) } })
+    ui.fire(list.rows[1], "OnEnter")
+    T.eq("entry: a cut name is a tooltip of its own", ui.tooltip:Text(), "Wild Leather Leggings of the Very Long Name")
+end)
+
+T.section("order rows", function()
+    local ui, W, list = loadRows()
+    local BIG = "999g 99s 99c"
+    local made, typed = {}, nil
+    local plate = { plate = true, onClick = function(b) made[#made + 1] = b end, tooltip = { { text = "Click to buy it" } } }
+    list:Render({
+        { kind = "cols", layout = "order", icon = "i", text = "Cured Thick Hide", goldCol = 4,
+          cols = { "0", "make 100", BIG, BIG }, colButtons = { [2] = plate }, colChecks = { [1] = true },
+          colSubs = { [3] = "vendor" }, colColors = { [4] = { 1, 0.82, 0 } } },
+        { kind = "cols", layout = "order", icon = "i", indent = 1, text = "A Very Long Reagent Name That Cannot Fit",
+          goldCol = 4, alpha = 0.3, cols = { "103", "697", "3s 50c", BIG } },
+    })
+    local row, dim = list.rows[1], list.rows[2]
+    local function colAt(r, i) return r.cols[i].width .. "@" .. -r.cols[i].points[#r.cols[i].points][4] end
+    T.eq("order: max price", colAt(row, 4), "90@4")
+    T.eq("order: price", colAt(row, 3), "90@94")
+    T.eq("order: buy", row.cellSpans[2].width .. "@" .. row.cellSpans[2].right, "76@184")
+    T.eq("order: have", row.cellSpans[1].width .. "@" .. row.cellSpans[1].right, "36@260")
+    T.check("order: the largest price whole", whole(row.cols[3]), row.cols[3]:GetUnboundedStringWidth())
+    T.check("order: the largest max price whole", whole(row.cols[4]), row.cols[4]:GetUnboundedStringWidth())
+    T.eq("order: an indent level is 14", dim.points[1][4], 14)
+    T.check("order: the tick", row.colTicks[1].shown)
+    T.check("order: a small grey line", row.colSubs[3].shown and row.colSubs[3].text == "vendor")
+
+    -- The plate: a stock button with the cell's text.
+    local button = row.colPlates[2]
+    T.check("plate: a stock button", button and button.shown and button.template == "UIPanelButtonTemplate")
+    T.eq("plate: the cell's text", button.text, "make 100")
+    T.check("plate: the text is not drawn twice", not row.cols[2].shown)
+    T.check("plate: inside its column", button.width <= 76 and -button.points[1][4] == 184 and button.height <= row.height)
+    ui.fire(button, "OnClick", "LeftButton")
+    T.eq("plate: its click", made[1], "LeftButton")
+    ui.fire(button, "OnEnter")
+    T.check("plate: its tooltip", ui.tooltip:Text():find("Click to buy it", 1, true) ~= nil, ui.tooltip:Text())
+
+    -- The gold column: behind the text, the row's whole height, one band.
+    T.check("gold: shown", row.gold.shown and row.gold.layer ~= "OVERLAY")
+    local function band(r)
+        local a, b = r.gold.points[1], r.gold.points[2]
+        return a[1] .. " " .. a[4] .. " " .. a[5] .. " " .. b[1] .. " " .. b[4] .. " " .. b[5] .. " " .. r.gold.width
+    end
+    T.eq("gold: top to bottom over the column and the edge", band(row), "TOPRIGHT 0 0 BOTTOMRIGHT 0 0 94")
+    T.eq("gold: the same in an indented row", band(dim), band(row))
+    T.eq("gold: no gap between the rows", -dim.points[1][5], -row.points[1][5] + row.height)
+    T.check("gold: faint", row.gold.colorTexture[4] <= 0.25)
+
+    T.check("dimmed: readable", dim.alpha >= 0.55, dim.alpha)
+    T.check("dimmed: the max price whole", whole(dim.cols[4]))
+    T.check("order: the name ends before the first column", -dim.text.points[2][4] > dim.cellSpans[1].right)
+    ui.fire(dim, "OnEnter")
+    T.check("order: a cut name in the tooltip", ui.tooltip:Text():find("A Very Long Reagent Name That Cannot Fit", 1, true) ~= nil,
+        ui.tooltip:Text())
+
+    -- A price of one's own: the box over column 3.
+    list:EditCell(2, 3, "3s 50c", function(text) typed = text return true end)
+    T.check("order: a cell can be edited", list.editBox and list.editBox.shown and list.editBox.width == 90
+        and -list.editBox.points[1][4] == 94)
+    list.editBox:SetText("4s")
+    ui.fire(list.editBox, "OnEnterPressed")
+    T.eq("order: and committed", typed, "4s")
+
+    list:Render({ { kind = "cols", layout = "order", text = "Wildvine", cols = { "0", "100", "28c", "40c" } } })
+    local reused = list.rows[1]
+    T.check("order reuse: the same frame", reused == row)
+    T.check("order reuse: no plate", not reused.colPlates[2].shown and reused.cols[2].shown and reused.cols[2].text == "100")
+    T.check("order reuse: no gold", not reused.gold.shown)
+    T.check("order reuse: full strength", reused.alpha == 1)
+    ui.fire(reused, "OnClick", "LeftButton")
+    T.check("order reuse: no plate click left", reused.colPlates[2].scripts.OnClick == nil and #made == 1)
+
+    -- Another layout in the same frame keeps neither.
+    list:Render({ { kind = "cols", layout = "order", text = "a", goldCol = 4, cols = { "0", "make 1", "", "" },
+        colButtons = { [2] = plate } } })
+    list:Render({ { kind = "cols", text = "Wool", cols = { "1", "2", "3", "4c" }, mark = "vendor" } })
+    local plain = list.rows[1]
+    T.check("other layout: no plate, no gold", not plain.colPlates[2].shown and not plain.gold.shown)
+    T.eq("other layout: 18 high", plain.height, 18)
+end)
+
+T.section("picked rows", function()
+    local ui, W, list = loadRows()
+    local changes, removed = {}, 0
+    local function order()
+        return {
+            { kind = "picked", icon = "i", text = "Wild Leather Leggings", tag = "Auction",
+              stepper = { value = 50, step = 1, onChange = function(n) changes[#changes + 1] = n end },
+              action = { text = "Remove", onClick = function() removed = removed + 1 end } },
+            { kind = "picked", icon = "i", text = "Wild Leather Vest", sub = "No price for Wildvine",
+              stepper = { value = 20, step = 2, onChange = function() end },
+              action = { text = "Remove", onClick = function() end } },
+        }
+    end
+    list:Render(order())
+    local row, second = list.rows[1], list.rows[2]
+    T.eq("picked: 26 high", row.height, 26)
+    T.check("picked: the stepper shows its number", row.stepper.shown and row.stepper:Get() == 50)
+    T.eq("picked: and its step", second.stepper.step, 2)
+    T.check("picked: the tag after the name", row.tag.shown and row.tag.text.text == "Auction"
+        and left(row.tag) >= left(row.text) + row.text.width)
+    T.check("picked: the action at the right", row.action.shown and row.action.label.text == "Remove")
+    T.check("picked: the stepper left of the action",
+        -row.stepper.points[1][4] >= -row.action.points[1][4] + row.action.width)
+    T.check("picked: name and tag left of the stepper",
+        left(row.tag) + row.tag.width <= row.width + row.stepper.points[1][4] - row.stepper.width)
+    T.check("picked: a second line in orange", second.sub.shown and second.sub.text == "No price for Wildvine"
+        and second.sub.color[1] == 1 and second.sub.color[2] < 0.8 and second.sub.color[3] < 0.5)
+    T.check("picked: and the row grows", second.height > 26, second.height)
+    ui.fire(row.stepper.plus, "OnClick")
+    T.eq("picked: the stepper's change", changes[1], 51)
+    ui.fire(row.action, "OnClick")
+    T.eq("picked: the action's click", removed, 1)
+
+    -- Half typed while the list is drawn again.
+    local box = row.stepper.box
+    box:SetFocus()
+    box:type("7")
+    box:erase()
+    local typing = row.stepper:Typing()
+    list:Render(order())
+    T.check("picked: the same frame and stepper", list.rows[1] == row and row.stepper.box == box)
+    row.stepper:ResumeTyping(typing)
+    T.check("picked: the box is as it was left", box:HasFocus() and box.text == "", box.text)
+    box:type("1")
+    box:type("2")
+    typing = row.stepper:Typing()
+    local shorter = order()
+    shorter[1].stepper.value = 12
+    list:Render(shorter)
+    row.stepper:ResumeTyping(typing)
+    T.eq("picked: typed digits stay", box.text, "12")
+    box:type("5")
+    T.eq("picked: and the next one is added", box.text, "125")
+    T.eq("picked: told at once", changes[#changes], 125)
+
+    list:Render({ { kind = "picked", text = "Bare" } })
+    local reused = list.rows[1]
+    T.check("picked reuse: the same frame", reused == row)
+    T.check("picked reuse: nothing left over", not reused.stepper.shown and not reused.tag.shown
+        and not reused.action.shown and not reused.sub.shown and not reused.icon.shown and reused.height == 26)
+    T.check("picked reuse: the box gave the keyboard up", not box:HasFocus())
+
+    list:Render({ { kind = "picked", text = "A Very Long Recipe Name That Cannot Possibly Fit In The Row At All",
+        stepper = { value = 3, step = 1, onChange = function(n) changes[#changes + 1] = n end },
+        action = { text = "Remove", onClick = function() end } } })
+    reused = list.rows[1]
+    T.eq("picked: a new stepper spec", reused.stepper:Get(), 3)
+    ui.fire(reused.stepper.plus, "OnClick")
+    T.eq("picked: and its own change", changes[#changes], 4)
+    T.check("picked: a long name is cut", reused.text.width < reused.text:GetUnboundedStringWidth())
+    ui.fire(reused, "OnEnter")
+    T.check("picked: with the full name in the tooltip", ui.tooltip:Text():find("At All", 1, true) ~= nil, ui.tooltip:Text())
+end)
+
 T.finish()

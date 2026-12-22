@@ -11,7 +11,8 @@
 --
 -- Descriptor fields shared by the row kinds:
 --   kind      "line" | "cols" | "step" | "chips" | "actions" | "group" |
---             "pick" | "recipe" | "head" | "sep" (none or another: "line")
+--             "pick" | "recipe" | "head" | "entry" | "picked" | "sep"
+--             (none or another: "line")
 --   height    row height (default per kind)
 --   indent    pixels from the left
 --   bg        { r, g, b, a } background; hoverBg while the mouse is over it
@@ -49,12 +50,22 @@
 --                only this one missing, 36 / 68 / 74 / 84 wide, up to the
 --                right edge, no mark; `indent` counts levels here (0 to 3,
 --                ten pixels each)
+--     "order"    the reagent table with a max price, of a recipe or of an
+--                order: Have / Buy / Price / Max price, 36 / 76 / 90 / 90
+--                wide (RowListMetrics.ORDER_WIDTHS), up to the right edge, no
+--                mark; `indent` counts levels (0 to 3, 14 pixels each); rows
+--                are 22 high, never dimmed below alpha 0.55, and a name that
+--                is cut is in the tooltip (unless the item's tooltip is)
 --   Per cell i: colFonts[i] (font object name of the value), colSubs[i]
 --   (small grey text under the value, may carry colour codes; the row is 30
 --   high when any cell has one, row.colSubs[i]), colChecks[i] (a green tick
 --   after the number, inside its column, row.colTicks[i]), colButtons[i] =
 --   { onClick, tooltip } (the cell is a button: onClick(mouseButton), a
---   tooltip as `tooltip` above; row.colButtons[i]). tag: a small grey plate
+--   tooltip as `tooltip` above; row.colButtons[i]); with plate = true it is
+--   drawn as one, a small stock button with the cell's text in place of the
+--   text (row.colPlates[i]; rightClick as on `button`). goldCol = i: a faint
+--   gold ground behind column i over the whole height of the row (row.gold),
+--   so that rows that all have it show one gold band. tag: a small grey plate
 --   after the name (e.g. "make"); the name gives way to it. row.cellSpans[i]
 --   = { right, width } says where each column of the last render is.
 --   The text ends where the first column that has something in it begins, so
@@ -106,6 +117,21 @@
 --   "closed" (a chevron at the top right, up while open, row.chevron; a
 --   click on it is the row's onClick). Height from content, 44 at least
 --   (two lines; a line under an amount and each line of tags add to it).
+-- "entry" (a recipe of the Profit tab's list): one line, 22 high: icon, text
+--   (the name), mark (true: a small orange dot after the name), suffix (short
+--   grey text after that), cells = 3 of { text, color }, right-aligned,
+--   RowListMetrics.ENTRY_CELL_WIDTH wide each, the last one ENTRY_EDGE from
+--   the right edge (row.cells[i]; a text may be empty). selected = true tints
+--   the row gold (row.selected). Only the name is ever cut, and a cut name is
+--   the first line of the tooltip, before the caller's `tooltip` lines.
+-- "picked" (a recipe of an order): 26 high: icon, text (the name), tag (a
+--   small grey plate after it), sub (an orange second line; the row grows
+--   with it), stepper = { value, step, onChange } (row.stepper, a
+--   Widgets.CreateStepper), action = { text, onClick } (a text button at the
+--   right end, row.action). A cut name is in the tooltip. A render takes the
+--   keyboard from the stepper's box: a caller that draws again while the
+--   player may be typing reads row.stepper:Typing() before Render and calls
+--   ResumeTyping on the recipe's row after it.
 -- "head" (the Profit tab's reagent table head): text (the name column's
 --   title), cols = titles of the columns, at the bottom, wrapping upwards
 --   when a title is longer than its column, caption (gold, over the last two
@@ -151,7 +177,7 @@ local Widgets = LazyProf.Widgets
 
 local WHITE = "Interface\\Buttons\\WHITE8x8"
 local DEFAULT_HEIGHT = { line = 20, cols = 18, sep = 8, step = 44, chips = 24, actions = 28, group = 24, pick = 40,
-    recipe = 44, head = 44 }
+    recipe = 44, head = 44, entry = 22, picked = 26 }
 local SUB_HEIGHT = 16
 local SUB_INDENT = 18
 local SUB_COLOR = { 0.7, 0.7, 0.7 }
@@ -230,6 +256,26 @@ local INPUT_HEIGHT = 20
 local LINE_INPUT_HEIGHT = 24   -- a line with an amount box is at least this high
 local EDIT_HEIGHT = 20
 local QUESTION_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
+-- The recipe list, the order's reagent table and its recipes (first guesses
+-- until a screenshot).
+local ENTRY_ICON = 16
+local ENTRY_CELL_WIDTH = 96    -- "8888g 88s 88c" with coin icons
+local ENTRY_NAME_GAP = 4       -- between the name (or its suffix) and the cells
+local SUFFIX_GAP = 4
+local MARK_SIZE = 6
+local MARK_GAP = 3
+local MARK_TEXTURE = "Interface\\CharacterFrame\\TempPortraitAlphaMask"   -- a disc
+local ORANGE = { 1, 0.55, 0.10 }
+local SELECTED_TINT = { 1, 0.82, 0, 0.18 }
+local GOLD_TINT = { 1, 0.82, 0, 0.14 }
+local PLATE_HEIGHT = 18
+local PLATE_PAD = 16
+local PICKED_HEIGHT = DEFAULT_HEIGHT.picked
+local PICKED_ICON = 16
+local PICKED_SUB_TOP = 21      -- the second line's top
+local PICKED_SUB_LINE = 12
+local PICKED_BOTTOM = 4
+local PICKED_STEPPER_GAP = 8   -- left of the stepper
 local TAG_GOLD = { 1, 0.82, 0 }
 local TAG_DARK = { 0.10, 0.08, 0.03 }
 local TAG_GREY = { 0.7, 0.7, 0.7 }
@@ -256,6 +302,10 @@ Widgets.RowListMetrics.COL_NUMBER_WIDTH = COL_NUMBER_WIDTH
 local MAX_COLUMNS = 4
 local REAGENT_WIDTHS = { COL_NUMBER_WIDTH, COL_NUMBER_WIDTH, COL_NUMBER_WIDTH, COL_COST_WIDTH }
 local DEFAULT_LAYOUT = { widths = REAGENT_WIDTHS, trailing = COL_MARK_WIDTH, mark = true }
+local ORDER_WIDTHS = { COL_NUMBER_WIDTH, 76, 90, 90 }
+Widgets.RowListMetrics.ORDER_WIDTHS = ORDER_WIDTHS
+Widgets.RowListMetrics.ENTRY_CELL_WIDTH = ENTRY_CELL_WIDTH
+Widgets.RowListMetrics.ENTRY_EDGE = COL_EDGE
 -- "profit": the Profit tab's reagent table - Have (a number, room for a
 -- tick), Today (an amount), buying all and only this one missing (amounts to
 -- the copper). Its rows' `indent` counts levels (0 to 3), ten pixels each: at
@@ -265,6 +315,8 @@ local MAX_INDENT_LEVEL = 3
 local LAYOUTS = {
     nomark = { widths = REAGENT_WIDTHS, trailing = COL_EDGE },
     profit = { widths = PROFIT_WIDTHS, trailing = COL_EDGE, indentStep = 10 },
+    order = { widths = ORDER_WIDTHS, trailing = COL_EDGE, indentStep = 14, height = 22, minAlpha = 0.55,
+        nameTooltip = true },
 }
 
 local function Font(name)
@@ -342,6 +394,15 @@ local function SetRowScripts(row, desc)
     end)
 end
 
+-- A name that did not fit goes first into the row's tooltip.
+local function NameInTooltip(row, desc, name)
+    local lines = desc.tooltip or {}
+    if lines[1] and (lines[1].text or lines[1][1]) == name then return end
+    local all = { { text = name } }
+    for _, line in ipairs(lines) do all[#all + 1] = line end
+    SetRowScripts(row, setmetatable({ tooltip = all }, { __index = desc }))
+end
+
 local function ClearRowScripts(row)
     row:SetScript("OnClick", nil)
     row:SetScript("OnEnter", nil)
@@ -380,6 +441,16 @@ local function ClearRowScripts(row)
         cell:SetScript("OnClick", nil)
         cell:SetScript("OnEnter", nil)
         cell:Hide()
+    end
+    for _, plate in pairs(row.colPlates or {}) do
+        plate:SetScript("OnClick", nil)
+        plate:SetScript("OnEnter", nil)
+        plate:Hide()
+    end
+    row.stepperSpec = nil
+    if row.stepper then
+        row.stepper.box:ClearFocus()   -- (as the client does for a hidden box)
+        row.stepper:Hide()
     end
     row.inputSpec = nil
     if row.input then row.input:ClearFocus() end   -- (as the client does for a hidden box)
@@ -773,6 +844,7 @@ KINDS.cols = {
         row.mark:SetPoint("LEFT", row, "RIGHT", -COL_MARK_WIDTH + 4, 0)
         -- Placed per render: a pooled row serves every layout.
         row.cols, row.colTicks, row.colSubs, row.colButtons, row.cellSpans = {}, {}, {}, {}, {}
+        row.colPlates = {}
         for i = 1, MAX_COLUMNS do
             local col = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
             col:SetJustifyH("RIGHT")
@@ -851,7 +923,37 @@ KINDS.cols = {
                 end
                 row.cellSpans[i] = { right = right, width = widths[i] }
                 local spec = desc.colButtons and desc.colButtons[i]
-                if spec then
+                local plate = row.colPlates[i]
+                if spec and spec.plate and value ~= "" then
+                    -- The cell's text on a small stock button.
+                    if not plate then
+                        plate = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+                        plate:SetNormalFontObject(Font("GameFontNormalSmall"))
+                        plate:SetHighlightFontObject(Font("GameFontHighlightSmall"))
+                        plate:SetScript("OnLeave", function() GameTooltip:Hide() end)
+                        row.colPlates[i] = plate
+                    end
+                    local plateW = math.ceil(Widgets.OneLineWidth(col)) + PLATE_PAD
+                    plate:SetSize(math.min(plateW, widths[i] - checkRoom), PLATE_HEIGHT)
+                    plate:SetText(Coins(value))
+                    plate:ClearAllPoints()
+                    plate:SetPoint("RIGHT", row, "RIGHT", -(right + checkRoom), y)
+                    if spec.rightClick then
+                        plate:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+                    else
+                        plate:RegisterForClicks("LeftButtonUp")
+                    end
+                    plate:SetScript("OnClick", function(_, mouseButton)
+                        if spec.onClick then spec.onClick(mouseButton) end
+                    end)
+                    plate:SetScript("OnEnter", function(self)
+                        if spec.tooltip then ShowTooltip(self, { tooltip = spec.tooltip }) end
+                    end)
+                    plate:Show()
+                    col:Hide()
+                    if cellButton then cellButton:Hide() end
+                elseif spec then
+                    if plate then plate:Hide() end
                     if not cellButton then
                         cellButton = CreateFrame("Button", nil, row)
                         local glow = cellButton:CreateTexture(nil, "HIGHLIGHT")
@@ -870,8 +972,9 @@ KINDS.cols = {
                     end)
                     cellButton:Show()
                     cells[#cells + 1] = { button = cellButton, width = widths[i] }
-                elseif cellButton then
-                    cellButton:Hide()
+                else
+                    if plate then plate:Hide() end
+                    if cellButton then cellButton:Hide() end
                 end
                 right = right + widths[i]
                 if value ~= "" then textEnd = right end
@@ -882,8 +985,27 @@ KINDS.cols = {
                 sub:SetText("")
                 sub:Hide()
                 if cellButton then cellButton:Hide() end
+                if row.colPlates[i] then row.colPlates[i]:Hide() end
             end
         end
+        -- The gold column: behind the texts, the whole height of the row (the
+        -- last column takes the room right of it too).
+        local gold = desc.goldCol and row.cellSpans[desc.goldCol]
+        if gold then
+            if not row.gold then
+                row.gold = row:CreateTexture(nil, "BORDER")
+                row.gold:SetColorTexture(GOLD_TINT[1], GOLD_TINT[2], GOLD_TINT[3], GOLD_TINT[4])
+            end
+            local edge = desc.goldCol == #widths and 0 or gold.right
+            row.gold:ClearAllPoints()
+            row.gold:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0 - edge, 0)
+            row.gold:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0 - edge, 0)
+            row.gold:SetWidth(gold.right + gold.width - edge)
+            row.gold:Show()
+        elseif row.gold then
+            row.gold:Hide()
+        end
+        if layout.minAlpha then row:SetAlpha(math.max(layout.minAlpha, desc.alpha or 1)) end
         if hasSub then height = math.max(height, COL_SUB_HEIGHT) end
         for _, cell in ipairs(cells) do
             cell.button:SetSize(cell.width, height)
@@ -893,11 +1015,14 @@ KINDS.cols = {
         row.text:SetPoint("LEFT", row, "LEFT", x, 0)
         row.text:SetText(Coins(desc.text or ""))
         SetColor(row.text, desc.color, header and { 1, 0.82, 0 } or { 1, 1, 1 })
+        -- The room the name has before the first column with something in it.
+        local nameRoom = width - x - textEnd - 2
         if desc.tag then
             -- A small plate after the name; the name gives way to it.
             if not row.tag then row.tag = MakeTag(row, "well") end
             local plate = SetTag(row.tag, desc.tag, TAG_GREY)
-            local room = math.max(20, width - x - textEnd - 2 - plate - TAG_GAP)
+            nameRoom = nameRoom - plate - TAG_GAP
+            local room = math.max(20, nameRoom)
             local nameW = math.min(math.ceil(Widgets.OneLineWidth(row.text)), room)
             row.text:SetWidth(math.max(1, nameW))
             row.tag:ClearAllPoints()
@@ -907,6 +1032,9 @@ KINDS.cols = {
             if row.tag then row.tag:Hide() end
             row.text:SetWidth(0)
             row.text:SetPoint("RIGHT", row, "RIGHT", -textEnd - 2, 0)
+        end
+        if layout.nameTooltip and not desc.itemId and Widgets.OneLineWidth(row.text) > nameRoom then
+            NameInTooltip(row, desc, desc.text)
         end
         if not layout.mark then
             ApplyButton(row, "button", nil, 0, height)
@@ -1493,6 +1621,191 @@ KINDS.pick = {
     end,
 }
 
+KINDS.entry = {
+    build = function(content)
+        local row = CreateFrame("Button", nil, content)
+        row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        row.bg = row:CreateTexture(nil, "BACKGROUND")
+        row.bg:SetAllPoints()
+        row.selected = row:CreateTexture(nil, "BORDER")
+        row.selected:SetAllPoints()
+        row.selected:SetColorTexture(SELECTED_TINT[1], SELECTED_TINT[2], SELECTED_TINT[3], SELECTED_TINT[4])
+        row.icon = row:CreateTexture(nil, "ARTWORK")
+        row.icon:SetSize(ENTRY_ICON, ENTRY_ICON)
+        row.icon:SetPoint("LEFT", row, "LEFT", 2, 0)
+        row.text = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
+        row.text:SetJustifyH("LEFT")
+        row.text:SetWordWrap(false)
+        row.mark = row:CreateTexture(nil, "OVERLAY")
+        row.mark:SetTexture(MARK_TEXTURE)
+        row.mark:SetVertexColor(ORANGE[1], ORANGE[2], ORANGE[3], 1)
+        row.mark:SetSize(MARK_SIZE, MARK_SIZE)
+        row.suffix = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.dim)
+        row.suffix:SetJustifyH("LEFT")
+        row.suffix:SetWordWrap(false)
+        row.cells = {}
+        for i = 1, 3 do
+            local cell = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
+            cell:SetJustifyH("RIGHT")
+            cell:SetWordWrap(false)
+            row.cells[i] = cell
+        end
+        return row
+    end,
+    apply = function(row, desc, width, height)
+        row.selected:SetShown(desc.selected and true or false)
+        local x = 4
+        if desc.icon then
+            row.icon:SetTexture(desc.icon)
+            row.icon:Show()
+            x = ENTRY_ICON + 6
+        else
+            row.icon:Hide()
+        end
+        local right = COL_EDGE
+        for i = #row.cells, 1, -1 do
+            local cell, spec = row.cells[i], desc.cells and desc.cells[i]
+            cell:ClearAllPoints()
+            cell:SetWidth(ENTRY_CELL_WIDTH)
+            cell:SetPoint("RIGHT", row, "RIGHT", -right, 0)
+            cell:SetText(Coins(spec and spec.text or ""))
+            SetColor(cell, spec and spec.color, { 1, 1, 1 })
+            right = right + ENTRY_CELL_WIDTH
+        end
+        local suffixW = 0
+        row.suffix:SetText(Coins(desc.suffix or ""))
+        if desc.suffix and desc.suffix ~= "" then
+            suffixW = math.ceil(Widgets.OneLineWidth(row.suffix))
+            row.suffix:SetWidth(suffixW)
+        end
+        -- The name takes what the mark, the suffix and the cells leave.
+        local room = width - x - right - ENTRY_NAME_GAP
+            - (desc.mark and MARK_GAP + MARK_SIZE or 0)
+            - (suffixW > 0 and SUFFIX_GAP + suffixW or 0)
+        row.text:SetText(Coins(desc.text or ""))
+        SetColor(row.text, desc.color, { 1, 1, 1 })
+        local full = math.ceil(Widgets.OneLineWidth(row.text))
+        local nameW = math.max(1, math.min(full, room))
+        row.text:ClearAllPoints()
+        row.text:SetPoint("LEFT", row, "LEFT", x, 0)
+        row.text:SetWidth(nameW)
+        local cursor = x + nameW
+        if desc.mark then
+            row.mark:ClearAllPoints()
+            row.mark:SetPoint("LEFT", row, "LEFT", cursor + MARK_GAP, 0)
+            row.mark:Show()
+            cursor = cursor + MARK_GAP + MARK_SIZE
+        else
+            row.mark:Hide()
+        end
+        if suffixW > 0 then
+            row.suffix:ClearAllPoints()
+            row.suffix:SetPoint("LEFT", row, "LEFT", cursor + SUFFIX_GAP, 0)
+            row.suffix:Show()
+        else
+            row.suffix:Hide()
+        end
+        if full > room then NameInTooltip(row, desc, desc.text) end
+        return height
+    end,
+}
+
+-- The number box of an order's recipe, made the first time a row needs one;
+-- it calls the onChange of the descriptor drawn last (row.stepperSpec).
+local function RowStepper(row)
+    if not row.stepper then
+        row.stepper = Widgets.CreateStepper(row, function(n)
+            local spec = row.stepperSpec
+            if spec and spec.onChange then spec.onChange(n) end
+        end)
+    end
+    return row.stepper
+end
+
+KINDS.picked = {
+    build = function(content)
+        local row = CreateFrame("Button", nil, content)
+        row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        row.bg = row:CreateTexture(nil, "BACKGROUND")
+        row.bg:SetAllPoints()
+        row.icon = row:CreateTexture(nil, "ARTWORK")
+        row.icon:SetSize(PICKED_ICON, PICKED_ICON)
+        row.text = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
+        row.text:SetJustifyH("LEFT")
+        row.text:SetWordWrap(false)
+        row.tag = MakeTag(row, "well")
+        row.sub = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
+        row.sub:SetJustifyH("LEFT")
+        row.sub:SetJustifyV("TOP")
+        row.sub:SetWordWrap(true)
+        return row
+    end,
+    apply = function(row, desc, width, height)
+        -- Everything of the first line hangs from the top: the row may grow.
+        local middle = -PICKED_HEIGHT / 2
+        local x = 4
+        if desc.icon then
+            row.icon:ClearAllPoints()
+            row.icon:SetPoint("LEFT", row, "TOPLEFT", 2, middle)
+            row.icon:SetTexture(desc.icon)
+            row.icon:Show()
+            x = PICKED_ICON + 6
+        else
+            row.icon:Hide()
+        end
+        local right = 4
+        local actionW = ApplyAction(row, desc.action, right)
+        if actionW > 0 then
+            row.action:ClearAllPoints()
+            row.action:SetPoint("RIGHT", row, "TOPRIGHT", -right, middle)
+            right = right + actionW
+        end
+        if desc.stepper then
+            local stepper = RowStepper(row)
+            row.stepperSpec = desc.stepper
+            stepper:ClearAllPoints()
+            stepper:SetPoint("RIGHT", row, "TOPRIGHT", -right, middle)
+            stepper:Set(desc.stepper.value, desc.stepper.step)
+            stepper:Show()
+            right = right + stepper:GetWidth() + PICKED_STEPPER_GAP
+        elseif row.stepper then
+            row.stepper:Hide()
+        end
+        local tagW = 0
+        if desc.tag then
+            tagW = SetTag(row.tag, desc.tag, TAG_GREY) + TAG_GAP
+        end
+        local room = width - x - right - tagW
+        row.text:SetText(Coins(desc.text or ""))
+        SetColor(row.text, desc.color, { 1, 1, 1 })
+        local full = math.ceil(Widgets.OneLineWidth(row.text))
+        local nameW = math.max(1, math.min(full, room))
+        row.text:ClearAllPoints()
+        row.text:SetPoint("LEFT", row, "TOPLEFT", x, middle)
+        row.text:SetWidth(nameW)
+        if desc.tag then
+            row.tag:ClearAllPoints()
+            row.tag:SetPoint("LEFT", row, "TOPLEFT", x + nameW + TAG_GAP, middle)
+            row.tag:Show()
+        else
+            row.tag:Hide()
+        end
+        if full > room then NameInTooltip(row, desc, desc.text) end
+        row.sub:SetText(Coins(desc.sub or ""))
+        if not desc.sub or desc.sub == "" then
+            row.sub:Hide()
+            return height
+        end
+        SetColor(row.sub, nil, ORANGE)
+        row.sub:ClearAllPoints()
+        row.sub:SetPoint("TOPLEFT", row, "TOPLEFT", x, -PICKED_SUB_TOP)
+        row.sub:SetWidth(math.max(20, width - x - right))
+        row.sub:Show()
+        local subH = math.max(PICKED_SUB_LINE, row.sub:GetStringHeight() or 0)
+        return math.max(height, PICKED_SUB_TOP + subH + PICKED_BOTTOM)
+    end,
+}
+
 KINDS.sep = {
     build = function(content)
         local row = CreateFrame("Frame", nil, content)
@@ -1648,11 +1961,13 @@ function RowList:Render(descriptors, toTop)
         local sub = desc.sub and def == KINDS.line
         local indent = desc.indent or (sub and SUB_INDENT or 0)
         -- A layout with indent levels counts `indent` in levels.
-        local levels = def == KINDS.cols and LAYOUTS[desc.layout] and LAYOUTS[desc.layout].indentStep
+        local layout = def == KINDS.cols and LAYOUTS[desc.layout]
+        local levels = layout and layout.indentStep
         if levels then
             indent = math.max(0, math.min(MAX_INDENT_LEVEL, desc.indent or 0)) * levels
         end
-        local height = desc.height or (sub and SUB_HEIGHT) or DEFAULT_HEIGHT[desc.kind] or DEFAULT_HEIGHT.line
+        local height = desc.height or (sub and SUB_HEIGHT) or (layout and layout.height)
+            or DEFAULT_HEIGHT[desc.kind] or DEFAULT_HEIGHT.line
         -- Cards open and close here, so every row kind gets them.
         if desc.card then
             if not (open and open.key == desc.card) then
