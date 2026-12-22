@@ -1312,8 +1312,9 @@ T.section("entry rows", function()
     T.check("entry: a short name is whole", whole(short.text))
     T.check("entry: nothing extra on a plain row", not short.mark.shown and not short.suffix.shown
         and not short.selected.shown and not short.icon.shown)
-    T.check("entry: the selected row is tinted", row.selected.shown and row.selected.colorTexture[1] == 1
-        and row.selected.colorTexture[2] > 0.7 and row.selected.colorTexture[3] < 0.3)
+    local band = row.selected.colorTexture
+    T.check("entry: the selected row has a quiet light band, not a gold one", row.selected.shown
+        and band[1] == band[2] and band[2] == band[3] and band[4] > 0 and band[4] <= 0.15)
 
     ui.fire(row, "OnEnter")
     local tip = ui.tooltip:Text()
@@ -1545,6 +1546,189 @@ T.section("order rows: ticks, lines under values, buttons, fonts", function()
     T.eq("reuse: the value back in the middle", second.cols[3].points[1][5] or 0, 0)
     T.eq("reuse: the body font, white", second.cols[4].font .. " " .. second.cols[3].color[2], "GameFontHighlightSmall 1")
     T.eq("reuse: not indented", second.points[1][4], 0)
+end)
+
+-- A two-part switch after a reagent's name.
+T.section("order rows: the Buy / Make switch", function()
+    local ui, W, list = loadRows()
+    list:SetWidth(436)
+    local BIG = "999g 99s 99c"
+    local NAME = "Cured Thick Hide"   -- 96 wide on the fake UI
+    local ways = {}
+    local function switch(way)
+        return { way = way, onWay = function(w) ways[#ways + 1] = w end, tooltip = { { "Buy it ready, or make it" } } }
+    end
+    local function render(way, price, more)
+        local desc = { kind = "cols", layout = "order", icon = "i", text = NAME, goldCol = 4,
+            cols = { "0", "make 2", price, price }, switch = way and switch(way) or nil }
+        for key, value in pairs(more or {}) do desc[key] = value end
+        list:Render({ desc, { kind = "cols", layout = "order", text = "Next", cols = { "1", "2", "3c", "4c" } } })
+        return list.rows[1]
+    end
+    local function box(part, holder)   -- a part's left and right edge in the row
+        local x = left(holder) + part.points[1][4]
+        return x, x + part.width
+    end
+    local function middle(region) return region.points[1][5] end
+
+    local row = render("make", "17s 50c")
+    local buy, make = row.switch.buy, row.switch.make
+    T.check("switch: two parts shown", row.switch.shown and buy.shown and make.shown)
+    T.eq("switch: their texts", buy.text .. " " .. make.text, "Buy Make")
+    T.check("switch: the way in use is selected", make.selected == true and buy.selected == false)
+    T.eq("switch: a short name is whole", row.text.width, 96)
+    local buyLeft, buyRight = box(buy, row.switch)
+    local makeLeft, makeRight = box(make, row.switch)
+    T.check("switch: the name ends before it", left(row.text) + row.text.width < buyLeft)
+    T.check("switch: Buy, then Make", buyRight <= makeLeft)
+    T.check("switch: it ends before the first column", makeRight <= row.width - row.cellSpans[1].right - row.cellSpans[1].width)
+    T.check("switch: on the name's line", not row.switchBelow and row.height == 22 and middle(row.switch) == middle(row.text))
+    ui.fire(make, "OnClick", "LeftButton")
+    T.eq("switch: a click on the way in use does nothing", #ways, 0)
+    ui.fire(buy, "OnClick", "LeftButton")
+    T.eq("switch: a click on the other calls once with it", table.concat(ways, ","), "buy")
+    ui.fire(buy, "OnEnter")
+    T.check("switch: its tooltip", ui.tooltip.shown and ui.tooltip:Text() == "Buy it ready, or make it"
+        and ui.tooltip.anchor == "ANCHOR_RIGHT")
+    ui.fire(buy, "OnLeave")
+    T.check("switch: gone on leave", not ui.tooltip.shown)
+    local window = CreateFrame("Frame", nil, UIParent)
+    list:SetTooltipAnchor(window)
+    ui.fire(make, "OnEnter")
+    T.check("switch: the tooltip beside the window", ui.tooltip.anchor == "ANCHOR_NONE"
+        and ui.tooltip.points[#ui.tooltip.points][2] == window)
+
+    local at = middle(row.switch)
+    row = render("buy", "17s 50c", { colSubs = { [2] = "make 1" } })
+    T.check("switch: the other way selected", row.switch.buy.selected and not row.switch.make.selected)
+    T.check("switch: a row that grows does not move it", row.height == 30 and middle(row.switch) == at
+        and row.switch.points[1][3] == "TOPLEFT")
+    ui.fire(row.switch.make, "OnClick", "LeftButton")
+    T.eq("switch: and to make", ways[2], "make")
+
+    -- Less room: the name is cut, the switch whole.
+    row = render("make", "17s 50c", { text = "Cured Thick Hide of a Very Long Name", itemId = nil })
+    T.check("switch: a long name is cut for it", row.text.width < row.text:GetUnboundedStringWidth() and not row.switchBelow)
+    makeLeft, makeRight = box(row.switch.make, row.switch)
+    T.check("switch: still before the first column", makeRight <= row.width - row.cellSpans[1].right - row.cellSpans[1].width)
+    ui.fire(row, "OnEnter")
+    T.check("switch: the cut name in the tooltip", ui.tooltip:Text():find("of a Very Long Name", 1, true) ~= nil)
+
+    -- Hardly any room: under the name.
+    list:SetWidth(380)
+    row = render(nil, BIG)
+    local plain = {}
+    for i = 1, 4 do plain[i] = column(row, i) end
+    row = render("make", BIG, { colButtons = { [3] = { onClick = function() end } } })
+    T.check("below: the switch under the name", row.switchBelow == true and middle(row.switch) < middle(row.text))
+    T.check("below: the row as high as that needs", row.height >= -middle(row.switch) + row.switch.height / 2 and row.height > 22)
+    T.eq("below: the next row starts after it", -list.rows[2].points[1][5], row.height)
+    buyLeft = box(row.switch.buy, row.switch)
+    makeLeft, makeRight = box(row.switch.make, row.switch)
+    T.check("below: both parts inside the row", buyLeft >= 0 and makeRight <= row.width)
+    T.check("below: whatever name fits keeps its line", row.text.width > 0
+        and left(row.text) + row.text.width <= row.width - row.cellSpans[1].right - row.cellSpans[1].width)
+    for i = 1, 4 do
+        T.eq("below: column " .. i .. " where it was", column(row, i), plain[i])
+        T.check("below: figure " .. i .. " whole", whole(row.cols[i]))
+        -- (cells hang from the row's middle, the name from its top)
+        T.eq("below: figure " .. i .. " level with the name", middle(row.cols[i]) - row.height / 2, middle(row.text))
+    end
+    T.check("below: a cell's button keeps off the switch", row.colButtons[3].height == 22
+        and row.colButtons[3].points[1][5] == middle(row.cols[3]))
+    -- A name that is whole in little room has the switch beside it.
+    row = render("make", "99s 99c")
+    T.check("fixture: too little for a longer name", row.switchBelow)
+    row = render("make", "99s 99c", { text = "Salt" })
+    T.check("a short name needs no floor", not row.switchBelow and whole(row.text))
+
+    local held = row.switch
+    row = render(nil, "17s 50c")
+    T.check("switch reuse: the same row, none shown", row.switch == held and not held.shown and not row.switchBelow)
+    T.check("switch reuse: no click left over", held.buy.scripts.OnClick == nil and held.make.scripts.OnClick == nil)
+    T.check("switch reuse: 22 high, all in the middle", row.height == 22 and middle(row.cols[3]) == 0 and middle(row.text) == 0
+        and middle(row.icon) == 0)
+    render("make", "17s 50c")
+    list:Render({ { kind = "cols", text = "Wool", cols = { "1", "2", "3", "4c" }, switch = switch("buy"), colBoxes = { [4] = true } } })
+    T.check("switch: only in the order layout", list.rows[1].switch == held and not held.shown
+        and not (list.rows[1].cellBoxes[4] and list.rows[1].cellBoxes[4].shown))
+end)
+
+-- A dark inset behind a value that can be typed.
+T.section("order rows: boxed cells", function()
+    local ui, W, list = loadRows()
+    list:SetWidth(380)
+    local BIG = "999g 99s 99c"
+    local clicked, typed = 0, nil
+    local function rows(third, more)
+        local desc = { kind = "cols", layout = "order", icon = "i", text = "Thick Leather", goldCol = 4,
+            cols = { "103", "697", BIG, BIG }, colBoxes = { [3] = third },
+            colButtons = { [3] = { onClick = function() clicked = clicked + 1 end } } }
+        for key, value in pairs(more or {}) do desc[key] = value end
+        return { desc, { kind = "cols", layout = "order", text = "Rune Thread", cols = { "1", "2", "50s", "vendor" } } }
+    end
+    -- What a region anchored by its right takes, from the row's right edge.
+    local function spanOf(region) local r = -region.points[1][4] return r, r + region.width end
+
+    list:Render(rows(true))
+    local row, plain = list.rows[1], list.rows[2]
+    local box, value = row.cellBoxes[3], row.cols[3]
+    T.check("box: shown behind its value", box.shown and box.fill.shown and box.layer ~= "OVERLAY")
+    local boxRight, boxLeft = spanOf(box)
+    local valueRight = spanOf(value)
+    T.check("box: the value whole inside it, right-aligned", whole(value) and valueRight > boxRight
+        and valueRight + value:GetUnboundedStringWidth() < boxLeft)
+    T.check("box: inside its column", boxRight >= row.cellSpans[3].right
+        and boxLeft <= row.cellSpans[3].right + row.cellSpans[3].width)
+    T.check("box: inside its row", box.height <= row.height and row.height == 22)
+    T.check("box: a dark ground", box.fill.colorTexture[1] < 0.15)
+    T.check("box: none on the other cells", not (row.cellBoxes[2] and row.cellBoxes[2].shown)
+        and not (plain.cellBoxes[3] and plain.cellBoxes[3].shown))
+    for i = 1, 4 do
+        T.check("box: figure " .. i .. " whole at 380", whole(row.cols[i]))
+        T.eq("box: column " .. i .. " the same in every row", plain.cellSpans[i].width .. "@" .. plain.cellSpans[i].right,
+            row.cellSpans[i].width .. "@" .. row.cellSpans[i].right)
+    end
+    local buttonRight, buttonLeft = spanOf(row.colButtons[3])
+    T.check("box: a click anywhere on it", buttonRight <= boxRight and buttonLeft >= boxLeft and row.colButtons[3].height >= box.height)
+    ui.fire(row.colButtons[3], "OnClick", "LeftButton")
+    T.eq("box: calls the cell's handler", clicked, 1)
+
+    -- The edit box takes the box's place.
+    local function covers(name)
+        local editRight, editLeft = spanOf(list.editBox)
+        T.check(name .. ": over the whole box", editRight == boxRight and editLeft == boxLeft
+            and list.editBox.height >= row.cellBoxes[3].height and list.editBox.points[1][5] == row.cellBoxes[3].points[1][5])
+    end
+    list:EditCell(1, 3, "5s 4c", function(text) typed = text return true end)
+    covers("edit")
+    T.check("edit: the box does not show through", box.alpha == 0 and box.fill.alpha == 0)
+    list.editBox:SetText("4s")
+    ui.fire(list.editBox, "OnEnterPressed")
+    T.check("edit: committed, the box back", typed == "4s" and box.alpha == 1 and box.fill.alpha == 1)
+
+    local edge = table.concat(box.colorTexture, ",")
+    list:Render(rows("yours", { colSubs = { [3] = "yours" }, switch = { way = "buy" } }))
+    T.check("yours: the same box, another border", row.cellBoxes[3] == box and box.shown
+        and table.concat(box.colorTexture, ",") ~= edge)
+    local top = row.height / 2 - box.points[1][5] - box.height / 2
+    T.check("yours: the box inside the row, the word under it", top >= 0
+        and row.colSubs[3].shown and row.colSubs[3].points[1][5] < box.points[1][5] - box.height / 2)
+    T.eq("yours: the value in the box's middle", value.points[1][5], box.points[1][5])
+    boxRight, boxLeft = spanOf(box)
+    list:EditCell(1, 3, "", function() return true end)
+    covers("yours, edit")
+    list:Render(rows(true))
+    T.eq("true again: the plain border", table.concat(box.colorTexture, ","), edge)
+
+    list:Render(rows(nil))
+    T.check("box reuse: hidden", row.cellBoxes[3] == box and not box.shown and not box.fill.shown)
+    T.eq("box reuse: the value back at its column's edge", spanOf(value), row.cellSpans[3].right)
+    list:EditCell(1, 3, "", function() return true end)
+    T.eq("box reuse: an edit over the whole cell", list.editBox.width, row.cellSpans[3].width)
+    list:Render(rows(true))
+    list:Render({})
+    T.check("box: a row put away shows none", not box.shown and not box.fill.shown)
 end)
 
 T.section("picked rows", function()

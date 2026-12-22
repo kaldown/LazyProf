@@ -60,11 +60,32 @@
 --   tooltip as `tooltip` above; row.colButtons[i]); with plate = true it is
 --   drawn as one, a small stock button with the cell's text in place of the
 --   text (row.colPlates[i]; rightClick as on `button`; no button of either
---   kind while the cell's text is empty). goldCol = i: a faint
+--   kind while the cell's text is empty; plate is going, for a choice between
+--   two ways use `switch`). goldCol = i: a faint
 --   gold ground behind column i over the whole height of the row (row.gold),
 --   so that rows that all have it show one gold band. tag: a small grey plate
 --   after the name (e.g. "make"); the name gives way to it. row.cellSpans[i]
---   = { right, width } says where each column of the last render is.
+--   = { right, width, y } says where each column of the last render is (from
+--   the row's right edge, y from its middle), and box = { right, width } where
+--   its cell's box is.
+--   Layout "order" only:
+--     colBoxes[i] = true | "yours"   the cell looks like an input: a dark inset
+--                with a thin border behind the value (row.cellBoxes[i], its
+--                ground .fill), soft gold with "yours", as wide as the column
+--                less its air; the value stands right-aligned inside. With
+--                colButtons[i] a click anywhere on it counts, and EditCell puts
+--                its box over it. A row with a line under a value is 34 high
+--                when it has a box
+--     switch = { way = "buy" | "make", onWay = function(way), tooltip = lines }
+--                a two-part control after the name (row.switch, its parts
+--                row.switch.buy and row.switch.make), the part named by `way`
+--                selected; a click on the other one calls onWay with it, a
+--                click on the selected one does nothing. The name gives way to
+--                the switch and is cut; cut to less than SWITCH_NAME_FLOOR,
+--                it has its line to itself and the switch stands under it
+--                (row.switchBelow = true, the row 40 high at least). Name, icon
+--                and switch hang from the row's top, so a row that grows does
+--                not move them
 --   The text ends where the first column that has something in it begins, so
 --   a row that only fills its last column has the room of the empty ones.
 --   More on "line" rows: box (a Widgets.BOX_STYLES name: a tinted, bordered
@@ -104,8 +125,8 @@
 --   (the name), mark (true: a small orange dot after the name), suffix (short
 --   grey text after that), cells = 3 of { text, color }, right-aligned in
 --   fitted columns (see "Fitted columns"), the last one ENTRY_EDGE from the
---   right edge (row.cells[i]; a text may be empty). selected = true tints the
---   row gold (row.selected). A name without the room for one line wraps and
+--   right edge (row.cells[i]; a text may be empty). selected = true puts a
+--   quiet light band behind the row (row.selected). A name without the room for one line wraps and
 --   the row grows with it; it is also the first line of the tooltip, before
 --   the caller's `tooltip` lines (on a row with an itemId the item's tooltip
 --   names it, and nothing is added).
@@ -124,7 +145,7 @@
 -- Fitted columns ("entry" rows, and "cols" rows of layout "order"): all rows
 -- of one kind in a render share their column widths. A column is the widest
 -- thing in it (a cell's text with its coins, the line under it, a tick's
--- room, a plate's button) and 6 pixels of air, and never under its floor.
+-- room, a plate's button, a box) and 6 pixels of air, and never under its floor.
 --   list:SetColumnFloor("entry", { w1, w2, w3 })      kept until set again;
 --   list:SetColumnFloor("order", { w1, w2, w3, w4 })  what the caller's titles
 --       need. Never set: RowListMetrics.ENTRY_FLOORS (56 each) and
@@ -149,7 +170,7 @@
 --
 -- Editing a cell: list:EditCell(rowIndex, col, text, onCommit) puts an amount
 -- box over cell `col` of row `rowIndex` of the last render (a "cols" row:
--- row.cellSpans), above the rows, focused, holding `text`. Enter closes it
+-- row.cellSpans; in the place of the cell's own box when it has one), above the rows, focused, holding `text`. Enter closes it
 -- and calls onCommit(text); Escape, the focus leaving it and the next Render
 -- close it with nothing committed. list:EditingCell() -> rowIndex, col, or
 -- nil while none is edited (list.editBox is the box). A cell that is not there
@@ -241,8 +262,25 @@ local MARK_SIZE = 6
 local MARK_GAP = 3
 local MARK_TEXTURE = "Interface\\CharacterFrame\\TempPortraitAlphaMask"   -- a disc
 local ORANGE = { 1, 0.55, 0.10 }
-local SELECTED_TINT = { 1, 0.82, 0, 0.18 }
+local SELECTED_TINT = { 1, 1, 1, 0.09 }
 local GOLD_TINT = { 1, 0.82, 0, 0.14 }
+-- A boxed cell (a price that can be typed).
+local CELL_BOX_HEIGHT = 18
+local CELL_BOX_EDGE = 2        -- between the box and its column's right end
+local CELL_BOX_PAD = 6         -- between the box and the value in it, each side
+local CELL_BOX_ROOM = CELL_BOX_EDGE + 2 * CELL_BOX_PAD
+local CELL_BOX_FILL = { 0.05, 0.04, 0.03, 1 }
+local CELL_BOX_BORDER = { 0.45, 0.40, 0.33, 1 }
+local CELL_BOX_YOURS = { 0.80, 0.66, 0.20, 1 }   -- a price of the player's own
+local BOX_SUB_HEIGHT = 34      -- a row with a box and a line under a value
+local BOX_SUB_DROP = 9         -- that line's distance below the middle
+-- The switch after a reagent's name.
+local SWITCH_PART_WIDTH = 36
+local SWITCH_HEIGHT = 16
+local SWITCH_GAP = 6           -- between the name and the switch
+local SWITCH_NAME_FLOOR = 70   -- a name cut to less has the switch under it
+local SWITCH_DROP = 18         -- how far under the name the switch stands then
+local SWITCH_BELOW_HEIGHT = 40 -- and the least height of the row
 local PLATE_HEIGHT = 18
 local PLATE_PAD = 16
 local PICKED_HEIGHT = DEFAULT_HEIGHT.picked
@@ -419,6 +457,18 @@ local function ClearRowScripts(row)
         plate:SetScript("OnClick", nil)
         plate:SetScript("OnEnter", nil)
         plate:Hide()
+    end
+    for _, box in pairs(row.cellBoxes or {}) do
+        box:Hide()
+        box.fill:Hide()
+    end
+    row.switchBelow = nil
+    if row.switch then
+        for _, part in ipairs({ row.switch.buy, row.switch.make }) do
+            part:SetScript("OnClick", nil)
+            part:SetScript("OnEnter", nil)
+        end
+        row.switch:Hide()
     end
     row.stepperSpec = nil
     if row.stepper then
@@ -791,6 +841,71 @@ KINDS.line = {
     end,
 }
 
+-- The box of cell i of a cols row: its border, a texture under the row's
+-- texts with the dark ground (box.fill) one pixel inside it; both hidden when
+-- `kind` is nil. (Textures, not a frame: a frame of the row would cover them.)
+local function ApplyCellBox(row, i, kind, right, width, y)
+    local box = row.cellBoxes[i]
+    if not kind then
+        if box then
+            box:Hide()
+            box.fill:Hide()
+        end
+        return
+    end
+    if not box then
+        box = row:CreateTexture(nil, "BORDER", nil, 1)
+        box.fill = row:CreateTexture(nil, "BORDER", nil, 2)
+        box.fill:SetPoint("TOPLEFT", box, "TOPLEFT", 1, -1)
+        box.fill:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", -1, 1)
+        box.fill:SetColorTexture(CELL_BOX_FILL[1], CELL_BOX_FILL[2], CELL_BOX_FILL[3], CELL_BOX_FILL[4])
+        row.cellBoxes[i] = box
+    end
+    local edge = kind == "yours" and CELL_BOX_YOURS or CELL_BOX_BORDER
+    box:SetColorTexture(edge[1], edge[2], edge[3], edge[4])
+    box:ClearAllPoints()
+    box:SetPoint("RIGHT", row, "RIGHT", -right, y)
+    box:SetSize(width, CELL_BOX_HEIGHT)
+    box:Show()
+    box.fill:Show()
+end
+
+-- The two-part switch of a cols row, `x` from the row's left and its middle
+-- `y` from the row's top; hidden without a `spec`.
+local function ApplySwitch(row, spec, x, y)
+    local switch = row.switch
+    if not spec then
+        if switch then switch:Hide() end
+        return
+    end
+    if not switch then
+        switch = CreateFrame("Frame", nil, row)
+        switch:SetSize(2 * SWITCH_PART_WIDTH, SWITCH_HEIGHT)
+        switch.buy = Widgets.CreateQuietButton(switch, "Buy", SWITCH_PART_WIDTH, SWITCH_HEIGHT)
+        switch.make = Widgets.CreateQuietButton(switch, "Make", SWITCH_PART_WIDTH, SWITCH_HEIGHT)
+        switch.buy:SetPoint("LEFT", switch, "LEFT", 0, 0)
+        switch.make:SetPoint("LEFT", switch, "LEFT", SWITCH_PART_WIDTH, 0)
+        for _, part in ipairs({ switch.buy, switch.make }) do
+            part:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        end
+        row.switch = switch
+    end
+    switch.rowList = row.rowList   -- (where a part's tooltip looks for its anchor)
+    for _, way in ipairs({ "buy", "make" }) do
+        local part = switch[way]
+        Widgets.SetQuietSelected(part, spec.way == way)
+        part:SetScript("OnClick", function()
+            if spec.way ~= way and spec.onWay then spec.onWay(way) end
+        end)
+        part:SetScript("OnEnter", function(self)
+            if spec.tooltip then ShowTooltip(self, { tooltip = spec.tooltip }) end
+        end)
+    end
+    switch:ClearAllPoints()
+    switch:SetPoint("LEFT", row, "TOPLEFT", x, y)
+    switch:Show()
+end
+
 KINDS.cols = {
     build = function(content)
         local row = CreateFrame("Button", nil, content)
@@ -808,7 +923,7 @@ KINDS.cols = {
         row.mark:SetPoint("LEFT", row, "RIGHT", -COL_MARK_WIDTH + 4, 0)
         -- Placed per render: a pooled row serves every layout.
         row.cols, row.colTicks, row.colSubs, row.colButtons, row.cellSpans = {}, {}, {}, {}, {}
-        row.colPlates = {}
+        row.colPlates, row.cellBoxes = {}, {}
         for i = 1, MAX_COLUMNS do
             local col = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
             col:SetJustifyH("RIGHT")
@@ -840,14 +955,55 @@ KINDS.cols = {
         local header = desc.header
         local layout = LAYOUTS[desc.layout] or DEFAULT_LAYOUT
         local widths = layout.fit and row.rowList.columnWidths[layout.fit] or layout.widths
-        -- Columns from the right edge inwards. The text ends where the
-        -- first column with something in it begins. A ticked cell keeps
-        -- the tick's room right of its number; a line under a value lifts
-        -- the value and makes the row 30 high.
+        local boxes = layout.fit and desc.colBoxes or {}
+        local switch = layout.fit and desc.switch or nil
+        -- The text ends where the first column with something in it begins. A
+        -- line under a value lifts the value and makes the row higher.
+        local textEnd, hasSub, hasBox = layout.trailing, false, false
+        local columnsEnd = layout.trailing
+        for i = MAX_COLUMNS, 1, -1 do
+            if widths[i] then
+                columnsEnd = columnsEnd + widths[i]
+                if boxes[i] then hasBox = true end
+                if boxes[i] or (desc.cols and desc.cols[i] or "") ~= "" then textEnd = columnsEnd end
+                if (desc.colSubs and desc.colSubs[i] or "") ~= "" then hasSub = true end
+            end
+        end
+        local firstLine = -height / 2   -- the middle of what hangs from the top
+        local subDrop = hasBox and BOX_SUB_DROP or COL_SUB_DROP
+        if hasSub then height = math.max(height, hasBox and BOX_SUB_HEIGHT or COL_SUB_HEIGHT) end
+        local cellHeight = height
+
+        -- The room the name has before the columns, less what stands after it.
+        row.text:SetFontObject(Font(header and "GameFontNormalSmall" or "GameFontHighlightSmall"))
+        row.text:SetText(Coins(desc.text or ""))
+        SetColor(row.text, desc.color, header and { 1, 0.82, 0 } or { 1, 1, 1 })
+        local fullName = (desc.tag or switch) and math.ceil(Widgets.OneLineWidth(row.text))
+        local nameRoom = width - x - textEnd - 2
+        local tagWidth = 0
+        if desc.tag then
+            if not row.tag then row.tag = MakeTag(row, "well") end
+            tagWidth = SetTag(row.tag, desc.tag, TAG_GREY)
+            nameRoom = nameRoom - tagWidth - TAG_GAP
+        end
+        row.switchBelow = nil
+        if switch then
+            local beside = nameRoom - SWITCH_GAP - 2 * SWITCH_PART_WIDTH
+            if beside < SWITCH_NAME_FLOOR and beside < fullName then
+                row.switchBelow = true
+                height = math.max(height, SWITCH_BELOW_HEIGHT)
+            else
+                nameRoom = beside
+            end
+        end
+        -- The cells hang from the row's middle: up again by what the switch
+        -- under the name made the row grow, and beside a switch level with it.
+        local rise = (height - cellHeight) / 2
+        local level = switch and (height / 2 + firstLine) or 0
+
+        -- Columns from the right edge inwards. A ticked cell keeps the tick's
+        -- room right of its number, a boxed one the box's edge and padding.
         local right = layout.trailing
-        local textEnd = right
-        local hasSub = false
-        local cells = {}
         for i = MAX_COLUMNS, 1, -1 do
             local col, tick, sub = row.cols[i], row.colTicks[i], row.colSubs[i]
             local cellButton = row.colButtons[i]
@@ -857,35 +1013,40 @@ KINDS.cols = {
                 local subText = desc.colSubs and desc.colSubs[i] or ""
                 local checked = desc.colChecks and desc.colChecks[i]
                 local checkRoom = checked and COL_CHECK_ROOM or 0
-                local y = subText ~= "" and COL_VALUE_LIFT or 0
+                local y = subText ~= "" and rise + COL_VALUE_LIFT or level
+                local boxed = boxes[i]
+                local edge = boxed and CELL_BOX_EDGE or 0
+                local inner = right + (boxed and CELL_BOX_EDGE + CELL_BOX_PAD or 0)
+                local boxWidth = widths[i] - CELL_BOX_EDGE - FIT_PAD
+                ApplyCellBox(row, i, boxed, right + edge, boxWidth, y)
                 col:SetFontObject(Font(desc.colFonts and desc.colFonts[i]
                     or (header and "GameFontNormalSmall" or "GameFontHighlightSmall")))
                 col:ClearAllPoints()
-                col:SetWidth(widths[i] - checkRoom)
-                col:SetPoint("RIGHT", row, "RIGHT", -(right + checkRoom), y)
+                col:SetWidth((boxed and boxWidth - 2 * CELL_BOX_PAD or widths[i]) - checkRoom)
+                col:SetPoint("RIGHT", row, "RIGHT", -(inner + checkRoom), y)
                 col:SetText(Coins(value))
                 SetColor(col, desc.colColors and desc.colColors[i], header and { 1, 0.82, 0 } or { 1, 1, 1 })
                 col:Show()
                 if checked then
                     tick:ClearAllPoints()
-                    tick:SetPoint("RIGHT", row, "RIGHT", -right, y)
+                    tick:SetPoint("RIGHT", row, "RIGHT", -inner, y)
                     tick:Show()
                 else
                     tick:Hide()
                 end
                 if subText ~= "" then
                     sub:ClearAllPoints()
-                    sub:SetWidth(widths[i])
-                    sub:SetPoint("RIGHT", row, "RIGHT", -right, -COL_SUB_DROP)
+                    sub:SetWidth(widths[i] - edge)
+                    sub:SetPoint("RIGHT", row, "RIGHT", -(right + edge), rise - subDrop)
                     sub:SetText(Coins(subText))
                     SetColor(sub, nil, SUB_COLOR)
                     sub:Show()
-                    hasSub = true
                 else
                     sub:SetText("")
                     sub:Hide()
                 end
-                row.cellSpans[i] = { right = right, width = widths[i] }
+                row.cellSpans[i] = { right = right, width = widths[i], y = boxed and y or rise,
+                    box = boxed and { right = right + edge, width = boxWidth } or nil }
                 local spec = desc.colButtons and desc.colButtons[i]
                 local plate = row.colPlates[i]
                 -- (A plate without a text is no button at all.)
@@ -929,7 +1090,8 @@ KINDS.cols = {
                         row.colButtons[i] = cellButton
                     end
                     cellButton:ClearAllPoints()
-                    cellButton:SetPoint("RIGHT", row, "RIGHT", -right, 0)
+                    cellButton:SetPoint("RIGHT", row, "RIGHT", -right, rise)
+                    cellButton:SetSize(widths[i], cellHeight)
                     cellButton:SetScript("OnClick", function(_, mouseButton)
                         if spec.onClick then spec.onClick(mouseButton) end
                     end)
@@ -937,13 +1099,11 @@ KINDS.cols = {
                         if spec.tooltip then ShowTooltip(self, { tooltip = spec.tooltip }) end
                     end)
                     cellButton:Show()
-                    cells[#cells + 1] = { button = cellButton, width = widths[i] }
                 else
                     if plate then plate:Hide() end
                     if cellButton then cellButton:Hide() end
                 end
                 right = right + widths[i]
-                if value ~= "" then textEnd = right end
             else
                 col:SetText("")
                 col:Hide()
@@ -952,6 +1112,7 @@ KINDS.cols = {
                 sub:Hide()
                 if cellButton then cellButton:Hide() end
                 if row.colPlates[i] then row.colPlates[i]:Hide() end
+                ApplyCellBox(row, i, nil)
             end
         end
         -- The gold column: behind the texts, the whole height of the row (the
@@ -972,32 +1133,35 @@ KINDS.cols = {
             row.gold:Hide()
         end
         if layout.minAlpha then row:SetAlpha(math.max(layout.minAlpha, desc.alpha or 1)) end
-        if hasSub then height = math.max(height, COL_SUB_HEIGHT) end
-        for _, cell in ipairs(cells) do
-            cell.button:SetSize(cell.width, height)
-        end
-        row.text:SetFontObject(Font(header and "GameFontNormalSmall" or "GameFontHighlightSmall"))
+        -- The icon and the name, in the row's middle or, with a switch, level
+        -- with it from the row's top; then the tag and the switch.
+        local from, y = "LEFT", 0
+        if switch then from, y = "TOPLEFT", firstLine end
+        row.icon:ClearAllPoints()
+        row.icon:SetPoint("LEFT", row, from, 2, y)
         row.text:ClearAllPoints()
-        row.text:SetPoint("LEFT", row, "LEFT", x, 0)
-        row.text:SetText(Coins(desc.text or ""))
-        SetColor(row.text, desc.color, header and { 1, 0.82, 0 } or { 1, 1, 1 })
-        -- The room the name has before the first column with something in it.
-        local nameRoom = width - x - textEnd - 2
-        if desc.tag then
-            -- A small plate after the name; the name gives way to it.
-            if not row.tag then row.tag = MakeTag(row, "well") end
-            local plate = SetTag(row.tag, desc.tag, TAG_GREY)
-            nameRoom = nameRoom - plate - TAG_GAP
-            local room = math.max(20, nameRoom)
-            local nameW = math.min(math.ceil(Widgets.OneLineWidth(row.text)), room)
-            row.text:SetWidth(math.max(1, nameW))
-            row.tag:ClearAllPoints()
-            row.tag:SetPoint("LEFT", row, "LEFT", x + nameW + TAG_GAP, 0)
-            row.tag:Show()
+        row.text:SetPoint("LEFT", row, from, x, y)
+        local cursor = x
+        if desc.tag or switch then
+            local nameW = math.max(1, math.min(fullName, desc.tag and math.max(20, nameRoom) or nameRoom))
+            row.text:SetWidth(nameW)
+            cursor = x + nameW
         else
-            if row.tag then row.tag:Hide() end
             row.text:SetWidth(0)
             row.text:SetPoint("RIGHT", row, "RIGHT", -textEnd - 2, 0)
+        end
+        if desc.tag then
+            row.tag:ClearAllPoints()
+            row.tag:SetPoint("LEFT", row, from, cursor + TAG_GAP, y)
+            row.tag:Show()
+            cursor = cursor + TAG_GAP + tagWidth
+        elseif row.tag then
+            row.tag:Hide()
+        end
+        if row.switchBelow then
+            ApplySwitch(row, switch, x, firstLine - SWITCH_DROP)
+        else
+            ApplySwitch(row, switch, cursor + SWITCH_GAP, firstLine)
         end
         if layout.nameTooltip and Widgets.OneLineWidth(row.text) > nameRoom then
             NameInTooltip(row, desc, desc.text)
@@ -1579,6 +1743,7 @@ local function OrderCellWidth(list, desc, i)
     local button = desc.colButtons and desc.colButtons[i]
     if button and button.plate and width > 0 then width = width + PLATE_PAD end
     if desc.colChecks and desc.colChecks[i] then width = width + COL_CHECK_ROOM end
+    if desc.colBoxes and desc.colBoxes[i] then width = width + CELL_BOX_ROOM end
     return math.max(width, TextWidth(list, desc.colSubs and desc.colSubs[i], "GameFontDisableSmall"))
 end
 
@@ -1706,21 +1871,22 @@ function RowList:EditCell(rowIndex, col, text, onCommit)
         box:HookScript("OnEditFocusLost", function() StopEditing(list) end)
         self.editBox = box
     end
-    box:SetSize(span.width, EDIT_HEIGHT)
+    local place = span.box or span
+    box:SetSize(place.width, EDIT_HEIGHT)
     box:ClearAllPoints()
-    box:SetPoint("RIGHT", row, "RIGHT", -span.right, 0)
+    box:SetPoint("RIGHT", row, "RIGHT", -place.right, span.y)
     box:SetFrameLevel((self.levels and self.levels.badge or ((self.content:GetFrameLevel() or 1) + 3)) + 1)
     box:SetValueText(text or "")
     box:Show()
-    -- The value under the box would show through it.
+    -- What is under the box would show through it.
     self.editHidden = {}
-    for _, regions in ipairs({ row.cols, row.colTicks, row.colSubs }) do
-        local region = regions[col]
-        if region then
-            region:SetAlpha(0)
-            self.editHidden[#self.editHidden + 1] = region
-        end
+    local function hide(region)
+        if not region then return end
+        region:SetAlpha(0)
+        self.editHidden[#self.editHidden + 1] = region
     end
+    for _, regions in ipairs({ row.cols, row.colTicks, row.colSubs, row.cellBoxes }) do hide(regions[col]) end
+    if row.cellBoxes[col] then hide(row.cellBoxes[col].fill) end
     self.editing = { rowIndex, col }
     self.editCommit = onCommit
     box:SetFocus()
