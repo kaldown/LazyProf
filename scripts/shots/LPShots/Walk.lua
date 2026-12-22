@@ -12,8 +12,10 @@
 -- of an opened step, a row's hover, the list's scroll offset, and planning
 -- when it opened planning itself. On the Profit tab also: the chosen recipe,
 -- the folds, "Sell to", a column title, the number of crafts (the session's
--- field alone), a click on a price, whose box it disarms and closes, and the
--- Min profit boxes, into which it types amounts of its own. On the Shopping
+-- field alone), a click on a price, whose box it disarms and closes, the Min
+-- profit boxes, into which it types amounts of its own, and one Buy / Make
+-- switch of a recipe that is not in the shopping order (the session's choice
+-- alone). On the Shopping
 -- tab: the shopping order instead of the leveling list, and for the scenes
 -- "order-50" and "order-two" an order it fills itself with the add button
 -- while the player's own is set aside (not while a merchant is open: the
@@ -21,9 +23,8 @@
 --
 -- It never presses Use, Reset, a craft / buy choice, Buy or "Shopping list"
 -- (it sets the tab itself), and never changes the target, the strategy,
--- selling, the search or a size, nor on the Profit tab how a reagent is got or
--- a price of the player's own, nor anything in the player's own shopping
--- order.
+-- selling, the search or a size, nor on the Profit tab a price of the player's
+-- own, nor anything in the player's own shopping order.
 --
 -- After the last scene the text of "/lp diag profit" goes into the report.
 --
@@ -106,6 +107,17 @@ local function PixelRect(frame)
     if not (left and bottom and width and height and scale) or screenH <= 0 then return nil end
     local factor = scale * screenH / 768
     return Round(left * factor), Round(screenH - (bottom + height) * factor), Round(width * factor), Round(height * factor)
+end
+
+-- Where a frame's top left corner is, in screen pixels (not rounded): from the
+-- screen's left and from its bottom. Nil when that is not known.
+local function Corner(frame)
+    if type(frame) ~= "table" or not frame.GetLeft or not frame.GetEffectiveScale then return nil end
+    local left, top, scale = frame:GetLeft(), frame:GetTop(), frame:GetEffectiveScale()
+    local _, screenH = ScreenSize()
+    if not (left and top and scale) or screenH <= 0 then return nil end
+    local factor = scale * screenH / 768
+    return left * factor, top * factor
 end
 
 -- The font strings of a frame as drawn, left to right: { text, truncated }.
@@ -342,13 +354,15 @@ end
 
 -- Every profession's state back as found, in place (a state the walk made
 -- is a fresh one again): the chosen recipe and its number, the ways of its
--- reagents, the folds; no price box.
+-- reagents, the folds; no price box, and no column widths held for a switch
+-- the walk clicked.
 local function PutProfitUiBack(self)
     -- (An open price box gives up the keyboard, which closes it with nothing
     -- taken, also while the window is hidden and nothing is drawn.)
     local panel = self.window.profitPanel
     local list = panel and panel.list
     if list and list.EditingCell and list:EditingCell() then list.editBox:ClearFocus() end
+    if panel then panel.held = nil end
     for key, ui in pairs(ProfitUiTables(self.window)) do
         local found = self.before.profitUis[key] or {}
         ui.editing, ui.editingText, ui.priceError = nil, nil, nil
@@ -455,6 +469,8 @@ end
 
 -- Each scene sets its view up and says whether there is something to shoot.
 -- `late` (optional) runs once the view has settled and may still say no.
+-- `setup` returns: something to shoot, another name for it, why not; `late`:
+-- something to shoot, why not.
 local SCENES = {
     { name = "as-found", setup = function() return true end },
     { name = "crafts", setup = function(self) return Base(self, "path", false) end },
@@ -525,8 +541,8 @@ SCENES[#SCENES + 1] = { name = "shopping-more", setup = function(self) return Le
 
 -- The Profit tab (only where it is shown). Each scene starts from the state
 -- the walk found (Base) and changes at most the chosen recipe, the folds, the
--- sort, "Sell to", the session's number of crafts or opens a price box; Base
--- and Restore put them back.
+-- sort, "Sell to", Min profit, the session's number of crafts and ways of a
+-- reagent, or opens a price box; Base and Restore put them back.
 local function ProfitBase(self)
     return Base(self, "profit", false) and self.addon.ProfitTab ~= nil
 end
@@ -547,6 +563,40 @@ local function OpenCheaper(window)
         local d = row.desc or {}
         if d.fold == "cheaper" and d.toggle ~= "open" then d.onClick() return end
     end
+end
+
+-- Recipes chosen one after the other, by a click on their rows, until `visit()`
+-- says yes: the one chosen already, then those drawn from the top. The fold of
+-- the recipes that need cheaper reagents is opened when its line is reached.
+-- At most `most` recipes. Says whether one was found.
+local function FindRecipe(window, most, visit)
+    local tried = {}
+    local function NextRow()
+        for _, row in ipairs(Rows(window)) do
+            local d = row.desc or {}
+            if d.fold == "cheaper" and d.toggle ~= "open" then
+                d.onClick()
+                break
+            end
+            if d.kind == "entry" and not tried[d.recipeId] then return row end
+        end
+        for _, row in ipairs(EntryRows(window)) do
+            if not tried[row.desc.recipeId] then return row end
+        end
+    end
+    if window.profitPanel.data then
+        tried[window.profitUi.sel] = true
+        most = most - 1
+        if visit() then return true end
+    end
+    for _ = 1, most do
+        local row = NextRow()
+        if not row then return false end
+        tried[row.desc.recipeId] = true
+        RunScript(row, "OnClick", "LeftButton")
+        if visit() then return true end
+    end
+    return false
 end
 
 SCENES[#SCENES + 1] = { name = "profit", setup = function(self) return ProfitBase(self) end }
@@ -610,6 +660,79 @@ SCENES[#SCENES + 1] = { name = "profit-50", setup = function(self)
     window:RenderTab()
     return true
 end }
+
+-- The rows of the chosen recipe's reagents with a Buy / Make switch.
+local function SwitchRows(window)
+    local out = {}
+    for _, row in ipairs(window.profitPanel.data and window.profitPanel.list.rows or {}) do
+        if row.desc.switch and row.switch and row.switch:IsShown() then out[#out + 1] = row end
+    end
+    return out
+end
+
+-- The first recipe that has a switch, is not in the shopping order (whose ways
+-- are saved) and passes `also` (optional), chosen: FindRecipe among 15.
+local function ChooseSwitch(self, also)
+    if not ProfitBase(self) then return false end
+    local window, order = self.window, self.addon.ProfitOrder
+    local key = window:ProfitProfession()
+    if not (key and order) then return false end
+    return FindRecipe(window, 15, function()
+        return not order:Find(key, window.profitUi.sel) and #SwitchRows(window) > 0 and (not also or also(window))
+    end)
+end
+
+-- The part of a switch that is not in use, clicked as the player would. The
+-- report says how far the switch and the panel moved by it, once the view has
+-- settled: they should not.
+SCENES[#SCENES + 1] = { name = "profit-switch", setup = function(self)
+    if not ChooseSwitch(self) then return false, nil, "no recipe with a Buy / Make switch" end
+    local row = SwitchRows(self.window)[1]
+    local to = row.desc.switch.way == "make" and "buy" or "make"
+    local left, top = Corner(row.switch)
+    local _, panelTop = Corner(self.window.profitPanel)
+    self.switched = { itemId = row.desc.itemId, name = Plain(row.desc.text), to = to,
+        left = left, top = top, panelTop = panelTop }
+    return RunScript(row.switch[to], "OnClick", "LeftButton")
+end, late = function(self)
+    local was, now = self.switched, nil
+    for _, row in ipairs(SwitchRows(self.window)) do
+        if row.desc.itemId == was.itemId then now = row end
+    end
+    local line = "switch: " .. was.name .. (was.to == "make" and " Buy -> Make" or " Make -> Buy")
+    if not (now and now.desc.switch.way == was.to) then line = line .. " (NOT switched)" end
+    local moved, panelMoved = "not measured", "not measured"
+    local left, top = Corner(now and now.switch)
+    if left and was.left then
+        local x, y = Round(left - was.left), Round(was.top - top)
+        moved = (x == 0 and y == 0) and "no" or string.format("%d px sideways, %d px down", x, y)
+    end
+    local _, panelTop = Corner(self.window.profitPanel)
+    if panelTop and was.panelTop then
+        local y = Round(was.panelTop - panelTop)
+        panelMoved = y == 0 and "no" or y .. " px"
+    end
+    self.sceneLines = { line, "switch moved: " .. moved, "panel top moved: " .. panelMoved }
+    return true
+end }
+
+-- A dear reagent widens the money columns: the room left to a name with a switch.
+local DEAR = 10000   -- copper
+SCENES[#SCENES + 1] = { name = "profit-dear", setup = function(self)
+    local found = ChooseSwitch(self, function(window)
+        local switches = SwitchRows(window)
+        for _, row in ipairs(window.profitPanel.list.rows) do
+            if (row.desc.price or 0) >= DEAR and (#switches > 1 or row ~= switches[1]) then return true end
+        end
+        return false
+    end)
+    if not found then return false, nil, "no recipe with a switch beside a price of 1g or more" end
+    local below = false
+    for _, row in ipairs(SwitchRows(self.window)) do below = below or row.switchBelow == true end
+    self.sceneLines = { "switch below the name: " .. (below and "yes" or "no") }
+    return true
+end }
+
 -- Copper of a text like "1g 17c".
 local function Copper(text)
     local sum = 0
@@ -712,6 +835,28 @@ for _, amount in ipairs({ { "10s", 0, 10, 0 }, { "1g-2s-3c", 1, 2, 3 }, { "wides
     end, late = ReadMinProfit }
 end
 
+-- The list's recipes that stand on top: those before its first fold.
+local function OnTop(window)
+    local count = 0
+    for _, row in ipairs(Rows(window)) do
+        local d = row.desc or {}
+        if d.fold then break end
+        if d.kind == "entry" then count = count + 1 end
+    end
+    return count
+end
+
+-- No Min profit, typed the same way: recipes on top of the list, for a player
+-- whose own amount nothing reaches.
+SCENES[#SCENES + 1] = { name = "profit-reached", setup = function(self)
+    return TypeMinProfit(self, 0, 0, 0)
+end, late = function(self)
+    if OnTop(self.window) == 0 then
+        return false, self.window.minTyped and "the tab did not draw what was typed" or "nothing on top at Min profit 0"
+    end
+    return ReadMinProfit(self)
+end }
+
 -- The box of a price of the player's own, over the first reagent that offers
 -- it, shown with its commit taken away: Enter (the player's, meant for the
 -- chat) only closes it. It keeps the keyboard, as a box that loses it closes;
@@ -752,36 +897,30 @@ end }
 
 -- An order of the walk's own: the player's is set aside (Base and Restore put
 -- it back), then recipes are added with the tab's own button, `counts` crafts of
--- each: the chosen one first, then those of the list from the top. The
--- Shopping tab then shows it. False when fewer can be added.
+-- each: the chosen one first, then those of the list (FindRecipe), at the least
+-- profit `minLeave` (nil: the player's). The Shopping tab then shows it. False
+-- when fewer can be added.
 local function FillOrder(self, counts, minLeave)
     if not ProfitBase(self) then return false end
     local addon, window = self.addon, self.window
     if addon.Client.IsMerchantOpen and addon.Client:IsMerchantOpen() then return false, nil, "a merchant is open" end
     local key, order = window:ProfitProfession(), addon.ProfitOrder
     local panel, ui = window.profitPanel, window.profitUi
-    if not (key and order and addon.OrderTab and panel and panel.data and ui) then return false end
+    if not (key and order and addon.OrderTab and panel and ui) then return false end
     self.orderAside = { key = key, order = addon.CharStore:Profession(key).profitOrder }
     addon.CharStore:Profession(key).profitOrder = nil
     if minLeave then addon.db.profile.profit.minLeave = minLeave end
-    local function AddChosen(n)
+    window:RenderTab()   -- (the amount may bring a recipe where none was drawn)
+    FindRecipe(window, 11, function()
+        local n = counts[order:Count(key) + 1]
         ui.n, ui.last, ui.ordered = n, n, nil
         window:RenderTab()
-        if not (panel.data and panel.button:IsEnabled()) then return end
-        RunScript(panel.button, "OnClick", "LeftButton")
+        if panel.data and panel.button:IsEnabled() then RunScript(panel.button, "OnClick", "LeftButton") end
+        return order:Count(key) >= #counts
+    end)
+    if order:Count(key) < #counts then
+        return false, nil, string.format("%d of %d recipes can be added", order:Count(key), #counts)
     end
-    AddChosen(counts[1])
-    if order:Count(key) < #counts then OpenCheaper(window) end
-    local at = 1
-    while order:Count(key) < #counts and at <= 10 do
-        local row = EntryRows(window)[at]
-        if not row then break end
-        if not row.desc.selected and RunScript(row, "OnClick", "LeftButton") then
-            if not order:Find(key, ui.sel) then AddChosen(counts[order:Count(key) + 1]) end
-        end
-        at = at + 1
-    end
-    if order:Count(key) < #counts then return false end
     window.shoppingView = "order"
     window:SelectTab("shopping")
     self.sceneLines = { "order filled by the probe, taken away after" }
@@ -830,6 +969,24 @@ local function ListLines(self, list)
                 Plain(row and row.desc.text), col, Plain(list.editBox:GetText())))
         end
     end
+end
+
+-- The Profit tab's list in a few words, from the rows drawn: how many recipes
+-- leave Min profit, or that none does and how the fold of those that need
+-- cheaper reagents came to be as it is.
+local function ListState(window)
+    local count = OnTop(window)
+    if count > 0 then return count .. " on top" end
+    local nothing, fold = false, "no recipe would with cheaper reagents"
+    for _, row in ipairs(Rows(window)) do
+        local d = row.desc or {}
+        if d.note == "none" or d.fold == "cheaper" or d.fold == "never" then nothing = true end
+        if d.fold == "cheaper" then
+            fold = d.auto and "fold open by itself" or d.toggle == "open" and "fold opened by hand"
+                or "fold closed by hand"
+        end
+    end
+    return nothing and "nothing reaches Min profit, " .. fold or "no recipe judged"
 end
 
 -- What the view shows, as report lines. Returns the crop rectangle: the
@@ -952,6 +1109,7 @@ local function Describe(self)
         local view = self.addon.ProfitView
         local sorted = view and select(2, view.Columns(profit.mode, profit.sort))
         Add(self, "profit titles:", titles(head.titles, sorted))
+        Add(self, "list:", ListState(window))
     end
     -- The order's sums stand over the window's list.
     if window.orderShown and window.orderHead and window.orderHead:IsShown() then
@@ -1232,13 +1390,13 @@ Next = function(self)
                     Shoot(self, scene)
                     return
                 end
-                local lateOk, lateShow = pcall(scene.late, self)
+                local lateOk, lateShow, lateWhy = pcall(scene.late, self)
                 if lateOk and lateShow then
                     C_Timer.After(SETTLE, function()
                         if self.run == run then Shoot(self, scene) end
                     end)
                 else
-                    Skipped(self, scene, lateOk, lateShow)
+                    Skipped(self, scene, lateOk, lateShow, lateWhy)
                     Next(self)
                 end
             end)

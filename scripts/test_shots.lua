@@ -806,10 +806,25 @@ local function profitEnv(atCap, noWindow)
     return env
 end
 
-local PROFIT_SCENES = "profit,profit-2,profit-folds,profit-cost,profit-auction,profit-50,"
-    .. "profit-min-10s,profit-min-1g-2s-3c,profit-min-widest,profit-price-box"
+local MIN_SCENES = "profit-min-10s,profit-min-1g-2s-3c,profit-min-widest,profit-reached,profit-price-box"
+local PROFIT_SCENES = "profit,profit-2,profit-folds,profit-cost,profit-auction,profit-50," .. MIN_SCENES
+-- The same in a world where a reagent can be bought or made, one of them beside a dear one.
+local SWITCH_SCENES = "profit,profit-2,profit-folds,profit-cost,profit-auction,profit-50,"
+    .. "profit-switch,profit-dear," .. MIN_SCENES
 -- The probe's own orders, taken away again.
 local ADDED_SCENES = "order-50,order-two"
+
+-- fn() in that world: the hide has a price ready-made too, and the Dear Tunic takes one
+-- hide and a reagent of more than 1g. (The tunic needs cheaper reagents, after the vest.)
+local function withSwitch(fn)
+    PPRICES[8172], PPRICES[9103] = Today(990), Today(15000)
+    PRECIPES[9003] = Rec(9003, "Dear Tunic", 9203, { { 8172, 1 }, { 9103, 1 } })
+    PSELL[9203] = 16500
+    PJUDGE[#PJUDGE + 1] = 9003
+    fn()
+    PJUDGE[#PJUDGE] = nil
+    PPRICES[8172], PPRICES[9103], PRECIPES[9003], PSELL[9203] = nil, nil, nil, nil
+end
 
 local function uiState(ui)
     local ways, folds = {}, {}
@@ -857,6 +872,10 @@ T.section("the Profit tab at the cap: its scenes, and the Crafts scenes are skip
     T.check("the next scene chose another recipe", other:find("\nchosen: Wild Leather", 1, true) ~= nil
         and other:find("\nchosen: Wild Leather Leggings", 1, true) == nil, other)
     T.check("the folds scene opened one", (scene(run, "profit-folds") or ""):find("(opened)", 1, true) ~= nil)
+    T.check("the list in one line", head:find("\nlist: 1 on top\n", 1, true) ~= nil, head)
+    T.check("no recipe with a switch: said", text:find("\nprofit-switch: skipped (no recipe with a Buy / Make switch)\n", 1, true) ~= nil, text)
+    T.check("nor one beside a dear reagent",
+        text:find("\nprofit-dear: skipped (no recipe with a switch beside a price of 1g or more)\n", 1, true) ~= nil, text)
     T.check("the auction scene says its mode", (scene(run, "profit-auction") or ""):find("sell to=auction", 1, true) ~= nil)
     -- everything as found
     T.eq("the choice of tab is back", env.window.chosenTab, "path")
@@ -1065,7 +1084,7 @@ local function others(writes)
     return table.concat(out, ",")
 end
 
-T.section("a full walk keeps the settings, the session and the order, and writes nothing", function()
+T.section("a full walk keeps the settings, the session and the order, and writes nothing", function() withSwitch(function()
     for _, atCap in ipairs({ false, true }) do
         local env = profitEnv(atCap)
         addOrder(env, atCap and "shopping" or "path")
@@ -1078,12 +1097,13 @@ T.section("a full walk keeps the settings, the session and the order, and writes
         T.eq("everything as before" .. label, kept(env), before)
         T.eq("nothing else was written" .. label, others(writes), "")
         T.check("the order scene" .. label, names(_G.LPShotsDB.run):find(",order", 1, true) ~= nil)
+        T.check("the switch scenes" .. label, names(_G.LPShotsDB.run):find("profit-switch,profit-dear", 1, true) ~= nil)
     end
-end)
+end) end)
 
-T.section("a walk cut short in each new scene keeps them too", function()
+T.section("a walk cut short in each new scene keeps them too", function() withSwitch(function()
     local scenes = {}
-    for name in (ALL_PROFIT .. ",profit-bottom,order-two-bottom"):gmatch("[^,]+") do scenes[#scenes + 1] = name end
+    for name in (SWITCH_SCENES .. ",order," .. ADDED_SCENES .. ",profit-bottom,order-two-bottom"):gmatch("[^,]+") do scenes[#scenes + 1] = name end
     for _, name in ipairs(scenes) do
         for _, event in ipairs({ "PLAYER_LOGOUT", "PLAYER_REGEN_DISABLED" }) do
             local env = profitEnv(false)
@@ -1103,6 +1123,198 @@ T.section("a walk cut short in each new scene keeps them too", function()
             T.check("no price box is left: " .. label, env.window.profitPanel.list:EditingCell() == nil)
         end
     end
+end) end)
+
+-- Where the switches and the panel stand, as the client would say it (two screen pixels a
+-- unit); moved: how many units right and down the click on a switch puts them, or nil.
+local function placed(env, moved, panelMoved)
+    local window, clicked = env.window, false
+    local function put(frame, left, top)
+        frame.left, frame.top = left, top
+        frame.GetEffectiveScale = function() return 2 * 768 / 1440 end
+    end
+    local function all()
+        local by = clicked and moved or { 0, 0 }
+        for _, row in ipairs(window.profitPanel.list.rows) do
+            if row.switch then put(row.switch, 100 + by[1], 300 - by[2]) end
+        end
+        put(window.profitPanel, 10, 400 - (clicked and panelMoved or 0))
+    end
+    local render, onWay = window.RenderTab, env.addon.ProfitTab.OnWay
+    window.RenderTab = function(...)
+        clicked = false
+        local result = render(...)
+        all()
+        return result
+    end
+    env.addon.ProfitTab.OnWay = function(...)
+        onWay(...)
+        clicked = true
+        all()
+    end
+end
+
+T.section("the walk clicks a switch and measures what moves", function() withSwitch(function()
+    local env = profitEnv(true)
+    placed(env)
+    local found = profitState(env)
+    local writes = spy(env)
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local run = _G.LPShotsDB.run
+    T.eq("scenes shot, in order", names(run), "as-found," .. SWITCH_SCENES .. "," .. ADDED_SCENES)
+    local text = scene(run, "profit-switch") or ""
+    T.check("which part was clicked", text:find("\nswitch: item 8172 Buy -> Make\n", 1, true) ~= nil
+        or text:find("^switch: item 8172 Make %-> Buy\n") ~= nil, text)
+    T.check("the switch stood still", text:find("\nswitch moved: no\n", 1, true) ~= nil, text)
+    T.check("so did the panel", text:find("\npanel top moved: no\n", 1, true) ~= nil, text)
+    T.check("the picture shows the other way", text:find("| item 8172 {BUY|Make} |", 1, true) ~= nil, text)
+    T.check("the next scene has the way as found",
+        (scene(run, "profit-dear") or ""):find("| item 8172 {Buy|MAKE} |", 1, true) ~= nil, scene(run, "profit-dear"))
+    T.eq("everything is back", profitState(env), found)
+    T.eq("nothing was written", others(writes), "")
+
+    env = profitEnv(true)
+    placed(env, { -3, 11 }, 4)
+    env.walk:Start({})
+    T.check("moved: the walk ends", drive(env))
+    text = scene(_G.LPShotsDB.run, "profit-switch") or ""
+    T.check("how far the switch moved", text:find("\nswitch moved: -6 px sideways, 22 px down\n", 1, true) ~= nil, text)
+    T.check("how far the panel moved", text:find("\npanel top moved: 8 px\n", 1, true) ~= nil, text)
+end) end)
+
+T.section("cut short on the recipe the player has chosen: the switch as it was", function() withSwitch(function()
+    local env = profitEnv(true)
+    env.window.profitUi.sel = 10572
+    env.window:Render()
+    local before = kept(env)
+    env.walk:Start({})
+    T.check("stopped in the scene", driveTo(env, "profit-switch"))
+    T.check("fixture: his recipe, its column widths held", env.window.profitUi.sel == 10572
+        and env.window.profitPanel.held ~= nil)
+    env.ui.event("PLAYER_REGEN_DISABLED")
+    T.eq("everything as before", kept(env), before)
+    T.eq("no widths held", env.window.profitPanel.held, nil)
+end) end)
+
+T.section("the switch scene leaves recipes of the order alone", function() withSwitch(function()
+    local env = profitEnv(true)
+    addOrder(env, "profit")
+    env.window.profitUi.sel = env.addon.ProfitOrder:Get("tailoring").picks[1].id
+    env.window:Render()
+    local ids = {}
+    for _, pick in ipairs(env.addon.ProfitOrder:Get("tailoring").picks) do ids[pick.name] = true end
+    local before, writes = kept(env), spy(env)
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local text = scene(_G.LPShotsDB.run, "profit-switch") or ""
+    local chosen = text:match("\nchosen: ([^|]-) | ")
+    T.check("another recipe was used", chosen ~= nil and not ids[chosen], text)
+    T.eq("no way of the order was set", others(writes), "")
+    T.eq("everything as before", kept(env), before)
+end) end)
+
+T.section("a switch beside a dear reagent", function() withSwitch(function()
+    local env = profitEnv(true)
+    env.window.profitUi.sel = 10572   -- (a switch, but nothing dear)
+    env.window:Render()
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local text = scene(_G.LPShotsDB.run, "profit-dear") or ""
+    T.check("the recipe that has both", text:find("\nchosen: Dear Tunic | ", 1, true) ~= nil, text)
+    T.check("where its switch stands", text:find("switch below the name: no\n", 1, true) ~= nil, text)
+    T.eq("the chosen recipe is back", env.window.profitUi.sel, 10572)
+
+    env = profitEnv(true)
+    local render = env.window.RenderTab
+    env.window.RenderTab = function(...)
+        local result = render(...)
+        for _, row in ipairs(env.window.profitPanel.list.rows) do
+            if row.switch and row.switch:IsShown() then row.switchBelow = true end
+        end
+        return result
+    end
+    env.walk:Start({})
+    drive(env)
+    text = scene(_G.LPShotsDB.run, "profit-dear") or ""
+    T.check("under the name: said", text:find("switch below the name: yes\n", 1, true) ~= nil, text)
+end) end)
+
+T.section("nothing reaches Min profit: said, and how it looks when something does", function()
+    local env = profitEnv(true)
+    env.addon.db.profile.profit.minLeave = 2000
+    env.window:Render()
+    local before = kept(env)
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local run = _G.LPShotsDB.run
+    local text = scene(run, "profit") or ""
+    T.check("the fold opened by itself", text:find("\nlist: nothing reaches Min profit, fold open by itself\n", 1, true) ~= nil, text)
+    text = scene(run, "profit-reached") or ""
+    T.check("no Min profit", text:find("typed: 0g 0s 0c, saved 0c: ok\n", 1, true) ~= nil, text)
+    T.check("drawn by the tab", text:find("\nredrawn by the tab's timer: yes\n", 1, true) ~= nil, text)
+    T.check("recipes on top", text:find("\nlist: 3 on top\n", 1, true) ~= nil, text)
+    T.eq("everything as before", kept(env), before)
+
+    -- the player closed or opened the fold himself
+    for _, case in ipairs({ { false, "closed" }, { true, "opened" } }) do
+        env = profitEnv(true)
+        env.addon.db.profile.profit.minLeave = 2000
+        env.window.profitUi.folds.cheaper = case[1]
+        env.window:Render()
+        env.walk:Start({})
+        drive(env)
+        text = scene(_G.LPShotsDB.run, "profit") or ""
+        T.check("the fold " .. case[2] .. " by hand",
+            text:find("\nlist: nothing reaches Min profit, fold " .. case[2] .. " by hand\n", 1, true) ~= nil, text)
+        T.eq("and so it stays", env.window.profitUi.folds.cheaper, case[1])
+    end
+end)
+
+T.section("nothing earns at all: the scene that needs it is skipped", function()
+    local sells = {}
+    for id, copper in pairs(PSELL) do sells[id] = copper PSELL[id] = 5000 end
+    PSELL[9201] = 100
+    local env = profitEnv(true)
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    for id, copper in pairs(sells) do PSELL[id] = copper end
+    local text = report(_G.LPShotsDB.run)
+    T.check("skipped, and why",
+        text:find("\nprofit-reached: skipped (nothing on top at Min profit 0)\n", 1, true) ~= nil, text)
+    T.eq("his own amount is back", env.addon.db.profile.profit.minLeave, 1000)
+end)
+
+T.section("the order of two does not depend on what stands on top", function()
+    local vest, never = PSELL[8211], PSELL[9201]
+    PSELL[8211], PSELL[9201] = 6500, 100   -- (at no Min profit the leggings alone earn)
+    for _, case in ipairs({
+        { "one on top", 1000 },
+        { "nothing drawn, nothing chosen", 50000 },
+        { "the fold closed by hand", 1000, false },
+    }) do
+        local env = profitEnv(true)
+        env.addon.db.profile.profit.minLeave = case[2]
+        env.window.profitUi.sel = nil
+        env.window.profitUi.folds.cheaper = case[3]
+        env.window:Render()
+        if case[2] == 50000 then T.eq("fixture: no recipe chosen", env.window.profitPanel.data, nil) end
+        local before = kept(env)
+        env.walk:Start({})
+        T.check("the walk ends: " .. case[1], drive(env))
+        local run = _G.LPShotsDB.run
+        local reached = scene(run, "profit-reached") or ""
+        T.check("fixture: one on top at no Min profit: " .. case[1], reached:find("\nlist: 1 on top\n", 1, true) ~= nil, reached)
+        local two = scene(run, "order-two") or ""
+        T.check("two recipes: " .. case[1], two:find("| x50  [Remove]\n", 1, true) ~= nil
+            and two:find("| x20  [Remove]\n", 1, true) ~= nil, two)
+        T.eq("everything as before: " .. case[1], kept(env), before)
+        if case[2] == 50000 then
+            T.check("an order at his own amount: skipped, and why",
+                report(run):find("\norder-50: skipped (0 of 1 recipes can be added)\n", 1, true) ~= nil, report(run))
+        end
+    end
+    PSELL[8211], PSELL[9201] = vest, never
 end)
 
 T.section("Enter while the walk holds a price box open writes nothing", function()
@@ -1196,7 +1408,7 @@ T.section("the walk leaves the redraw after typing to the tab", function()
     end
     env.walk:Start({})
     T.check("the walk ends", drive(env))
-    T.eq("no redraw of the walk's own", table.concat(seen, ","), "0,0,0")
+    T.eq("no redraw of the walk's own", table.concat(seen, ","), "0,0,0,0")
     local mixed = scene(_G.LPShotsDB.run, "profit-min-1g-2s-3c") or ""
     local before, after = mixed:match("\nmax prices: ([^\n]-) %-> ([^\n]-)\n")
     T.check("max prices before and after", before ~= nil and before ~= after and after:sub(-6) ~= ": same", mixed)

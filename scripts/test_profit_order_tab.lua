@@ -458,10 +458,12 @@ T.section("whole batches", function()
         for k, v in pairs(RECIPES[10482]) do hide[k] = v end
         hide.qmin, hide.qmax = 3, 3
         e.recipes[10482] = hide
+        e.prices[8172] = Today(990)   -- (ready-made too, so there is a switch)
     end })
     fill(env, { "Wild Leather Leggings", 10 })
     local switch = item(env, "Cured Thick Hide").desc.switch
-    if switch and switch.way == "buy" then
+    T.check("fixture: the hide has a switch", switch ~= nil)
+    if switch.way == "buy" then
         env.ui.fire(item(env, "Cured Thick Hide").switch.make, "OnClick")
     end
     T.eq("fixture: a batch is three", pickRow(env, "Wild Leather Leggings").desc.stepper.step, 3)
