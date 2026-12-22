@@ -13,6 +13,8 @@
 --   Widgets.CreateButtonGroup(parent, options, onSelect)   options: { text, value, width, tooltip }
 --   Widgets.CreateNumericInput(parent, name, width, maxLetters, onCommit)
 --   Widgets.CreateAmountInput(parent, name, width, onCommit)   any text, e.g. "1g 50s"
+--   Widgets.CreateStepper(parent, onChange)   [-] number [+], follows the typing
+--   Widgets.CreateColumnTitles(parent, onClick)   the titles over a table
 --   Widgets.CreateCheckbox(parent, name, label, onChange)
 --   Widgets.CreateSearchBox(parent, name, placeholder, onChange)
 local ADDON_NAME, LazyProf = ...
@@ -302,6 +304,229 @@ function Widgets.CreateAmountInput(parent, name, width, onCommit)
         self:SetText(self.valueText)
     end)
     return box
+end
+
+-- A number box between [-] and [+], for a number of crafts: 1 to 9999. Returns
+-- one frame (place it with SetPoint), with:
+--   stepper:Set(value, step)  the number, and what [-] and [+] step by (1 when
+--                             not given). Calls nothing. What the player has
+--                             typed is never overwritten: the number is then
+--                             shown when the box is left
+--   stepper:Get()             the number in force: the last whole one, also
+--                             while the box is empty or half typed
+--   stepper:Typing(), stepper:ResumeTyping(typing)
+--                             as the amount box has them, for a redraw that
+--                             hides the box and shows it again
+--   stepper.box, .minus, .plus   its parts
+-- onChange(number) runs whenever the number becomes another one: at every key
+-- that leaves a whole number of 1 to 9999 in the box (no Enter needed), and at
+-- a button. Nothing, 0 or other text calls nothing; Enter, Escape and leaving
+-- the box then put the number in force back. [-] and [+] go to the next lower
+-- or higher multiple of the step; at or under one step, [-] goes to the step.
+local STEPPER_MAX = 9999
+-- (Sizes are first guesses until a screenshot.)
+local STEPPER_HEIGHT = 22
+local STEPPER_BUTTON = 22          -- a button's width
+local STEPPER_BOX = 44             -- four digits in the input font
+local STEPPER_BOX_LEFT = 9         -- [-] to the box: the box's art reaches 5 left of it
+local STEPPER_BOX_RIGHT = 4        -- the box to [+]
+
+local function WholeCount(text)
+    local n = text and text:match("^%d+$") and tonumber(text)
+    if n and n >= 1 and n <= STEPPER_MAX then return n end
+end
+
+function Widgets.CreateStepper(parent, onChange)
+    local stepper = CreateFrame("Frame", nil, parent)
+    stepper:SetSize(2 * STEPPER_BUTTON + STEPPER_BOX_LEFT + STEPPER_BOX + STEPPER_BOX_RIGHT, STEPPER_HEIGHT)
+    stepper.value, stepper.step = 1, 1
+
+    -- The amount box keeps typing through a redraw; its text in force is
+    -- always the number in force, so whatever leaves the box shows that.
+    local box = Widgets.CreateAmountInput(stepper, nil, STEPPER_BOX, function() return false end)
+    stepper.box = box
+    box:SetNumeric(true)
+    box:SetMaxLetters(#tostring(STEPPER_MAX))
+    box:SetJustifyH("CENTER")
+    box:SetPoint("LEFT", stepper, "LEFT", STEPPER_BUTTON + STEPPER_BOX_LEFT, 0)
+
+    -- box.typed: the player changed the text since the box got the keyboard.
+    -- (Comparing the text with the number in force is not enough here: every
+    -- number typed becomes the number in force at once.)
+    box:SetScript("OnTextChanged", function(self, userInput)
+        if not userInput then return end
+        self.typed = true
+        local n = WholeCount(self:GetText())
+        if not n or n == stepper.value then return end
+        stepper.value = n
+        self:SetValueText(tostring(n))
+        onChange(n)
+    end)
+    box:HookScript("OnEditFocusLost", function(self) self.typed = nil end)
+
+    function stepper:Set(value, step)
+        self.value = math.max(1, math.min(STEPPER_MAX, math.floor(tonumber(value) or 1)))
+        self.step = math.max(1, math.floor(tonumber(step) or 1))
+        local text = tostring(self.value)
+        local untouched = box:HasFocus() and not box.typed and box:GetText() == box:GetValueText()
+        box:SetValueText(text)
+        if untouched and box:GetText() ~= text then
+            box:SetText(text)
+            box:HighlightText()   -- as the box got the keyboard: the next key replaces it
+        end
+    end
+
+    function stepper:Get()
+        return self.value
+    end
+
+    function stepper:Typing()
+        local typing = box:Typing()
+        if typing and box.typed then typing.touched = true end
+        return typing
+    end
+
+    function stepper:ResumeTyping(typing)
+        box:ResumeTyping(typing)
+        box.typed = typing.touched or nil
+    end
+
+    -- (A click on a button does not take the keyboard from the box.)
+    local function StepTo(n)
+        box:ClearFocus()
+        if n > STEPPER_MAX or n == stepper.value then return end
+        stepper.value = n
+        box:SetValueText(tostring(n))
+        onChange(n)
+    end
+    local function StepButton(text, point, target)
+        local button = CreateFrame("Button", nil, stepper, "UIPanelButtonTemplate")
+        button:SetSize(STEPPER_BUTTON, STEPPER_HEIGHT)
+        button:SetPoint(point, stepper, point, 0, 0)
+        button:SetText(text)
+        button:SetScript("OnClick", function() StepTo(target(stepper.value, stepper.step)) end)
+        return button
+    end
+    stepper.minus = StepButton("-", "LEFT", function(value, step)
+        return math.max(step, (math.ceil(value / step) - 1) * step)
+    end)
+    stepper.plus = StepButton("+", "RIGHT", function(value, step)
+        return (math.floor(value / step) + 1) * step
+    end)
+    return stepper
+end
+
+-- The titles over a table, in one frame without rows. Returns the frame, with:
+--   titles:Set(columns, sortedKey)   columns, left to right:
+--       { key, text, sub, width, sortable, tooltip }
+--         sub       a small grey line under the title
+--         width     the column's width, the air between columns included; the
+--                   first has none: it is left-aligned and takes the rest, the
+--                   others are right-aligned
+--         sortable  a click calls onClick(key), and it is lit under the mouse
+--         tooltip   lines: the first in white, the others grey and wrapped
+--       the title whose key is sortedKey is gold
+--   titles:Layout(left, top, width)  place it (`top` downwards) from its
+--       parent's top left corner; returns its height: two lines when a column
+--       of the last Set has a `sub`, else one
+--   titles.cells[i]   { text, sub, hover } of column i
+-- A title is not cut: one wider than its column reaches over to the left.
+local TITLE_LINE = 14              -- a title (sizes: first guesses until a screenshot)
+local TITLE_SUB_LINE = 11          -- the small line under it
+local TITLE_PAD = 3                -- above and below
+local TITLE_COLOR = { 0.9, 0.9, 0.9 }
+local TITLE_SORTED = { 1, 0.82, 0 }
+local TITLE_SUB_COLOR = { 0.6, 0.6, 0.6 }
+
+local function TitleCell(titles, index, onClick)
+    local cell = titles.cells[index]
+    if cell then return cell end
+    cell = CreateFrame("Button", nil, titles)
+    cell.hover = cell:CreateTexture(nil, "BACKGROUND")
+    cell.hover:SetAllPoints(cell)
+    cell.hover:SetColorTexture(1, 1, 1, 0.08)
+    cell.hover:Hide()
+    local side = index == 1 and "LEFT" or "RIGHT"
+    for _, key in ipairs({ "text", "sub" }) do
+        cell[key] = cell:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
+        cell[key]:SetJustifyH(side)
+        cell[key]:SetWordWrap(false)
+    end
+    cell.sub:SetPoint("BOTTOM" .. side, cell, "BOTTOM" .. side, 0, TITLE_PAD)
+    cell.sub:SetTextColor(TITLE_SUB_COLOR[1], TITLE_SUB_COLOR[2], TITLE_SUB_COLOR[3])
+    cell:SetScript("OnClick", function(self)
+        if not self.column.sortable then return end
+        Sound("IG_MAINMENU_OPTION_CHECKBOX_ON")
+        onClick(self.column.key)
+    end)
+    cell:SetScript("OnEnter", function(self)
+        local column = self.column
+        self.hover:SetShown(column.sortable and true or false)
+        if not column.tooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        for i, line in ipairs(column.tooltip) do
+            local shade = i == 1 and 1 or 0.7
+            GameTooltip:AddLine(line, shade, shade, shade, i > 1)
+        end
+        GameTooltip:Show()
+    end)
+    cell:SetScript("OnLeave", function(self)
+        self.hover:Hide()
+        GameTooltip:Hide()
+    end)
+    titles.cells[index] = cell
+    return cell
+end
+
+function Widgets.CreateColumnTitles(parent, onClick)
+    local titles = CreateFrame("Frame", nil, parent)
+    titles.cells, titles.columns = {}, {}
+
+    function titles:Set(columns, sortedKey)
+        self.columns = columns
+        for i, column in ipairs(columns) do
+            local cell = TitleCell(self, i, onClick)
+            cell.column = column
+            cell:EnableMouse((column.sortable or column.tooltip) and true or false)
+            if not column.sortable then cell.hover:Hide() end
+            local color = (sortedKey ~= nil and column.key == sortedKey) and TITLE_SORTED or TITLE_COLOR
+            cell.text:SetText(column.text)
+            cell.text:SetTextColor(color[1], color[2], color[3])
+            cell.sub:SetText(column.sub or "")
+            cell.sub:SetShown(column.sub ~= nil)
+            -- (Titles without a small line stand on the bottom line.)
+            local side = i == 1 and "LEFT" or "RIGHT"
+            cell.text:ClearAllPoints()
+            cell.text:SetPoint("BOTTOM" .. side, cell, "BOTTOM" .. side, 0,
+                TITLE_PAD + (column.sub and TITLE_SUB_LINE or 0))
+            cell:Show()
+        end
+        for i = #columns + 1, #self.cells do
+            self.cells[i]:Hide()
+        end
+    end
+
+    function titles:Layout(left, top, width)
+        local height, rest = TITLE_LINE + 2 * TITLE_PAD, width
+        for i, column in ipairs(self.columns) do
+            if column.sub then height = TITLE_LINE + TITLE_SUB_LINE + 2 * TITLE_PAD end
+            if i > 1 then rest = rest - column.width end
+        end
+        self:ClearAllPoints()
+        self:SetPoint("TOPLEFT", parent, "TOPLEFT", left, -top)
+        self:SetSize(width, height)
+        local x = 0
+        for i, column in ipairs(self.columns) do
+            local cell = self.cells[i]
+            local cellWidth = i == 1 and math.max(1, rest) or column.width
+            cell:ClearAllPoints()
+            cell:SetPoint("TOPLEFT", self, "TOPLEFT", x, 0)
+            cell:SetSize(cellWidth, height)
+            x = x + cellWidth
+        end
+        return height
+    end
+    return titles
 end
 
 -- A check button with its own label (the template's label key differs

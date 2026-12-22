@@ -443,7 +443,7 @@ section("toc", function()
     local toc = fh:read("*a")
     fh:close()
     local panelAt = toc:find("Modules\\UI\\GuideWindow.lua", 1, true)
-    for _, name in ipairs({ "RowPool", "Kit", "Dropdown", "Controls", "Slider", "Tabs", "RowList" }) do
+    for _, name in ipairs({ "RowPool", "Kit", "SumBoxes", "Dropdown", "Controls", "Slider", "Tabs", "RowList" }) do
         local at = toc:find("Modules\\UI\\Widgets\\" .. name .. ".lua", 1, true)
         check("toc: " .. name .. " loads before the window", at and panelAt and at < panelAt)
     end
@@ -1243,6 +1243,129 @@ section("one-line measure", function()
         row.right.width == math.ceil(row.right:GetUnboundedStringWidth()), tostring(row.right.width))
     check("pick: the name's room shrinks with it", row.text.width < firstRoom,
         tostring(row.text.width) .. " vs " .. tostring(firstRoom))
+end)
+
+-- ===========================================================================
+-- 12. Sum boxes: three amounts that read as one sum
+-- ===========================================================================
+local function loadKit()
+    local ui = require("scripts.lib.fakeui").install({ family = "forever" })
+    local addon = { ClientFamily = "forever", Widgets = {} }
+    for _, path in ipairs({ "Modules/UI/Widgets/Kit.lua", "Modules/UI/Widgets/SumBoxes.lua", "Modules/UI/Widgets/Controls.lua" }) do
+        assert(loadfile(path))("LazyProf", addon)
+    end
+    return ui, addon.Widgets, CreateFrame("Frame", nil, UIParent)
+end
+
+section("sum boxes", function()
+    local _, W, parent = loadKit()
+    local GREEN, BLUE = { 0.4, 1, 0.4 }, { 0.4, 0.7, 1 }
+    local BIG = "8888g 88s 88c"
+    local sums = W.CreateSumBoxes(parent)
+    check("sums: nothing filled in is no height", sums:Layout(12, 0, 436) == 0)
+    local function cost(sale, spend, profit)
+        return {
+            boxes = {
+                { key = "sale", caption = "Vendor pays", amount = sale, amountColor = GREEN, notes = {} },
+                { key = "cost", caption = "Reagents", amount = spend, notes = { { label = "still to buy", amount = BIG } } },
+                { key = "profit", caption = "Profit", amount = profit, amountColor = BLUE, strong = true,
+                  notes = { { label = "at max prices", amount = BIG } } },
+            },
+            operators = { "-", "=" }, footnotes = {},
+        }
+    end
+    sums:Fill(cost(BIG, BIG, BIG))
+    local height = sums:Layout(12, 30, 436)
+    local widths = {}
+    for i, box in ipairs(sums.boxes) do
+        widths[i] = box.frame.width
+        local inner = box.frame.width - 16
+        local regions = { box.caption, box.amount }
+        for _, note in ipairs(box.notes) do
+            regions[#regions + 1] = note.label
+            regions[#regions + 1] = note.amount
+        end
+        for _, region in ipairs(regions) do
+            local need = region:GetUnboundedStringWidth()
+            check("sums: box " .. i .. ": '" .. region.text:gsub("|T.-|t", "$") .. "' has its room",
+                region.width >= need and region.width <= inner, need .. " in " .. region.width .. " of " .. inner)
+        end
+        check("sums: box " .. i .. " as tall as the row", box.frame.height == height, tostring(box.frame.height))
+    end
+    -- (436 less two signs of 16 and four gaps of 4, in shares 1 : 1.15 : 1.15.)
+    check("sums: the shares of the row", table.concat(widths, ",") == "117,135,136", table.concat(widths, ","))
+    local first, last = sums.boxes[1].frame.points[1], sums.boxes[3].frame.points[1]
+    check("sums: from the left given", first[2] == parent and first[4] == 12 and first[5] == -30)
+    check("sums: to the end of the width", last[4] + widths[3] == 12 + 436, tostring(last[4]))
+    check("sums: the height is without the top", height == sums:Layout(12, 0, 436))
+    check("sums: the caller's colours", sums.boxes[1].amount.color[2] == 1 and sums.boxes[3].amount.color[3] == 1)
+    check("sums: signs between the boxes", sums.operators[1].text .. sums.operators[2].text == "-=")
+
+    sums:Fill(cost("57g 92s 50c", "-", "-"))
+    sums:Layout(12, 0, 436)
+    check("sums: an unknown sum is a dash", sums.boxes[2].amount.text == "-" and sums.boxes[3].amount.text == "-")
+    sums:Fill({ boxes = {}, operators = {}, footnotes = {} })
+    check("sums: emptied: all hidden", not sums.boxes[1].frame.shown and not sums.boxes[3].frame.shown
+        and not sums.operators[1].shown)
+end)
+
+-- ===========================================================================
+-- 13. Column titles over a table
+-- ===========================================================================
+section("column titles", function()
+    local ui, W, parent = loadKit()
+    local clicked = {}
+    local titles = W.CreateColumnTitles(parent, function(key) clicked[#clicked + 1] = key end)
+    local function set(sorted)
+        titles:Set({
+            { key = "name", text = "Recipe", sub = "per craft" },
+            { key = "cost", text = "Cost", width = 80, sortable = true },
+            { key = "sale", text = "Vendor pays", width = 90, sortable = true, tooltip = { "Vendor pays", "What a vendor gives." } },
+            { key = "profit", text = "Profit", width = 70, sortable = true },
+        }, sorted)
+        return titles:Layout(10, 40, 400)
+    end
+    local two = set("profit")
+    local cells = titles.cells
+    local function gold(cell) return table.concat(cell.text.color, ",") == "1,0.82,0" end
+    check("titles: placed as asked", titles.points[1][4] == 10 and titles.points[1][5] == -40
+        and titles.width == 400 and titles.height == two)
+    check("titles: texts", cells[1].text.text .. "|" .. cells[2].text.text .. "|" .. cells[3].text.text == "Recipe|Cost|Vendor pays")
+    check("titles: the first takes the rest", cells[1].width == 160, tostring(cells[1].width))
+    check("titles: from the left edge", cells[1].points[1][4] == 0 and cells[2].points[1][4] == 160
+        and cells[3].points[1][4] == 240 and cells[4].points[1][4] == 330)
+    check("titles: the first left, the others right", cells[1].text.justifyH == "LEFT" and cells[2].text.justifyH == "RIGHT"
+        and cells[4].text.justifyH == "RIGHT")
+    check("titles: only the sorted one gold", gold(cells[4]) and not gold(cells[1]) and not gold(cells[2]) and not gold(cells[3]))
+    check("titles: the small line under it, grey", cells[1].sub.text == "per craft" and cells[1].sub.shown
+        and cells[1].sub.color[1] == cells[1].sub.color[3] and not cells[2].sub.shown)
+    check("titles: a title with a line under it stands higher", cells[1].text.points[1][5] > cells[2].text.points[1][5])
+
+    ui.fire(cells[2], "OnClick")
+    ui.fire(cells[1], "OnClick")
+    check("titles: a click on a sortable one gives its key, on another nothing", table.concat(clicked, ",") == "cost",
+        table.concat(clicked, ","))
+    ui.fire(cells[2], "OnEnter")
+    check("titles: lit under the mouse", cells[2].hover.shown == true)
+    check("titles: no tooltip without lines", not ui.tooltip.shown)
+    ui.fire(cells[2], "OnLeave")
+    check("titles: and not after", cells[2].hover.shown == false)
+    ui.fire(cells[1], "OnEnter")
+    check("titles: one that cannot be clicked is not lit", cells[1].hover.shown == false)
+    ui.fire(cells[3], "OnEnter")
+    check("titles: its tooltip", ui.tooltip.shown and ui.tooltip:Text() == "Vendor pays\nWhat a vendor gives.", ui.tooltip:Text())
+    ui.fire(cells[3], "OnLeave")
+    check("titles: gone after", ui.tooltip.shown == false)
+
+    set("cost")
+    check("titles: the gold moves", gold(cells[2]) and not gold(cells[4]))
+    titles:Set({ { key = "name", text = "Reagent" }, { key = "have", text = "Have", width = 40 } })
+    local one = titles:Layout(10, 40, 400)
+    check("titles: without small lines one line high", one < two, one .. " < " .. two)
+    check("titles: cells not needed are hidden", cells[2].shown and not cells[3].shown and not cells[4].shown)
+    ui.fire(cells[2], "OnClick")
+    check("titles: a cell used again keeps no click of its old title", #clicked == 1)
+    check("titles: nor its small line", not cells[1].sub.shown)
 end)
 
 print(string.format("\n%d/%d checks passed", total - failures, total))

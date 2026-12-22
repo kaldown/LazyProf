@@ -16,6 +16,12 @@
 --                            twice counts once (the first time); one with no
 --                            button is skipped. Show does not change which
 --                            tab is selected: the caller selects a shown one.
+--   tabs:SetLabel(index, text)
+--                            another text on a tab ("Shopping (2)"); the tab
+--                            takes the width the text needs. No tab is
+--                            anchored again: the ones after it hang on its
+--                            edge and follow. An index with no button is
+--                            skipped
 --   onSelect(index) runs when the player clicks a tab.
 --
 -- Show anchors by hand and never calls PanelTemplates_SetNumTabs again: that
@@ -105,6 +111,17 @@ function Tabs:Show(order)
     end
 end
 
+-- The width is the client's own helper's (WoW Forever:
+-- PanelTemplates_TabResize, SharedUIPanelTemplates.lua:477: the text's width
+-- and the padding, never narrower than the tab's side art), which sets the
+-- text's and the tab's width and no anchor.
+function Tabs:SetLabel(index, text)
+    local button = self.buttons[index]
+    if not button then return end
+    button:SetText(text)
+    self:Resize(button)
+end
+
 -- Forever -----------------------------------------------------------------
 
 local ForeverTabs = setmetatable({}, { __index = Tabs })
@@ -125,11 +142,24 @@ function ForeverTabs:Select(index)
     PanelTemplates_SetTab(self.frame, index)
 end
 
+-- With what the template's own OnShow passes (PanelTabButtonMixin:OnShow,
+-- SharedUIPanelTemplates.lua:264), so showing the tab again changes nothing.
+function ForeverTabs:Resize(button)
+    local frame = self.frame
+    PanelTemplates_TabResize(button, frame.tabPadding, nil, frame.minTabWidth, frame.maxTabWidth)
+end
+
 -- Classic -----------------------------------------------------------------
 
 local ClassicTabs = setmetatable({}, { __index = Tabs })
 ClassicTabs.__index = ClassicTabs
 ClassicTabs.nextAnchor = { "LEFT", "RIGHT", -16, 0 }
+
+function ClassicTabs:Resize(button)
+    if PanelTemplates_TabResize then
+        PanelTemplates_TabResize(button, 0)
+    end
+end
 
 local function CreateClassic(frame, labels, onSelect)
     local tabs = setmetatable({ frame = frame, buttons = {}, onSelect = onSelect }, ClassicTabs)
@@ -142,9 +172,7 @@ local function CreateClassic(frame, labels, onSelect)
             local a = ClassicTabs.nextAnchor
             button:SetPoint(a[1], tabs.buttons[i - 1], a[2], a[3], a[4])
         end
-        if PanelTemplates_TabResize then
-            PanelTemplates_TabResize(button, 0)
-        end
+        tabs:Resize(button)
     end
     return tabs
 end

@@ -205,13 +205,23 @@ function M.install(opts)
             end
             function f:HighlightText(from, to) self.selected = not (from == 0 and to == 0) end
             function f:GetCursorPosition() return self.cursor or #self.text end
-            -- A key typed: it replaces what is selected, else goes in at the cursor.
+            -- A key typed: it replaces what is selected, else goes in at the
+            -- cursor. The change is reported as the player's.
+            local function typed(self, text, cursor)
+                self.selected = false
+                self.text, self.cursor = text, cursor
+                if self.scripts.OnTextChanged then self.scripts.OnTextChanged(self, true) end
+            end
             function f:type(text)
                 local at = self.selected and 0 or self:GetCursorPosition()
                 local rest = self.selected and "" or self.text
-                self.selected = false
-                self:SetText(rest:sub(1, at) .. text .. rest:sub(at + 1))
-                self.cursor = at + #text
+                typed(self, rest:sub(1, at) .. text .. rest:sub(at + 1), at + #text)
+            end
+            -- Backspace: what is selected goes, else the character before the cursor.
+            function f:erase()
+                local at = self.selected and 0 or self:GetCursorPosition()
+                local rest = self.selected and "" or self.text
+                typed(self, rest:sub(1, math.max(0, at - 1)) .. rest:sub(at + 1), math.max(0, at - 1))
             end
             function f:ClearFocus()
                 local was = self.focused
@@ -442,7 +452,13 @@ function M.install(opts)
         frame.selectedTab = id
         ui.tabCalls.setTab[#ui.tabCalls.setTab + 1] = id
     end
-    _G.PanelTemplates_TabResize = function() ui.tabCalls.resize = ui.tabCalls.resize + 1 end
+    -- (As wide as the text and 20 more, and no narrower or wider than asked.)
+    _G.PanelTemplates_TabResize = function(tab, padding, _, minWidth, maxWidth)
+        ui.tabCalls.resize = ui.tabCalls.resize + 1
+        local width = 6 * #(tab.text or "") + 20 + (padding or 0)
+        if maxWidth then width = math.min(width, maxWidth) end
+        tab:SetWidth(math.max(width, minWidth or 0))
+    end
 
     -- The stock scroll frame's handler for a changed scroll range: with
     -- scrollBarHideable on the frame, the bar is hidden while nothing

@@ -1157,4 +1157,188 @@ T.section("scroll bar only when something scrolls", function()
     T.eq("no bar key: the handler is left alone", ui.scrollRangeCalls, 0)
 end)
 
+-- A tab's text changes (the number of recipes in "Shopping (2)"): the button
+-- takes the new text's width, no tab is anchored again.
+for _, family in ipairs({ "forever", "classic" }) do
+    T.section(family .. " tab label", function()
+        local p = family .. " tab label: "
+        local ui, W = load(family)
+        local frame = CreateFrame("Frame", "TestLabelWindow", UIParent)
+        local tabs = W.CreateTabs(frame, { "Crafts", "Shopping", "Profit" }, function() end)
+        tabs:Show({ 3, 2 })
+        tabs:Select(3)
+        local function anchors()
+            local out = {}
+            for i = 1, 3 do out[i] = table.concat(ui.tabAnchors["TestLabelWindowTab" .. i], ";") end
+            return table.concat(out, " / ")
+        end
+        local before, numCalls = anchors(), ui.tabCalls.setNumTabs
+        tabs:SetLabel(2, "Shopping (2)")
+        T.eq(p .. "the text", tabs.buttons[2].text, "Shopping (2)")
+        T.eq(p .. "as wide as the text needs", tabs.buttons[2].width, 6 * #"Shopping (2)" + 20)
+        T.eq(p .. "no tab moved", anchors(), before)
+        T.eq(p .. "the client did not anchor them either", ui.tabCalls.setNumTabs, numCalls)
+        T.eq(p .. "the selected tab stays", tabs:GetSelected(), 3)
+        T.check(p .. "a hidden tab stays hidden", tabs.buttons[1].shown == false)
+        tabs:SetLabel(2, "Shopping")
+        T.eq(p .. "narrower again", tabs.buttons[2].width, 6 * #"Shopping" + 20)
+        tabs:SetLabel(9, "Nothing")   -- no such tab: no error
+        if family == "forever" then
+            -- (What the template's own OnShow passes.)
+            frame.tabPadding, frame.minTabWidth, frame.maxTabWidth = 4, 100, 110
+            tabs:SetLabel(2, "Shopping")
+            T.eq(p .. "the window's least tab width holds", tabs.buttons[2].width, 100)
+        else
+            local resize = PanelTemplates_TabResize
+            _G.PanelTemplates_TabResize = nil
+            tabs:SetLabel(2, "Shopping (3)")
+            _G.PanelTemplates_TabResize = resize
+            T.eq(p .. "no resize helper: the text is set all the same", tabs.buttons[2].text, "Shopping (3)")
+        end
+    end)
+end
+
+-- The number box between [-] and [+]: follows the typing without Enter, and
+-- a redraw never takes away what is being typed.
+T.section("stepper", function()
+    local ui, W = load("forever")
+    local parent = CreateFrame("Frame", nil, UIParent)
+    local calls, onChange = {}, nil
+    local stepper = W.CreateStepper(parent, function(n)
+        calls[#calls + 1] = n
+        if onChange then onChange(n) end
+    end)
+    local box = stepper.box
+    local function take()
+        local text = table.concat(calls, ",")
+        calls = {}
+        return text
+    end
+    T.check("stepper: one frame on the parent", stepper.parent == parent and box.parent == stepper
+        and stepper.minus.parent == stepper and stepper.plus.parent == stepper)
+    T.eq("stepper: the buttons' texts", stepper.minus.text .. " " .. stepper.plus.text, "- +")
+    T.check("stepper: digits only, four, no auto focus", box.numeric == true and box.maxLetters == 4 and box.autoFocus == false)
+    T.check("stepper: a size of its own", stepper.width > 0 and stepper.height > 0)
+
+    stepper:Set(1, 1)
+    T.eq("stepper: shows its number", box.text, "1")
+    T.eq("stepper: and answers it", stepper:Get(), 1)
+    T.eq("stepper: set by code calls nothing", take(), "")
+
+    -- Typing 5, 50, nothing, 0.
+    box:SetFocus()
+    T.check("stepper: nothing typed yet", stepper:Typing().touched == false)
+    box:type("5")
+    box:type("0")
+    T.eq("stepper: every number on the way, without Enter", take(), "5,50")
+    T.eq("stepper: the number typed", stepper:Get(), 50)
+    box:erase()
+    box:erase()
+    T.eq("stepper: 5 again, then empty calls nothing", take(), "5")
+    T.eq("stepper: empty: the last number stays", stepper:Get(), 5)
+    stepper:Set(5, 1)
+    T.eq("stepper: a redraw leaves the empty box empty", box.text, "")
+    box:type("0")
+    stepper:Set(5, 1)
+    T.eq("stepper: 0 stays in the box through a redraw", box.text, "0")
+    T.eq("stepper: and calls nothing", take(), "")
+    T.eq("stepper: the last number stays the value", stepper:Get(), 5)
+    ui.fire(box, "OnEscapePressed")
+    T.eq("stepper: Escape puts the last number back", box.text, "5")
+    T.check("stepper: and gives the keyboard up", box:HasFocus() == false and stepper:Typing() == nil)
+    box:SetFocus()
+    box:erase()
+    box:ClearFocus()
+    T.eq("stepper: so does leaving the box", box.text, "5")
+    box:SetFocus()
+    box:erase()
+    ui.fire(box, "OnEnterPressed")
+    T.eq("stepper: Enter on an empty box too", box.text, "5")
+    box:SetFocus()
+    for _, key in ipairs({ "0", "0", "7" }) do box:type(key) end
+    ui.fire(box, "OnEnterPressed")
+    T.eq("stepper: leading zeros count for nothing", take() .. " " .. box.text, "7 7")
+    box:SetFocus()
+    box:type("7")
+    T.eq("stepper: the number it has already calls nothing", take(), "")
+    box:type("x")
+    T.eq("stepper: other text calls nothing", take() .. stepper:Get(), "7")
+    box:ClearFocus()
+
+    -- Another number set while something is typed waits for the box to be left.
+    box:SetFocus()
+    box:type("5")
+    stepper:Set(20, 1)
+    T.eq("stepper: another number does not touch the typing", box.text, "5")
+    T.eq("stepper: it is the value", stepper:Get(), 20)
+    box:ClearFocus()
+    T.eq("stepper: shown when the box is left", box.text, "20")
+    box:SetFocus()
+    stepper:Set(30, 1)
+    T.eq("stepper: nothing typed: the new number shows", box.text, "30")
+    box:type("4")
+    T.eq("stepper: and the next key replaces it", box.text, "4")
+    box:ClearFocus()
+    take()
+
+    -- A redraw on every number that hides the box and draws it again.
+    onChange = function(n)
+        local typing = stepper:Typing()
+        box:ClearFocus()
+        stepper:Set(n, 1)
+        if typing then stepper:ResumeTyping(typing) end
+    end
+    box:SetFocus()
+    for _, key in ipairs({ "1", "2", "5" }) do box:type(key) end
+    T.eq("stepper: redrawn at every key: all digits stay", box.text, "125")
+    T.eq("stepper: redrawn at every key: the calls", take(), "1,12,125")
+    T.check("stepper: redrawn at every key: still typing", stepper:Typing().touched == true)
+    for _ = 1, 3 do box:erase() end
+    onChange(stepper:Get())
+    T.eq("stepper: an empty box comes back empty", box.text, "")
+    T.eq("stepper: with its last number", stepper:Get(), 1)
+    box:ClearFocus()
+    T.eq("stepper: which it shows when left", box.text, "1")
+    box:SetFocus()
+    onChange(1)
+    box:type("9")
+    T.eq("stepper: nothing typed before the redraw: the next key replaces the number", box.text, "9")
+    box:ClearFocus()
+    onChange = nil
+    take()
+
+    -- [-] and [+].
+    local function press(from, step, button)
+        stepper:Set(from, step)
+        ui.fire(stepper[button], "OnClick")
+        return stepper:Get() .. " " .. box.text .. " (" .. take() .. ")"
+    end
+    T.eq("stepper: step 1 up", press(50, 1, "plus"), "51 51 (51)")
+    T.eq("stepper: step 1 down", press(50, 1, "minus"), "49 49 (49)")
+    T.eq("stepper: step 1 down from 1 stays", press(1, 1, "minus"), "1 1 ()")
+    T.eq("stepper: step 2 up from 3", press(3, 2, "plus"), "4 4 (4)")
+    T.eq("stepper: step 2 down from 3", press(3, 2, "minus"), "2 2 (2)")
+    T.eq("stepper: step 2 down from 4", press(4, 2, "minus"), "2 2 (2)")
+    T.eq("stepper: step 2 down from 2 stays", press(2, 2, "minus"), "2 2 ()")
+    T.eq("stepper: step 2 down from 1 goes to the step", press(1, 2, "minus"), "2 2 (2)")
+    T.eq("stepper: step 5 up from 10", press(10, 5, "plus"), "15 15 (15)")
+    T.eq("stepper: up to 9999", press(9998, 1, "plus"), "9999 9999 (9999)")
+    T.eq("stepper: no further", press(9999, 1, "plus"), "9999 9999 ()")
+    T.eq("stepper: no multiple left under 9999", press(9998, 2, "plus"), "9998 9998 ()")
+    stepper:Set(8)
+    ui.fire(stepper.plus, "OnClick")
+    T.eq("stepper: no step given is 1", stepper:Get(), 9)
+    -- A button pressed while the box still has the keyboard.
+    box:SetFocus()
+    for _, key in ipairs({ "5", "0" }) do box:type(key) end
+    ui.fire(stepper.plus, "OnClick")
+    T.eq("stepper: a button counts from the number typed and shows the result", box.text .. " " .. stepper:Get(), "51 51")
+    T.check("stepper: and ends the typing", box:HasFocus() == false)
+    box:SetFocus()
+    box:erase()
+    take()
+    ui.fire(stepper.minus, "OnClick")
+    T.eq("stepper: from an empty box, from the last number", box.text .. " (" .. take() .. ")", "50 (50)")
+end)
+
 T.finish()
