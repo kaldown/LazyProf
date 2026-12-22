@@ -1384,7 +1384,9 @@ T.section("entry rows", function()
             row.cells[i].width .. " < " .. row.cells[i]:GetUnboundedStringWidth())
         T.check("entry: cell " .. i .. " is coins", row.cells[i].text:find("|T", 1, true) ~= nil)
     end
-    local w = W.RowListMetrics.ENTRY_CELL_WIDTH
+    local w = list.columnWidths.entry[1]
+    T.check("entry: one width a column", w == list.columnWidths.entry[3] and row.cells[1].width == w
+        and short.cells[1].width == w)
     T.eq("entry: the last cell at the edge", -row.cells[3].points[1][4], W.RowListMetrics.ENTRY_EDGE)
     T.eq("entry: the middle one left of it", -row.cells[2].points[1][4], W.RowListMetrics.ENTRY_EDGE + w)
     T.eq("entry: the first left of that", -row.cells[1].points[1][4], W.RowListMetrics.ENTRY_EDGE + 2 * w)
@@ -1445,10 +1447,17 @@ T.section("order rows", function()
     })
     local row, dim = list.rows[1], list.rows[2]
     local function colAt(r, i) return r.cols[i].width .. "@" .. -r.cols[i].points[#r.cols[i].points][4] end
-    T.eq("order: max price", colAt(row, 4), "90@4")
-    T.eq("order: price", colAt(row, 3), "90@94")
-    T.eq("order: buy", row.cellSpans[2].width .. "@" .. row.cellSpans[2].right, "76@184")
-    T.eq("order: have", row.cellSpans[1].width .. "@" .. row.cellSpans[1].right, "36@260")
+    -- ("999g 99s 99c" is 90 on the fake UI, "make 100" 48 and 16 of plate; 6 of air.)
+    T.eq("order: max price", colAt(row, 4), "96@4")
+    T.eq("order: price", colAt(row, 3), "96@100")
+    T.eq("order: buy", row.cellSpans[2].width .. "@" .. row.cellSpans[2].right, "70@196")
+    T.eq("order: have", row.cellSpans[1].width .. "@" .. row.cellSpans[1].right, "36@266")
+    local function spanAt(r, i) return r.cellSpans[i].width .. "@" .. r.cellSpans[i].right end
+    for i = 1, 4 do
+        T.eq("order: column " .. i .. " aligned in an indented row", spanAt(dim, i), spanAt(row, i))
+    end
+    T.eq("order: reported", table.concat(list.columnWidths.order, ","), "36,70,96,96")
+    T.check("order: no entry columns", list.columnWidths.entry == nil)
     T.check("order: the largest price whole", whole(row.cols[3]), row.cols[3]:GetUnboundedStringWidth())
     T.check("order: the largest max price whole", whole(row.cols[4]), row.cols[4]:GetUnboundedStringWidth())
     T.eq("order: an indent level is 14", dim.points[1][4], 14)
@@ -1460,7 +1469,7 @@ T.section("order rows", function()
     T.check("plate: a stock button", button and button.shown and button.template == "UIPanelButtonTemplate")
     T.eq("plate: the cell's text", button.text, "make 100")
     T.check("plate: the text is not drawn twice", not row.cols[2].shown)
-    T.check("plate: inside its column", button.width <= 76 and -button.points[1][4] == 184 and button.height <= row.height)
+    T.check("plate: inside its column", button.width <= 70 and -button.points[1][4] == 196 and button.height <= row.height)
     ui.fire(button, "OnClick", "LeftButton")
     T.eq("plate: its click", made[1], "LeftButton")
     ui.fire(button, "OnEnter")
@@ -1472,7 +1481,7 @@ T.section("order rows", function()
         local a, b = r.gold.points[1], r.gold.points[2]
         return a[1] .. " " .. a[4] .. " " .. a[5] .. " " .. b[1] .. " " .. b[4] .. " " .. b[5] .. " " .. r.gold.width
     end
-    T.eq("gold: top to bottom over the column and the edge", band(row), "TOPRIGHT 0 0 BOTTOMRIGHT 0 0 94")
+    T.eq("gold: top to bottom over the column and the edge", band(row), "TOPRIGHT 0 0 BOTTOMRIGHT 0 0 100")
     T.eq("gold: the same in an indented row", band(dim), band(row))
     T.eq("gold: no gap between the rows", -dim.points[1][5], -row.points[1][5] + row.height)
     T.check("gold: faint", row.gold.colorTexture[4] <= 0.25)
@@ -1486,8 +1495,8 @@ T.section("order rows", function()
 
     -- A price of one's own: the box over column 3.
     list:EditCell(2, 3, "3s 50c", function(text) typed = text return true end)
-    T.check("order: a cell can be edited", list.editBox and list.editBox.shown and list.editBox.width == 90
-        and -list.editBox.points[1][4] == 94)
+    T.check("order: a cell can be edited", list.editBox and list.editBox.shown and list.editBox.width == 96
+        and -list.editBox.points[1][4] == 100)
     list.editBox:SetText("4s")
     ui.fire(list.editBox, "OnEnterPressed")
     T.eq("order: and committed", typed, "4s")
@@ -1582,6 +1591,131 @@ T.section("picked rows", function()
     T.check("picked: a long name is cut", reused.text.width < reused.text:GetUnboundedStringWidth())
     ui.fire(reused, "OnEnter")
     T.check("picked: with the full name in the tooltip", ui.tooltip:Text():find("At All", 1, true) ~= nil, ui.tooltip:Text())
+end)
+
+-- The money columns are as wide as what the render puts in them.
+T.section("fitted columns", function()
+    local ui, W, list = loadRows()
+    local BIG = "8888g 88s 88c"
+    local function entry(a, b, c, more)
+        local desc = { kind = "entry", text = "Wild Leather Leggings", cells = { { text = a }, { text = b }, { text = c } } }
+        for k, v in pairs(more or {}) do desc[k] = v end
+        return desc
+    end
+    local function widths(name) return table.concat(list.columnWidths[name] or {}, ",") end
+    local function room(row) return 416 - left(row.text) - (-row.cells[1].points[1][4] + row.cells[1].width) end
+    local function uncut(label)
+        for r, row in ipairs(list.rows) do
+            for i = 1, 3 do
+                T.check(label .. ": row " .. r .. " cell " .. i .. " whole", whole(row.cells[i]), row.cells[i].width)
+            end
+        end
+    end
+
+    local normal = { entry("73s 50c", "1g 15s 85c", "42s 35c"), entry("73s 50c", "1g 15s 85c", "42s 35c", { icon = "i" }) }
+    list:Render(normal)
+    T.eq("fit: the figures and 6 of air", widths("entry"), "60,84,60")
+    T.check("fit: room for the name", room(list.rows[1]) >= 200, room(list.rows[1]))
+    T.check("fit: with an icon too", room(list.rows[2]) >= 186, room(list.rows[2]))
+    T.check("fit: the name is whole", whole(list.rows[1].text) and whole(list.rows[2].text))
+    T.check("fit: no order columns", list.columnWidths.order == nil)
+    uncut("fit")
+
+    list:Render({ normal[1], entry("1c", BIG, "") })
+    T.eq("fit: one long figure widens its column for all rows", widths("entry"), "60,102,60")
+    T.eq("fit: in the first row too", list.rows[1].cells[2].width, 102)
+    uncut("fit, long")
+    list:Render(normal)
+    T.eq("fit: and narrows again", widths("entry"), "60,84,60")
+
+    list:Render({ entry("1c", "", "2c") })
+    T.eq("fit: the default floors", widths("entry"), "56,56,56")
+    list:SetColumnFloor("entry", { 70, 40, 90 })
+    list:Render({ entry("1c", "", "1g 15s 85c") })
+    T.eq("fit: floors given, an empty column keeps its own", widths("entry"), "70,40,90")
+    list:Render({ entry(BIG, "", "") })
+    T.eq("fit: a figure over its floor", widths("entry"), "102,40,90")
+
+    -- The columns win over the name.
+    list:SetWidth(300)
+    list:Render({ entry(BIG, BIG, BIG) })
+    uncut("narrow")
+    T.check("narrow: the name is cut under its floor", list.rows[1].text.width < W.RowListMetrics.NAME_FLOOR)
+    ui.fire(list.rows[1], "OnEnter")
+    T.eq("narrow: and in the tooltip", ui.tooltip:Text(), "Wild Leather Leggings")
+    list:SetWidth(416)
+
+    -- The reagent table of an order.
+    local HUGE = "999g 99s 99c"
+    local function reagent(cols, more)
+        local desc = { kind = "cols", layout = "order", text = "Hide", cols = cols }
+        for k, v in pairs(more or {}) do desc[k] = v end
+        return desc
+    end
+    list:Render({ reagent({ "1", "5", "1c", "2c" }) })
+    T.eq("order fit: the default floors", widths("order"), "36,56,60,60")
+    list:Render({
+        reagent({ "0", "make 9999", HUGE, HUGE }, { colButtons = { [2] = { plate = true } } }),
+        reagent({ "1", "5", "1c", "2c" }, { indent = 2, colSubs = { [1] = "in the bank" } }),
+    })
+    -- (the line under Have: 11 letters, 66, and 6)
+    T.eq("order fit: plate, line under a value, amounts", widths("order"), "72,76,96,96")
+    local top, under = list.rows[1], list.rows[2]
+    T.check("order fit: the plate's label inside it", top.colPlates[2].width >= 54 + 16, top.colPlates[2].width)
+    for _, row in ipairs(list.rows) do
+        T.check("order fit: prices whole", whole(row.cols[3]) and whole(row.cols[4]))
+    end
+    for i = 1, 4 do
+        T.check("order fit: column " .. i .. " the same in an indented row",
+            top.cellSpans[i].width == under.cellSpans[i].width and top.cellSpans[i].right == under.cellSpans[i].right)
+    end
+    list:SetColumnFloor("order", { 40, 90, 50, 50 })
+    list:Render({ reagent({ "1", "5", "", "2c" }) })
+    T.eq("order fit: floors given", widths("order"), "40,90,50,50")
+
+    list:Render({ { kind = "cols", text = "Wool", cols = { "1", "2", "3", "4c" }, mark = "vendor" } })
+    T.check("fit: other layouts untouched", list.columnWidths.order == nil and list.columnWidths.entry == nil
+        and list.rows[1].cellSpans[4].width == 84 and list.rows[1].cellSpans[1].width == 36)
+
+    -- A plate without a text is no button at all.
+    local hit = 0
+    local spec = { plate = true, onClick = function() hit = hit + 1 end, tooltip = { { text = "buy" } } }
+    list:Render({ reagent({ "1", "make 1", "", "" }, { colButtons = { [2] = spec } }) })
+    list:Render({ reagent({ "1", "", "", "" }, { colButtons = { [2] = spec } }) })
+    local row = list.rows[1]
+    T.check("empty plate: no plate", not row.colPlates[2].shown)
+    T.check("empty plate: no cell button", not (row.colButtons[2] and row.colButtons[2].shown))
+
+    -- A cut name of a row with an item is the item's tooltip alone.
+    local long = "A Very Long Recipe Name That Cannot Possibly Fit In The Row At All"
+    for _, desc in ipairs({
+        entry(BIG, BIG, BIG, { text = long, itemId = 8170 }),
+        { kind = "picked", text = long, itemId = 8170 },
+        reagent({ "1", "5", HUGE, HUGE }, { text = long, itemId = 8170 }),
+    }) do
+        list:Render({ desc })
+        ui.fire(list.rows[1], "OnEnter")
+        T.check(desc.kind .. " with an item: no second name",
+            ui.tooltip.itemId == 8170 and #ui.tooltip.lines == 0, ui.tooltip:Text())
+    end
+end)
+
+T.section("column titles: natural widths", function()
+    local _, W = loadRows()
+    local titles = W.CreateColumnTitles(CreateFrame("Frame", nil, UIParent), function() end)
+    titles:Set({
+        { key = "name", text = "Recipe", sub = "per craft" },
+        { key = "cost", text = "Cost", width = 10 },
+        { key = "price", text = "Price", sub = "scan 21 Dec 23:50", width = 10 },
+    })
+    local natural = titles:NaturalWidths()
+    -- (the wider of title and line under it, and 6)
+    T.eq("natural: the line under a title", natural.name, 60)
+    T.eq("natural: the title", natural.cost, 30)
+    T.eq("natural: a long line under it", natural.price, 108)
+    titles:Set({ { key = "name", text = "Reagent" } })
+    local again = titles:NaturalWidths()
+    T.check("natural: the columns set last only", again.name == 48 and again.cost == nil and again.price == nil)
 end)
 
 T.finish()

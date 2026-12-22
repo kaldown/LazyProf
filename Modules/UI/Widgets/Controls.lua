@@ -426,6 +426,10 @@ end
 --         sortable  a click calls onClick(key), and it is lit under the mouse
 --         tooltip   lines: the first in white, the others grey and wrapped
 --       the title whose key is sortedKey is gold
+--   titles:NaturalWidths()           { [key] = pixels }: what each column of
+--       the last Set needs for its own title and small line, 6 of air
+--       included (a list's column floors; then give each column its width and
+--       Set again)
 --   titles:Layout(left, top, width)  place it (`top` downwards) from its
 --       parent's top left corner; returns its height: two lines when a column
 --       of the last Set has a `sub`, else one
@@ -434,6 +438,7 @@ end
 local TITLE_LINE = 14              -- a title (sizes: first guesses until a screenshot)
 local TITLE_SUB_LINE = 11          -- the small line under it
 local TITLE_PAD = 3                -- above and below
+local TITLE_AIR = 6                -- left of a column's widest text
 local TITLE_COLOR = { 0.9, 0.9, 0.9 }
 local TITLE_SORTED = { 1, 0.82, 0 }
 local TITLE_SUB_COLOR = { 0.6, 0.6, 0.6 }
@@ -504,6 +509,16 @@ function Widgets.CreateColumnTitles(parent, onClick)
         for i = #columns + 1, #self.cells do
             self.cells[i]:Hide()
         end
+    end
+
+    function titles:NaturalWidths()
+        local widths = {}
+        for i, column in ipairs(self.columns) do
+            local cell = self.cells[i]
+            widths[column.key] = math.ceil(math.max(Widgets.OneLineWidth(cell.text),
+                Widgets.OneLineWidth(cell.sub))) + TITLE_AIR
+        end
+        return widths
     end
 
     function titles:Layout(left, top, width)

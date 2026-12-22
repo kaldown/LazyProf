@@ -51,11 +51,11 @@
 --                right edge, no mark; `indent` counts levels here (0 to 3,
 --                ten pixels each)
 --     "order"    the reagent table with a max price, of a recipe or of an
---                order: Have / Buy / Price / Max price, 36 / 76 / 90 / 90
---                wide (RowListMetrics.ORDER_WIDTHS), up to the right edge, no
---                mark; `indent` counts levels (0 to 3, 14 pixels each); rows
---                are 22 high, never dimmed below alpha 0.55, and a name that
---                is cut is in the tooltip (unless the item's tooltip is)
+--                order: Have / Buy / Price / Max price, up to the right edge,
+--                no mark; the columns are fitted (see "Fitted columns");
+--                `indent` counts levels (0 to 3, 14 pixels each); rows are
+--                22 high, never dimmed below alpha 0.55, and a name that is
+--                cut is in the tooltip (unless the item's tooltip is)
 --   Per cell i: colFonts[i] (font object name of the value), colSubs[i]
 --   (small grey text under the value, may carry colour codes; the row is 30
 --   high when any cell has one, row.colSubs[i]), colChecks[i] (a green tick
@@ -63,7 +63,8 @@
 --   { onClick, tooltip } (the cell is a button: onClick(mouseButton), a
 --   tooltip as `tooltip` above; row.colButtons[i]); with plate = true it is
 --   drawn as one, a small stock button with the cell's text in place of the
---   text (row.colPlates[i]; rightClick as on `button`). goldCol = i: a faint
+--   text (row.colPlates[i]; rightClick as on `button`; no button of either
+--   kind while the cell's text is empty). goldCol = i: a faint
 --   gold ground behind column i over the whole height of the row (row.gold),
 --   so that rows that all have it show one gold band. tag: a small grey plate
 --   after the name (e.g. "make"); the name gives way to it. row.cellSpans[i]
@@ -119,16 +120,17 @@
 --   (two lines; a line under an amount and each line of tags add to it).
 -- "entry" (a recipe of the Profit tab's list): one line, 22 high: icon, text
 --   (the name), mark (true: a small orange dot after the name), suffix (short
---   grey text after that), cells = 3 of { text, color }, right-aligned,
---   RowListMetrics.ENTRY_CELL_WIDTH wide each, the last one ENTRY_EDGE from
---   the right edge (row.cells[i]; a text may be empty). selected = true tints
---   the row gold (row.selected). Only the name is ever cut, and a cut name is
---   the first line of the tooltip, before the caller's `tooltip` lines.
+--   grey text after that), cells = 3 of { text, color }, right-aligned in
+--   fitted columns (see "Fitted columns"), the last one ENTRY_EDGE from the
+--   right edge (row.cells[i]; a text may be empty). selected = true tints the
+--   row gold (row.selected). Only the name is ever cut, and a cut name is the
+--   first line of the tooltip, before the caller's `tooltip` lines (on a row
+--   with an itemId the item's tooltip names it, and nothing is added).
 -- "picked" (a recipe of an order): 26 high: icon, text (the name), tag (a
 --   small grey plate after it), sub (an orange second line; the row grows
 --   with it), stepper = { value, step, onChange } (row.stepper, a
 --   Widgets.CreateStepper), action = { text, onClick } (a text button at the
---   right end, row.action). A cut name is in the tooltip. A render takes the
+--   right end, row.action). A cut name is in the tooltip, as on "entry". A render takes the
 --   keyboard from the stepper's box: a caller that draws again while the
 --   player may be typing reads row.stepper:Typing() before Render and calls
 --   ResumeTyping on the recipe's row after it.
@@ -138,6 +140,19 @@
 --   columns, with a thin line under it), layout (default "profit"). Height
 --   44 at least.
 -- "sep": a thin line.
+--
+-- Fitted columns ("entry" rows, and "cols" rows of layout "order"): all rows
+-- of one kind in a render share their column widths. A column is the widest
+-- thing in it (a cell's text with its coins, the line under it, a tick's
+-- room, a plate's button) and 6 pixels of air, and never under its floor.
+--   list:SetColumnFloor("entry", { w1, w2, w3 })      kept until set again;
+--   list:SetColumnFloor("order", { w1, w2, w3, w4 })  what the caller's titles
+--       need. Never set: RowListMetrics.ENTRY_FLOORS (56 each) and
+--       ORDER_FLOORS (36 / 56 / 60 / 60)
+--   list.columnWidths = { entry = { w1, w2, w3 }, order = { w1, w2, w3, w4 } }
+--       what the last render used; nil for a kind it did not draw
+-- The name has all that is left. The columns are never narrowed for it, not
+-- even under RowListMetrics.NAME_FLOOR: a figure is never cut.
 --
 -- Cards and the rail (any kind): neighbouring rows with the same `card` value
 -- share one bordered frame (Widgets.CreateBox, style `cardStyle` of the
@@ -259,8 +274,8 @@ local QUESTION_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 -- The recipe list, the order's reagent table and its recipes (first guesses
 -- until a screenshot).
 local ENTRY_ICON = 16
-local ENTRY_CELL_WIDTH = 96    -- "8888g 88s 88c" with coin icons
-local ENTRY_NAME_GAP = 4       -- between the name (or its suffix) and the cells
+local FIT_PAD = 6              -- the air a fitted column keeps left of its widest
+local NAME_FLOOR = 60          -- the least a name is meant to have (the columns win)
 local SUFFIX_GAP = 4
 local MARK_SIZE = 6
 local MARK_GAP = 3
@@ -302,9 +317,11 @@ Widgets.RowListMetrics.COL_NUMBER_WIDTH = COL_NUMBER_WIDTH
 local MAX_COLUMNS = 4
 local REAGENT_WIDTHS = { COL_NUMBER_WIDTH, COL_NUMBER_WIDTH, COL_NUMBER_WIDTH, COL_COST_WIDTH }
 local DEFAULT_LAYOUT = { widths = REAGENT_WIDTHS, trailing = COL_MARK_WIDTH, mark = true }
-local ORDER_WIDTHS = { COL_NUMBER_WIDTH, 76, 90, 90 }
-Widgets.RowListMetrics.ORDER_WIDTHS = ORDER_WIDTHS
-Widgets.RowListMetrics.ENTRY_CELL_WIDTH = ENTRY_CELL_WIDTH
+local ENTRY_FLOORS = { 56, 56, 56 }
+local ORDER_FLOORS = { COL_NUMBER_WIDTH, 56, 60, 60 }
+Widgets.RowListMetrics.ENTRY_FLOORS = ENTRY_FLOORS
+Widgets.RowListMetrics.ORDER_FLOORS = ORDER_FLOORS
+Widgets.RowListMetrics.NAME_FLOOR = NAME_FLOOR
 Widgets.RowListMetrics.ENTRY_EDGE = COL_EDGE
 -- "profit": the Profit tab's reagent table - Have (a number, room for a
 -- tick), Today (an amount), buying all and only this one missing (amounts to
@@ -315,8 +332,8 @@ local MAX_INDENT_LEVEL = 3
 local LAYOUTS = {
     nomark = { widths = REAGENT_WIDTHS, trailing = COL_EDGE },
     profit = { widths = PROFIT_WIDTHS, trailing = COL_EDGE, indentStep = 10 },
-    order = { widths = ORDER_WIDTHS, trailing = COL_EDGE, indentStep = 14, height = 22, minAlpha = 0.55,
-        nameTooltip = true },
+    order = { widths = ORDER_FLOORS, fit = "order", trailing = COL_EDGE, indentStep = 14, height = 22,
+        minAlpha = 0.55, nameTooltip = true },
 }
 
 local function Font(name)
@@ -394,8 +411,10 @@ local function SetRowScripts(row, desc)
     end)
 end
 
--- A name that did not fit goes first into the row's tooltip.
+-- A name that did not fit goes first into the row's tooltip, unless the
+-- item's own tooltip is there to name it.
 local function NameInTooltip(row, desc, name)
+    if desc.itemId then return end
     local lines = desc.tooltip or {}
     if lines[1] and (lines[1].text or lines[1][1]) == name then return end
     local all = { { text = name } }
@@ -875,7 +894,7 @@ KINDS.cols = {
         end
         local header = desc.header
         local layout = LAYOUTS[desc.layout] or DEFAULT_LAYOUT
-        local widths = layout.widths
+        local widths = layout.fit and row.rowList.columnWidths[layout.fit] or layout.widths
         -- Columns from the right edge inwards. The text ends where the
         -- first column with something in it begins. A ticked cell keeps
         -- the tick's room right of its number; a line under a value lifts
@@ -924,7 +943,9 @@ KINDS.cols = {
                 row.cellSpans[i] = { right = right, width = widths[i] }
                 local spec = desc.colButtons and desc.colButtons[i]
                 local plate = row.colPlates[i]
-                if spec and spec.plate and value ~= "" then
+                -- (A plate without a text is no button at all.)
+                if spec and spec.plate and value == "" then spec = nil end
+                if spec and spec.plate then
                     -- The cell's text on a small stock button.
                     if not plate then
                         plate = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
@@ -1033,7 +1054,7 @@ KINDS.cols = {
             row.text:SetWidth(0)
             row.text:SetPoint("RIGHT", row, "RIGHT", -textEnd - 2, 0)
         end
-        if layout.nameTooltip and not desc.itemId and Widgets.OneLineWidth(row.text) > nameRoom then
+        if layout.nameTooltip and Widgets.OneLineWidth(row.text) > nameRoom then
             NameInTooltip(row, desc, desc.text)
         end
         if not layout.mark then
@@ -1662,15 +1683,16 @@ KINDS.entry = {
         else
             row.icon:Hide()
         end
+        local widths = row.rowList.columnWidths.entry
         local right = COL_EDGE
         for i = #row.cells, 1, -1 do
             local cell, spec = row.cells[i], desc.cells and desc.cells[i]
             cell:ClearAllPoints()
-            cell:SetWidth(ENTRY_CELL_WIDTH)
+            cell:SetWidth(widths[i])
             cell:SetPoint("RIGHT", row, "RIGHT", -right, 0)
             cell:SetText(Coins(spec and spec.text or ""))
             SetColor(cell, spec and spec.color, { 1, 1, 1 })
-            right = right + ENTRY_CELL_WIDTH
+            right = right + widths[i]
         end
         local suffixW = 0
         row.suffix:SetText(Coins(desc.suffix or ""))
@@ -1679,7 +1701,7 @@ KINDS.entry = {
             row.suffix:SetWidth(suffixW)
         end
         -- The name takes what the mark, the suffix and the cells leave.
-        local room = width - x - right - ENTRY_NAME_GAP
+        local room = width - x - right
             - (desc.mark and MARK_GAP + MARK_SIZE or 0)
             - (suffixW > 0 and SUFFIX_GAP + suffixW or 0)
         row.text:SetText(Coins(desc.text or ""))
@@ -1828,12 +1850,80 @@ KINDS.sep = {
 local RowList = {}
 RowList.__index = RowList
 
+-- Fitted columns (see the header): what the descriptors put in them, measured
+-- as it is drawn, on the list's one hidden font string.
+
+local function TextWidth(list, text, font)
+    if not text or text == "" then return 0 end
+    list.measure:SetFontObject(Font(font))
+    list.measure:SetText(Coins(text))
+    return math.ceil(Widgets.OneLineWidth(list.measure))
+end
+
+local function EntryCellWidth(list, desc, i)
+    local spec = desc.cells and desc.cells[i]
+    return TextWidth(list, spec and spec.text, Widgets.Fonts.body)
+end
+
+local function OrderCellWidth(list, desc, i)
+    local text = desc.cols and desc.cols[i]
+    local font = desc.colFonts and desc.colFonts[i]
+        or (desc.header and "GameFontNormalSmall" or "GameFontHighlightSmall")
+    local width = TextWidth(list, text, font)
+    local button = desc.colButtons and desc.colButtons[i]
+    if button and button.plate and width > 0 then width = width + PLATE_PAD end
+    if desc.colChecks and desc.colChecks[i] then width = width + COL_CHECK_ROOM end
+    return math.max(width, TextWidth(list, desc.colSubs and desc.colSubs[i], "GameFontDisableSmall"))
+end
+
+local FITS = {
+    entry = { floors = ENTRY_FLOORS, measure = EntryCellWidth },
+    order = { floors = ORDER_FLOORS, measure = OrderCellWidth },
+}
+
+local function FitName(desc)
+    if desc.kind == "entry" then return "entry" end
+    local layout = desc.kind == "cols" and LAYOUTS[desc.layout]
+    return layout and layout.fit
+end
+
+local function FitColumns(list, descriptors)
+    local fitted = {}
+    for _, desc in ipairs(descriptors) do
+        local name = FitName(desc)
+        if name then
+            local fit = FITS[name]
+            local floors = list.floors[name] or fit.floors
+            local widths = fitted[name]
+            if not widths then
+                widths = {}
+                for i = 1, #fit.floors do widths[i] = floors[i] or fit.floors[i] end
+                fitted[name] = widths
+            end
+            for i = 1, #widths do
+                local need = fit.measure(list, desc, i)
+                if need > 0 then widths[i] = math.max(widths[i], need + FIT_PAD) end
+            end
+        end
+    end
+    return fitted
+end
+
+-- The least widths of the fitted columns of `name` ("entry" or "order").
+function RowList:SetColumnFloor(name, widths)
+    local kept = {}
+    for i, width in ipairs(widths) do kept[i] = width end
+    self.floors[name] = kept
+end
+
 function Widgets.CreateRowList(parent, name)
-    local list = setmetatable({ rows = {}, pools = {} }, RowList)
+    local list = setmetatable({ rows = {}, pools = {}, floors = {}, columnWidths = {} }, RowList)
     list.frame = CreateFrame("ScrollFrame", name, parent, "UIPanelScrollFrameTemplate")
     list.content = CreateFrame("Frame", nil, list.frame)
     list.content:SetSize(100, 100)
     list.frame:SetScrollChild(list.content)
+    list.measure = list.content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    list.measure:Hide()
     -- The bar may hide while nothing scrolls (see the header). Both the bar
     -- and the stock handler are looked up first: without them the bar stays
     -- as the template made it.
@@ -1934,6 +2024,8 @@ function RowList:Render(descriptors, toTop)
     self.badgePool:ReleaseAll()
     self.rows = {}
     self.cards = {}
+    -- (Before any row: the rows of a kind share their columns.)
+    self.columnWidths = FitColumns(self, descriptors)
     local railX = 0
     for _, desc in ipairs(descriptors) do
         if desc.badge then railX = RAIL_WIDTH break end
