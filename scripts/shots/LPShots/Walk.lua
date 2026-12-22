@@ -389,6 +389,7 @@ local function PutProfitSettingsBack(self)
     if type(profit) ~= "table" or not before.profit then return end
     local changed = profit.mode ~= before.profit.mode
     profit.mode, profit.sort, profit.minLeave = before.profit.mode, before.profit.sort, before.profit.minLeave
+    profit.reversed = before.profit.reversed
     if changed and addon.Profit and addon.Profit.Invalidate then addon.Profit:Invalidate() end
 end
 
@@ -1112,7 +1113,7 @@ local function Describe(self)
         local profit = self.addon.db.profile.profit or {}
         Add(self, "profit head: sell to=" .. tostring(profit.mode) .. " | min profit="
             .. string.format("%sg %ss %sc", head.minBox.gold:GetText(), head.minBox.silver:GetText(),
-                head.minBox.copper:GetText()) .. " | order=" .. tostring(profit.sort))
+                head.minBox.copper:GetText()) .. " | order=" .. tostring(profit.sort) .. (profit.reversed and " reversed" or ""))
         local view = self.addon.ProfitView
         local sorted = view and select(2, view.Columns(profit.mode, profit.sort))
         Add(self, "profit titles:", titles(head.titles, sorted))
@@ -1502,6 +1503,7 @@ function Walk:Start(opts)
         profitUis = ProfitUiSnapshot(window),
         profit = type(addon.db.profile.profit) == "table"
             and { mode = addon.db.profile.profit.mode, sort = addon.db.profile.profit.sort,
+                reversed = addon.db.profile.profit.reversed,
                 minLeave = addon.db.profile.profit.minLeave } or nil,
         advanced = addon.db.profile.showAdvanced,
         expanded = Copy(window.expanded),

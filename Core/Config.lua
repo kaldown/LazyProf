@@ -6,7 +6,8 @@ local Constants = LazyProf.Constants
 LazyProf.defaults = {
     profile = {
         -- Craft for profit: a craft must leave at least minLeave copper; sell to vendor | auction
-        -- sort: the column the list is ordered by, cost | sale | profit | unsold
+        -- sort: the column the list is ordered by, cost | sale | profit | unsold;
+        -- reversed (true | nil): the other way round than that column starts
         profit = { minLeave = 1000, mode = "vendor", sort = "profit" },
         -- Pathfinding
         strategy = Constants.STRATEGY.CHEAPEST,

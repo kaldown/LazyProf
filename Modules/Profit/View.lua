@@ -14,11 +14,13 @@
 --       list); nil rows when nothing stands above the list.
 --   V.Unsold(row) -> vendorS - C: what a craft leaves when it does not sell at auction
 --   V.AuctionTip() -> text   what selling at auction counts, for that button's tooltip
---   V.Columns(mode, sort) -> columns, sortShown      for CreateColumnTitles, without widths
+--   V.Columns(mode, sort, reversed) -> columns, sortShown, "up" | "down"
+--       for CreateColumnTitles, without widths; "up": the lowest first
 --       { key, text, sub, sortable }; keys name, cost, sale, profit (vendor) or name, cost,
---       profit, unsold (auction). A sort the mode has no column for shows as profit.
+--       profit, unsold (auction). A sort the mode has no column for shows as profit,
+--       and then `reversed` (the other way round than the column starts) does not count.
 --   V.List(state, prefs, ui) -> rows, firstId        state as Profit:TabState gives it;
---       prefs = { sort, mode } (mode only when head.mode says none)
+--       prefs = { sort, reversed, mode } (mode only when head.mode says none)
 --       ui = { sel, folds = { cheaper, never, unjudged }, order, icon(itemId),
 --       names(itemId) (else head.names), onRow(recipeId), onFold(name of a fold) }
 --       Min profit (head.minLeave) filters: on top only the recipes that leave it today
@@ -36,7 +38,8 @@
 --       nothing on top, a recipe judged and nothing loading, a grey `line` row (note =
 --       "none") stands first and says so.
 --       The recipes on top and those of each fold are sorted on their own. Cost: lowest
---       first; the others highest first; then the higher `leaves`, name, id; a sale price
+--       first; the others highest first (prefs.reversed: the other way round); then the
+--       higher `leaves`, name, id; a sale price
 --       two sources disagree on last. firstId: the first recipe drawn, on top or in a
 --       fold, nil when none is.
 --   V.ScanText(scan) -> "21 Dec 23:50" | "21 Dec" | "TSM" | "no scan"   (head.scan)
@@ -208,12 +211,14 @@ local function Copied(columns)
     return out
 end
 
-function V.Columns(mode, sort)
+function V.Columns(mode, sort, reversed)
     local columns, shown = Copied(COLUMNS[mode] or COLUMNS.vendor), "profit"
     for _, column in ipairs(columns) do
         if column.sortable and column.key == sort then shown = sort end
     end
-    return columns, shown
+    local up = shown == "cost"
+    if reversed and shown == sort then up = not up end
+    return columns, shown, up and "up" or "down"
 end
 
 -- Days and times ----------------------------------------------------------------
@@ -499,19 +504,22 @@ end
 
 -- The list ------------------------------------------------------------------------
 
-local function SortValue(row, sort)   -- the higher one goes first
-    if sort == "cost" then return -row.C end
+local function SortValue(row, sort)
+    if sort == "cost" then return row.C end
     if sort == "sale" then return row.S end
     if sort == "unsold" then return V.Unsold(row) end
     return row.leaves
 end
 
-local function InOrderOf(sort)
+local function InOrderOf(sort, direction)
     return function(a, b)
         local da, db = Disputed(a), Disputed(b)
         if da ~= db then return db end
         local va, vb = SortValue(a, sort), SortValue(b, sort)
-        if va ~= vb then return va > vb end
+        if va ~= vb then
+            if direction == "up" then return va < vb end
+            return va > vb
+        end
         if a.leaves ~= b.leaves then return a.leaves > b.leaves end
         return ByName(a, b)
     end
@@ -520,7 +528,7 @@ end
 -- The rows by where they stand in the list, each part in its order: `top`, and the folds
 -- `cheaper`, `never` and `unjudged`. The engine's groups decide, but for a "falls" row
 -- that the panel would call out of reach.
-local function Sections(state, sort)
+local function Sections(state, sort, direction)
     local parts = { top = {}, cheaper = {}, never = {}, unjudged = {} }
     for _, row in ipairs(state.result and state.result.rows or {}) do
         local name = "never"
@@ -535,7 +543,7 @@ local function Sections(state, sort)
         part[#part + 1] = row
     end
     for name, part in pairs(parts) do
-        table.sort(part, name == "unjudged" and ByName or InOrderOf(sort))
+        table.sort(part, name == "unjudged" and ByName or InOrderOf(sort, direction))
     end
     return parts
 end
@@ -580,7 +588,7 @@ function V.List(state, prefs, ui)
     if state.kind ~= "ok" then return {}, nil end
     local head = state.head or {}
     local mode, Z = head.mode or prefs.mode or "vendor", head.minLeave or 0
-    local _, sort = V.Columns(mode, prefs.sort)
+    local _, sort, direction = V.Columns(mode, prefs.sort, prefs.reversed)
     local ctx = { nameOf = ui.names or head.names, scan = head.scan, stock = state.stock,
         mode = mode, minLeave = Z }
     local ordered = {}
@@ -616,7 +624,7 @@ function V.List(state, prefs, ui)
         if open then for _, row in ipairs(rows) do Recipe(row) end end
     end
 
-    local parts = Sections(state, sort)
+    local parts = Sections(state, sort, direction)
     local nothing = #parts.top == 0
     if nothing and #parts.cheaper + #parts.never > 0 and (head.loading or 0) == 0 then
         local line = Line(NothingText(mode, Z, #parts.cheaper > 0))

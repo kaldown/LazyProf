@@ -211,6 +211,11 @@ T.section("columns", function()
         local _, shown = V.Columns(c[1], c[2])
         T.eq("columns: " .. c[1] .. " has no " .. tostring(c[2]), shown, "profit")
     end
+    local function Way(mode, sort, reversed) return (select(3, V.Columns(mode, sort, reversed))) end
+    T.eq("columns: which way each goes", Way("vendor", "cost") .. " " .. Way("vendor", "sale") .. " " .. Way("vendor", "profit"),
+        "up down down")
+    T.eq("columns: reversed", Way("vendor", "cost", true) .. " " .. Way("vendor", "profit", true), "down up")
+    T.eq("columns: reversed counts only for its own column", Way("auction", "sale", true), "down")
 end)
 
 T.section("list: vendor", function()
@@ -254,6 +259,9 @@ T.section("list: sorted", function()
     T.eq("sort: profit, then name", Order(V.List(state, { sort = "profit" }, {})), "C A B D")
     T.eq("sort: cost, lowest first", Order(V.List(state, { sort = "cost" }, {})), "D A B C")
     T.eq("sort: what the vendor pays", Order(V.List(state, { sort = "sale" }, {})), "C A B D")
+    T.eq("sort: profit reversed", Order(V.List(state, { sort = "profit", reversed = true }, {})), "D A B C")
+    T.eq("sort: cost reversed", Order(V.List(state, { sort = "cost", reversed = true }, {})), "C A B D")
+    T.eq("sort: one the mode has no column for, reversed", Order(V.List(state, { sort = "unsold", reversed = true }, {})), "C A B D")
     T.eq("sort: one the mode has no column for", Order(V.List(state, { sort = "unsold" }, {})), "C A B D")
 
     state = HandState("auction", {
@@ -261,6 +269,7 @@ T.section("list: sorted", function()
         { "Sure", 1200, 800, 2000 }, { "Same", 1200, 900, 2100 } })
     state.result.rows[4].saleInfo = nil
     T.eq("sort: disputed last by profit", Order(V.List(state, { sort = "profit" }, {})), "B A Same Sure Disputed")
+    T.check("sort: disputed last reversed too", Order(V.List(state, { sort = "profit", reversed = true }, {})):find("Disputed$") ~= nil)
     T.eq("sort: disputed last by cost", Order(V.List(state, { sort = "cost" }, {})), "Sure Same B A Disputed")
     local list = V.List(state, { sort = "unsold" }, {})
     T.eq("sort: unsold", Order(list), "Same Sure A B Disputed")

@@ -63,7 +63,7 @@
 --                                recipes are judged when the typing rests (TYPING_REST), or
 --                                before OnButton acts
 --   CommitPrice(window, itemId, text)   ProfitPrices:SetYours; empty clears it
---   OnSort(window, key)          profile.profit.sort
+--   OnSort(window, key)          profile.profit.sort; the title it is sorted by again: .reversed
 --   OnRow(window, id)            the list scrolls as far as the recipe needs to show
 --   OnFold(window, name)         the opposite of what the fold shows, for the session
 --   OnPrice(window, itemId, desc)
@@ -416,7 +416,7 @@ function ProfitTab:Rows(window, profKey)
     local ui = self:UseProfession(window, profKey)
     local state = LazyProf.Profit:TabState(profKey)
     local settings = Settings()
-    local prefs = { sort = settings.sort, mode = settings.mode or "vendor" }
+    local prefs = { sort = settings.sort, reversed = settings.reversed, mode = settings.mode or "vendor" }
     window.profitState, window.profitPrefs = state, prefs
     window.profitHeadShown = state.kind == "ok"
 
@@ -430,8 +430,8 @@ function ProfitTab:Rows(window, profKey)
 
     head.sell:SetSelected(prefs.mode)
     head.minBox:SetCopper(settings.minLeave or 0)
-    local columns, sorted = V.Columns(state.head.mode or prefs.mode, prefs.sort)
-    head.titles:Set(columns, sorted)
+    local columns, sorted, direction = V.Columns(state.head.mode or prefs.mode, prefs.sort, prefs.reversed)
+    head.titles:Set(columns, sorted, direction)
     local natural, floor = head.titles:NaturalWidths(), {}
     for i = 2, #columns do floor[i - 1] = natural[columns[i].key] end
     window.list:SetColumnFloor("entry", floor)
@@ -685,7 +685,12 @@ end
 
 function ProfitTab:OnSort(window, key)
     DropPriceError(window)
-    Settings().sort = key
+    local settings = Settings()
+    local mode = settings.mode or "vendor"
+    local _, shown, direction = LazyProf.ProfitView.Columns(mode, settings.sort, settings.reversed)
+    local _, _, starts = LazyProf.ProfitView.Columns(mode, key)
+    settings.reversed = key == shown and direction == starts or nil   -- the same title again: the other way round
+    settings.sort = key
     Redraw(window)
 end
 

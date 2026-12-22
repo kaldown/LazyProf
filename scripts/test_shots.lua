@@ -1632,12 +1632,14 @@ T.section("when a redraw fails the settings are back all the same", function()
     env.walk:Start({})
     T.check("fixture: stopped at the auction scene", driveTo(env, "profit-auction"))
     env.addon.db.profile.profit.sort = "cost"     -- (both settings changed when it stops)
+    env.addon.db.profile.profit.reversed = true
     env.window.Render = function() error("boom") end
     env.window.RenderTab = function() error("boom") end
     env.ui.event("PLAYER_REGEN_DISABLED")
     T.check("the walk stopped", not env.walk.running)
     T.eq("Sell to is back", env.addon.db.profile.profit.mode, "vendor")
     T.eq("the order is back", env.addon.db.profile.profit.sort, "profit")
+    T.eq("the way it goes too", env.addon.db.profile.profit.reversed, nil)
     T.eq("the choice of tab is back", env.window.chosenTab, "path")
     T.eq("the remembered tab is back", env.addon.CharStore:Get().lastTab, "shopping")
     T.check("the report says a step failed", report(_G.LPShotsDB.run):find("restore failed", 1, true) ~= nil)

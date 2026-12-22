@@ -463,7 +463,7 @@ function Widgets.CreateStepper(parent, onChange)
 end
 
 -- The titles over a table, in one frame without rows. Returns the frame, with:
---   titles:Set(columns, sortedKey)   columns, left to right:
+--   titles:Set(columns, sortedKey, direction)   columns, left to right:
 --       { key, text, sub, width, sortable, tooltip }
 --         sub       a small grey line under the title
 --         width     the column's width, the air between columns included; the
@@ -471,7 +471,8 @@ end
 --                   others are right-aligned
 --         sortable  a click calls onClick(key), and it is lit under the mouse
 --         tooltip   lines: the first in white, the others grey and wrapped
---       the title whose key is sortedKey is gold
+--       the title whose key is sortedKey is gold; direction "up" | "down": with an
+--       arrow over it (in the room of the second line, so no column gets wider)
 --   titles:NaturalWidths()           { [key] = pixels }: what each column of
 --       the last Set needs for its own title and small line, 6 of air
 --       included (a list's column floors; then give each column its width and
@@ -479,13 +480,15 @@ end
 --   titles:Layout(left, top, width)  place it (`top` downwards) from its
 --       parent's top left corner; returns its height: two lines when a column
 --       of the last Set has a `sub`, else one
---   titles.cells[i]   { text, sub, hover } of column i
+--   titles.cells[i]   { text, sub, hover, arrow } of column i
 -- A title is not cut: one wider than its column reaches over to the left, the
 -- first one to the right.
 local TITLE_LINE = 14              -- a title (sizes: first guesses until a screenshot)
 local TITLE_SUB_LINE = 11          -- the small line under it
 local TITLE_PAD = 3                -- above and below
 local TITLE_AIR = 6                -- left of a column's widest text
+local TITLE_ARROW = 12             -- the arrow over the title the table is sorted by
+local TITLE_ARROWS = { up = "Interface\\Buttons\\Arrow-Up-Up", down = "Interface\\Buttons\\Arrow-Down-Up" }
 local TITLE_COLOR = { 0.9, 0.9, 0.9 }
 local TITLE_SORTED = { 1, 0.82, 0 }
 local TITLE_SUB_COLOR = { 0.6, 0.6, 0.6 }
@@ -506,6 +509,10 @@ local function TitleCell(titles, index, onClick)
     end
     cell.sub:SetPoint("BOTTOM" .. side, cell, "BOTTOM" .. side, 0, TITLE_PAD)
     cell.sub:SetTextColor(TITLE_SUB_COLOR[1], TITLE_SUB_COLOR[2], TITLE_SUB_COLOR[3])
+    cell.arrow = cell:CreateTexture(nil, "OVERLAY")
+    cell.arrow:SetSize(TITLE_ARROW, TITLE_ARROW)
+    cell.arrow:SetPoint("BOTTOM" .. side, cell.text, "TOP" .. side, 0, 0)
+    cell.arrow:Hide()
     cell:SetScript("OnClick", function(self)
         if not self.column.sortable then return end
         Sound("IG_MAINMENU_OPTION_CHECKBOX_ON")
@@ -534,14 +541,17 @@ function Widgets.CreateColumnTitles(parent, onClick)
     local titles = CreateFrame("Frame", nil, parent)
     titles.cells, titles.columns = {}, {}
 
-    function titles:Set(columns, sortedKey)
-        self.columns = columns
+    function titles:Set(columns, sortedKey, direction)
+        self.columns, self.hasArrow = columns, TITLE_ARROWS[direction] ~= nil
         for i, column in ipairs(columns) do
             local cell = TitleCell(self, i, onClick)
             cell.column = column
             cell:EnableMouse((column.sortable or column.tooltip) and true or false)
             if not column.sortable then cell.hover:Hide() end
-            local color = (sortedKey ~= nil and column.key == sortedKey) and TITLE_SORTED or TITLE_COLOR
+            local sorted = sortedKey ~= nil and column.key == sortedKey
+            local color = sorted and TITLE_SORTED or TITLE_COLOR
+            cell.arrow:SetShown(sorted and self.hasArrow)
+            if sorted and self.hasArrow then cell.arrow:SetTexture(TITLE_ARROWS[direction]) end
             cell.text:SetText(column.text)
             cell.text:SetTextColor(color[1], color[2], color[3])
             cell.sub:SetText(column.sub or "")
@@ -571,7 +581,7 @@ function Widgets.CreateColumnTitles(parent, onClick)
     function titles:Layout(left, top, width)
         local height, rest = TITLE_LINE + 2 * TITLE_PAD, width
         for i, column in ipairs(self.columns) do
-            if column.sub then height = TITLE_LINE + TITLE_SUB_LINE + 2 * TITLE_PAD end
+            if column.sub or self.hasArrow then height = TITLE_LINE + TITLE_SUB_LINE + 2 * TITLE_PAD end
             if i > 1 then rest = rest - column.width end
         end
         self:ClearAllPoints()

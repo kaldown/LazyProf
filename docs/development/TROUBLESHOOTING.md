@@ -365,7 +365,7 @@ Profit where that was Crafts.
 | `Min profit` | The amount one craft must leave. It filters the list and sets every max price. Three boxes: gold, silver, copper. What is written counts when the typing rests, without Enter; an empty box is 0. |
 
 **The list:** one row per recipe with what a craft costs, what it sells for and its profit. Click
-a column title to sort by it; click a row to choose the recipe. On top stand only the recipes that
+a column title to sort by it, again to turn the order around (the arrow over the title shows the way); click a row to choose the recipe. On top stand only the recipes that
 leave at least `Min profit` at the prices shown. A recipe that is in your order carries its number,
 such as `x50`. The other recipes are in up to three folds under them; click a fold's line to open
 or close it (a fold with nothing in it is not drawn):
