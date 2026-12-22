@@ -211,6 +211,33 @@ local function enter(ui, box, text)
     ui.fire(box, "OnEnterPressed")
 end
 
+-- The rectangle of a region from its anchors: left, top, right, bottom, downwards from
+-- the window's top left corner.
+local function Rect(region, frame)
+    if region == frame then return 0, 0, frame.width, frame.height end
+    local left, right, top, bottom, midX, midY
+    for _, point in ipairs(region.points) do
+        local at, to, toAt, x, y = point[1], point[2], point[3], point[4], point[5]
+        if type(to) ~= "table" then to, toAt, x, y = region.parent, at, to, toAt end
+        local l, t, r, b = Rect(to, frame)
+        if at == "ALL" then return l, t, r, b end
+        toAt, x, y = toAt or at, x or 0, y or 0
+        local px = toAt:find("LEFT") and l or toAt:find("RIGHT") and r or (l + r) / 2
+        local py = toAt:find("TOP") and t or toAt:find("BOTTOM") and b or (t + b) / 2
+        px, py = px + x, py - y
+        if at:find("LEFT") then left = px elseif at:find("RIGHT") then right = px else midX = px end
+        if at:find("TOP") then top = py elseif at:find("BOTTOM") then bottom = py else midY = py end
+    end
+    if #region.points == 0 then left, top = Rect(region.parent, frame) end   -- a scrolled list's content
+    local width, height = region.width or 0, region.height or 0
+    if region.kind == "FontString" and height == 0 then height = 12 end
+    if not left then left = right and right - width or midX - width / 2 end
+    if not right then right = left + width end
+    if not top then top = bottom and bottom - height or midY - height / 2 end
+    if not bottom then bottom = top + height end
+    return left, top, right, bottom
+end
+
 T.section("as it opens", function()
     local env = load()
     local window, head, panel = env.window, env.window.profitHead, env.window.profitPanel
@@ -506,6 +533,107 @@ T.section("make or buy", function()
     T.eq("nothing judged", env.judges, judged)
 end)
 
+-- The game changed the recipe since it was put into the order.
+local function alterSavedPlan(env)
+    local node = env.addon.CharStore:Profession("tailoring").profitOrder.picks[1].plan.nodes[1]
+    node.n = node.n + 1
+    env.window:Render()
+end
+
+T.section("make or buy of a changed recipe in the order", function()
+    local env = load()
+    env.prices = { [8172] = Today(990) }
+    env.addon.Profit:Invalidate()
+    local window = env.window
+    window:Render()
+    local function way() return plain(reagent(window, "Cured Thick Hide").desc.cols[2]) end
+    press(env)
+    alterSavedPlan(env)
+    T.eq("changed: new max prices to take", button(window) .. ", " .. way(), "Update max prices, make 2")
+    window.profitUi.ways[8172] = "buy"     -- left from another recipe
+    window:Render()
+    T.eq("the order's way, not the session's", way(), "make 2")
+    env.ui.fire(reagent(window, "Cured Thick Hide").colPlates[2], "OnClick", "LeftButton")
+    T.eq("switched: the order has it", way() .. " " .. tostring(order(env).ways[8172]), "buy 2 buy")
+    T.eq("nothing of it in the session", window.profitUi.ways[8172], nil)
+    press(env)
+    T.eq("updated: in the order", button(window), "In Shopping (off)")
+    T.eq("the way confirmed is the way kept", way() .. " " .. tostring(order(env).ways[8172]), "buy 2 buy")
+    T.eq("still nothing in the session", window.profitUi.ways[8172], nil)
+end)
+
+T.section("adding keeps the session's ways of items the recipe does not use", function()
+    local env = load()
+    local window = env.window
+    press(env)                                         -- the leggings, with the hide's way
+    env.addon.ProfitOrder:SetWay("tailoring", 77, "make")
+    window.profitUi.ways = { [77] = "buy", [8172] = "make", [8171] = "buy" }
+    choose(env, "Wild Leather Vest")
+    press(env)
+    T.eq("two in the order", #order(env).picks, 2)
+    T.eq("another item's way stays", window.profitUi.ways[77], "buy")
+    T.eq("its own reagent's goes", window.profitUi.ways[8172], nil)
+    T.eq("a material's of it too", window.profitUi.ways[8171], nil)
+end)
+
+T.section("the clicked recipe stays in view", function()
+    local env = load()
+    local window = env.window
+    RECIPES[9300] = Rec(9300, "Second Coat", 9400, { { 4304, 16 }, { 8153, 2 }, { 8172, 2 },
+        { 9101, 1 }, { 9102, 1 }, { 9103, 3 }, { 9104, 3 }, { 9105, 3 }, { 9106, 3 } })
+    SELL[9400] = SELL[9203] + 100                      -- right above the other coat
+    env.judge = { COAT, 9300 }
+    for i = 1, 8 do
+        RECIPES[9300 + i] = Rec(9300 + i, "Belt " .. i, 9400 + i, { { 9101, 1 } })
+        SELL[9400 + i] = 30000 + i
+        env.judge[#env.judge + 1] = 9300 + i
+    end
+    env.addon.Profit:Invalidate()
+    window.frame:SetSize(460, 660)
+    window:Render()
+    env.addon.ProfitTab:OnRow(window, 9301)            -- one reagent: the list is long
+    local frame = window.list.frame
+    local function height()
+        local _, top, _, bottom = Rect(frame, window.frame)
+        return bottom - top
+    end
+    -- the chosen row within the list, in pixels from the list's top
+    local function place()
+        for _, row in ipairs(window.list.rows) do
+            if row.desc.selected then
+                local top = -row.points[1][5] - frame:GetVerticalScroll()
+                return top, top + row.height
+            end
+        end
+    end
+    frame:SetVerticalScroll(0)
+    local name = RECIPES[COAT].name
+    local row = recipeRow(window, name)
+    local before = height()
+    T.check("fixture: the row is in the visible part", -row.points[1][5] + row.height <= before)
+    choose(env, name)
+    T.check("fixture: the list got shorter than that", height() < -recipeRow(window, name).points[1][5] + 22,
+        before .. " to " .. height())
+    local top, bottom = place()
+    T.eq("scrolled just so far that it shows", bottom, height())
+    T.check("whole", top >= 0)
+    T.check("the scroll bar goes that far", frame.ScrollBar.max >= frame:GetVerticalScroll())
+    frame:SetVerticalScroll(3)
+    window:Render()
+    T.eq("a redraw does not move the list", frame:GetVerticalScroll(), 3)
+    local other = recipeRow(window, "Second Coat")
+    local at = window.list.content.height - height() - 5    -- nearly at the end
+    frame:SetVerticalScroll(at)
+    T.check("fixture: in view there", -other.points[1][5] >= at and -other.points[1][5] + 22 <= at + height())
+    choose(env, "Second Coat")
+    T.eq("a recipe in view: no scroll", frame:GetVerticalScroll(), at)
+    choose(env, "Belt 7")
+    T.eq("a list that fits stands at its top", frame:GetVerticalScroll(), 0)
+    frame:SetVerticalScroll(30)
+    env.addon.ProfitTab:OnRow(window, 9308)            -- the first row, above the visible part
+    T.eq("above: up to its top", (place()), 0)
+end)
+
 T.section("a price of your own", function()
     local env = load()
     local window, panel = env.window, env.window.profitPanel
@@ -525,8 +653,36 @@ T.section("a price of your own", function()
     local _, at = reagent(window, "Thick Leather")
     local line = panel.list.rows[at + 1].desc
     T.eq("a red line under the item", line.kind .. " " .. line.text, "line a price must be more than 0c")
+    local function refused()
+        for _, row in ipairs(panel.list.rows) do if row.desc.kind == "line" then return true end end
+        return false
+    end
     window:Render()
-    T.check("gone at the next redraw", panel.list.rows[at + 1].desc.kind ~= "line")
+    env.addon.Profit:Invalidate()
+    window:RenderTab()
+    T.check("it stays over redraws", refused())
+    -- any click or edit in the tab takes it away
+    local ProfitTab = env.addon.ProfitTab
+    local acts = {
+        { "a title", function() ProfitTab:OnSort(window, "cost") end },
+        { "a fold", function() ProfitTab:OnFold(window, "lose") end },
+        { "the number", function() typeNumber(env, "7") end },
+        { "Sell to", function() ProfitTab:OnMode(window, "vendor") end },
+        { "Min profit", function() enter(env.ui, window.profitHead.minBox, "10s") end },
+        { "a refused Min profit", function() enter(env.ui, window.profitHead.minBox, "abc") end },
+        { "the chosen recipe", function() choose(env, "Wild Leather Leggings") end },
+        { "the button", function() press(env) end },
+        { "another price", function() open("Wildvine") end },
+    }
+    for _, act in ipairs(acts) do
+        open("Thick Leather")
+        enter(env.ui, panel.list.editBox, "0")
+        T.check("refused again, before " .. act[1], refused())
+        act[2]()
+        T.check("gone with " .. act[1], not refused())
+    end
+    T.eq("the box is over the price clicked", panel.list.rows[(panel.list:EditingCell())].desc.text, "Wildvine")
+    env.judges = 3
     open("Thick Leather")
     enter(env.ui, panel.list.editBox, "")
     T.eq("empty clears it", tostring(env.yours[2].copper) .. " " .. plain(reagent(window, "Thick Leather").desc.cols[3]),
@@ -642,33 +798,6 @@ T.section("Classic: nothing of it", function()
 end)
 
 -- Where things are --------------------------------------------------------------------
-
--- The rectangle of a region from its anchors: left, top, right, bottom, downwards from
--- the window's top left corner.
-local function Rect(region, frame)
-    if region == frame then return 0, 0, frame.width, frame.height end
-    local left, right, top, bottom, midX, midY
-    for _, point in ipairs(region.points) do
-        local at, to, toAt, x, y = point[1], point[2], point[3], point[4], point[5]
-        if type(to) ~= "table" then to, toAt, x, y = region.parent, at, to, toAt end
-        local l, t, r, b = Rect(to, frame)
-        if at == "ALL" then return l, t, r, b end
-        toAt, x, y = toAt or at, x or 0, y or 0
-        local px = toAt:find("LEFT") and l or toAt:find("RIGHT") and r or (l + r) / 2
-        local py = toAt:find("TOP") and t or toAt:find("BOTTOM") and b or (t + b) / 2
-        px, py = px + x, py - y
-        if at:find("LEFT") then left = px elseif at:find("RIGHT") then right = px else midX = px end
-        if at:find("TOP") then top = py elseif at:find("BOTTOM") then bottom = py else midY = py end
-    end
-    if #region.points == 0 then left, top = Rect(region.parent, frame) end   -- a scrolled list's content
-    local width, height = region.width or 0, region.height or 0
-    if region.kind == "FontString" and height == 0 then height = 12 end
-    if not left then left = right and right - width or midX - width / 2 end
-    if not right then right = left + width end
-    if not top then top = bottom and bottom - height or midY - height / 2 end
-    if not bottom then bottom = top + height end
-    return left, top, right, bottom
-end
 
 local function Whole(fs) return fs.width == nil or fs.width >= fs:GetUnboundedStringWidth() end
 
@@ -793,6 +922,14 @@ T.section("the planning view", function()
     local _, row = Rect(env.window.planRow, env.window.frame)
     local _, _, _, controls = Rect(env.window.profitHead.sell.frame, env.window.frame)
     T.check("the controls over it", controls <= row, controls .. " " .. row)
+    env.addon.ProfitTab:OnRow(env.window, COAT)
+    env.addon.ProfitTab:OnCount(env.window, 9999)
+    local note = "price of Cured Thick Hide is from 21 Dec"
+    env.window.profitPanel.data.note = note
+    env.window.profitPanel.note:SetText(note)
+    env.window:Layout()
+    CheckLayout("nine reagents, 9999 crafts and a note", env.window)
+    CheckColumns("nine reagents: the titles over the columns", env.window)
 end)
 
 -- What judges again and what only redraws ---------------------------------------------

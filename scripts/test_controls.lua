@@ -1439,6 +1439,60 @@ T.section("order rows", function()
     local plain = list.rows[1]
     T.check("other layout: no plate, no gold", not plain.colPlates[2].shown and not plain.gold.shown)
     T.eq("other layout: 18 high", plain.height, 18)
+    T.eq("other layout: its own columns", column(plain, 4), "84@56")
+end)
+
+-- What a cell can carry besides its text, and that a reused row drops it.
+T.section("order rows: ticks, lines under values, buttons, fonts", function()
+    local ui, _, list = loadRows()
+    local pressed, tip = {}, { { text = "Auctionator" }, { text = "Click to type your own price" } }
+    list:Render({
+        { kind = "cols", layout = "order", text = "Thick Leather", cols = { "100", "16", "4s 99c", "5s 28c" },
+          colChecks = { [1] = true }, colButtons = { [3] = { tooltip = tip,
+              onClick = function(b) pressed[#pressed + 1] = b end } } },
+        { kind = "cols", layout = "order", indent = 3, text = "Deeprock Salt", cols = { "0", "2", "9s 74c", "" },
+          colSubs = { [2] = "make 1", [3] = "yours" }, colFonts = { [4] = "GameFontNormalSmall" },
+          colColors = { [3] = { 1, 0.5, 0 } } },
+    })
+    local row, second = list.rows[1], list.rows[2]
+    local have = row.cellSpans[1]
+    T.eq("a row without a line under a value is 22 high", row.height, 22)
+    T.eq("tick: at its column's right edge", row.colTicks[1].points[1][4], -have.right)
+    T.eq("tick: the number moved left for it", column(row, 1), (have.width - 14) .. "@" .. (have.right + 14))
+    T.check("tick: none on the others", not (row.colTicks[2] and row.colTicks[2].shown))
+
+    local cell, price = row.colButtons[3], row.cellSpans[3]
+    T.eq("cell button: over its column", cell.width .. "@" .. -cell.points[1][4], price.width .. "@" .. price.right)
+    ui.fire(cell, "OnClick", "LeftButton")
+    T.eq("cell button: calls its handler", pressed[1], "LeftButton")
+    ui.fire(cell, "OnEnter")
+    T.check("cell button: its tooltip", ui.tooltip:Text():find("Click to type your own price", 1, true) ~= nil,
+        ui.tooltip:Text())
+    T.check("cell button: none on cells without one", not (row.colButtons[2] and row.colButtons[2].shown))
+
+    T.eq("lines under values: 30 high", second.height, 30)
+    T.eq("lines under values: the text", second.colSubs[2].text .. " " .. second.colSubs[3].text, "make 1 yours")
+    T.eq("lines under values: grey", second.colSubs[3].color[1], 0.7)
+    T.check("lines under values: below the value", second.colSubs[3].points[1][5] < 0 and second.cols[3].points[1][5] > 0)
+    T.check("lines under values: none elsewhere", not second.colSubs[1].shown)
+    T.eq("a cell's own font", second.cols[4].font, "GameFontNormalSmall")
+    T.eq("the others the body font", second.cols[3].font, "GameFontHighlightSmall")
+    T.eq("a cell's own colour", second.cols[3].color[2], 0.5)
+    T.eq("indent: three levels", second.points[1][4], 42)
+
+    list:Render({
+        { kind = "cols", layout = "order", text = "Wildvine", cols = { "0", "33", "34c", "3s 26c" } },
+        { kind = "cols", layout = "order", text = "Fixed Thread", cols = { "0", "1", "9s", "9s" } },
+    })
+    T.check("reuse: the same rows", list.rows[1] == row and list.rows[2] == second)
+    T.check("reuse: no tick", not row.colTicks[1].shown)
+    T.eq("reuse: the number back at its column's edge", column(row, 1), row.cellSpans[1].width .. "@" .. row.cellSpans[1].right)
+    T.check("reuse: no cell button", not row.colButtons[3].shown)
+    T.check("reuse: no line under a value", not second.colSubs[2].shown and not second.colSubs[3].shown)
+    T.eq("reuse: 22 high again", second.height, 22)
+    T.eq("reuse: the value back in the middle", second.cols[3].points[1][5] or 0, 0)
+    T.eq("reuse: the body font, white", second.cols[4].font .. " " .. second.cols[3].color[2], "GameFontHighlightSmall 1")
+    T.eq("reuse: not indented", second.points[1][4], 0)
 end)
 
 T.section("picked rows", function()

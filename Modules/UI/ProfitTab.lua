@@ -35,7 +35,8 @@
 --   folds    [name] = true: the fold "lose" | "unjudged" is open
 --   editing, editingPlace, editingText   the price box: its item, which of the rows with
 --            that item, and what is typed while it is drawn again
---   priceError   { itemId, text } of a refused price: a red line at the next redraw
+--   priceError   { itemId, text } of a refused price: a red line under the item until the
+--            next click or edit in the tab
 --
 -- What a click does. Only the first three have the recipes judged again (Profit:TabState
 -- sees that its inputs changed), nothing here plans a leveling path:
@@ -43,10 +44,11 @@
 --   OnMinLeave(window, text)     profile.profit.minLeave (0 allowed)
 --   CommitPrice(window, itemId, text)   ProfitPrices:SetYours; empty clears it
 --   OnSort(window, key)          profile.profit.sort
---   OnRow(window, id), OnFold(window, name), OnPrice(window, itemId, desc)
+--   OnRow(window, id)            the list scrolls as far as the recipe needs to show
+--   OnFold(window, name), OnPrice(window, itemId, desc)
 --   OnCount(window, n)           every number typed; the panel only
---   OnWay(window, itemId, way)   the order's way when the recipe is in the order, else
---                                this session's; the panel only
+--   OnWay(window, itemId, way)   the order's way when the order has the recipe, also one
+--                                the game changed since; else this session's; the panel only
 --   OnButton(window)             adds the recipe to the order, sets its number or takes
 --                                new max prices (LazyProf.ProfitOrder)
 -- Typing survives every redraw: the stepper and the amount box are never hidden by one,
@@ -268,7 +270,8 @@ local function FillPanel(self, window, order)
     ui.ordered = ordered
 
     local data = View().Panel(state, row, {
-        n = ui.n, ways = ui.ways, order = order, priceOf = PriceReader(),
+        -- (A recipe the order has goes by the order's ways alone.)
+        n = ui.n, ways = ordered and {} or ui.ways, order = order, priceOf = PriceReader(),
         houseKey = LazyProf.ProfitPrices:HouseKey(), icon = Icon,
         onWay = function(itemId, way) self:OnWay(window, itemId, way) end,
         onPrice = function(itemId, desc) self:OnPrice(window, itemId, desc) end,
@@ -276,7 +279,6 @@ local function FillPanel(self, window, order)
     ui.n = data.n
     if ui.priceError then
         AddPriceError(data.rows, ui.priceError)
-        ui.priceError = nil
     end
 
     local shownFor = window.profitUiKey .. ":" .. data.id
@@ -481,6 +483,7 @@ function ProfitTab:Layout(window, top, centre)
     else
         self:HidePanel(window)
     end
+    window.profitListHeight = window.frame:GetHeight() - listTop - LIST_ROOM - bottom
     return listTop, bottom
 end
 
@@ -523,33 +526,81 @@ local function RedrawPanel(self, window)
     window:Layout()
 end
 
+-- The panel under the list is as high as its recipe needs, so the row just clicked may
+-- have come to lie below the list's end: scroll no further than it takes to show it whole.
+local function ShowChosen(window)
+    local list, height = window.list, window.profitListHeight
+    local top, bottom = 0, nil
+    for _, row in ipairs(list.rows) do
+        bottom = top + row:GetHeight()
+        if row.desc.selected then break end
+        top, bottom = bottom, nil
+    end
+    if not bottom then return end
+    local frame = list.frame
+    local range = math.max(0, list.content:GetHeight() - height)
+    local now = frame:GetVerticalScroll()
+    local scroll = math.max(math.min(now, range, top), bottom - height)
+    if scroll == now then return end
+    -- The bar takes no value beyond its range, which the client works out later.
+    if frame.ScrollBar then frame.ScrollBar:SetMinMaxValues(0, math.max(range, scroll)) end
+    frame:SetVerticalScroll(scroll)
+end
+
+-- Every click and edit in the tab takes a refused price's line away with its redraw.
+-- -> was there one
+local function DropPriceError(window)
+    local ui = ProfitTab:Ui(window)
+    local had = ui.priceError ~= nil
+    ui.priceError = nil
+    return had
+end
+
+-- The items of a plan, the materials of what is made included.
+local function EachItem(nodes, act)
+    for _, node in ipairs(nodes) do
+        act(node.item)
+        if node.make then EachItem(node.make.parts, act) end
+    end
+end
+
 function ProfitTab:OnMode(window, mode)
+    DropPriceError(window)
     Settings().mode = mode
     Redraw(window)
 end
 
 function ProfitTab:OnMinLeave(window, text)
-    local copper = LazyProf.Profit.ParseAmount(text)
-    if not copper then return false end
+    local copper, hadError = LazyProf.Profit.ParseAmount(text), DropPriceError(window)
+    if not copper then
+        if hadError then RedrawPanel(self, window) end
+        return false
+    end
     Settings().minLeave = copper
     Redraw(window)
     return true
 end
 
 function ProfitTab:OnSort(window, key)
+    DropPriceError(window)
     Settings().sort = key
     Redraw(window)
 end
 
 function ProfitTab:OnRow(window, id)
     local ui = self:Ui(window)
-    if ui.sel == id then return end
+    if ui.sel == id then
+        if DropPriceError(window) then RedrawPanel(self, window) end
+        return
+    end
     Choose(ui, id, LazyProf.ProfitOrder:Get(window.profitUiKey))
     Redraw(window)
+    ShowChosen(window)
 end
 
 function ProfitTab:OnFold(window, name)
     local ui = self:Ui(window)
+    DropPriceError(window)
     ui.folds[name] = not ui.folds[name] or nil
     Redraw(window)
 end
@@ -557,15 +608,18 @@ end
 function ProfitTab:OnCount(window, n)
     local ui = self:Ui(window)
     ui.n, ui.last = n, n
+    DropPriceError(window)
     RedrawPanel(self, window)
 end
 
 function ProfitTab:OnWay(window, itemId, way)
-    local data = window.profitPanel.data
-    if data and data.inOrder then
-        LazyProf.ProfitOrder:SetWay(window.profitUiKey, itemId, way)
+    local ui, O, profKey = self:Ui(window), LazyProf.ProfitOrder, window.profitUiKey
+    DropPriceError(window)
+    if O:Find(profKey, ui.sel) then
+        O:SetWay(profKey, itemId, way)
+        ui.ways[itemId] = nil     -- the choice made last holds
     else
-        self:Ui(window).ways[itemId] = way
+        ui.ways[itemId] = way
     end
     RedrawPanel(self, window)
 end
@@ -575,19 +629,23 @@ function ProfitTab:OnButton(window)
     local data, O = panel.data, LazyProf.ProfitOrder
     if not (data and data.button.enabled) then return end
     local action, done = data.button.action, false
+    local hadError = DropPriceError(window)
     if action == "add" then
         done = O:Add(profKey, { id = data.id, name = data.name, n = data.n, mode = data.mode, plan = data.plan },
             data.ways)
         if done then
             window.shoppingView = "order"
-            for itemId in pairs(data.ways) do ui.ways[itemId] = nil end   -- the order has them now
+            EachItem(data.plan.nodes, function(itemId) ui.ways[itemId] = nil end)   -- the order's now
         end
     elseif action == "count" then
         done = O:SetCount(profKey, data.id, data.n)
     elseif action == "update" then
         done = O:Update(profKey, data.id, data.plan, data.mode)
     end
-    if not done then return end
+    if not done then
+        if hadError then RedrawPanel(self, window) end
+        return
+    end
     panel.stepper:Reset(data.n, data.step)   -- a number half typed was not the one taken
     Redraw(window)
 end
@@ -600,6 +658,10 @@ function ProfitTab:OnPrice(window, itemId, desc)
         local index, found = PriceRow(window.profitPanel.list, itemId, place)
         if not index then return end
         if desc == nil or found == desc then
+            if DropPriceError(window) then
+                RedrawPanel(self, window)
+                index, found = PriceRow(window.profitPanel.list, itemId, place)
+            end
             ui.editing, ui.editingPlace, ui.editingText = itemId, place, nil
             OpenPriceBox(self, window, index, found)
             return
@@ -611,6 +673,7 @@ end
 function ProfitTab:CommitPrice(window, itemId, text)
     local ui, Prices = self:Ui(window), LazyProf.ProfitPrices
     DropEditing(ui)
+    DropPriceError(window)
     if Trim(text) == "" then
         Prices:SetYours(itemId, nil)
         Redraw(window)
