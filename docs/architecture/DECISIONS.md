@@ -610,6 +610,42 @@ ADR-018 had LazyProf remember every character's bags and, on WoW Forever, the ba
 
 ---
 
+## ADR-020: Recipes on a Long Cooldown Are Left Out; Green Recipes Are Offered
+
+**Date:** 2026-12-23
+
+**Status:** Accepted
+
+### Context
+
+The planner had no rule for cooldowns. It planned Mooncloth for its own skill points, priced gear that needs Mooncloth as if the cloth could be made at will, and, where nothing else had a price, planned dozens of bought Mooncloth at one listing's price. Such plans took months or cost thousands of gold, and some showed a low total that could not be reached.
+
+### Decision
+
+- A recipe with a cooldown of one hour or more is never chosen by the planner, and neither is a recipe that takes a material only such a cooldown makes. Cooldowns come from CraftLib (read from the game's tables per client; the materials are a reviewed list). Without that data there is no rule.
+- Left-out recipes stay under "Other recipes"; choosing one (a pin) or "I craft it" still uses it. Craft-or-buy never makes a material with such a recipe on its own, so no made price exists for it either.
+- Where an obtainable left-out recipe stands and lacks nothing but the price of a material on a cooldown, the green bridge is held back: the stretch is a gap that says why and names patterns that would help.
+- With "Include green recipes" off, the plan is worked out once more with green recipes allowed. When that covers more than one point more, or has a clearly lower net cost, the window offers it with the numbers; the player decides, per character and profession. The setting is not changed.
+
+### Alternatives Considered
+
+- Allow one craft each: the plan is worked out again at every skill-up, so it would ask for one more each time.
+- A gold limit per skill point: catches the dearest cases, not the plans that look cheap and take months.
+- Use green recipes automatically whenever they are cheaper: their skill-up chance is unreliable, and the player switched them off.
+
+### Trade-offs Accepted
+
+- A single cheap cooldown craft that would be worth it is not proposed.
+- A material that is expensive for another reason (a rare drop) is not covered.
+- The offer is a second planning run.
+
+### Consequences
+
+- Some stretches are now gaps where a plan was shown before, above all Tailoring from 280.
+- No plan the planner makes by itself waits on a long cooldown.
+
+---
+
 ## Template for New ADRs
 
 ```markdown

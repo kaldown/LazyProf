@@ -216,7 +216,9 @@ LazyProf.options = {
                            "Enable at your own risk. You may waste gold crafting " ..
                            "items that never give a skillup.\n\n" ..
                            "Example: A green recipe showing 50% chance may in " ..
-                           "practice give 0 skillups across 10+ crafts.",
+                           "practice give 0 skillups across 10+ crafts.\n\n" ..
+                           "When green recipes would help, LazyProf offers them in its window, " ..
+                           "so this can stay off.",
                     type = "toggle",
                     order = 4,
                     width = "full",

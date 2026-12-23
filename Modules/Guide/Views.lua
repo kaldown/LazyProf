@@ -1202,11 +1202,12 @@ function Views.GreenInPlan(view)
     return false
 end
 
+Views.GREEN_CARD = "green"   -- its frame's key in the list
+
 -- Green recipes, above the plan: the offer (what they would change, how sure
 -- that is, and the two answers), or - once taken - that they are in the plan,
 -- or allowed and not needed, with the way back. Nothing after a no or with
 -- the option on.
-Views.GREEN_CARD = "green"   -- its frame's key in the list
 local function AddGreen(rows, view, ctx)
     local card = Views.GREEN_CARD
     if view.greenTaken then

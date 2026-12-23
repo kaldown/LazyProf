@@ -2,6 +2,25 @@
 
 All notable changes to LazyProf will be documented in this file.
 
+## [Unreleased]
+
+**No more hundreds of Mooncloth.** LazyProf no longer plans a leveling path around recipes on a long cooldown, and it asks before it uses green recipes where they would help.
+
+### Changed
+
+- A recipe with a cooldown of one hour or more (a transmute, Mooncloth) is never chosen by itself, and neither is a recipe that needs a material only such a cooldown makes (Mooncloth, Arcanite Bar, Refined Deeprock Salt, Cured Rugged Hide and the like, where your client has the cooldown). LazyProf never makes such a material by itself either. "Use" and "I craft it" still work, and a recipe you choose this way says how long it takes.
+- A stretch of skill where only such recipes are left is shown as a gap that says so. Green recipes are not slipped in for them.
+- A gap names patterns that would help, when there are any: recipes you cannot get yet (drop, quest, reputation, source not known). "Other recipes" lists them.
+
+### Added
+
+- When green recipes would take your plan further, or make it clearly cheaper, the Crafts tab says so with the numbers: "Use green recipes" or "No thanks". The answer is kept per character and profession. The "Include green recipes" setting is not changed.
+
+### Fixed
+
+- The last skill point before a recipe turns gray no longer counts hundreds of crafts.
+- A green recipe you chose is used even when its chance of a skill-up is low.
+
 ## [0.15.0] - 2026-12-23
 
 **Craft for profit (WoW Forever).** A Profit tab shows which of your recipes earn at today's prices and the most to pay for each reagent, and a shopping order adds up what to buy for all of them.
