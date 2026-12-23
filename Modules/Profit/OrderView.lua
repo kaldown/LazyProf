@@ -1,21 +1,21 @@
 -- Modules/Profit/OrderView.lua
--- The shopping order as data: the sums of all its recipes, a row for each recipe and one
--- reagent table for everything together. Pure: no game function, no judgement, nothing
+-- The shopping order as data: the sums of all its recipes, a row and a table of materials
+-- for each recipe, and one total to buy for everything together. Pure: no game function, no judgement, nothing
 -- kept between calls and nothing written; the order, the state and `ctx` are not changed.
--- LazyProf.ProfitPlan does the sums, LazyProf.ProfitView draws the boxes and the table, so
+-- LazyProf.ProfitPlan does the sums, LazyProf.ProfitView draws the boxes and the tables, so
 -- the order and the Profit tab say the same. The max prices are those of the plans saved
 -- with the recipes: neither prices nor the wanted profit of now move them.
 --
 --   OV.Build(order, state, ctx) -> data
 --       order   as ProfitOrder:Get gives it; state as Profit:TabState gives it, of any kind
---       ctx     what V.Reagents takes (priceOf with its three values, stock, breakdown, scan,
+--       ctx     what V.Totals and V.Materials take (priceOf with its three values, stock, breakdown, scan,
 --               houseKey, nameOf, icon, loading, onWay, onPrice), and
 --                 recipeOf(id) -> the game's recipe as the saved book has it | nil, also for
 --                               the makers of reagents: nil for one he does not know; false
 --                               and the profession's name for one whose book cannot be read
 --                               now (for an "ok" state V.RecipeReader's). nil instead of a function: no
 --                               book could be read, so nothing is said about any recipe
---                 onCount(id, n), onRemove(id)
+--                 onCount(id, n), onRemove(id), onWay(itemId, way, recipe id)
 --               stock, breakdown, scan, nameOf default to the state's. A state that is not
 --               "ok" has none of them, so there the caller hands them over; without
 --                 stock       nothing is owned: every unit counts as to buy
@@ -34,12 +34,10 @@
 --                       auction and a vendor pays more) | nil without a sale, sub = why it has
 --                       no cost | nil, stepper = { value,
 --                       step (its whole batch), onChange(n) }, action = Remove }
---         titles, titlesSorted, rows     the reagent table (V.ReagentColumns, V.Reagents);
---                       the row with an item's counts has uses = { text, ... }, a line for
---                       each recipe that needs it: "<recipe>: 16 per craft (800 total)". The
---                       totals add up to what the order needs, owned units included. Of a
---                       material they count what is still to be made: where some of what it
---                       makes is owned, less than the crafts times the number per craft.
+--         materials     of the i-th pick { titles, rows }: what it is made of, for one
+--                       craft and for all of its crafts (V.MaterialTitles, V.Materials)
+--         total         { titles, titlesSorted, rows }: the one table of what the whole order
+--                       needs, has and still buys (V.TotalTitles, V.Totals)
 --         sum           P.Sum over the whole order
 --   OV.MerchantRows(order, ctx) -> { { itemId, name, toBuy }, ... }
 --       what the order still has to buy and a vendor's price counts for, in the order the
@@ -149,42 +147,6 @@ local function EachText(pick, row, sale, ways, ctx)
     return "Each: " .. table.concat(parts, ", ")
 end
 
--- Units of an item one craft takes, its own reagents and the materials of what is made. (A
--- maker that gives several leaves a fraction.)
-local function PerCraft(nodes, itemId, ways)
-    local P, units = LazyProf.ProfitPlan, 0
-    for _, node in ipairs(nodes) do
-        if node.item == itemId then units = units + node.n end
-        if node.make and P.Way(node, ways) == "make" then
-            units = units + node.n * PerCraft(node.make.parts, itemId, ways) / node.make.q
-        end
-    end
-    return units
-end
-
-local function Amount(units)
-    local whole = math.floor(units + 0.5)
-    if math.abs(units - whole) < 0.005 then return tostring(whole) end
-    return (("%.2f"):format(units):gsub("0$", ""))
-end
-
-local function AddUses(rows, picks, ids, ways, sum, ctx)
-    for _, desc in ipairs(rows) do
-        local uses = desc.toBuy and sum.uses[desc.itemId]
-        if uses then
-            desc.uses = {}
-            for i, pick in ipairs(picks) do
-                if (uses[i] or 0) > 0 then
-                    desc.uses[#desc.uses + 1] = ctx.recipeName(ids[i]) .. ": "
-                        .. White(Amount(PerCraft(pick.plan.nodes, desc.itemId, ways))) .. " per craft ("
-                        .. White(uses[i]) .. " total)"
-                end
-            end
-        end
-    end
-    return rows
-end
-
 local function NameReader(ctx, head)
     return ctx.nameOf or head and head.names or function(itemId) return "item " .. itemId end
 end
@@ -221,7 +183,7 @@ function OV.Build(order, state, ctx)
     end
     local sum = P.Sum(summed, ways, ctx.stock, ctx.priceOf)
 
-    local picks, before, ids = {}, {}, {}
+    local picks, before = {}, {}
     for i, pick in ipairs(order.picks) do
         local id, output = pick.id, type(pick.plan.out) == "number" and pick.plan.out or nil
         picks[i] = {
@@ -234,7 +196,7 @@ function OV.Build(order, state, ctx)
                 onChange = function(n) if ctx.onCount then ctx.onCount(id, n) end end },
             action = { text = "Remove", onClick = function() if ctx.onRemove then ctx.onRemove(id) end end },
         }
-        before[i], ids[i] = summed[i], id
+        before[i] = summed[i]
     end
 
     local materials = {}
@@ -242,14 +204,12 @@ function OV.Build(order, state, ctx)
         materials[i] = { titles = V.MaterialTitles(pick.n), rows = V.Materials(pick, ways, ctx) }
     end
     local totalTitles, totalSorted = V.TotalTitles(ctx.scan)
-    local titles, sorted = V.ReagentColumns(ctx.scan, true)
     return {
         materials = materials,
         total = { titles = totalTitles, titlesSorted = totalSorted, rows = V.Totals(summed, ways, sum, ctx) },
-        count = count, picks = picks, titles = titles, titlesSorted = sorted, sum = sum,
+        count = count, picks = picks, sum = sum,
         cost = V.Boxes(sum, auction and "auction" or "vendor", auction and "Sells for" or nil,
             crafts * (state.head and state.head.minLeave or 0), true),
-        rows = AddUses(V.Reagents(summed, ways, sum, ctx), summed, ids, ways, sum, ctx),
     }
 end
 

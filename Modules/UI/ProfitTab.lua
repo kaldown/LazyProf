@@ -171,17 +171,19 @@ function PriceBox.AddError(ui, rows)
     table.insert(rows, at, { kind = "line", text = refused.text, color = RED, wrap = true })
 end
 
+local function PriceCol(desc) return desc.priceCol or PRICE_COL end
+
 -- The row at `place` (nil: the first one) with that item and a price to type.
 local function PriceRow(list, itemId, place)
     for index, row in ipairs(list.rows) do
-        local button = row.desc.itemId == itemId and row.desc.colButtons and row.desc.colButtons[PRICE_COL]
+        local button = row.desc.itemId == itemId and row.desc.colButtons and row.desc.colButtons[PriceCol(row.desc)]
         if button and button.onClick and (place == nil or row.desc.place == place) then return index, row.desc end
     end
 end
 
 local function OpenAt(list, index, desc, commit)
-    local itemId = desc.itemId
-    list:EditCell(index, PRICE_COL, desc.price and desc.cols[PRICE_COL] or "", function(text)
+    local itemId, col = desc.itemId, PriceCol(desc)
+    list:EditCell(index, col, desc.price and desc.cols[col] or "", function(text)
         return commit(itemId, text)
     end)
 end

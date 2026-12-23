@@ -813,6 +813,7 @@ local SWITCH_SCENES = "profit,profit-2,profit-folds,profit-cost,profit-auction,p
     .. "profit-switch,profit-dear," .. MIN_SCENES
 -- The probe's own orders, taken away again.
 local ADDED_SCENES = "order-50,order-two"
+local ORDER_SWITCH = ",order-switch"   -- (in the world with a switch)
 
 -- fn() in that world: the hide has a price ready-made too, and the Dear Tunic takes one
 -- hide and a reagent of more than 1g.
@@ -968,6 +969,7 @@ local function kept(env)
         order = addon.CharStore:Profession("tailoring").profitOrder,
         yours = env.yours, sessions = sessions,
         chosenTab = window.chosenTab, tab = window.tab, shoppingView = window.shoppingView,
+        orderFolds = window.orderFolds or {},
         source = window.shoppingSource, orderKey = window.orderProfKey,
         lastTab = addon.CharStore:Get().lastTab,
     })
@@ -981,6 +983,7 @@ local function playerState(env)
     ui.ways[8172] = "make"
     env.addon.db.profile.profit.sort = "sale"
     env.addon.CharStore:Get().lastTab = "shopping"
+    env.window.orderFolds = { [10572] = true }
 end
 
 -- Every writer of the order and of a price, counted.
@@ -1048,9 +1051,12 @@ T.section("the new Profit scenes: what each one shows", function()
         and order:find("\norder sum: Reagents | ", 1, true) ~= nil and order:find("\norder sum: Profit | ", 1, true) ~= nil, order)
     T.check("a recipe of the order", order:find("| Wild Leather Leggings | x1 | Each: cost ", 1, true) ~= nil, order)
     T.check("the table's titles, the scan under Price",
-        order:find("| Reagent | Have | Buy | Price (no scan) | Max price (each)\n", 1, true) ~= nil, order)
-    T.check("a reagent: five cells", order:find("cols h=%d+ | item 4304 | %d+ | [%w ]+ | %[4s 99c%][^|\n]* | [^|\n]+\n") ~= nil, order)
-    T.check("under it the recipe it is for", order:find("Wild Leather Leggings: 16 per craft (16 total)", 1, true) ~= nil, order)
+        order:find("| Material | Need | Have | Buy | Price (no scan) | Max price (each)\n", 1, true) ~= nil, order)
+    T.check("a reagent of the total: six cells",
+        order:find("cols h=%d+ | item 4304 | 28 | %d+ | [%w ]+ | %[4s 99c%][^|\n]* | [^|\n]+\n") ~= nil, order)
+    T.check("the item's own table", order:find("| Material | for 1 | for 1 | Price\n", 1, true) ~= nil
+        and order:find("cols h=%d+ | item 4304 | 16 | 16 | 4s 99c\n") ~= nil, order)
+    T.check("the total's head", order:find("group h=24 | Buy in total  for all 2 items\n", 1, true) ~= nil, order)
     T.check("a material under it", order:find("item 8171 |[^\n]*%(indent 1%)") ~= nil, order)
     T.check("the leveling list is not there", order:find("Gloves", 1, true) == nil)
     for _, name in ipairs({ "shopping", "shopping-more" }) do
@@ -1068,15 +1074,16 @@ T.section("a Buy / Make switch is reported", function()
     PPRICES[8172] = nil
     local order = scene(_G.LPShotsDB.run, "order") or ""
     T.check("after the name, the part in use in capitals",
-        order:find("| item 8172 {Buy|MAKE} | 0 | make %d+ | %[9s 90c%] %(make 9s 74c%) | ") ~= nil, order)
+        order:find("| item 8172 {Buy|MAKE} | 2 | 2 | 9s 90c %(make 9s 74c%)\n") ~= nil, order)
     T.check("nothing is dimmed", order:find("(dimmed)", 1, true) == nil, order)
     T.check("no switch where there is no choice", order:find("item 4304 {", 1, true) == nil, order)
 end)
 
--- What was written besides the probe's own orders (which must be gone again).
+-- What was written besides the probe's own orders (which must be gone again; a Buy / Make
+-- click in one of them sets its way).
 local function others(writes)
     local out = {}
-    for _, name in ipairs(writes) do if name ~= "Add" then out[#out + 1] = name end end
+    for _, name in ipairs(writes) do if name ~= "Add" and name ~= "SetWay" then out[#out + 1] = name end end
     return table.concat(out, ",")
 end
 
@@ -1099,7 +1106,7 @@ end) end)
 
 T.section("a walk cut short in each new scene keeps them too", function() withSwitch(function()
     local scenes = {}
-    for name in (SWITCH_SCENES .. ",order," .. ADDED_SCENES .. ",profit-bottom,order-two-bottom"):gmatch("[^,]+") do scenes[#scenes + 1] = name end
+    for name in (SWITCH_SCENES .. ",order," .. ADDED_SCENES .. ORDER_SWITCH .. ",profit-bottom,order-two-bottom"):gmatch("[^,]+") do scenes[#scenes + 1] = name end
     for _, name in ipairs(scenes) do
         for _, event in ipairs({ "PLAYER_LOGOUT", "PLAYER_REGEN_DISABLED" }) do
             local env = profitEnv(false)
@@ -1166,7 +1173,11 @@ T.section("the walk clicks a switch and measures what moves", function() withSwi
     env.walk:Start({})
     T.check("the walk ends", drive(env))
     local run = _G.LPShotsDB.run
-    T.eq("scenes shot, in order", names(run), "as-found," .. SWITCH_SCENES .. "," .. ADDED_SCENES)
+    T.eq("scenes shot, in order", names(run), "as-found," .. SWITCH_SCENES .. "," .. ADDED_SCENES .. ORDER_SWITCH)
+    local switched = scene(run, "order-switch") or ""
+    T.check("the total before and after a switch", switched:find("total before: item 4304 ", 1, true) and switched:find("total after: item 4304 ", 1, true)
+        and not switched:find("WRONG", 1, true) and not switched:find("NOT switched", 1, true), switched)
+    T.check("the switch stayed", switched:find("switch moved: no\n", 1, true) or switched:find("switch moved: not measured\n", 1, true), switched)
     local text = scene(run, "profit-switch") or ""
     T.check("which part was clicked", text:find("^switch: item 8172 Make %-> Buy\n") ~= nil, text)
     T.check("the switch stood still", text:find("\nswitch moved: no\n", 1, true) ~= nil, text)

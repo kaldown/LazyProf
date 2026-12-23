@@ -77,102 +77,11 @@ local function Each(data)
     for i, row in ipairs(data.picks) do out[i] = (row.info or "none"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") end
     return table.concat(out, "; ")
 end
-local function TableText(rows)
-    local out = {}
-    for i, row in ipairs(rows) do
-        local cells = {}
-        for c = 1, 4 do
-            cells[c] = row.cols[c] .. (row.colChecks[c] and "OK" or "")
-                .. (row.colSubs[c] and "(" .. row.colSubs[c]:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") .. ")" or "")
-        end
-        out[i] = ("  "):rep(row.indent) .. row.text
-            .. (row.switch and (row.switch.way == "make" and " {Buy|MAKE}" or " {BUY|Make}") or "")
-            .. ": " .. table.concat(cells, " | ")
-    end
-    return table.concat(out, "\n")
-end
 local function Column(rows, i)
     local out = {}
     for r, row in ipairs(rows) do out[r] = row.cols[i] end
     return table.concat(out, ", ")
 end
-
-local PICTURE = table.concat({
-    "Thick Leather: 103 | 937 | 3s 50c | 4s 80c",
-    "Wildvine: 0 | 140 | 28c | 38c",
-    "Cured Thick Hide {Buy|MAKE}: 0 | make 120 | 9s 90c(make 8s 47c) | 11s 62c",
-    "  Thick Hide: 0 | 120 | 5s 68c | 7s 79c",
-    "  Deeprock Salt: 18 | 102 | 2s 79c | 3s 82c" }, "\n")
-local MAXES = "4s 80c, 38c, 11s 62c, 7s 79c, 3s 82c"
-local NO_SUM = "Vendor pays -; Reagents -; Profit -"
-
-T.section("50 leggings and 20 vests", function()
-    local data, clicks = Drawn(Both())
-    T.eq("sums", BoxText(data.cost), "Vendor pays 73g 92s 90c; Reagents 46g 95s 60c (to buy 42g 84s 88c); "
-        .. "Profit 26g 97s 30c (at max prices 9g 54s 50c)")
-    T.eq("sums: colours", BoxColors(data.cost), GREEN .. ", " .. GREEN)
-    T.check("sums: the profit in a plain box", data.cost.boxes[3].strong and data.cost.boxes[3].plain)
-    T.eq("reagents", TableText(data.rows), PICTURE)
-    T.eq("recipes", PickText(data.picks), "Wild Leather Leggings x50; Wild Leather Vest x20")
-    T.eq("number for the tab", data.count, 2)
-    T.eq("not empty", data.empty, nil)
-    local titles = {}
-    for i, title in ipairs(data.titles) do titles[i] = title.text end
-    T.eq("the title of the max prices", data.titles[5].tooltip[1],
-        "The most to pay for one, so that a craft still leaves the Min profit it was added with.")
-    T.eq("titles", table.concat(titles, " ") .. " " .. data.titlesSorted, "Reagent Have Buy Price Max price max")
-
-    local row = data.picks[1]
-    T.check("a recipe's row", row.kind == "picked" and row.recipeId == LEGGINGS and row.itemId == 8212
-        and row.icon == "icon8212" and row.stepper.step == 1 and row.action.text == "Remove")
-    row.stepper.onChange(49)
-    data.picks[2].action.onClick()
-    data.rows[3].switch.onWay("buy")
-    T.eq("clicks", table.concat(clicks, "; "), "count 10572 49; remove 10544; 8172 buy")
-    T.eq("who sets a max", data.rows[1].colButtons[4].tooltip[1][1], "Set by Wild Leather Vest")
-end)
-
-T.section("which recipe a reagent is for", function()
-    local function Uses(data)
-        local out = {}
-        for i, row in ipairs(data.rows) do
-            out[i] = row.text .. " = " .. table.concat(row.uses or { "none" }, "; "):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-        end
-        return table.concat(out, "\n")
-    end
-    local data = Drawn(Both())
-    T.eq("uses", Uses(data), table.concat({
-        "Thick Leather = Wild Leather Leggings: 16 per craft (800 total); Wild Leather Vest: 12 per craft (240 total)",
-        "Wildvine = Wild Leather Leggings: 2 per craft (100 total); Wild Leather Vest: 2 per craft (40 total)",
-        "Cured Thick Hide = Wild Leather Leggings: 2 per craft (100 total); Wild Leather Vest: 1 per craft (20 total)",
-        "Thick Hide = Wild Leather Leggings: 2 per craft (100 total); Wild Leather Vest: 1 per craft (20 total)",
-        "Deeprock Salt = Wild Leather Leggings: 2 per craft (100 total); Wild Leather Vest: 1 per craft (20 total)",
-    }, "\n"))
-    for _, row in ipairs(data.rows) do
-        local total, item = 0, data.sum.items[row.itemId]
-        for _, units in pairs(data.sum.uses[row.itemId]) do total = total + units end
-        T.eq("uses: together the need, " .. row.text, total, item.need)
-    end
-    -- 110 hides ready: the first recipe needs none made, the second 10.
-    data = Drawn(Both(), { stock = { [HIDE] = 110 } })
-    T.eq("uses: only what is still to be made", Uses(data):match("Thick Hide = [^\n]*", Uses(data):find("\nThick Hide")),
-        "Thick Hide = Wild Leather Vest: 1 per craft (10 total)")
-    data = Drawn(Both(), { stock = { [HIDE] = 120 } })
-    T.check("uses: none to make, no line", Uses(data):find("\nThick Hide = none\n", 1, true) ~= nil, Uses(data))
-    T.eq("uses: all owned, the number stays", data.rows[3].cols[2] .. tostring(data.rows[3].colChecks[2]), "120true")
-    -- a maker that gives three, in a craft that takes one
-    do
-        local maker = World.recipe(901, 900, 3, { { 4304, 1 } }, { name = "Maker" })
-        local user = World.recipe(902, 8212, 1, { { 900, 1 } }, { name = "User" })
-        local world = { recipes = { maker, user }, judge = { 902 }, stock = {}, names = { [900] = "Part" } }
-        local _, rows = World.state(world)
-        local text = Uses(Drawn(OrderOf(rows, { [900] = "make" }, { 902, 6 }), world))
-        T.check("uses: a share of a craft", text:find("User: 0.33 per craft (2 total)", 1, true) ~= nil, text)
-    end
-    local order = Both()
-    order.ways = { [HIDE] = "buy" }
-    T.check("uses: bought ready, no materials", Uses(Drawn(order)):find("Deeprock", 1, true) == nil)
-end)
 
 local function Bare(text) return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
 -- The rows of an item's table or of the total: a box in [ ], a tick as OK.
@@ -191,6 +100,37 @@ local function Lines(rows)
     end
     return table.concat(out, "\n")
 end
+
+local PICTURE = table.concat({
+    "Thick Leather: 1040 | 103 | 937 | 3s 50c | 4s 80c",
+    "Wildvine: 140 | 0 | 140 | 28c | 38c",
+    "Thick Hide: 120 | 0 | 120 | 5s 68c | 7s 79c",
+    "Deeprock Salt: 120 | 18 | 102 | 2s 79c | 3s 82c" }, "\n")
+local MAXES = "4s 80c, 38c, 7s 79c, 3s 82c"
+local NO_SUM = "Vendor pays -; Reagents -; Profit -"
+
+T.section("50 leggings and 20 vests", function()
+    local data, clicks = Drawn(Both())
+    T.eq("sums", BoxText(data.cost), "Vendor pays 73g 92s 90c; Reagents 46g 95s 60c (to buy 42g 84s 88c); "
+        .. "Profit 26g 97s 30c (at max prices 9g 54s 50c)")
+    T.eq("sums: colours", BoxColors(data.cost), GREEN .. ", " .. GREEN)
+    T.check("sums: the profit in a plain box", data.cost.boxes[3].strong and data.cost.boxes[3].plain)
+    T.eq("reagents", Lines(data.total.rows), PICTURE)
+    T.eq("recipes", PickText(data.picks), "Wild Leather Leggings x50; Wild Leather Vest x20")
+    T.eq("number for the tab", data.count, 2)
+    T.eq("not empty", data.empty, nil)
+    T.eq("the title of the max prices", data.total.titles[6].tooltip[1],
+        "The most to pay for one, so that a craft still leaves the Min profit it was added with.")
+
+    local row = data.picks[1]
+    T.check("a recipe's row", row.kind == "picked" and row.recipeId == LEGGINGS and row.itemId == 8212
+        and row.icon == "icon8212" and row.stepper.step == 1 and row.action.text == "Remove")
+    row.stepper.onChange(49)
+    data.picks[2].action.onClick()
+    data.materials[2].rows[3].switch.onWay("buy")
+    T.eq("clicks", table.concat(clicks, "; "), "count 10572 49; remove 10544; 8172 buy")
+end)
+
 local function RowOf(rows, name)
     for _, row in ipairs(rows) do if row.text == name then return row end end
 end
@@ -329,7 +269,7 @@ end)
 T.section("one removed, none left", function()
     local order = Both()
     table.remove(order.picks, 2)
-    T.eq("without the vest the leggings' own max", Drawn(order).rows[1].cols[4], "5s 4c")
+    T.eq("without the vest the leggings' own max", Drawn(order).total.rows[1].cols[5], "5s 4c")
     order.picks = {}
     local data = Drawn(order)
     T.eq("empty: the line", data.empty, "Nothing here yet. Add a recipe on the Profit tab.")
@@ -342,16 +282,16 @@ end)
 T.section("a new scan", function()
     local order = Both()
     local data = Drawn(order, { prices = { [4304] = World.market(540) } })
-    T.eq("scan: price above the max red", data.rows[1].cols[3] .. " " .. Color(data.rows[1].colColors[3]), "5s 40c " .. RED)
-    T.eq("scan: the others white", Color(data.rows[2].colColors[3]), WHITE)
+    T.eq("scan: price above the max red", data.total.rows[1].cols[4] .. " " .. Color(data.total.rows[1].colColors[4]), "5s 40c " .. RED)
+    T.eq("scan: the others white", Color(data.total.rows[2].colColors[4]), WHITE)
     T.eq("scan: cost", data.sum.cost, 667160)
     T.eq("scan: profit", data.sum.profit, 72130)
     T.eq("scan: still to buy", data.sum.stillToBuy, 606518)
     T.eq("scan: at max prices as before", data.sum.atMax, 95450)
-    T.eq("scan: every max as before", Column(data.rows, 4), MAXES)
+    T.eq("scan: every max as before", Column(data.total.rows, 5), MAXES)
 
     data = Drawn(order, { minLeave = 5000 })
-    T.eq("Min profit: no max moves", Column(data.rows, 4), MAXES)
+    T.eq("Min profit: no max moves", Column(data.total.rows, 5), MAXES)
     T.eq("Min profit: the profit under it is pale", Color(data.cost.boxes[3].amountColor), PALE)
     T.eq("Min profit: of every craft", Color(Drawn(order, { minLeave = 3853 }).cost.boxes[3].amountColor), GREEN)
     T.eq("Min profit: of every craft, one copper more", Color(Drawn(order, { minLeave = 3854 }).cost.boxes[3].amountColor), PALE)
@@ -362,7 +302,7 @@ T.section("recipes that cannot be costed", function()
     local data = Drawn(Both(), { judge = { LEGGINGS } }, Without(VEST))
     T.eq("forgotten: its row says so", PickText(data.picks), "Wild Leather Leggings x50; Wild Leather Vest x20 !recipe not known")
     T.eq("forgotten: no sum", BoxText(data.cost), NO_SUM)
-    T.eq("forgotten: counts and max prices", TableText(data.rows), PICTURE)
+    T.eq("forgotten: counts and max prices", Lines(data.total.rows), PICTURE)
     data = Drawn(Both(), { judge = { LEGGINGS } })
     T.eq("in the book and not learned", data.picks[2].sub, "recipe not known")
 
@@ -372,7 +312,7 @@ T.section("recipes that cannot be costed", function()
     T.eq("changed: its row says what to do", PickText(data.picks),
         "Wild Leather Leggings x50; Wild Leather Vest x20 !recipe changed: update it on the Profit tab, or remove it")
     T.eq("changed: no sum", BoxText(data.cost), NO_SUM)
-    T.eq("changed: counts and max prices of the plan saved", TableText(data.rows), PICTURE)
+    T.eq("changed: counts and max prices of the plan saved", Lines(data.total.rows), PICTURE)
 
     -- a hide takes 3 Thick Hide now
     local hide = World.recipe(10482, HIDE, 1, { { 8171, 3 }, { 8150, 1 } }, { name = "Cured Thick Hide" })
@@ -381,8 +321,8 @@ T.section("recipes that cannot be costed", function()
         "Wild Leather Leggings x50 !recipe changed: update it on the Profit tab, or remove it; "
         .. "Wild Leather Vest x20 !recipe changed: update it on the Profit tab, or remove it")
     T.eq("maker changed: no sum", BoxText(data.cost), NO_SUM)
-    T.eq("maker changed: counts and max prices of the plans saved", Column(data.rows, 2) .. "; " .. Column(data.rows, 4),
-        "937, 140, make 120, 120, 102; " .. MAXES)
+    T.eq("maker changed: counts and max prices of the plans saved", Column(data.total.rows, 3) .. "; " .. Column(data.total.rows, 5),
+        "937, 140, 120, 102; " .. MAXES)
 
     -- a cooldown noted after they were added, and no hide to buy
     hide = World.recipe(10482, HIDE, 1, { { 8171, 1 }, { 8150, 1 } }, { name = "Cured Thick Hide", cooldown = true })
@@ -391,16 +331,16 @@ T.section("recipes that cannot be costed", function()
         "Wild Leather Leggings x50 !recipe changed: update it on the Profit tab, or remove it; "
         .. "Wild Leather Vest x20 !recipe changed: update it on the Profit tab, or remove it")
     T.eq("maker on a cooldown: no sum", BoxText(data.cost), NO_SUM)
-    T.eq("maker on a cooldown: counts and max prices of the plans saved", Column(data.rows, 2) .. "; "
-        .. Column(data.rows, 4), "937, 140, make 120, 120, 102; " .. MAXES)
+    T.eq("maker on a cooldown: counts and max prices of the plans saved", Column(data.total.rows, 3) .. "; "
+        .. Column(data.total.rows, 5), "937, 140, 120, 102; " .. MAXES)
 
     data = Drawn(Both(), { prices = { [8153] = false } })
     T.eq("no price: every recipe that needs it", data.picks[1].sub .. ", " .. data.picks[2].sub,
         "no price for Wildvine, no price for Wildvine")
-    T.eq("no price: the row", data.rows[2].cols[2] .. " " .. data.rows[2].cols[3] .. " " .. data.rows[2].cols[4], "140 no price 38c")
+    T.eq("no price: the row", data.total.rows[2].cols[3] .. " " .. data.total.rows[2].cols[4] .. " " .. data.total.rows[2].cols[5], "140 no price 38c")
     T.eq("no price: no sum", BoxText(data.cost), NO_SUM)
     data = Drawn(Both(), { facts = { [8153] = false } })
-    T.eq("loading", data.picks[1].sub .. ", " .. data.rows[2].cols[3], "loading, loading")
+    T.eq("loading", data.picks[1].sub .. ", " .. data.total.rows[2].cols[4], "loading, loading")
     data = Drawn(Both(), { facts = { [8211] = false } })
     T.eq("loading: what is sold", PickText(data.picks), "Wild Leather Leggings x50; Wild Leather Vest x20 !loading")
     T.eq("loading: no sum", BoxText(data.cost), NO_SUM)
@@ -443,14 +383,14 @@ T.section("states without a list", function()
         local data = Drawn(Both(), nil, nil, state)
         T.eq(state.kind .. ": recipes", PickText(data.picks), "Wild Leather Leggings x50; Wild Leather Vest x20")
         T.eq(state.kind .. ": no sum", BoxText(data.cost), NO_SUM)
-        T.eq(state.kind .. ": reagents", TableText(data.rows), PICTURE)
+        T.eq(state.kind .. ": reagents", Lines(data.total.rows), PICTURE)
     end
     local data = Drawn(Both(), nil, { recipeOf = function() end }, { kind = "noBook" })
     T.eq("noBook: nothing known of the recipes", PickText(data.picks),
         "Wild Leather Leggings x50 !recipe not known; Wild Leather Vest x20 !recipe not known")
     data = Drawn(Both(), nil, { nameOf = function(id) return "item " .. id end, priceOf = function() return nil, "none",
         { kind = "none", old = false } end }, { kind = "error", message = "boom" })
-    T.eq("error: no price known at all", Column(data.rows, 4) .. "; " .. BoxText(data.cost), MAXES .. "; " .. NO_SUM)
+    T.eq("error: no price known at all", Column(data.total.rows, 5) .. "; " .. BoxText(data.cost), MAXES .. "; " .. NO_SUM)
 end)
 
 T.section("a maker whose book cannot be read now", function()
@@ -466,7 +406,7 @@ T.section("a maker whose book cannot be read now", function()
         T.eq(name .. ": every recipe with it", PickText(data.picks),
             "Wild Leather Leggings x50 !" .. ASK .. "; Wild Leather Vest x20 !" .. ASK)
         T.eq(name .. ": no sum", BoxText(data.cost), NO_SUM)
-        T.eq(name .. ": counts and max prices", TableText(data.rows), PICTURE)
+        T.eq(name .. ": counts and max prices", Lines(data.total.rows), PICTURE)
     end
     local data = Drawn(Both(), nil, { recipeOf = function(id)
         if id == LEGGINGS then return false, "Leatherworking" end
@@ -490,23 +430,23 @@ T.section("no names handed over", function()
     local _, _, world = World.state()
     local data = OV.Build(Both(), { kind = "error", message = "boom" }, { priceOf = World.priceNow(world),
         stock = world.stock, recipeOf = function(id) return world.recipes[id] end })
-    T.eq("no names: the items by number", data.rows[1].text .. ", " .. data.rows[2].text, "item 4304, item 8153")
+    T.eq("no names: the items by number", data.total.rows[1].text .. ", " .. data.total.rows[2].text, "item 4304, item 8153")
 end)
 
 T.section("a recipe that keeps its own way", function()
     local order = Both()
     order.picks[2].plan.nodes[3].offer.make = false
     local data = Drawn(order)
-    T.eq("made and bought: one row with both, each material once", TableText(data.rows), table.concat({
-        "Thick Leather: 103 | 937 | 3s 50c | 4s 80c",
-        "Wildvine: 0 | 140 | 28c | 38c",
-        "Cured Thick Hide {Buy|MAKE}: 0 | make 100(buy 20) | 9s 90c(make 8s 47c) | 11s 62c",
-        "  Thick Hide: 0 | 100 | 5s 68c | 8s 17c",
-        "  Deeprock Salt: 18 | 82 | 2s 79c | 4s 1c" }, "\n"))
-    T.eq("bought too: a price that counts", Color(data.rows[3].colColors[3]), WHITE)
-    for _, row in ipairs(data.rows) do T.eq("nothing dimmed: " .. row.text, row.alpha, nil) end
+    T.eq("made for one, bought for the other", Lines(data.total.rows), table.concat({
+        "Thick Leather: 1040 | 103 | 937 | 3s 50c | 4s 80c",
+        "Wildvine: 140 | 0 | 140 | 28c | 38c",
+        "Cured Thick Hide: 20 | 0 | 20 | 9s 90c | 11s 62c",
+        "Thick Hide: 100 | 0 | 100 | 5s 68c | 8s 17c",
+        "Deeprock Salt: 100 | 18 | 82 | 2s 79c | 4s 1c" }, "\n"))
+    T.eq("for whom", Tip(data.total.rows[3], 1),
+        "Wild Leather Leggings: 100; Wild Leather Vest: 20; 100 of them you make.")
     local total = 0
-    for _, row in ipairs(data.rows) do total = total + (row.toBuy or 0) * row.price end
+    for _, row in ipairs(data.total.rows) do total = total + row.toBuy * row.price end
     T.eq("the sums agree", total, data.sum.stillToBuy)
 end)
 
@@ -565,7 +505,7 @@ T.section("an auction recipe no vendor buys", function()
         T.eq(mode .. ": its sale", BoxText(data.cost), "Sells for 111g 40c; Reagents 46g 95s 60c (to buy 42g 84s 88c); "
             .. "Profit 64g 4s 80c (unsold -30g 95s 20c)")
         T.eq(mode .. ": nothing to say", PickText(data.picks), "Wild Leather Leggings x50 [Auction]; Wild Leather Vest x20")
-        T.eq(mode .. ": reagents", TableText(data.rows), PICTURE)
+        T.eq(mode .. ": reagents", Lines(data.total.rows), PICTURE)
         data = In(mode, { prices = { [8153] = false } })
         T.eq(mode .. ": a reagent's price still counts", data.picks[1].sub .. ", " .. data.cost.boxes[1].amount,
             "no price for Wildvine, -")
@@ -622,9 +562,9 @@ T.section("at the merchant", function()
 
     -- added at a max of 38c, a vendor asks now
     local dear = { prices = { [8153] = World.fixed(600) } }
-    local vine = Drawn(Both(), dear).rows[2]
-    T.eq("above its max: in the table, red", vine.cols[2] .. " " .. vine.cols[3] .. " " .. vine.cols[4] .. " "
-        .. Color(vine.colColors[3]), "140 6s 38c " .. RED)
+    local vine = RowOf(Drawn(Both(), dear).total.rows, "Wildvine")
+    T.eq("above its max: in the table, red", vine.cols[3] .. " " .. vine.cols[4] .. " " .. vine.cols[5] .. " "
+        .. Color(vine.colColors[4]), "140 6s 38c " .. RED)
     T.eq("above its max: not at the merchant", Rows(Both(), dear), "")
     T.eq("at its max", Rows(Both(), { prices = { [8153] = World.fixed(38) } }), "8153 Wildvine 140")
     T.eq("under its max", Rows(Both(), { prices = { [8153] = World.fixed(30) } }), "8153 Wildvine 140")
@@ -710,8 +650,8 @@ T.section("random orders", function()
         seen.orders = seen.orders + 1
         second.mode = "auction"
         local other = Drawn(order, second)
-        if BoxText(other.cost) .. PickText(other.picks) .. TableText(other.rows)
-            ~= BoxText(data.cost) .. PickText(data.picks) .. TableText(data.rows) then bad.mode = bad.mode + 1 end
+        if BoxText(other.cost) .. PickText(other.picks) .. Lines(other.total.rows)
+            ~= BoxText(data.cost) .. PickText(data.picks) .. Lines(data.total.rows) then bad.mode = bad.mode + 1 end
         local said = (data.picks[1].sub or data.picks[2].sub) ~= nil
         local shown = data.cost.boxes[3].amount ~= "-"
         if not shown and not said then bad.unsaid = bad.unsaid + 1 end
@@ -719,17 +659,17 @@ T.section("random orders", function()
         if shown then
             seen.sums = seen.sums + 1
             local total = 0
-            for _, row in ipairs(data.rows) do total = total + (row.toBuy or 0) * (row.price or 0) end
+            for _, row in ipairs(data.total.rows) do total = total + (row.toBuy or 0) * (row.price or 0) end
             if total ~= data.sum.stillToBuy then bad.sum = bad.sum + 1 end
         end
         if #data.sum.short > 0 then seen.short = seen.short + 1 end
         local maxes = P.Maxes(order.picks, ways)
-        for _, row in ipairs(data.rows) do
+        for _, row in ipairs(data.total.rows) do
             local entry = maxes[row.itemId]
             if entry and row.max ~= entry.max then bad.moved = bad.moved + 1 end
         end
         local buys = {}
-        for _, row in ipairs(data.rows) do
+        for _, row in ipairs(data.total.rows) do
             local _, kind = ctx.priceOf(row.itemId)
             local above = maxes[row.itemId] and maxes[row.itemId].max and (row.price or 0) > maxes[row.itemId].max
             if (row.toBuy or 0) > 0 and kind == "fixed" and above then seen.dear = seen.dear + 1 end

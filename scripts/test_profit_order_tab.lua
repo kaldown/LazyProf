@@ -279,6 +279,19 @@ local function item(env, name)
         if row.desc.kind == "cols" and row.desc.text == name then return row end
     end
 end
+-- The row of an item in the one total.
+local function total(env, name)
+    for _, row in ipairs(env.window.list.rows) do
+        if row.desc.layout == "total" and row.desc.text == name then return row end
+    end
+    return nil
+end
+-- The row of a material in the table of recipe `id`.
+local function material(env, id, name)
+    for _, row in ipairs(env.window.list.rows) do
+        if row.desc.layout == "item" and row.desc.recipeId == id and row.desc.text == name then return row end
+    end
+end
 local function boxes(env)
     local head, out = env.window.orderHead, {}
     if not (head and head:IsVisible()) then return "hidden" end
@@ -323,13 +336,13 @@ T.section("at the cap Shopping is the order", function()
     T.check("no leveling top", not window.targetRow.shown and not window.costBlock.shown and not window.moreBtn.shown
         and not window.nextBlock.shown and not window.optionsFrame.shown and not window.listTitle.shown)
     T.check("the order is followed", window:ProfitShown())
-    local titles = item(env, "Reagent")
-    T.eq("the titles", table.concat(titles.desc.cols, " | "), "Have | Buy | Price | Max price")
-    T.check("the time of the prices under Price", titles.desc.colSubs[3]:find("%d%d:%d%d") ~= nil, titles.desc.colSubs[3])
-    env.ui.fire(titles.colButtons[3], "OnEnter")
+    local titles = total(env, "Material")
+    T.eq("the titles", table.concat(titles.desc.cols, " | "), "Need | Have | Buy | Price | Max price")
+    T.check("the time of the prices under Price", titles.desc.colSubs[4]:find("%d%d:%d%d") ~= nil, titles.desc.colSubs[4])
+    env.ui.fire(titles.colButtons[4], "OnEnter")
     T.check("and what it is on hover", env.ui.tooltip:Text():find("Last price update", 1, true) ~= nil)
-    T.eq("the leather: owned, to buy", item(env, "Thick Leather").desc.cols[1], "100")
-    T.eq("... for both", item(env, "Thick Leather").desc.cols[2], tostring(50 * 16 + 20 * 12 - 100))
+    T.eq("the leather: owned, to buy", total(env, "Thick Leather").desc.cols[2], "100")
+    T.eq("... for both", total(env, "Thick Leather").desc.cols[3], tostring(50 * 16 + 20 * 12 - 100))
     T.eq("nothing judged again", env.judges, 1)
     tab(env, PROFIT)
     T.check("on Profit nothing of it", not window.orderHead.shown)
@@ -396,7 +409,7 @@ T.section("the numbers", function()
     env.ui.fire(stepper.minus, "OnClick")
     T.eq("[-]", saved(env), LEGGINGS .. " x49; " .. VEST .. " x20")
     T.eq("one redraw", env.tabStates, states + 1)
-    T.eq("the table follows", item(env, "Thick Leather").desc.cols[2], tostring(49 * 16 + 20 * 12 - 100))
+    T.eq("the table follows", total(env, "Thick Leather").desc.cols[3], tostring(49 * 16 + 20 * 12 - 100))
     env.ui.fire(pickRow(env, "Wild Leather Leggings").stepper.plus, "OnClick")
     T.eq("[+]", saved(env), LEGGINGS .. " x50; " .. VEST .. " x20")
     keys(pickRow(env, "Wild Leather Vest").stepper.box, "135")
@@ -473,43 +486,100 @@ T.section("whole batches", function()
     T.eq("[-] a batch", saved(env), LEGGINGS .. " x6")
 end)
 
-T.section("under each reagent the recipes it is for", function()
+T.section("the items, each with its materials, then the total", function()
     local env = load({ setup = function(e) e.prices[8172] = Today(990) end })
     both(env)
-    local rows, at = env.window.list.rows, nil
-    for i, row in ipairs(rows) do if row.desc.kind == "cols" and row.desc.text == "Thick Hide" then at = i end end
-    T.check("two lines, each on one line", rows[at + 1].desc.use == 8171 and rows[at + 2].desc.use == 8171
-        and rows[at + 3].desc.kind == "cols" and rows[at + 1].height == 15)
-    T.eq("what they say", plain(rows[at + 1].text.text), "Wild Leather Leggings: 2 per craft (100 total)")
-    -- every second reagent shaded, its lines with it
-    local shades, kinds = {}, 0
-    for _, row in ipairs(rows) do
-        if row.desc.kind == "cols" and not row.desc.header then
-            kinds = kinds + 1
-            shades[kinds] = row.desc.bg ~= nil
-            T.eq("shade " .. kinds, shades[kinds], kinds % 2 == 0)
-        elseif row.desc.use then
-            T.eq("its lines the same", row.desc.bg ~= nil, shades[kinds])
+    local window, out = env.window, {}
+    for i, row in ipairs(window.list.rows) do
+        local cols = row.desc.kind == "cols" and " " .. plain(table.concat(row.desc.cols, "|", 1, 2)) or ""
+        out[i] = tostring(row.desc.card) .. " " .. row.desc.kind .. " " .. plain(row.desc.text) .. cols
+    end
+    T.eq("in this order", table.concat(out, "\n"), table.concat({
+        "item10572 picked Wild Leather Leggings",
+        "item10572 cols Material for 1|for 50",
+        "item10572 cols Thick Leather 16|800",
+        "item10572 cols Wildvine 2|100",
+        "item10572 cols Cured Thick Hide 2|100",
+        "item10572 cols Thick Hide 2|100",
+        "item10572 cols Deeprock Salt 2|100",
+        "item10544 picked Wild Leather Vest",
+        "item10544 cols Material for 1|for 20",
+        "item10544 cols Thick Leather 12|240",
+        "item10544 cols Wildvine 2|40",
+        "item10544 cols Cured Thick Hide 1|20",
+        "item10544 cols Thick Hide 1|20",
+        "item10544 cols Deeprock Salt 1|20",
+        "nil group Buy in total  for all 2 items",
+        "total cols Material Need|Have",
+        "total cols Thick Leather 1040|100",
+        "total cols Wildvine 140|0",
+        "total cols Thick Hide 120|0",
+        "total cols Deeprock Salt 120|18" }, "\n"))
+    T.eq("three frames", #window.list.cards, 3)
+    keys(pickRow(env, "Wild Leather Leggings").stepper.box, "49")
+    T.eq("a number typed: title and total at once", item(env, "Material").desc.cols[2] .. " "
+        .. total(env, "Thick Leather").desc.cols[1], "for 49 1024")
+
+    -- lines unbroken from a table's title to its last row; every second row shaded
+    local rows, last, shade, broken = window.list.rows, nil, nil, {}
+    for i, row in ipairs(rows) do
+        if row.desc.kind == "cols" then
+            for c = 1, #row.desc.cols do
+                if not (row.columnLines[c] and row.columnLines[c].shown) then broken[#broken + 1] = i .. "/" .. c end
+            end
+            if last and last.desc.card == row.desc.card and last.top + last:GetHeight() ~= row.top then broken[#broken + 1] = "gap " .. i end
+            if row.desc.header then shade = false else
+                if (row.desc.bg ~= nil) ~= shade then broken[#broken + 1] = "shade " .. i end
+                shade = not shade
+            end
+            last = row
         end
     end
-    T.eq("fixture: five reagents", kinds, 5)
-    local name, line = Rect(rows[at].text, env.window.list.content), Rect(rows[at + 1].text, env.window.list.content)
-    T.eq("level with the reagent's name", line, name)
-    T.check("whole", rows[at + 1].text:GetUnboundedStringWidth() < rows[at + 1].width)
+    T.eq("lines and shades", table.concat(broken, " "), "")
+    fill(env)
+    env.ui.fire(pickRow(env, "Wild Leather Vest").action, "OnClick")
+    local head
+    for _, row in ipairs(window.list.rows) do if row.desc.kind == "group" then head = plain(row.desc.text) end end
+    T.eq("one item", head, "Buy in total  for 1 item")
+end)
+
+T.section("an item folded away", function()
+    local env = load()
+    both(env)
+    local function shown() return (material(env, LEGGINGS, "Wildvine") and "leggings " or "")
+        .. (material(env, VEST, "Wildvine") and "vest " or "") .. total(env, "Wildvine").desc.cols[1] end
+    T.eq("open from the start", shown(), "leggings vest 140")
+    env.ui.fire(pickRow(env, "Wild Leather Leggings"), "OnClick", "LeftButton")
+    T.eq("a click on its head", shown(), "vest 140")
+    T.eq("the head says so", pickRow(env, "Wild Leather Leggings").desc.toggle, "closed")
+    env.ui.fire(pickRow(env, "Wild Leather Leggings").stepper.plus, "OnClick")
+    T.eq("its number works and does not unfold", shown(), "vest 142")
+    tab(env, PROFIT)
+    tab(env, SHOPPING)
+    T.eq("another tab and back", shown(), "vest 142")
+    env.ui.fire(pickRow(env, "Wild Leather Leggings").chevron, "OnClick")
+    T.eq("open again", shown(), "leggings vest 142")
 end)
 
 T.section("make or buy for the whole order", function()
     local env = load({ setup = function(e) e.prices[8172] = Today(990) end })
     both(env)
     local judges = env.judges
-    local row = item(env, "Cured Thick Hide")
-    T.eq("made for both", plain(row.desc.cols[2]), "make 120")
+    T.check("made: its materials in the total, not itself", total(env, "Thick Hide") and total(env, "Deeprock Salt")
+        and not total(env, "Cured Thick Hide"))
+    local sums = boxes(env)
     env.window.profitUi.ways[8172] = "make"
-    env.ui.fire(row.switch.buy, "OnClick")
-    T.eq("bought for both", plain(item(env, "Cured Thick Hide").desc.cols[2]), "120")
-    T.check("... and no materials", item(env, "Deeprock Salt") == nil)
+    env.ui.fire(material(env, VEST, "Cured Thick Hide").switch.buy, "OnClick")
+    T.eq("bought for both", total(env, "Cured Thick Hide").desc.cols[3], "120")
+    T.check("... and no materials, in the items neither", item(env, "Deeprock Salt") == nil and item(env, "Thick Hide") == nil)
+    T.eq("... at both", material(env, LEGGINGS, "Cured Thick Hide").desc.switch.way .. " "
+        .. material(env, VEST, "Cured Thick Hide").desc.switch.way, "buy buy")
+    T.check("... in the sums", boxes(env) ~= sums, sums)
     T.eq("the order's way", order(env).ways[8172], "buy")
     T.eq("the choice made last holds on Profit too", env.window.profitUi.ways[8172], nil)
+    env.ui.fire(material(env, LEGGINGS, "Cured Thick Hide").switch.make, "OnClick")
+    T.eq("made again: the total as before", total(env, "Thick Hide").desc.cols[3] .. " " .. tostring((total(env, "Cured Thick Hide"))),
+        "120 nil")
     T.eq("no judgement", env.judges, judges)
 end)
 
@@ -518,26 +588,38 @@ T.section("the switch of the order stays under the mouse", function()
     env.window.frame:SetSize(460, 660)
     fill(env, { "Wild Leather Leggings", 9999 }, { "Wild Leather Vest", 9999 })
     local window, list = env.window, env.window.list
-    local function hide() return item(env, "Cured Thick Hide") end
-    local function widths() return table.concat(list.columnWidths.order, ",") end
-    local function at()
-        local left, top = Rect(hide().switch.buy, list.content)
-        return left .. " " .. top - list.frame:GetVerticalScroll()
+    for _, case in ipairs({ { "first item", LEGGINGS, 0 }, { "second item, at the top", VEST, 0 },
+        { "second item, a little down", VEST, 20 }, { "second item, further down", VEST, 90 } }) do
+        local name, id = case[1], case[2]
+        env.ui.fire(pickRow(env, "Wild Leather Leggings").stepper.minus, "OnClick")   -- (nothing held)
+        list.frame:SetVerticalScroll(case[3])
+        local function hide() return material(env, id, "Cured Thick Hide") end
+        local function widths() return table.concat(list.columnWidths.item, ",") .. " " .. table.concat(list.columnWidths.total, ",") end
+        local function at()
+            local left, top = Rect(hide().switch.buy, list.content)
+            return left .. " " .. top - list.frame:GetVerticalScroll()
+        end
+        T.eq(name .. ": fixture: made", hide().desc.switch.way, "make")
+        local wide, before = widths(), at()
+        env.ui.fire(hide().switch.buy, "OnClick")
+        T.eq(name .. ": Buy: columns and switch as before", widths() .. " " .. at(), wide .. " " .. before)
+        window:Refresh()
+        T.eq(name .. ": through a redraw", at(), before)
+        env.ui.fire(hide().switch.make, "OnClick")
+        T.eq(name .. ": Make: the same", at(), before)
+        T.eq(name .. ": no room left over", (list.topPad or 0) .. " " .. list.rows[1].top, "0 6")
     end
-    T.eq("fixture: made", hide().desc.switch.way, "make")
-    local wide, before = widths(), at()
-    env.ui.fire(hide().switch.buy, "OnClick")
-    T.eq("Buy: columns and switch as before", widths() .. " " .. at(), wide .. " " .. before)
-    env.ui.fire(hide().switch.make, "OnClick")
-    T.eq("Make: the same", widths() .. " " .. at(), wide .. " " .. before)
-    -- a list shorter than its rows, scrolled to its end
-    list.frame.height = list.content.height - 200
-    list.frame:SetVerticalScroll(200)
-    before = at()
-    env.ui.fire(hide().switch.buy, "OnClick")
-    T.check("fixture: shorter", item(env, "Deeprock Salt") == nil)
-    T.eq("scrolled: the switch where it was", at(), before)
-    T.eq("... with room to be there", list.frame:GetVerticalScrollRange(), 200)
+    -- all rows fit, more come in above
+    window.frame:SetSize(640, 1600)
+    list.frame:SetVerticalScroll(0)
+    window:Render()
+    env.ui.fire(material(env, VEST, "Cured Thick Hide").switch.buy, "OnClick")
+    env.ui.fire(pickRow(env, "Wild Leather Leggings").stepper.minus, "OnClick")
+    T.eq("another click: the first item at the top again", list.rows[1].top, 6)
+    local _, before = Rect(material(env, VEST, "Cured Thick Hide").switch.make, window.frame)
+    env.ui.fire(material(env, VEST, "Cured Thick Hide").switch.make, "OnClick")
+    local _, after = Rect(material(env, VEST, "Cured Thick Hide").switch.make, window.frame)
+    T.eq("a tall window: still there", after - list.frame:GetVerticalScroll(), before)
     env.addon.OrderTab:OnRemove(window, VEST)
     T.eq("another set of recipes: nothing held", window.orderUi.held, nil)
 end)
@@ -546,7 +628,7 @@ T.section("a price of your own", function()
     local env = load()
     both(env)
     local list = env.window.list
-    local function open() env.ui.fire(item(env, "Thick Leather").colButtons[3], "OnClick") end
+    local function open() env.ui.fire(total(env, "Thick Leather").colButtons[4], "OnClick") end
     open()
     T.check("a box over the price", list:EditingCell() ~= nil and list.editBox.text == "4s 99c")
     list.editBox:HighlightText()
@@ -556,12 +638,17 @@ T.section("a price of your own", function()
     list.editBox:type("0c")
     env.ui.fire(list.editBox, "OnEnterPressed")
     T.eq("taken", env.yours[1].itemId .. " " .. env.yours[1].copper, "4304 450")
-    T.eq("shown", plain(item(env, "Thick Leather").desc.cols[3]), "4s 50c")
+    T.eq("shown", plain(total(env, "Thick Leather").desc.cols[4]), "4s 50c")
     T.check("the box is gone", list:EditingCell() == nil)
     open()
     enter(env.ui, list.editBox, "nonsense")
     local texts = leveling(env)
     T.check("refused: a line says why", texts:find("did not understand 'nonsense'", 1, true) ~= nil, texts)
+    for i, row in ipairs(list.rows) do
+        if row == total(env, "Thick Leather") then
+            T.check("... under it, in its frame", list.rows[i + 1].desc.kind == "line" and list.rows[i + 1].desc.card == "total")
+        end
+    end
     env.window:Refresh()
     T.check("it stays through a redraw", leveling(env):find("did not understand", 1, true) ~= nil)
     env.ui.fire(pickRow(env, "Wild Leather Vest").stepper.plus, "OnClick")
@@ -593,15 +680,15 @@ T.section("states without a judgement", function()
     local function drawn(name, change, line, sub)
         local env = load()
         both(env)
-        local count = item(env, "Thick Leather").desc.cols[2]
+        local count = total(env, "Thick Leather").desc.cols[3]
         change(env)
         env.addon.Profit:Invalidate()
         env.window:Render()
         T.check(name .. ": why, first", W.rowTexts(env.window)[1]:find(line, 1, true) ~= nil, W.rowTexts(env.window)[1])
         T.eq(name .. ": the recipes", picks(env), sub or "Wild Leather Leggings x50; Wild Leather Vest x20")
         T.eq(name .. ": no sums", boxes(env), "Vendor pays -; Reagents -; Profit -")
-        T.eq(name .. ": what to buy", item(env, "Thick Leather").desc.cols[2], count)
-        T.check(name .. ": the max prices", plain(item(env, "Thick Leather").desc.cols[4]):find("%d") ~= nil)
+        T.eq(name .. ": what to buy", total(env, "Thick Leather").desc.cols[3], count)
+        T.check(name .. ": the max prices", plain(total(env, "Thick Leather").desc.cols[5]):find("%d") ~= nil)
         T.check(name .. ": names", item(env, "Wildvine") ~= nil)
         env.ui.fire(pickRow(env, "Wild Leather Vest").stepper.plus, "OnClick")
         T.eq(name .. ": numbers work", saved(env), LEGGINGS .. " x50; " .. VEST .. " x21")
@@ -652,8 +739,8 @@ T.section("a maker's profession not read since an update", function()
     local function maxes()
         local out = {}
         for _, row in ipairs(env.window.list.rows) do
-            if row.desc.kind == "cols" and not row.desc.header then
-                out[#out + 1] = row.desc.text .. " " .. row.desc.cols[2] .. " " .. row.desc.cols[4]
+            if row.desc.layout == "total" and not row.desc.header then
+                out[#out + 1] = row.desc.text .. " " .. row.desc.cols[3] .. " " .. row.desc.cols[5]
             end
         end
         return table.concat(out, "; ")
@@ -788,8 +875,8 @@ T.section("item data the order waits for", function()
     env.unknown[8153] = true
     env.addon.db.global.profitItems = nil              -- (the facts saved so far)
     env.window:Render()
-    T.eq("a price on its way", item(env, "Wildvine").desc.cols[3], "loading")
-    item(env, "Wildvine").desc.icon = "icon8153"
+    T.eq("a price on its way", item(env, "Wildvine").desc.cols[3] .. " " .. total(env, "Wildvine").desc.cols[4], "loading loading")
+    for _, row in ipairs(env.window.list.rows) do if row.desc.itemId == 8153 then row.desc.icon = "icon8153" end end
     T.check("is waited for, its icon there or not", env.window:ProfitWaitsForIcon(8153))
     env = load()
     both(env)
@@ -910,6 +997,10 @@ local function CheckLayout(name, env)
         below = b
         if l < 0 or r > window.list.width then bad[#bad + 1] = "row outside: " .. tostring(row.desc.text) end
         if row.desc.kind == "cols" then
+            local name = row.text
+            local full = name:GetUnboundedStringWidth()
+            local _, _, nameEnd = Rect(name, frame)
+            if row.desc.switch and name.width < math.min(60, full) then bad[#bad + 1] = "no room for a name: " .. name.text end
             for i, fs in ipairs(row.cols) do
                 if fs.shown ~= false and not Whole(fs) then bad[#bad + 1] = "figure cut: " .. fs.text end
                 local sub = row.colSubs[i]

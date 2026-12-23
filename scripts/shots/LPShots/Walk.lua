@@ -17,7 +17,7 @@
 -- switch of a recipe that is not in the shopping order (the session's choice
 -- alone). On the Shopping
 -- tab: the shopping order instead of the leveling list, and for the scenes
--- "order-50" and "order-two" an order it fills itself with the add button
+-- "order-50", "order-two" and "order-switch" an order it fills itself with the add button
 -- while the player's own is set aside (not while a merchant is open: the
 -- merchant panel buys by the order).
 --
@@ -173,7 +173,9 @@ end
 -- <right2>" (the empty ones left out), a recipe of the Profit tab "entry |
 -- <name>, a star when its tooltip has notes | <x its number in the order> |
 -- <money> | ...", a row of a reagent table with a max price "cols | <name>
--- [<tag>] {BUY|Make} | <have> | <buy> | <price> | <max price>": the switch only
+-- [<tag>] {BUY|Make} | <have> | <buy> | <price> | <max price>" (of an item in the
+-- shopping order "<name> | <for 1> | <for n> | <price>", of its total "<name> |
+-- <need> | <have> | <buy> | <price> | <max price>"): the switch only
 -- where there is one, the part in use in capitals; a value in a box as
 -- "[<price>]"; the small line under a value in brackets after it, "(indent
 -- <n>)" at the end, a recipe of the shopping order "picked | <name> | <tag> | x<number>
@@ -183,6 +185,7 @@ end
 -- drawn, left to right (its descriptor's when the client gives no regions).
 -- Cut texts are marked whatever the kind: the row's own and those on its
 -- child frames (ChildFrames).
+local TABLES = { order = true, item = true, total = true }   -- the layouts of a reagent table
 local function RowLine(index, row)
     local desc = row.desc or {}
     local kind = tostring(desc.kind or "line")
@@ -206,7 +209,7 @@ local function RowLine(index, row)
         for _, cell in ipairs(desc.cells or {}) do
             parts[#parts + 1] = Plain(type(cell) == "table" and cell.text or cell)
         end
-    elseif kind == "cols" and desc.layout == "order" then
+    elseif kind == "cols" and TABLES[desc.layout] then
         parts = { Plain(desc.text) .. ((desc.tag and desc.tag ~= "") and (" [" .. Plain(desc.tag) .. "]") or "") }
         if desc.switch then
             parts[1] = parts[1] .. (desc.switch.way == "make" and " {Buy|MAKE}" or " {BUY|Make}")
@@ -270,9 +273,10 @@ local function RowLine(index, row)
         end
     end
     if desc.open or (kind == "group" and desc.toggle == "open") then line = line .. "  (opened)" end
+    if kind == "picked" and desc.toggle == "closed" then line = line .. "  (folded)" end
     if kind == "entry" and desc.selected then line = line .. "  (chosen)" end
     if kind == "picked" and desc.action then line = line .. "  [" .. Plain(desc.action.text) .. "]" end
-    if kind == "cols" and desc.layout == "order" and (desc.indent or 0) > 0 then
+    if kind == "cols" and TABLES[desc.layout] and (desc.indent or 0) > 0 then
         line = line .. "  (indent " .. desc.indent .. ")"
     end
     for _, text in ipairs(cut) do
@@ -421,6 +425,7 @@ local function Base(self, tab, advanced)
         window:OnMoreOptions()
     end
     window.shoppingView = "leveling"   -- (the order has its own scene)
+    window.orderFolds = {}
     window:SelectTab(tab)
     return window.tab == tab
 end
@@ -936,6 +941,56 @@ SCENES[#SCENES + 1] = { name = "order-two-bottom", profit = true,
     setup = function(self) return FillOrder(self, { 50, 20 }, 0) end,
     late = function(self) return ScrollToEnd(self.window) end }
 
+-- What the total of the order lists: "<name> <need>, ...".
+local function TotalNeeds(window)
+    local out = {}
+    for _, row in ipairs(Rows(window)) do
+        local d = row.desc
+        if d.layout == "total" and not d.header then out[#out + 1] = Plain(d.text) .. " " .. Plain(d.cols[1]) end
+    end
+    return table.concat(out, ", ")
+end
+
+-- The part not in use of the last item's first Buy / Make switch, clicked in the probe's
+-- own order: the total must follow and the switch stay where it was.
+local function OrderSwitch(window, recipeId, itemId)
+    local found
+    for _, row in ipairs(Rows(window)) do
+        local d = row.desc
+        if d.switch and row.switch and (itemId == nil or (d.recipeId == recipeId and d.itemId == itemId)) then
+            if not found or found.desc.recipeId ~= d.recipeId then found = row end
+        end
+    end
+    return found
+end
+SCENES[#SCENES + 1] = { name = "order-switch", profit = true, setup = function(self)
+    local ok, name, why = FillOrder(self, { 50, 20 }, 0)
+    if not ok then return ok, name, why end
+    if not OrderSwitch(self.window) then return false, nil, "no material with a Buy / Make switch" end
+    return true
+end, late = function(self)
+    local window = self.window
+    local row = OrderSwitch(window)
+    if not row then return false, "the switch is gone" end
+    local id, itemId, to = row.desc.recipeId, row.desc.itemId, row.desc.switch.way == "make" and "buy" or "make"
+    local line = "switch: " .. Plain(row.desc.text) .. (to == "make" and " Buy -> Make" or " Make -> Buy")
+    local left, top = Corner(row.switch)
+    local before = TotalNeeds(window)
+    RunScript(row.switch[to], "OnClick", "LeftButton")
+    local now = OrderSwitch(window, id, itemId)
+    if not (now and now.desc.switch.way == to) then line = line .. " (NOT switched)" end
+    local moved = "not measured"
+    local newLeft, newTop = Corner(now and now.switch)
+    if left and newLeft then
+        local x, y = Round(newLeft - left), Round(top - newTop)
+        moved = (x == 0 and y == 0) and "no" or string.format("%d px sideways, %d px down", x, y)
+    end
+    local after = TotalNeeds(window)
+    self.sceneLines = { "order filled by the probe, taken away after", line, "switch moved: " .. moved,
+        "total before: " .. before, "total after: " .. after .. (after == before and " (WRONG: the same)" or "") }
+    return true
+end }
+
 -- Whether the profession shown has recipes in the shopping order.
 local function HasOrder(self)
     local key = self.addon.OrderTab and self.window:ProfitProfession()
@@ -1188,6 +1243,7 @@ local function Restore(self)
     end)
     Step(self, "choice of tab", function()
         window.chosenTab, window.shoppingView = before.chosenTab, before.shoppingView
+        window.orderFolds = Copy(before.orderFolds)
     end)
     -- Then what is on screen.
     Step(self, "hover", function()
@@ -1488,6 +1544,7 @@ function Walk:Start(opts)
         tab = window.tab,
         chosenTab = window.chosenTab,
         shoppingView = window.shoppingView,
+        orderFolds = Copy(window.orderFolds or {}),
         shoppingSource = window.shoppingSource,
         orderProfKey = window.orderProfKey,
         lastTab = addon.CharStore and addon.CharStore:Get().lastTab or nil,
