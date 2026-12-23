@@ -213,21 +213,28 @@ T.section("craft or buy: nor made from a material on a cooldown", function()
     T.check("the hide with I craft it: made",
         LazyProf.MaterialResolver:ResolveMaterial(HIDE, 2, {}, prices, {}, "cost", "craft").shouldCraft == true)
 
-    -- An ordinary recipe whose reagent takes Arcanite Bars.
+    -- A reagent made from Arcanite Bars is a cooldown material as well: what
+    -- takes it is the player's choice, and then it is bought, not made.
     local function modulators(o)
         o.prof, o.from, o.to, o.learned = "engineering", 290, 300, "all"
         o.prices = { [CONVERTER] = 300000, [ARCANITE] = 1000, [14227] = 100, [10558] = 100, [15994] = 100, [12799] = 100 }
         return World.run(o)
     end
+    local pin = { { from = 290, to = 300, recipeId = MODULATOR } }
     for _, resolution in ipairs({ "cost", "craft" }) do
         local path, LP = modulators({ profile = { materialResolution = resolution } })
+        local planned = false
+        for _, step in ipairs(path.steps) do planned = planned or step.recipe.id == MODULATOR end
+        T.check(resolution .. ": no modulator by itself", not planned)
+        T.check(resolution .. ": nor a converter", reagentRow(path, LP, CONVERTER) == nil)
+        path, LP = modulators({ profile = { materialResolution = resolution }, pins = pin })
         local row = reagentRow(path, LP, CONVERTER)
-        T.check(resolution .. ": the modulators are planned", path.steps[1]
+        T.check(resolution .. ": pinned: the modulators are planned", path.steps[1]
             and path.steps[1].recipe.id == MODULATOR)
-        T.check(resolution .. ": their converters are bought", row and not row.crafted and row.toBuy == row.need)
-        T.check(resolution .. ": no Arcanite Bar", reagentRow(path, LP, ARCANITE) == nil)
+        T.check(resolution .. ": pinned: their converters are bought", row and not row.crafted and row.toBuy == row.need)
+        T.check(resolution .. ": pinned: no Arcanite Bar", reagentRow(path, LP, ARCANITE) == nil)
     end
-    local path, LP = modulators({ choices = { [CONVERTER] = "craft" } })
+    local path, LP = modulators({ choices = { [CONVERTER] = "craft" }, pins = pin })
     local row, bar = reagentRow(path, LP, CONVERTER), reagentRow(path, LP, ARCANITE)
     T.check("I craft it: made from bought bars", row and row.crafted and row.toBuy == 0 and bar and bar.toBuy > 0)
 end)

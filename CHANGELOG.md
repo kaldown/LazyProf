@@ -8,7 +8,7 @@ All notable changes to LazyProf will be documented in this file.
 
 ### Changed
 
-- A recipe with a cooldown of one hour or more (a transmute, Mooncloth) is never chosen by itself, and neither is a recipe that needs a material only such a cooldown makes (Mooncloth, Arcanite Bar, Refined Deeprock Salt, Cured Rugged Hide and the like, where your client has the cooldown). LazyProf never makes such a material by itself either. "Use" and "I craft it" still work, and a recipe you choose this way says how long it takes.
+- A recipe with a cooldown of one hour or more (a transmute, Mooncloth) is never chosen by itself, and neither is a recipe that needs a material only such a cooldown makes (Mooncloth, Arcanite Bar, Refined Deeprock Salt; in TBC also Primal Mooncloth, Spellcloth, Shadowcloth and Primal Might) or that is made from one (Cured Rugged Hide, Delicate Arcanite Converter), where your client has the cooldown. LazyProf never makes such a material by itself either. "Use" and "I craft it" still work, and a recipe you choose this way says how long it takes.
 - A stretch of skill where only such recipes are left is shown as a gap that says so. Green recipes are not slipped in for them.
 - A gap names patterns that would help, when there are any: recipes you cannot get yet (drop, quest, reputation, source not known). "Other recipes" lists them.
 - The shopping order says what is left to do for every material: buy it, take it from the bank, the mail or an alt, or make it yourself. What you make has a row of its own, and a tick now means that all of it is in your bags.
