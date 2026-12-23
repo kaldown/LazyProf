@@ -1,8 +1,8 @@
 -- Modules/Recipes/Cooldowns.lua
 -- Recipes the planner never chooses by itself: those on a long cooldown (an
 -- hour or more; Mooncloth, the transmutes) and those that take a material only
--- such a cooldown makes (Mooncloth, Arcanite Bar, Refined Deeprock Salt and
--- what is made from it). Learned or not, material owned or not: they stay
+-- such a cooldown makes, or that is made from one (Mooncloth, Arcanite Bar,
+-- Delicate Arcanite Converter). Learned or not, material owned or not: they stay
 -- among the other recipes and the player's own choice (a pin, "I craft it")
 -- still uses them. The same holds for making a reagent (MaterialResolver).
 --

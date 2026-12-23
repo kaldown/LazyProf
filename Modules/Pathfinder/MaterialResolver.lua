@@ -78,8 +78,8 @@ end
 -- choice: "craft" | "buy" | nil (automatic: resolutionMode decides)
 -- allowCooldown: the player chose "craft" but the caller passes no choice (made
 --   prices, Pathfinder's CollectMadePrices): recipes left out for a long
---   cooldown are options too, as they are with choice "craft". Otherwise they are not; the
---   item still counts as craftable, so the player can choose.
+--   cooldown are options too, as they are with choice "craft". Otherwise they
+--   are not; the item still counts as craftable, so the player can choose.
 -- Returns: { shouldCraft, craftable, craftRecipe, professionKey, sourceItems,
 --            craftCost, buyCost, effectiveCost, yield, craftsNeeded }
 function Resolver:ResolveMaterial(itemId, quantity, inventory, prices, visitedSet, resolutionMode, choice, allowCooldown)

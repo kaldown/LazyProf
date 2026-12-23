@@ -218,7 +218,9 @@ LazyProf.options = {
                            "Example: A green recipe showing 50% chance may in " ..
                            "practice give 0 skillups across 10+ crafts.\n\n" ..
                            "When green recipes would help, LazyProf offers them in its window, " ..
-                           "so this can stay off.",
+                           "so this can stay off. Where nothing else is left it still " ..
+                           "crafts one with a chance of at least 10%, except in place of " ..
+                           "a recipe on a long cooldown.",
                     type = "toggle",
                     order = 4,
                     width = "full",
