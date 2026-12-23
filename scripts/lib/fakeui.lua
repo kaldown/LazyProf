@@ -12,6 +12,8 @@
 --   ui.slide(slider, value)          the player moves a slider's handle
 --   ui.release(button)               a mouse button is let go with no frame hearing of it
 --   ui.combat = true     what InCombatLockdown() reports
+--   ui.wrapped = true    a wrapping text without a stringHeight is as high as its lines (12
+--                        each, broken between words) at the width it was given
 --   ui.event("PLAYER_REGEN_DISABLED")   deliver an event to registered frames
 --   ui.tabAnchors[name]  a tab button's anchors as text (see newFrame)
 --
@@ -65,7 +67,16 @@ function M.install(opts)
         end
         function r:GetStringWidth() return measure(self.text, self.font) end
         function r:GetUnboundedStringWidth() return measure(self.text, self.font) end
-        function r:GetStringHeight() return self.stringHeight or 0 end
+        function r:GetStringHeight()
+            if self.stringHeight or not ui.wrapped then return self.stringHeight or 0 end
+            local lines, used, room = 1, 0, self.wordWrap and (self.width or 0) > 0 and self.width or math.huge
+            for word in tostring(self.text or ""):gmatch("%S+") do
+                local width = measure(word, self.font)
+                if used > 0 and used + 6 + width > room then lines, used = lines + 1, 0 end
+                used = used + (used > 0 and 6 or 0) + width
+            end
+            return lines * 12
+        end
         function r:SetFontObject(f) self.font = f end
         function r:SetParent(p) self.parent = p end
         function r:GetParent() return self.parent end

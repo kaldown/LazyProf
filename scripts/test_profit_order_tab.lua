@@ -63,6 +63,7 @@ local function ItemInfo(name, icon) return name, nil, nil, nil, nil, nil, nil, n
 -- The window with the Profit tab at the cap (Tailoring at 300 reads the book above).
 --   env.prices   price infos laid over PRICES; env.own  the player's own (CommitPrice)
 --   env.unknown  [itemId] = true: PriceNow finds its data still loading
+--   env.bound    [itemId] = true: it cannot be bought or sold
 --   env.owned, env.breakdown   the stock and where it is, when not STOCK in the bags
 --   env.judges, env.tabStates   counted
 local function load(opts)
@@ -73,7 +74,7 @@ local function load(opts)
     env.addon.Client.GetLine = function() return env.line, 300, 300 end
     addon.Client.ItemFacts = function(_, id)
         if env.unknown[id] then return nil end
-        return { sell = SELL[id] or 0, bind = 0 }
+        return { sell = SELL[id] or 0, bind = env.bound[id] and 1 or 0 }
     end
     addon.Client.Now = function() return NOW end
     addon.Client.GetItemInfo = function(_, id)
@@ -83,6 +84,7 @@ local function load(opts)
     addon.db.profile.profit = { minLeave = 1000, mode = "vendor", sort = "profit" }
     env.house = opts.house == nil and "EU-PvP-Alliance" or (opts.house or nil)
     env.judges, env.tabStates, env.yours, env.own, env.prices, env.unknown = 0, 0, {}, {}, {}, {}
+    env.bound = {}
 
     env.recipes = {}
     for id, recipe in pairs(RECIPES) do env.recipes[id] = recipe end
@@ -147,8 +149,8 @@ local function load(opts)
             recipes = env.recipes, judge = env.judge or JUDGE,
             price = PriceOf,
             market = function(id) return (env.sales or {})[id] or { kind = "none", source = "none" } end,
-            facts = function(id) return { sell = SELL[id] or 0, bind = 0 } end,
-            bound = function() return false end,
+            facts = function(id) return { sell = SELL[id] or 0, bind = env.bound[id] and 1 or 0 } end,
+            bound = function(facts) return facts.bind == 1 end,
             stock = env.owned or STOCK,
         })
         local head = { mode = o.mode, minLeave = o.minLeave, book = { learned = #JUDGE }, loading = 0, names = names,
@@ -286,6 +288,14 @@ local function total(env, name)
         if row.desc.layout == "total" and row.desc.text == name then return row end
     end
     return nil
+end
+-- The materials of the total, top down.
+local function TotalNames(env)
+    local names = {}
+    for _, row in ipairs(env.window.list.rows) do
+        if row.desc.layout == "total" and not row.desc.header then names[#names + 1] = row.desc.text end
+    end
+    return table.concat(names, ", ")
 end
 -- The row of a material in the table of recipe `id`.
 local function material(env, id, name)
@@ -603,7 +613,10 @@ T.section("the switch of the order stays under the mouse", function()
     env.window.frame:SetSize(460, 660)
     fill(env, { "Wild Leather Leggings", 9999 }, { "Wild Leather Vest", 9999 })
     local window, list = env.window, env.window.list
-    for _, case in ipairs({ { "first item", LEGGINGS, 0 }, { "second item, at the top", VEST, 0 }, { "second item, further down", VEST, 90 } }) do
+    local BOTH = "Thick Leather, Wildvine, Thick Hide, Deeprock Salt, Cured Thick Hide / "
+        .. "Thick Leather, Wildvine, Cured Thick Hide, Thick Hide, Deeprock Salt"
+    for _, case in ipairs({ { "first item", LEGGINGS, 0, BOTH }, { "second item, at the top", VEST, 0, BOTH },
+        { "second item, further down", VEST, 90, BOTH } }) do
         local name, id = case[1], case[2]
         list.frame:SetVerticalScroll(case[3])
         local function hide() return material(env, id, "Cured Thick Hide") end
@@ -613,8 +626,9 @@ T.section("the switch of the order stays under the mouse", function()
         end
         T.eq(name .. ": fixture: made", hide().desc.switch.way, "make")
         local before, first = at(), list.rows[1].points[1][5]
-        T.check(name .. ": fixture: its materials in the total", total(env, "Deeprock Salt") ~= nil)
+        local materials = TotalNames(env)
         env.ui.fire(hide().switch.buy, "OnClick")
+        T.eq(name .. ": fixture: the total's rows before and after", materials .. " / " .. TotalNames(env), case[4])
         T.eq(name .. ": Buy", at() .. " " .. list.rows[1].points[1][5], before .. " " .. first)
         window:Refresh()
         T.eq(name .. ": through a redraw", at(), before)
@@ -633,6 +647,25 @@ T.section("the switch of the order stays under the mouse", function()
     T.eq("scrolled to the end: the switch where it was", at(), before)
     env.addon.OrderTab:OnRemove(window, VEST)
     T.eq("another set of recipes: nothing held", window.orderUi.held, nil)
+
+    -- one recipe: the hide's materials leave the total and come back
+    local MADE, BOUGHT = "Thick Leather, Wildvine, Thick Hide, Deeprock Salt, Cured Thick Hide",
+        "Thick Leather, Wildvine, Cured Thick Hide"
+    local function top()
+        local _, y = Rect(material(env, LEGGINGS, "Cured Thick Hide").switch.buy, list.content)
+        return y - list.frame:GetVerticalScroll()
+    end
+    list.frame.height = nil
+    list.frame:SetVerticalScroll(0)
+    window:Refresh()
+    T.eq("one recipe: fixture: made", TotalNames(env), MADE)
+    before = top()
+    env.ui.fire(material(env, LEGGINGS, "Cured Thick Hide").switch.buy, "OnClick")
+    T.eq("one recipe: Buy, the total", TotalNames(env), BOUGHT)
+    T.eq("one recipe: Buy, the switch", top(), before)
+    env.ui.fire(material(env, LEGGINGS, "Cured Thick Hide").switch.make, "OnClick")
+    T.eq("one recipe: Make, the total", TotalNames(env), MADE)
+    T.eq("one recipe: Make, the switch", top(), before)
 end)
 
 T.section("a price of your own", function()
@@ -991,6 +1024,56 @@ end)
 
 local function Whole(fs) return fs.width == nil or fs.width == 0 or fs.width >= fs:GetUnboundedStringWidth() end
 
+-- What is wrong with a row of the order's total: a word of its name broken, a text or a box
+-- over another or past the row.
+local function TotalRowFaults(row, frame)
+    local faults, parts = {}, {}
+    local name, text, longest = row.text, row.text.text, 0
+    local left, _, right = Rect(name, frame)
+    for word in text:gmatch("%S+") do
+        name:SetText(word)
+        longest = math.max(longest, name:GetUnboundedStringWidth())
+    end
+    name:SetText(text)
+    if os.getenv("WIDTHS") then
+        print(("%s: room %d, longest word %d, above %s: %s / %s"):format(text, right - left, longest,
+            tostring(row.nameAbove), plain(row.cols[3].text or ""), plain(row.colSubs[3].text or "")))
+    end
+    if longest > right - left then faults[1] = "a word of a name broken: " .. text end
+
+    local _, rowTop, rowRight, rowBottom = Rect(row, frame)
+    local function Add(what, region, width, height, fromRight, cell)
+        local l, t, r, b = Rect(region, frame)
+        local middle = (t + b) / 2
+        if fromRight then l = r - width else r = l + width end
+        t, b = middle - height / 2, middle + height / 2
+        if t < rowTop or b > rowBottom or r > rowRight then faults[#faults + 1] = what .. " past the row: " .. text end
+        for _, other in ipairs(parts) do
+            -- (a value stands in its own box)
+            if l < other[3] and other[1] < r and t < other[4] and other[2] < b and not (cell and cell == other.cell) then
+                faults[#faults + 1] = what .. " over " .. other.what .. ": " .. text
+            end
+        end
+        parts[#parts + 1] = { l, t, r, b, what = what, cell = cell }
+    end
+    name.width = right - left   -- (between two anchors: what its lines are broken by)
+    Add("name", name, math.min(right - left, name:GetUnboundedStringWidth()), name:GetStringHeight())
+    name.width = 0
+    if row.icon.shown then Add("icon", row.icon, 14, 14) end
+    for i, value in ipairs(row.cols) do
+        if (value.text or "") ~= "" then
+            Add("figure " .. i, value, value:GetUnboundedStringWidth(), 12, true, i)
+        end
+        if row.colTicks[i].shown then Add("tick " .. i, row.colTicks[i], 12, 12, true) end
+        if row.colSubs[i].shown then
+            Add("small line " .. i, row.colSubs[i], row.colSubs[i]:GetUnboundedStringWidth(), 12, true)
+        end
+        local box = row.cellBoxes[i]
+        if box and box.shown then Add("box " .. i, box, box.width, box.height, true, i) end
+    end
+    return faults
+end
+
 local function CheckLayout(name, env)
     local window, bad = env.window, {}
     local frame = window.frame
@@ -1035,6 +1118,9 @@ local function CheckLayout(name, env)
             local full = name:GetUnboundedStringWidth()
             local _, _, nameEnd = Rect(name, frame)
             if row.desc.switch and name.width < math.min(60, full) then bad[#bad + 1] = "no room for a name: " .. name.text end
+            if row.desc.layout == "total" then
+                for _, fault in ipairs(TotalRowFaults(row, frame)) do bad[#bad + 1] = fault end
+            end
             for i, fs in ipairs(row.cols) do
                 if fs.shown ~= false and not Whole(fs) then bad[#bad + 1] = "figure cut: " .. fs.text end
                 local sub = row.colSubs[i]
@@ -1052,6 +1138,7 @@ end
 
 T.section("the smallest window, three recipes, nine reagents, 9999 crafts", function()
     local env = load()
+    env.ui.wrapped = true
     env.prices = { [8172] = Today(990) }
     env.window.frame:SetSize(460, 660)
     env.addon.Profit:Invalidate()
@@ -1065,6 +1152,7 @@ T.section("the smallest window, three recipes, nine reagents, 9999 crafts", func
     T.check("fixture: planning, the order", env.window.planRow.shown and env.window.orderShown)
     CheckLayout("in planning", env)
     env = load({ below = true })
+    env.ui.wrapped = true
     env.window.frame:SetSize(460, 660)
     fill(env, { RECIPES[COAT].name, 9999 }, { "Wild Leather Leggings", 9999 }, { "Wild Leather Vest", 9999 })
     CheckLayout("below the cap", env)
@@ -1079,34 +1167,11 @@ T.section("the smallest window, three recipes, nine reagents, 9999 crafts", func
     CheckLayout("the largest window", env)
 end)
 
--- The materials of the total whose longest word does not fit the name's room (it would be
--- broken in the middle). With WIDTHS set the rooms are printed.
-local function BrokenNames(env)
-    local broken = {}
-    for _, row in ipairs(env.window.list.rows) do
-        if row.desc.layout == "total" and not row.desc.header then
-            local name = row.text
-            local left, _, right = Rect(name, env.window.frame)
-            local text, longest = name.text, 0
-            for word in text:gmatch("%S+") do
-                name:SetText(word)
-                longest = math.max(longest, name:GetUnboundedStringWidth())
-            end
-            name:SetText(text)
-            if longest > right - left then broken[#broken + 1] = text end
-            if os.getenv("WIDTHS") then
-                print(("%s: room %d, longest word %d: %s / %s"):format(text, right - left, longest,
-                    plain(row.desc.cols[3]), plain(row.desc.colSubs[3] or "")))
-            end
-        end
-    end
-    return table.concat(broken, ", ")
-end
-
 -- An order made at everyday prices (at dear ones nothing would be listed to add), then
 -- these prices, this stock and these places of it, in a window `width` wide.
-local function Stocked(width, price, owned, breakdown)
-    local env = load()
+local function Stocked(width, price, owned, breakdown, setup)
+    local env = load({ setup = setup })
+    env.ui.wrapped = true
     env.window.frame:SetSize(460, 660)
     fill(env, { "Wild Leather Leggings", 370 }, { "Wild Leather Vest", 100 })
     for _, id in ipairs({ 4304, 8153, 8171, 8150 }) do env.prices[id] = price and Today(price) end
@@ -1116,9 +1181,21 @@ local function Stocked(width, price, owned, breakdown)
     env.window:Refresh()
     return env
 end
+local function Above(env)
+    local names = {}
+    for _, row in ipairs(env.window.list.rows) do
+        if row.nameAbove then names[#names + 1] = row.text.text end
+    end
+    return table.concat(names, ", ")
+end
+local function Step(env, name)
+    local desc = total(env, name).desc
+    return plain(desc.cols[3]) .. "(" .. plain(desc.colSubs[3] or "") .. ")"
+end
+local DEAR = 129148   -- 12g 91s 48c
 
 -- The widest the To do cell gets, beside prices of more than ten gold.
-T.section("every kind of step", function()
+T.section("the widest steps to fetch", function()
     -- each item with its own places; Cured Thick Hide: fetched and made
     local owned = { [4304] = 300, [8153] = 400, [8171] = 400, [8150] = 450, [8172] = 200 }
     local breakdown = {
@@ -1128,20 +1205,57 @@ T.section("every kind of step", function()
         [8150] = { bags = 100, mail = 150, guildBank = 150, alts = { ["Bankalton-PvP"] = { bank = 50 } } },
         [8172] = { bags = 50, alts = { ["Bankalton-PvP"] = { bank = 150 } } },
     }
-    local env = Stocked(460, 129148, owned, breakdown)
-    CheckLayout("the smallest window: nothing cut", env)
-    env = Stocked(560, 129148, owned, breakdown)
-    CheckLayout("the window as it opens: nothing cut", env)
-    T.eq("... and no word of a name broken", BrokenNames(env), "")
+    local env = Stocked(460, DEAR, owned, breakdown)
+    CheckLayout("the smallest window", env)
+    T.check("fixture: names above their figures", Above(env):find("Thick Leather", 1, true) ~= nil, Above(env))
+    env.window.frame:SetSize(560, 660)
+    env.window:Refresh()
+    CheckLayout("the same window as wide as it opens", env)
+    T.eq("... every name beside its figures again", Above(env), "")
+    CheckLayout("the smallest window, everyday prices", Stocked(460, nil, owned, breakdown))
 end)
 
 T.section("the smallest window, to buy and to fetch", function()
-    local env = Stocked(460, nil, { [4304] = 300 }, { [4304] = { bags = 100, bank = 150, mail = 50 } })
-    CheckLayout("nothing cut", env)
-    T.eq("no word of a name broken", BrokenNames(env), "")
-    env = Stocked(460, 129148, { [4304] = 300 }, { [4304] = { bags = 100, bank = 150, mail = 50 } })
-    CheckLayout("beside prices over ten gold: nothing cut", env)
-    if os.getenv("WIDTHS") then BrokenNames(env) end
+    local owned, breakdown = { [4304] = 300 }, { [4304] = { bags = 100, bank = 150, mail = 50 } }
+    local env = Stocked(460, nil, owned, breakdown)
+    CheckLayout("everyday prices", env)
+    T.eq("... every name beside its figures", Above(env), "")
+    CheckLayout("prices over ten gold", Stocked(460, DEAR, owned, breakdown))
+    env = Stocked(560, nil, owned, breakdown)
+    CheckLayout("as it opens, everyday prices", env)
+    T.eq("... every name beside its figures", Above(env), "")
+end)
+
+T.section("the smallest window: his own auctions, missing, crafts", function()
+    local env = Stocked(460, DEAR, { [4304] = 7120, [8153] = 940 },
+        { [4304] = { bags = 7080, auctions = 40 }, [8153] = { bags = 790, guildBank = 150 } })
+    T.eq("fixture: one step each", Step(env, "Thick Leather") .. " " .. Step(env, "Wildvine"),
+        "your auctions 40() guild bank 150()")
+    CheckLayout("a long single step", env)
+
+    -- the hide three a craft, and a reagent nobody sells
+    env = Stocked(460, DEAR, { [9107] = 95 }, { [9107] = { bags = 95 } }, function(e)
+        e.recipes[10482] = Rec(10482, "Cured Thick Hide", 8172, { { 8171, 1 }, { 8150, 1 } })
+        e.recipes[10482].qmin, e.recipes[10482].qmax = 3, 3
+        e.recipes[VEST] = Rec(VEST, "Wild Leather Vest", 8211, { { 4304, 12 }, { 8153, 2 }, { 8172, 1 }, { 9107, 1 } })
+        e.bound[9107] = true
+        e.owned = { [9107] = 1000 }
+    end)
+    T.eq("fixture: missing and crafts", Step(env, "item 9107") .. " " .. Step(env, "Cured Thick Hide"), "missing 5() make 840(280 crafts)")
+    CheckLayout("missing, and a number of crafts", env)
+end)
+
+T.section("the price box in a row with its name above", function()
+    local env = Stocked(460, DEAR, { [4304] = 300 }, { [4304] = { bags = 100, bank = 150, mail = 50 } })
+    local list = env.window.list
+    local row = total(env, "Thick Leather")
+    T.eq("fixture: above", row.nameAbove, true)
+    env.ui.fire(row.colButtons[4], "OnClick")
+    T.check("open", list:EditingCell() ~= nil)
+    row = total(env, "Thick Leather")
+    local l, t, r, b = Rect(list.editBox, list.content)
+    local cl, ct, cr, cb = Rect(row.cellBoxes[4], list.content)
+    T.eq("on its cell", l .. " " .. r .. " " .. (t + b) / 2, cl .. " " .. cr .. " " .. (ct + cb) / 2)
 end)
 
 T.section("where the order's sums and list stand", function()

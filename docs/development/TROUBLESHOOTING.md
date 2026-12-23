@@ -459,9 +459,11 @@ counts them all the same.
   either way; on `Make` its own materials are listed under it. Every recipe has
   its own choice: one can buy what another one makes, and the total then lists both.
 - **Materials in total:** every material once, added up over all recipes, and it follows each
-  switch and number at once. What you make yourself has a row of its own, after the rest, a
-  material before what is made from it: the order to craft in. `Need` is the full number, also when
-  you own enough (hover it for how many each recipe gets); `Have` is what you own, wherever it is.
+  switch and number at once. What you only make stands after the rest, a material before what is
+  made from it: the order to craft in. What one recipe buys and another makes stays among the
+  bought goods, with `make N` in To do. `Need` is the full number, also when you own enough (hover
+  it for how many each recipe gets); `Have` is what you own, as far as your stock settings count it.
+  In a narrow window a name without the room for its longest word stands above its figures.
   The materials of what you make are counted for the units still to make only, so they can be fewer
   than in the recipes' tables. Prices of your own are typed here; a row you only make has no price.
 - **To do** says what is left, in this order: `buy 15`; `missing 5` (orange: it cannot be bought

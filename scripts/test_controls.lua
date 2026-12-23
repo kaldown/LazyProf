@@ -2122,6 +2122,64 @@ T.section("item and total: a name without the room for one line", function()
     T.check("the chosen recipe's table stays one line", not list.rows[1].text.wordWrap and list.rows[1].height == 22)
 end)
 
+T.section("total: a name whose words do not fit stands above its figures", function()
+    local ui, _, list = loadRows()
+    ui.wrapped = true
+    local BIG = "12g 91s 48c"
+    local clicked
+    local function row(name, todo, sub)
+        return { kind = "cols", layout = "total", goldCol = 5, icon = "i", text = name, cols = { "6820", "300", todo, BIG, BIG },
+            colSubs = { [3] = sub }, colBoxes = { [4] = true }, colChecks = { [2] = true },
+            colButtons = { [4] = { onClick = function() clicked = true end } } }
+    end
+    -- middles, downwards from the row's top
+    local function middle(r, region)
+        local at = region.points[1]
+        return (at[3]:find("TOP") and 0 or r.height / 2) - at[5]
+    end
+    list:SetWidth(416)
+    list:Render({ row("Thick Leather", "buy 6820", "guild bank 150 ..."), row("Salt", "missing 5") })
+    local first, second = list.rows[1], list.rows[2]
+    T.eq("above", first.nameAbove, true)
+    T.eq("the row: a line for the name, then as high as ever", first.height, 18 + 34)
+    T.eq("name and icon in that line", middle(first, first.text) .. " " .. middle(first, first.icon), "9 9")
+    T.eq("the name has the whole row", first.text.points[2][3] .. " " .. first.text.points[2][4] .. " " .. first.text.points[2][5],
+        "TOPRIGHT -4 " .. first.text.points[1][5])
+    T.eq("value, small line, box, tick under it",
+        middle(first, first.cols[3]) .. " " .. middle(first, first.colSubs[3]) .. " " .. middle(first, first.cellBoxes[4])
+        .. " " .. middle(first, first.colTicks[2]), 18 + 17 - 6 .. " " .. 18 + 17 + 9 .. " 35 35")
+    T.eq("a click on a cell: the cells' height, under the name",
+        first.colButtons[4].height .. " " .. middle(first, first.colButtons[4]), "34 35")
+    T.eq("where the cell is, for the price box", first.cellSpans[4].y, first.cellBoxes[4].points[1][5])
+    T.eq("gold and lines from under the name", first.gold.points[1][5] .. " " .. first.columnLines[1].points[1][5] .. " "
+        .. first.columnLines[5].points[1][5], "-18 -18 -18")
+    T.eq("... to the row's end", first.gold.points[2][5] .. " " .. first.columnLines[5].points[2][5], "0 0")
+
+    -- each row for itself, and longer names on two lines of their own
+    T.eq("a row without a line under a value", second.nameAbove and second.height, 18 + 22)
+    local long = "Enchanted Heavy Scorpid Scale of the Long Name and of a Second One, Longer Still"
+    list:Render({ row(long, "buy 6820", "guild bank 150 ...") })
+    T.eq("two lines", first.height .. " " .. middle(first, first.text), 30 + 34 .. " 15")
+    T.eq("... the cells under both", first.columnLines[1].points[1][5] .. " " .. middle(first, first.cellBoxes[4]), "-30 47")
+
+    -- the titles go the same way; the same frame with room is as it always was
+    list:Render({ { kind = "cols", layout = "total", header = true, text = "Material", cols = { "Need", "Have", "To do", "Price", "Max" } },
+        row("Thick Leather", "buy 6820", "guild bank 150 ...") })
+    T.eq("the titles", list.rows[1].nameAbove, true)
+    list:SetWidth(516)
+    list:Render({ row("Thick Leather", "buy 6820", "guild bank 150 ...") })
+    T.check("beside its figures again", first == list.rows[1] and first.nameAbove == nil and first.height == 34)
+    T.eq("... in the row's middle", first.text.points[1][3] .. first.text.points[1][5] .. " " .. first.icon.points[1][3]
+        .. first.icon.points[1][5] .. " " .. first.text.points[2][3] .. first.text.points[2][5], "LEFT0 LEFT0 RIGHT0")
+    T.eq("... the cells", middle(first, first.cellBoxes[4]) .. " " .. first.gold.points[1][5] .. " "
+        .. first.columnLines[1].points[1][5] .. " " .. first.cellSpans[3].y, "17 0 0 0")
+
+    -- only the order's total
+    list:SetWidth(240)
+    list:Render({ { kind = "cols", layout = "item", text = "Enchanted", cols = { "6820", BIG, BIG } } })
+    T.check("the materials of an item stay as they are", list.rows[1].nameAbove == nil and list.rows[1].height == 22)
+end)
+
 T.section("lines one pixel wide at every scale", function()
     local _, W = loadRows()
     local region = CreateFrame("Frame", nil, UIParent)

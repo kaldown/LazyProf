@@ -69,7 +69,10 @@
 --                materials of one item of an order)
 --     "total"    the same with five: Need / Have / Buy / Price / Max price
 --                (in these two a name without the room for one line wraps and
---                the row grows with it, but for a row with a switch or a tag)
+--                the row grows with it, but for a row with a switch or a tag;
+--                in "total" a name with a word wider than that room stands
+--                on a line of its own above its figures, row.nameAbove = true:
+--                all that belongs to the columns hangs below that line)
 --   Per cell i: colFonts[i] (font object name of the value), colSubs[i]
 --   (small grey text under the value, may carry colour codes; the row is 30
 --   high when any cell has one, row.colSubs[i]), colChecks[i] (a green tick
@@ -342,6 +345,7 @@ local DEFAULT_LAYOUT = { widths = REAGENT_WIDTHS, trailing = COL_MARK_WIDTH, mar
 local ENTRY_FLOORS = { 56, 56, 56 }
 local ORDER_FLOORS = { COL_NUMBER_WIDTH, 56, 60, 60 }
 local ITEM_FLOORS = { 44, 56, 60 }
+local NAME_LINE = 18           -- a name's own line above its figures
 local TOTAL_FLOORS = { 40, COL_NUMBER_WIDTH, 44, 60, 60 }
 Widgets.RowListMetrics.ENTRY_FLOORS = ENTRY_FLOORS
 Widgets.RowListMetrics.ORDER_FLOORS = ORDER_FLOORS
@@ -362,6 +366,7 @@ local LAYOUTS = {
     total = Fitted("total", TOTAL_FLOORS),
 }
 LAYOUTS.item.wrapName, LAYOUTS.total.wrapName = true, true
+LAYOUTS.total.nameAbove = true
 
 local function Font(name)
     return _G[name] or name
@@ -950,6 +955,17 @@ local function ApplySwitch(row, spec, x, y)
     switch:Show()
 end
 
+-- The width of the longest word of a font string's text.
+local function LongestWord(fontString)
+    local text, longest = fontString:GetText() or "", 0
+    for word in text:gmatch("%S+") do
+        fontString:SetText(word)
+        longest = math.max(longest, Widgets.OneLineWidth(fontString))
+    end
+    fontString:SetText(text)
+    return longest
+end
+
 KINDS.cols = {
     build = function(content)
         local row = CreateFrame("Button", nil, content)
@@ -1023,14 +1039,26 @@ KINDS.cols = {
         SetColor(row.text, desc.color, header and { 1, 0.82, 0 } or { 1, 1, 1 })
         local fullName = (desc.tag or switch) and math.ceil(Widgets.OneLineWidth(row.text))
         local nameRoom = width - x - textEnd - 2
-        local wraps = layout.wrapName and not header and not switch and not desc.tag
+        local wraps = layout.wrapName and not switch and not desc.tag
             and Widgets.OneLineWidth(row.text) > nameRoom
+        -- A name with a word that does not fit has the row's width to itself.
+        local above = wraps and layout.nameAbove and LongestWord(row.text) > nameRoom or nil
+        row.nameAbove = above
+        if above then
+            textEnd = layout.trailing - 2
+            nameRoom = width - x - textEnd - 2
+        elseif header then
+            wraps = false
+        end
         row.text:SetWordWrap(wraps and true or false)
+        local nameLine = 0   -- the height of that line
         if wraps then
             row.text:SetWidth(math.max(1, nameRoom))   -- (measured at the width it is drawn at)
-            height = math.max(height, (row.text:GetStringHeight() or 0) + 6)
+            local needed = (row.text:GetStringHeight() or 0) + 6
+            if above then nameLine = math.max(NAME_LINE, needed) else height = math.max(height, needed) end
         end
         local cellHeight = height
+        height = height + nameLine
         local tagWidth = 0
         if desc.tag then
             if not row.tag then row.tag = MakeTag(row, "well") end
@@ -1055,9 +1083,10 @@ KINDS.cols = {
             end
         end
         -- The cells hang from the row's middle: up again by what the switch
-        -- under the name made the row grow, and beside a switch level with it.
-        local rise = (height - cellHeight) / 2
-        local level = switch and (height / 2 + firstLine) or 0
+        -- under the name made the row grow, down by the name's line above them,
+        -- and beside a switch level with it.
+        local rise = (height - cellHeight) / 2 - nameLine
+        local level = switch and (height / 2 + firstLine) or rise
 
         -- Columns from the right edge inwards. A ticked cell keeps the tick's
         -- room right of its number, a figure in a column with boxes the box's
@@ -1133,7 +1162,7 @@ KINDS.cols = {
                 end
                 right = right + widths[i]
                 -- (Where the name reaches over empty columns there is none.)
-                Widgets.SetColumnLine(row, i, layout.fit and right <= textEnd and right or nil)
+                Widgets.SetColumnLine(row, i, layout.fit and (above or right <= textEnd) and right or nil, nameLine)
             else
                 Widgets.SetColumnLine(row, i, nil)
                 col:SetText("")
@@ -1145,8 +1174,8 @@ KINDS.cols = {
                 ApplyCellBox(row, i, nil)
             end
         end
-        -- The gold column: behind the texts, the whole height of the row (the
-        -- last column takes the room right of it too).
+        -- The gold column: behind the texts, the whole height of the row but for
+        -- a name's line (the last column takes the room right of it too).
         local gold = desc.goldCol and row.cellSpans[desc.goldCol]
         if gold then
             if not row.gold then
@@ -1155,7 +1184,7 @@ KINDS.cols = {
             end
             local edge = desc.goldCol == #widths and 0 or gold.right
             row.gold:ClearAllPoints()
-            row.gold:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0 - edge, 0)
+            row.gold:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0 - edge, 0 - nameLine)
             row.gold:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0 - edge, 0)
             row.gold:SetWidth(gold.right + gold.width - edge - (layout.fit and math.floor(FIT_PAD / 2) or 0))
             row.gold:Show()
@@ -1164,9 +1193,11 @@ KINDS.cols = {
         end
         if layout.minAlpha then row:SetAlpha(math.max(layout.minAlpha, desc.alpha or 1)) end
         -- The icon and the name, in the row's middle or, with a switch, level
-        -- with it from the row's top; then the tag and the switch.
+        -- with it from the row's top, or in a line above the cells; then the tag
+        -- and the switch.
         local from, y = "LEFT", 0
         if switch then from, y = "TOPLEFT", firstLine end
+        if above then from, y = "TOPLEFT", -nameLine / 2 end
         row.icon:ClearAllPoints()
         row.icon:SetPoint("LEFT", row, from, 2, y)
         row.text:ClearAllPoints()
@@ -1178,7 +1209,7 @@ KINDS.cols = {
             cursor = x + nameW
         else
             row.text:SetWidth(0)
-            row.text:SetPoint("RIGHT", row, "RIGHT", -textEnd - 2, 0)
+            row.text:SetPoint("RIGHT", row, above and "TOPRIGHT" or "RIGHT", -textEnd - 2, y)
         end
         if desc.tag then
             row.tag:ClearAllPoints()
