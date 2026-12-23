@@ -12,13 +12,14 @@
 --   planning  undocked, for any profession picked from the minimap button, the
 --             addon compartment or /lp browse; a profession dropdown and, with
 --             More options, for a profession the character has, a "plan from
---             skill 1" what-if appear in the header; Escape closes it
+--             skill 1" what-if appear in the header
 -- A profession window that opens docks the window and shows that profession;
 -- when it closes the window goes back to the planning view it had, or hides -
 -- or, with the setting "Keep it open when the profession window closes"
 -- (profile.stayOpen), stays as it is: the live view becomes a planning view of
 -- that profession with the path in hand, at the same place and size (`kept`).
 -- Planning opened while a profession window is open stays until it is closed.
+-- Escape closes the window in every state, together with the client's own.
 --
 -- The header is a stack of blocks, placed top down by Layout() from what is
 -- shown, so the list starts under whatever is there:
@@ -667,12 +668,12 @@ function GuideWindow:Build()
         -- closing) leaves no trace: the handle and the box go back to the
         -- target the path was planned for.
         self:ShowTarget()
-        -- Escape (planning only, see SetEscapeCloses) hides the frame
-        -- directly: treat it as closing planning. Not when combat or this
-        -- file hid it, and not when the frame is merely out of sight because
-        -- the whole interface is hidden (it is then still "shown").
-        if self.mode == "planning" and not self.hidingSelf and not f._wasShownBeforeCombat and not f:IsShown() then
-            self:ClosePlanning()
+        -- Escape (see SetEscapeCloses) hides the frame directly: the player
+        -- closed it. Not when combat, this file or the close button hid it,
+        -- and not when the frame is merely out of sight because the whole
+        -- interface is hidden (it is then still "shown").
+        if not self.hidingSelf and not f._wasShownBeforeCombat and not f.userClosed and not f:IsShown() then
+            self:OnEscape()
         end
     end)
     -- Shown (again): wrapped lines are measured once more on a frame that is
@@ -916,9 +917,28 @@ function GuideWindow:Build()
         end,
     })
 
+    self:SetEscapeCloses(true)
+    self:WatchLoadingScreens()
+
     -- Open on the tab this character chose last (the tab shown for it is
     -- worked out at every Render, against the strip of that moment)
     self:SelectTab(LazyProf.CharStore:Get().lastTab or self.tab)
+end
+
+-- A loading screen closes everything Escape does (the client's own handler of
+-- PLAYER_ENTERING_WORLD calls CloseAllWindows). With "Keep it open ..." the
+-- window is not to go with a portal, so it is off the list until that is done.
+function GuideWindow:WatchLoadingScreens()
+    local frame = self.frame
+    frame:RegisterEvent("PLAYER_LEAVING_WORLD")
+    frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+    frame:HookScript("OnEvent", function(_, event)
+        if event == "PLAYER_LEAVING_WORLD" then
+            if LazyProf.db.profile.stayOpen then self:SetEscapeCloses(false) end
+        elseif event == "PLAYER_ENTERING_WORLD" then
+            C_Timer.After(0, function() self:SetEscapeCloses(true) end)
+        end
+    end)
 end
 
 -- Default size: docked, as tall as the profession window, within sensible
@@ -944,13 +964,12 @@ function GuideWindow:ApplySize()
     self:Layout()
 end
 
--- Escape closes the window only while it is undocked: docked it follows the
--- profession window. (UISpecialFrames is the client's list of frame names
--- that Escape hides. One press closes the client's own windows and all of
--- these together - Blizzard_UIParentPanelManager/Shared/
--- UIParentPanelManager.lua:1134, CloseWindows - so a window kept open is not
--- on it: the key that closes the profession window or the auction house would
--- take it along.)
+-- UISpecialFrames is the client's list of frame names that Escape hides. One
+-- press closes the client's own windows first, then every shown frame on it
+-- (Blizzard_UIParentPanelManager/Shared/UIParentPanelManager.lua:1134,
+-- CloseWindows): a window kept open when the profession window closes is still
+-- caught by the same press. The window is on it from the start and stays there;
+-- only a loading screen takes it off for a moment (WatchLoadingScreens).
 function GuideWindow:SetEscapeCloses(on)
     local name = self.frame:GetName()
     for i = #UISpecialFrames, 1, -1 do
@@ -1167,9 +1186,8 @@ end
 
 -- Showing and hiding -------------------------------------------------------------
 
--- Bring the built window in line with the mode it is in: Escape, size, layout.
+-- Bring the built window in line with the mode it is in: size, layout.
 function GuideWindow:ApplyMode()
-    self:SetEscapeCloses(self.mode == "planning" and not self.kept)
     if self.sized ~= SizedAs(self) then
         self:ApplySize()
     end
@@ -1389,7 +1407,6 @@ function GuideWindow:ClosePlanning()
     self.planning, self.kept = nil, nil
     self.returnToPlanning = false
     self.dockPending = false
-    self:SetEscapeCloses(false)
     if LazyProf.Client:IsOpen() and (self.livePath or self.liveNotice) then
         self.mode = "live"
         self:SetPath(self.livePath)
@@ -1404,6 +1421,20 @@ function GuideWindow:ClosePlanning()
     if LazyProf.RecipeDetails then
         LazyProf.RecipeDetails:Hide()
     end
+end
+
+-- Escape hid the window. Docked, that is its close button, and a planning view
+-- that was set aside goes too: everything is closed.
+function GuideWindow:OnEscape()
+    if self.mode == "planning" then
+        self:ClosePlanning()
+        return
+    end
+    self.planning = nil
+    self.returnToPlanning = false
+    self.dockPending = false
+    LazyProf.PanelShell:Close(self.frame)
+    CloseOtherRecipes()
 end
 
 -- "Plan from skill 1": a what-if for a profession the character has.

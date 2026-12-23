@@ -12,6 +12,7 @@ All notable changes to LazyProf will be documented in this file.
 - A stretch of skill where only such recipes are left is shown as a gap that says so. Green recipes are not slipped in for them.
 - A gap names patterns that would help, when there are any: recipes you cannot get yet (drop, quest, reputation, source not known). "Other recipes" lists them.
 - The shopping order says what is left to do for every material: buy it, take it from the bank, the mail or an alt, or make it yourself. What you make has a row of its own, and a tick now means that all of it is in your bags.
+- Escape closes the LazyProf window together with all other windows, also with "Keep it open when the profession window closes" on. To keep the window, close the profession window with its own button.
 
 ### Added
 

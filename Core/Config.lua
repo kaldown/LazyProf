@@ -305,9 +305,9 @@ LazyProf.options = {
                     desc = "The LazyProf window stays where it is when you close the profession " ..
                            "window, so you can take your list to the auction house, the bank or a " ..
                            "vendor.\n\n" ..
-                           "Close it with its own close button; Escape does not close it. Drag it " ..
-                           "where you like: it goes there the next time it stays open. When you " ..
-                           "open a profession again it goes back beside the profession window.",
+                           "Escape or its own close button closes it. Drag it where you like: it " ..
+                           "goes there the next time it stays open. When you open a profession " ..
+                           "again it goes back beside the profession window.",
                     type = "toggle",
                     order = 3,
                     width = "full",

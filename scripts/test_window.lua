@@ -93,6 +93,24 @@ local function escapeCloses()
     return false
 end
 
+-- The client's CloseSpecialWindows: every shown frame on its list is hidden.
+local function closeSpecialWindows()
+    for _, name in ipairs(UISpecialFrames) do
+        local frame = _G[name]
+        if frame and frame:IsShown() then frame:Hide() end
+    end
+end
+
+-- One press of Escape: the client closes its own windows, then the listed ones. `late`: the
+-- profession window's closing is only reported after both (the Classic clients' event).
+local function pressEscape(env, late)
+    local wasOpen = env.open
+    env.open = false
+    if wasOpen and not late then env.window:OnProfessionClosed() end
+    closeSpecialWindows()
+    if wasOpen and late then env.window:OnProfessionClosed() end
+end
+
 for _, family in ipairs({ "forever", "classic" }) do
     T.section(family .. " shell", function()
         local p = family .. ": "
@@ -2045,7 +2063,7 @@ T.section("planning mode", function()
     T.eq("dock: live mode", window.mode, "live")
     T.eq("dock: shows the open profession", frame.title.text, "LazyProf - Alchemy")
     T.check("dock: beside the profession window", anchoredTo(env.anchor))
-    T.check("dock: Escape no longer closes it", not escapeCloses())
+    T.check("dock: Escape closes it", escapeCloses())
     T.check("dock: no profession picker", not window.planRow.shown)
     env.open = false
     window:OnProfessionClosed()
@@ -2066,7 +2084,6 @@ T.section("planning mode", function()
     env.open = false
     ui.fire(frame.closeBtn, "OnClick")
     T.check("close button: hidden, no planning view left", not frame.shown and window.planning == nil)
-    T.check("close button: Escape entry removed", not escapeCloses())
     T.check("closing planning closes its recipe details", env.calls[#env.calls] == "detailsHide")
     window:OpenPlanning("tailoring")
     T.check("reopened after a close", frame.shown)
@@ -2338,7 +2355,7 @@ T.section("kept open after the profession window", function()
     T.eq("as large as it was", frame.width .. " x " .. frame.height, "520 x 700")
     T.eq("its title", frame.title.text, "LazyProf - Tailoring")
     T.check("the profession can be changed", window.planRow.shown)
-    T.check("Escape leaves it (the same key closes the auction house)", not escapeCloses())
+    T.check("Escape closes it", escapeCloses())
     T.check("a change of stock reaches it", window:PlanningPath() == path)
 
     -- A saved "Plan from skill 1" is not what was shown.
@@ -2401,6 +2418,100 @@ T.section("kept open after the profession window", function()
     window:ShowNotice("No recipe data for Engineering yet.")
     close()
     T.check("no recipe data: closes", not frame.shown)
+end)
+
+-- One press of Escape closes the window with everything else, whatever state it is in.
+T.section("Escape closes the window", function()
+    for _, late in ipairs({ false, true }) do
+        for _, stay in ipairs({ false, true }) do
+            local p = (stay and "kept open" or "setting off") .. (late and ", reported late: " or ": ")
+            local env = W.load("forever")
+            local window, addon = env.window, env.addon
+            env.playerSkill, env.playerCap = 143, 150
+            addon.db.profile.stayOpen = stay
+            local function open()
+                env.open = true
+                env.shell:ResetClosed()
+                window:OnProfessionOpened()
+                window:Update(W.path())
+            end
+            local function gone(name)
+                T.check(p .. name, not window.frame.shown and window.planning == nil and window.kept == nil
+                    and not window.returnToPlanning)
+            end
+
+            open()
+            local frame = window.frame
+            pressEscape(env, late)
+            gone("docked beside the profession window")
+
+            open()
+            T.check(p .. "the profession opened again: there again", frame.shown and window.mode == "live")
+
+            -- Closed by its own button the profession window leaves a kept one: Escape takes that.
+            env.open = false
+            window:OnProfessionClosed()
+            T.eq(p .. "the profession window closed by itself", frame.shown, stay)
+            pressEscape(env, late)
+            gone("alone on the screen")
+
+            -- A planning view set aside does not come back.
+            window:OpenPlanning("alchemy")
+            open()
+            T.check(p .. "fixture: planning set aside", window.mode == "live" and window.returnToPlanning)
+            pressEscape(env, late)
+            gone("docked over a planning view")
+
+            -- Planning opened on top of the profession window.
+            open()
+            window:OpenPlanning("alchemy")
+            pressEscape(env, late)
+            gone("planning over the profession window")
+            open()
+            T.check(p .. "and the next open docks", frame.shown and window.mode == "live")
+
+            -- Escape reached LazyProf only: closed until the profession window opens again.
+            closeSpecialWindows()
+            window:Update(W.path())
+            T.check(p .. "a new path does not bring it back", not frame.shown)
+
+            -- Combat hides it: that is no Escape.
+            open()
+            env.ui.event("PLAYER_REGEN_DISABLED")
+            pressEscape({ window = window, open = false })
+            env.ui.event("PLAYER_REGEN_ENABLED")
+            T.check(p .. "hidden by combat: back after it", frame.shown and window.mode == "live")
+        end
+    end
+end)
+
+-- A loading screen runs the same closing as Escape. A window that is to stay open stays.
+T.section("a loading screen", function()
+    for _, stay in ipairs({ false, true }) do
+        local p = stay and "kept open: " or "setting off: "
+        local env = W.load("forever")
+        local window, ui = env.window, env.ui
+        env.playerSkill, env.playerCap = 143, 150
+        env.addon.db.profile.stayOpen = stay
+        local function load()
+            ui.event("PLAYER_LEAVING_WORLD")
+            pressEscape(env)   -- (the client's own handler of PLAYER_ENTERING_WORLD)
+            ui.event("PLAYER_ENTERING_WORLD")
+            ui.runTimers()
+        end
+        env.open = true
+        window:OnProfessionOpened()
+        window:Update(W.path())
+        load()
+        T.eq(p .. "docked", window.frame.shown, stay)
+        if stay then
+            load()
+            T.check(p .. "again", window.frame.shown)
+        end
+        T.check(p .. "Escape closes it afterwards", escapeCloses())
+        pressEscape(env)
+        T.check(p .. "gone", not window.frame.shown and window.planning == nil)
+    end
 end)
 
 -- The merchant panel shops for a plan the character follows: never for the

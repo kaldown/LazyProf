@@ -676,9 +676,11 @@ Verify CraftLib is loaded and has profession data:
 
 That is the default. Turn on "Keep it open when the profession window closes" (Settings,
 Display; it needs "Open with the profession window"). The window then stays where it was, with
-the same tab, recipe and order. Drag it and it goes to that place the next time. Escape does not
-close it, only its close button does. Opening a profession puts it back beside the profession
-window; a window you closed yourself stays closed.
+the same tab, recipe and order. Drag it and it goes to that place the next time. Escape closes it
+together with every other window (the profession window, the auction house), and so does its own
+close button; a loading screen does not. To keep it, close the profession window with that
+window's own close button. Opening a profession puts it back beside the profession window; a
+window you closed yourself stays closed.
 
 ### Empty Leveling Path
 

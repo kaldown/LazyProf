@@ -100,7 +100,7 @@ Access via `/lp` or the Interface Options panel:
 - **Material Resolution** - What reagents without a choice of their own do: never craft intermediates, craft when cheaper, or always craft
 - **Suggest unlearned recipes** - Include recipes you haven't learned yet
 - **Open with the profession window** - Show the LazyProf window whenever you open a profession (on by default)
-- **Keep it open when the profession window closes** - The LazyProf window stays where it is until you close it with its own button (off by default)
+- **Keep it open when the profession window closes** - The LazyProf window stays where it is until you press Escape or close it with its own button (off by default)
 - **Include bank items** - Count what is in your bank as owned, for the path and the shopping list (on by default; requires Syndicator)
 - **Include alt characters** - Count materials on all your characters as owned (on by default; requires Syndicator)
 - **Include guild bank** - Count guild bank materials as owned (off by default; requires Syndicator)
