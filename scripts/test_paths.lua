@@ -165,6 +165,35 @@ do
         removed, without, with)
 end
 
+-- Followed to its grey point, a green recipe needs about 1 / chance crafts for
+-- each whole point, the last one included: Runecloth Cuffs (grey at 295) alone
+-- from 280 take 100 crafts by that sum, and the plan stays near it.
+do
+    local CraftLib = harness.loadCraftLib(16001, { camelot = true })
+    local LazyProf = harness.loadLazyProf(LAZYPROF_FILES)
+    local CUFFS = 1257487
+    local cuffs
+    for _, r in ipairs(CraftLib:GetProfession("tailoring").recipes) do
+        if r.id == CUFFS then cuffs = LazyProf.Utils.DeepCopy(r) end
+    end
+    assert(cuffs, "Runecloth Cuffs are not in the Forever data")
+    cuffs.learned = true
+    LazyProf.db.profile.includeGreenRecipes = true
+    for _, strategyName in ipairs(STRATEGIES) do
+        LazyProf.RecipeAvailability:BeginRecalc()
+        local steps, meta = LazyProf.PathfinderStrategies[strategyName]:Calculate(280, 300, { cuffs }, {},
+            harness.priceTable({ cuffs }), 0, {})
+        LazyProf.RecipeAvailability:EndRecalc()
+        local crafts = 0
+        for _, s in ipairs(steps) do crafts = crafts + s.quantity end
+        local label = "forever tailoring, Runecloth Cuffs to their grey point (" .. strategyName .. ")"
+        check(label .. ": under 130 crafts", crafts > 90 and crafts < 130, crafts)
+        check(label .. ": gets to 295", lastSkill(steps) >= 295 and lastSkill(steps) < 295.1, lastSkill(steps))
+        check(label .. ": nothing after it", #meta.gaps == 1 and meta.gaps[1].to == 300)
+        summary[#summary + 1] = string.format("%s: %d crafts, %.2f", label, crafts, lastSkill(steps))
+    end
+end
+
 for _, line in ipairs(summary) do print("INFO: " .. line) end
 print(string.format("\n%d/%d checks passed", total - failures, total))
 os.exit(failures == 0 and 0 or 1)

@@ -252,6 +252,8 @@ score = (reagent_cost + amortized_cost) / expected_skillup
 - Yellow recipes near orange correctly show as near-guaranteed skillups
 - Total path cost estimates significantly more accurate
 
+**Amendment (2026-12-23)**: in the last point before gray the chance is that of the whole point, `1 / (gray - yellow)`, and no longer shrinks to zero; from gray on it is 0. A real skill is a whole number, so no craft ever has a lower chance. The planner's expected skill has fractions, though: with the bare formula it crept towards gray without getting there and planned hundreds of crafts for the last point when green recipes were allowed (Forever Tailoring, Runecloth Cuffs from 280 to 295: 949 crafts, now 110). Elsewhere the formula is still read at the fractional expected skill.
+
 ---
 
 ## ADR-010: Bracket Filtering for Milestone Panel and Shopping List

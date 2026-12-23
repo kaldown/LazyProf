@@ -168,9 +168,8 @@ end
 -- moving the skill by the recipe's skill-up chance at that skill. (The span
 -- over the chance at the start would be wrong for every recipe that changes
 -- colour on the way.) Returns the crafts, and the skill the recipe gets to
--- when it cannot reach `to`: it goes grey first - the chance falls to zero as
--- the skill nears the grey point, so it is never passed - or it would take
--- more than MAX_RUN_CRAFTS.
+-- when it cannot reach `to`: it goes grey first, or it would take more than
+-- MAX_RUN_CRAFTS.
 local MAX_RUN_CRAFTS = 1000
 local REACHED = 1e-6
 local function CraftsOver(recipe, from, to, racialBonus)

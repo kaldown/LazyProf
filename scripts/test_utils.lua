@@ -28,13 +28,20 @@ end
 
 local range = { orange = 100, yellow = 150, green = 175, gray = 200 }
 
--- GetSkillUpChance: orange 1.0, yellow-to-gray linear, gray 0
+-- GetSkillUpChance: orange 1.0, yellow-to-gray linear, the last point before
+-- gray flat (a real skill is a whole number there), gray 0
 check("chance orange (50)", Utils.GetSkillUpChance(50, range), 1.0)
 check("chance at yellow (150)", Utils.GetSkillUpChance(150, range), 1.0)
 check("chance at green (175)", Utils.GetSkillUpChance(175, range), 0.5)
 check("chance mid (162.5)", Utils.GetSkillUpChance(162.5, range), 0.75)
+check("chance two points before gray (198)", Utils.GetSkillUpChance(198, range), 0.04)
+check("chance one point before gray (199)", Utils.GetSkillUpChance(199, range), 0.02)
+check("chance inside the last point (199.9)", Utils.GetSkillUpChance(199.9, range), 0.02)
 check("chance at gray (200)", Utils.GetSkillUpChance(200, range), 0)
 check("chance above gray (250)", Utils.GetSkillUpChance(250, range), 0)
+local narrow = { orange = 10, yellow = 20, green = 20, gray = 21 }       -- yellow for one point only
+check("chance never over 1 when yellow lasts one point", Utils.GetSkillUpChance(20.5, narrow), 1)
+check("chance of that recipe at gray", Utils.GetSkillUpChance(21, narrow), 0)
 check("chance degenerate range", Utils.GetSkillUpChance(10, { orange = 1, yellow = 50, green = 60, gray = 50 }), 0)
 
 -- GetSkillColor

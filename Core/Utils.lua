@@ -130,11 +130,17 @@ end
 
 -- Skill-up probability: continuous linear interpolation from yellow to gray.
 --
--- Formula: chance = (gray - effectiveSkill) / (gray - yellow), clamped to [0, 1]
+-- Formula: chance = (gray - effectiveSkill) / (gray - yellow), at most 1;
+--          below gray at least 1 / (gray - yellow); 0 from gray on
+--
+-- The lower bound is the chance one whole point before gray. A real skill is
+-- a whole number, so a craft never has a lower one; only the planner's
+-- expected skill has fractions, and without the bound the chance would shrink
+-- to nothing inside the last point and the plan would count crafts without end.
 --
 -- This replaces the old flat model (orange=100%, yellow=50%, green=25%, gray=0%).
 -- The real WoW formula is a smooth linear decline: 100% at the yellow threshold,
--- ~50% at the green threshold, and 0% at gray. No discrete color-band steps.
+-- ~50% at the green threshold, down to gray, where it is 0%. No discrete color-band steps.
 --
 -- Source: Wowpedia "Profession" article, AzerothCore issue #14518,
 --         Wowhead comment #479890 on spell 56462.
@@ -146,17 +152,17 @@ function Utils.GetSkillUpChance(effectiveSkill, skillRange)
     local gray = skillRange.gray
     local yellow = skillRange.yellow
 
-    -- Guard: degenerate recipe where yellow >= gray has no valid skillup range
-    if yellow >= gray then
+    -- Guard: degenerate recipe where yellow >= gray has no valid skillup range,
+    -- and a gray recipe gives nothing
+    if yellow >= gray or effectiveSkill >= gray then
         return 0
     end
 
-    local chance = (gray - effectiveSkill) / (gray - yellow)
+    -- In the last point before gray: the chance of that whole point.
+    local pointsLeft = math.max(1, gray - effectiveSkill)
 
-    -- Clamp to [0, 1]:
-    --   > 1.0 in orange range (effectiveSkill < yellow) -> 100%
-    --   < 0.0 in gray range (effectiveSkill >= gray)    -> 0%
-    return math.max(0, math.min(1, chance))
+    -- Over 1.0 in the orange range (effectiveSkill < yellow) -> 100%
+    return math.min(1, pointsLeft / (gray - yellow))
 end
 
 -- Get skill color based on current skill vs recipe ranges

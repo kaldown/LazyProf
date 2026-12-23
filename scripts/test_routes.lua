@@ -1084,7 +1084,7 @@ T.section("the planner always finishes", function()
     end
 
     -- A remembered range that ends where its recipe goes grey, with green
-    -- recipes allowed: close to grey a craft gains next to nothing.
+    -- recipes allowed: close to grey a craft gains only a small part of a point.
     LazyProf.db.profile.includeGreenRecipes = true
     local function fading()
         return {
