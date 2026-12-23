@@ -172,19 +172,20 @@ function OV.Build(order, state, ctx)
     if count == 0 then return { count = 0, empty = EMPTY } end
 
     local P, V = LazyProf.ProfitPlan, LazyProf.ProfitView
-    local byId, ways = RowsById(state), order.ways
+    local byId = RowsById(state)
     ctx = Filled(ctx, order, state, byId)
 
     local summed, noSale, crafts, auction = {}, {}, 0, false
     for i, pick in ipairs(order.picks) do
-        summed[i] = { plan = pick.plan, n = pick.n }
+        summed[i] = { plan = pick.plan, n = pick.n, ways = P.WaysOf(pick, order.ways) }
         summed[i].sale, noSale[i] = SaleOf(pick, byId[pick.id], state, ctx)
         crafts, auction = crafts + pick.n, auction or pick.mode == "auction"
     end
-    local sum = P.Sum(summed, ways, ctx.stock, ctx.priceOf)
+    local sum = P.Sum(summed, nil, ctx.stock, ctx.priceOf)
 
     local picks, before = {}, {}
     for i, pick in ipairs(order.picks) do
+        local ways = summed[i].ways
         local id, output = pick.id, type(pick.plan.out) == "number" and pick.plan.out or nil
         picks[i] = {
             kind = "picked", recipeId = id, itemId = output, text = ctx.recipeName(id), color = GOLD,
@@ -201,12 +202,12 @@ function OV.Build(order, state, ctx)
 
     local materials = {}
     for i, pick in ipairs(summed) do
-        materials[i] = { titles = V.MaterialTitles(pick.n), rows = V.Materials(pick, ways, ctx) }
+        materials[i] = { titles = V.MaterialTitles(pick.n), rows = V.Materials(pick, nil, ctx) }
     end
     local totalTitles, totalSorted = V.TotalTitles(ctx.scan)
     return {
         materials = materials,
-        total = { titles = totalTitles, titlesSorted = totalSorted, rows = V.Totals(summed, ways, sum, ctx) },
+        total = { titles = totalTitles, titlesSorted = totalSorted, rows = V.Totals(summed, nil, sum, ctx) },
         count = count, picks = picks, sum = sum,
         cost = V.Boxes(sum, auction and "auction" or "vendor", auction and "Sells for" or nil,
             crafts * (state.head and state.head.minLeave or 0), true),
@@ -224,7 +225,7 @@ end
 
 function OV.MerchantRows(order, ctx)
     local P, out, nameOf = LazyProf.ProfitPlan, {}, NameReader(ctx)
-    local picks = {}
+    local picks = {}   -- (each with its own ways)
     for _, pick in ipairs(order.picks) do
         if StillMade(pick, ctx.recipeOf) then picks[#picks + 1] = pick end
     end

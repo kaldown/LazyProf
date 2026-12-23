@@ -414,8 +414,7 @@ list is chosen instead; one in your order stays, with the max prices it was adde
   (the number with a tick when nothing is left to make), and its materials stand under it with their own prices and
   max prices; its own price is then grey. When buying it ready-made would also leave `Min profit`, its
   max stands beside it in a darker gold; when it costs more than that, there is a `-`. On
-  `Buy` the materials go, except those still in use: in an order, a recipe that cannot get the
-  reagent the chosen way keeps its own way, with its materials. When the name has too little room,
+  `Buy` the materials go. When the name has too little room,
   the switch stands under it.
 - Under the price of such a reagent stands what making one costs, such as `make 8s 69c`: its
   materials at their prices of now, added up. It is green when that is less than the price above
@@ -456,11 +455,11 @@ counts them all the same.
 
 - **A recipe's materials:** `for 1` and `for 50` say what one craft and all of its crafts take.
   What you own is not taken off here. `Buy` / `Make` stands after the name of what you can get
-  either way; on `Make` its own materials are listed under it. One switch counts for every recipe
-  of the order. A recipe that cannot get it the chosen way keeps its own and has no switch.
+  either way; on `Make` its own materials are listed under it. Every recipe has
+  its own choice: one can buy what another one makes, and the total then lists both.
 - **Buy in total:** every material once, added up over all recipes, and it follows each switch and
   number at once. `Need` is the full number, also when you own enough (hover it for how many each
-  recipe takes); `Have` is what you own; `Buy` is the rest, a tick when nothing is left. What you
+  recipe gets); `Have` is what you own; `Buy` is the rest, a tick when nothing is left. What you
   make yourself is not listed, its materials are. Own some of it already, and those stand there
   with a tick while its materials are counted for the rest only, so they can be fewer than in the
   recipes' tables. What a vendor sells comes last. Prices of your own are typed here.

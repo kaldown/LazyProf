@@ -527,7 +527,7 @@ T.section("the items, each with its materials, then the total", function()
             for c = 1, #row.desc.cols do
                 if not (row.columnLines[c] and row.columnLines[c].shown) then broken[#broken + 1] = i .. "/" .. c end
             end
-            if last and last.desc.card == row.desc.card and last.top + last:GetHeight() ~= row.top then broken[#broken + 1] = "gap " .. i end
+            if last and last.desc.card == row.desc.card and -last.points[1][5] + last:GetHeight() ~= -row.points[1][5] then broken[#broken + 1] = "gap " .. i end
             if row.desc.header then shade = false else
                 if (row.desc.bg ~= nil) ~= shade then broken[#broken + 1] = "shade " .. i end
                 shade = not shade
@@ -561,25 +561,38 @@ T.section("an item folded away", function()
     T.eq("open again", shown(), "leggings vest 142")
 end)
 
-T.section("make or buy for the whole order", function()
+T.section("make or buy, each item for itself", function()
     local env = load({ setup = function(e) e.prices[8172] = Today(990) end })
     both(env)
     local judges = env.judges
-    T.check("made: its materials in the total, not itself", total(env, "Thick Hide") and total(env, "Deeprock Salt")
-        and not total(env, "Cured Thick Hide"))
+    local function state()
+        local out = {}
+        for i, id in ipairs({ LEGGINGS, VEST }) do
+            out[i] = material(env, id, "Cured Thick Hide").desc.switch.way .. (material(env, id, "Thick Hide") and "+" or "")
+        end
+        for _, name in ipairs({ "Cured Thick Hide", "Thick Hide", "Deeprock Salt" }) do
+            local row = total(env, name)
+            out[#out + 1] = row and row.desc.cols[1] or "none"
+        end
+        return table.concat(out, " ")
+    end
+    local function press(id, way) env.ui.fire(material(env, id, "Cured Thick Hide").switch[way], "OnClick") end
     local sums = boxes(env)
-    env.window.profitUi.ways[8172] = "make"
-    env.ui.fire(material(env, VEST, "Cured Thick Hide").switch.buy, "OnClick")
-    T.eq("bought for both", total(env, "Cured Thick Hide").desc.cols[3], "120")
-    T.check("... and no materials, in the items neither", item(env, "Deeprock Salt") == nil and item(env, "Thick Hide") == nil)
-    T.eq("... at both", material(env, LEGGINGS, "Cured Thick Hide").desc.switch.way .. " "
-        .. material(env, VEST, "Cured Thick Hide").desc.switch.way, "buy buy")
-    T.check("... in the sums", boxes(env) ~= sums, sums)
-    T.eq("the order's way", order(env).ways[8172], "buy")
-    T.eq("the choice made last holds on Profit too", env.window.profitUi.ways[8172], nil)
-    env.ui.fire(material(env, LEGGINGS, "Cured Thick Hide").switch.make, "OnClick")
-    T.eq("made again: the total as before", total(env, "Thick Hide").desc.cols[3] .. " " .. tostring((total(env, "Cured Thick Hide"))),
-        "120 nil")
+    T.eq("both make it", state(), "make+ make+ none 120 120")
+    press(VEST, "buy")
+    T.eq("the vest buys, the leggings still make", state(), "make+ buy 20 100 100")
+    T.check("the sums differ", boxes(env) ~= sums, sums)
+    local mixed = boxes(env)
+    T.eq("saved for that recipe", order(env).picks[1].ways[8172] .. " " .. order(env).picks[2].ways[8172], "make buy")
+    env.window:Refresh()
+    T.eq("through a redraw", state(), "make+ buy 20 100 100")
+    press(LEGGINGS, "buy")
+    T.eq("both buy", state(), "buy buy 120 none none")
+    press(VEST, "make")
+    T.eq("the other way round", state(), "buy make+ 100 20 20")
+    T.check("other sums again", boxes(env) ~= mixed and boxes(env) ~= sums, boxes(env))
+    press(LEGGINGS, "make")
+    T.eq("as it was", state() .. boxes(env), "make+ make+ none 120 120" .. sums)
     T.eq("no judgement", env.judges, judges)
 end)
 
@@ -588,38 +601,33 @@ T.section("the switch of the order stays under the mouse", function()
     env.window.frame:SetSize(460, 660)
     fill(env, { "Wild Leather Leggings", 9999 }, { "Wild Leather Vest", 9999 })
     local window, list = env.window, env.window.list
-    for _, case in ipairs({ { "first item", LEGGINGS, 0 }, { "second item, at the top", VEST, 0 },
-        { "second item, a little down", VEST, 20 }, { "second item, further down", VEST, 90 } }) do
+    for _, case in ipairs({ { "first item", LEGGINGS, 0 }, { "second item, at the top", VEST, 0 }, { "second item, further down", VEST, 90 } }) do
         local name, id = case[1], case[2]
-        env.ui.fire(pickRow(env, "Wild Leather Leggings").stepper.minus, "OnClick")   -- (nothing held)
         list.frame:SetVerticalScroll(case[3])
         local function hide() return material(env, id, "Cured Thick Hide") end
-        local function widths() return table.concat(list.columnWidths.item, ",") .. " " .. table.concat(list.columnWidths.total, ",") end
         local function at()
             local left, top = Rect(hide().switch.buy, list.content)
             return left .. " " .. top - list.frame:GetVerticalScroll()
         end
         T.eq(name .. ": fixture: made", hide().desc.switch.way, "make")
-        local wide, before = widths(), at()
+        local before, first = at(), list.rows[1].points[1][5]
         env.ui.fire(hide().switch.buy, "OnClick")
-        T.eq(name .. ": Buy: columns and switch as before", widths() .. " " .. at(), wide .. " " .. before)
+        T.eq(name .. ": Buy", at() .. " " .. list.rows[1].points[1][5], before .. " " .. first)
         window:Refresh()
         T.eq(name .. ": through a redraw", at(), before)
         env.ui.fire(hide().switch.make, "OnClick")
-        T.eq(name .. ": Make: the same", at(), before)
-        T.eq(name .. ": no room left over", (list.topPad or 0) .. " " .. list.rows[1].top, "0 6")
+        T.eq(name .. ": Make", at(), before)
     end
-    -- all rows fit, more come in above
-    window.frame:SetSize(640, 1600)
-    list.frame:SetVerticalScroll(0)
-    window:Render()
+    -- a list shorter than its rows, scrolled to its end
+    list.frame.height = list.content.height - 200
+    list.frame:SetVerticalScroll(200)
+    local function at()
+        local _, top = Rect(material(env, VEST, "Cured Thick Hide").switch.buy, list.content)
+        return top - list.frame:GetVerticalScroll()
+    end
+    local before = at()
     env.ui.fire(material(env, VEST, "Cured Thick Hide").switch.buy, "OnClick")
-    env.ui.fire(pickRow(env, "Wild Leather Leggings").stepper.minus, "OnClick")
-    T.eq("another click: the first item at the top again", list.rows[1].top, 6)
-    local _, before = Rect(material(env, VEST, "Cured Thick Hide").switch.make, window.frame)
-    env.ui.fire(material(env, VEST, "Cured Thick Hide").switch.make, "OnClick")
-    local _, after = Rect(material(env, VEST, "Cured Thick Hide").switch.make, window.frame)
-    T.eq("a tall window: still there", after - list.frame:GetVerticalScroll(), before)
+    T.eq("scrolled to the end: the switch where it was", at(), before)
     env.addon.OrderTab:OnRemove(window, VEST)
     T.eq("another set of recipes: nothing held", window.orderUi.held, nil)
 end)
@@ -781,7 +789,7 @@ T.section("a maker's profession not read since an update", function()
     env.window:Render()
     tab(env, PROFIT)
     local data, order = env.window.profitPanel.data, env.addon.ProfitOrder:Get("tailoring")
-    local fixed, compared = env.addon.ProfitPlan.Maxes(order.picks, order.ways), 0
+    local fixed, compared = env.addon.ProfitPlan.Maxes(order.picks), 0
     for _, row in ipairs(data.rows) do
         if row.max and fixed[row.itemId] then   -- (a made one has the max of buying it)
             compared = compared + 1

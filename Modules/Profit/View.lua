@@ -766,9 +766,9 @@ end
 -- The lowest max among the nodes of an item that these ways make: what one of it may cost
 -- ready-made. P.Maxes leaves such nodes out.
 local function MadeMax(plans, ways, itemId)
-    local P, entry = Plans(), nil
+    local P, entry, chosen = Plans(), nil, nil
     local function Go(node, recipeId)
-        if P.Way(node, ways) ~= "make" then return end
+        if P.Way(node, chosen) ~= "make" then return end
         if node.item == itemId then
             if not entry then
                 entry = { max = node.max, by = recipeId }
@@ -779,6 +779,7 @@ local function MadeMax(plans, ways, itemId)
         for _, part in ipairs(node.make.parts) do Go(part, recipeId) end
     end
     for _, pick in ipairs(plans) do
+        chosen = P.WaysOf(pick, ways)
         for _, node in ipairs(pick.plan.nodes) do Go(node, pick.plan.id) end
     end
     return entry
@@ -1071,6 +1072,7 @@ end
 -- share); all: for its n crafts, whole crafts of every maker. Nothing owned is taken off.
 local function EachMaterial(pick, ways, visit)
     local P = Plans()
+    ways = P.WaysOf(pick, ways)
     local function Go(node, depth, above, one, all)
         local key = above .. node.item
         visit(node, depth, key, one, all)
@@ -1099,8 +1101,8 @@ local function TableRow(layout, itemId, ctx, over)
 end
 
 function V.Materials(pick, ways, ctx)
-    ways = ways or {}
     local P, rows, id = Plans(), {}, pick.plan.id
+    ways = P.WaysOf(pick, ways) or {}
     -- (Prices are typed in the total, and judged there.)
     ctx = setmetatable({ houseKey = false }, { __index = ctx })
     EachMaterial(pick, ways, function(node, depth, key, one, all)
@@ -1134,7 +1136,7 @@ local function GotAndMade(picks, ways)
     local got, made = {}, {}
     for _, pick in ipairs(picks) do
         EachMaterial(pick, ways, function(node)
-            local list = Plans().Way(node, ways) == "make" and made or got
+            local list = Plans().Way(node, Plans().WaysOf(pick, ways)) == "make" and made or got
             list[node.item] = list[node.item] or {}
             table.insert(list[node.item], node)
         end)
@@ -1143,16 +1145,16 @@ local function GotAndMade(picks, ways)
 end
 
 -- Whose the units needed are, as tooltip lines. listed: what the items' tables say.
-local function NeedLines(itemId, need, listed, picks, sum, ctx)
-    local lines, all = {}, 0
+-- made: a recipe of the order makes (some of) it.
+local function NeedLines(itemId, need, listed, made, picks, sum, ctx)
+    local lines = {}
     for i, pick in ipairs(picks) do
         local units = sum.uses[itemId] and sum.uses[itemId][i] or 0
         if units > 0 then lines[#lines + 1] = { ctx.recipeName(pick.plan.id) .. ": " .. units } end
-        all = all + units
     end
-    if all > need then lines[#lines + 1] = { (all - need) .. " of them you make.", GREY[1], GREY[2], GREY[3] } end
-    if listed > all then
-        lines[#lines + 1] = { "Fewer than listed above: some of what it makes is there already.", GREY[1], GREY[2], GREY[3] }
+    if listed > need then
+        lines[#lines + 1] = { made and "The rest you make." or
+            "Fewer than listed above: some of what it makes is there already.", GREY[1], GREY[2], GREY[3] }
     end
     return lines
 end
@@ -1176,7 +1178,7 @@ function V.Totals(picks, ways, sum, ctx)
             local desc = TableRow("total", itemId, ctx, { place = tostring(itemId), priceCol = 4, goldCol = 5, noMake = true,
                 need = need, have = have, toBuy = item.buy })
             desc.cols[1], desc.cols[2], desc.cols[3] = tostring(need), tostring(have), ""
-            desc.colButtons[1] = { tooltip = NeedLines(itemId, need, listed[itemId] or 0, picks, sum, ctx) }
+            desc.colButtons[1] = { tooltip = NeedLines(itemId, need, listed[itemId] or 0, made[itemId] ~= nil, picks, sum, ctx) }
             local where = have > 0 and WhereLines(ctx.breakdown and ctx.breakdown[itemId])
             if where then desc.colButtons[2] = { tooltip = where } end
             if lack > 0 then
@@ -1209,12 +1211,10 @@ end
 
 -- The chosen recipe -----------------------------------------------------------------
 
--- The ways the panel of a recipe that is not in the order shows, which adding it gives the
--- order: the order's own, over them the ones chosen here, and the cheaper way said out loud
--- where neither chose.
-local function ShownWays(plan, chosen, ordered)
+-- The ways the panel of a recipe that is not in the order shows, which it is added with:
+-- the ones chosen for it here, and the cheaper way said out loud where none was.
+local function ShownWays(plan, chosen)
     local ways = {}
-    for itemId, way in pairs(ordered) do ways[itemId] = way end
     for _, node in ipairs(plan and plan.nodes or {}) do
         local mine = chosen and chosen[node.item]
         if mine and node.offer[mine] then
@@ -1259,7 +1259,7 @@ end
 function V.Panel(state, row, ui)
     local P, head = Plans(), state.head or {}
     local id, n, mode = row.recipe.id, WholeCrafts(ui.n), head.mode or "vendor"
-    local order = ui.order or { picks = {}, ways = {} }
+    local order = ui.order or { picks = {} }
     local live = LivePlan(row, state.stock)
     local saved, others, recipeNames = nil, {}, { [id] = RecipeName(row.recipe) }
     for _, pick in ipairs(order.picks) do
@@ -1279,9 +1279,9 @@ function V.Panel(state, row, ui)
     local ways
     if inOrder then
         ways = {}
-        for itemId, way in pairs(order.ways) do ways[itemId] = way end
+        for itemId, way in pairs(P.WaysOf(saved, order.ways) or {}) do ways[itemId] = way end
     else
-        ways = ShownWays(live, ui.ways, order.ways)
+        ways = ShownWays(live, saved and P.WaysOf(saved, order.ways) or ui.ways)
     end
 
     -- at auction, a row that sells better to a vendor has a sure sum

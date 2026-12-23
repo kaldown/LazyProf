@@ -9,20 +9,22 @@
 --   O:Find(profKey, id) -> pick, index | nil    the pick of a recipe
 --   O:Count(profKey) -> number of picks
 --   O:Add(profKey, { id, name, n, mode, plan }, shownWays) -> bool
---                       at the end, with the time of now; every entry of shownWays becomes
---                       the order's way for that item. False (nothing changed) when the
+--                       at the end, with the time of now, with the entries of shownWays for
+--                       its own reagents as its ways. False (nothing changed) when the
 --                       recipe is there already or the pick could not be read back.
 --   O:SetCount(profKey, id, n) -> bool          whole, 1 to 9999; the max prices stay
 --   O:Update(profKey, id, plan, mode) -> bool   new figures, new time; same number and place
---   O:Remove(profKey, id) -> bool               also drops the ways of items that are no
---                                               remaining recipe's own reagent
---   O:SetWay(profKey, itemId, way) -> bool      "buy" | "make", one for the whole order
+--   O:Remove(profKey, id) -> bool
+--   O:SetWay(profKey, id, itemId, way) -> bool  "buy" | "make" for an own reagent of recipe id
 --
--- order = { version = 1, picks = { pick, ... }, ways = { [itemId] = "buy" | "make" } }
+-- order = { version = 1, picks = { pick, ... } }
 -- pick  = { id = recipe id, name, n = crafts, mode = "vendor" | "auction" (sold to, when
 --           added or updated), at = server time of that (0: not known), plan }
 --   plan: as LazyProf.ProfitPlan.Build made it (Modules/Profit/Plan.lua). `picks` and
---   `ways` go into the functions of that module as they are.
+--   go into the functions of that module as they are.
+--   ways = { [itemId] = "buy" | "make" }: how this recipe gets its own reagents; another one
+--   of the order may get the same item the other way. (A save with one `ways` for the whole
+--   order: each pick takes its own reagents' ways from it.)
 --
 -- What a caller gets is a copy, and what it hands over is copied: it may change either
 -- (add a `sale` to a pick for P.Sum) and the save stays as it is. Only the functions here
@@ -113,11 +115,13 @@ local function CopyPick(pick)
     }
 end
 
-local function SetWays(order, ways)
-    if type(ways) ~= "table" then return end
-    for itemId, way in pairs(ways) do
-        if IsId(itemId) and WAYS[way] then order.ways[itemId] = way end
+-- Of `ways` those of the pick's own reagents.
+local function OwnWays(pick, ways)
+    local own = {}
+    for _, node in ipairs(type(ways) == "table" and pick.plan.nodes or {}) do
+        if WAYS[ways[node.item]] then own[node.item] = ways[node.item] end
     end
+    return own
 end
 
 local function IndexOf(order, id)
@@ -138,15 +142,16 @@ local function Entries(list)
 end
 
 function O:Get(profKey)
-    local order = { version = VERSION, picks = {}, ways = {} }
+    local order = { version = VERSION, picks = {} }
     local saved = LazyProf.CharStore:Profession(profKey).profitOrder
     if type(saved) ~= "table" or saved.version ~= VERSION or type(saved.picks) ~= "table" then return order end
     for _, pick in ipairs(Entries(saved.picks)) do
         if IsPick(pick) and not IndexOf(order, pick.id) then
-            order.picks[#order.picks + 1] = CopyPick(pick)
+            local copy = CopyPick(pick)
+            copy.ways = OwnWays(copy, pick.ways or saved.ways)
+            order.picks[#order.picks + 1] = copy
         end
     end
-    SetWays(order, saved.ways)
     return order
 end
 
@@ -174,9 +179,8 @@ function O:Add(profKey, pick, shownWays)
     local order = self:Get(profKey)
     if IndexOf(order, pick.id) then return false end
     local added = CopyPick(pick)
-    added.at = LazyProf.Client:Now()
+    added.at, added.ways = LazyProf.Client:Now(), OwnWays(added, shownWays)
     order.picks[#order.picks + 1] = added
-    SetWays(order, shownWays)
     return Save(profKey, order)
 end
 
@@ -204,19 +208,15 @@ function O:Remove(profKey, id)
     local index = IndexOf(order, id)
     if not index then return false end
     table.remove(order.picks, index)
-    local used = {}
-    for _, pick in ipairs(order.picks) do
-        for _, node in ipairs(pick.plan.nodes) do used[node.item] = true end
-    end
-    for itemId in pairs(order.ways) do
-        if not used[itemId] then order.ways[itemId] = nil end
-    end
     return Save(profKey, order)
 end
 
-function O:SetWay(profKey, itemId, way)
-    if not (IsId(itemId) and WAYS[way]) then return false end
+function O:SetWay(profKey, id, itemId, way)
+    if not WAYS[way] then return false end
     local order = self:Get(profKey)
-    order.ways[itemId] = way
+    local index = IndexOf(order, id)
+    local pick = index and order.picks[index]
+    if not (pick and OwnWays(pick, { [itemId] = way })[itemId]) then return false end
+    pick.ways[itemId] = way
     return Save(profKey, order)
 end

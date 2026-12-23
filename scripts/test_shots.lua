@@ -829,7 +829,7 @@ end
 
 local function uiState(ui)
     local ways, folds = {}, {}
-    for k, v in pairs(ui.ways or {}) do ways[#ways + 1] = k .. "=" .. tostring(v) end
+    for id, own in pairs(ui.ways or {}) do for k, v in pairs(own) do ways[#ways + 1] = id .. ":" .. k .. "=" .. tostring(v) end end
     for k, v in pairs(ui.folds or {}) do folds[#folds + 1] = k .. "=" .. tostring(v) end
     table.sort(ways) table.sort(folds)
     return table.concat({ tostring(ui.sel), tostring(ui.n), tostring(ui.last), tostring(ui.ordered),
@@ -981,7 +981,7 @@ local function playerState(env)
     ui.n, ui.last = 7, 7
     ui.folds.unjudged = true
     ui.search = "leather"
-    ui.ways[8172] = "make"
+    ui.ways[10572] = { [8172] = "make" }
     env.addon.db.profile.profit.sort = "sale"
     env.addon.CharStore:Get().lastTab = "shopping"
     env.window.orderFolds = { [10572] = true }
@@ -1572,7 +1572,7 @@ T.section("a Profit state the player left is put back", function()
     local ui = env.window.profitUi
     ui.sel, ui.n, ui.last = 10544, 7, 7
     ui.folds.unjudged = true
-    ui.ways[8172] = "buy"
+    ui.ways[10572] = { [8172] = "buy" }
     env.addon.db.profile.profit.sort = "cost"
     env.window:Render()
     local found = profitState(env)
@@ -1649,7 +1649,7 @@ end)
 T.section("planning another profession: each profession's Profit state is put back", function()
     local env = profitEnv(true, true)
     env.playerSkill = 143
-    local a = { sel = 111, n = 4, last = 4, folds = { unjudged = true }, ways = { [8172] = "buy" } }
+    local a = { sel = 111, n = 4, last = 4, folds = { unjudged = true }, ways = { [111] = { [8172] = "buy" } } }
     local b = { sel = 222, n = 2, last = 3, folds = {}, ways = {} }
     env.window.profitUis = { tailoring = a, alchemy = b }
     env.window.profitUi, env.window.profitUiKey = a, "tailoring"

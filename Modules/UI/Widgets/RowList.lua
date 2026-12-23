@@ -13,10 +13,7 @@
 --                               have the scroll bar go by it
 --   list:HoldScroll(scroll)     after Render (and SetHeight): scrolled to `scroll` again, where
 --                               fewer rows would have pulled the rest down; the missing room
---                               is empty, under the last row. Nothing when all rows fit,
---                               unless `always` is given
---   list.topPad                 room left above the first row by the next renders (default 0);
---                               row.top: where a row starts, under the list's content's top
+--                               is empty, under the last row. Nothing when all rows fit
 --
 -- Descriptor fields shared by the row kinds:
 --   kind      "line" | "cols" | "step" | "chips" | "actions" | "group" |
@@ -1898,11 +1895,10 @@ function RowList:SetHeight(height)
 end
 
 -- The rows stay where `scroll` had them (see the header).
-function RowList:HoldScroll(scroll, always)
+function RowList:HoldScroll(scroll)
     local height = self.frame:GetHeight() or 0
     local range = self.content:GetHeight() - height
-    if always and scroll <= 0 then self.frame:SetVerticalScroll(0) end
-    if (range <= 0 and not always) or scroll <= 0 then return end
+    if range <= 0 or scroll <= 0 then return end
     if scroll > range then
         -- (The stock handler takes whole pixels only, rounded down.)
         self.content:SetHeight(height + math.ceil(scroll))
@@ -2001,7 +1997,7 @@ function RowList:Render(descriptors, toTop)
     local base = self.content:GetFrameLevel() or 1
     self.levels = { card = base, box = base + 1, row = base + 2, badge = base + 3 }
     local width = self.width or self.frame:GetWidth() or 0
-    local y = self.topPad or 0
+    local y = 0
     local open          -- the card being filled
     local badgeYs = {}  -- vertical centres of the badges
     local function closeCard()
@@ -2028,7 +2024,7 @@ function RowList:Render(descriptors, toTop)
         if desc.card then
             if not (open and open.key == desc.card) then
                 closeCard()
-                if index > 1 then y = y + CARD_GAP end
+                if y > 0 then y = y + CARD_GAP end
                 local frame = self.cardPool:Acquire()
                 frame:SetStyle(desc.cardStyle or "plain")
                 -- (Set on every acquire: a reused frame keeps no old alpha.)
@@ -2048,7 +2044,6 @@ function RowList:Render(descriptors, toTop)
         local inset = railX + (open and CARD_PAD_X or 0)
         local avail = width - inset - (open and CARD_PAD_X or 0)
         row.desc = desc
-        row.top = y
         row.rowList = self
         row:SetFrameLevel(self.levels.row)
         row:SetAlpha(desc.alpha or 1)

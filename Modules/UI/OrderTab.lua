@@ -22,17 +22,16 @@
 -- window.orderFolds   [recipe id] = true: its materials are folded away, for the session
 -- window.orderUi      the session's state for the profession shown (window.orderUiKey),
 --                     dropped when the order is no longer shown: editing, editingPlace,
---                     editingText, priceError as in ProfitTab.PriceBox; and since the last
---                     click on a Buy / Make switch, until something else is clicked or the
---                     recipes change: held = the column widths (they get no narrower) and
---                     the list's height, pad = room above the first row, so that the switch
---                     stays under the mouse (anchor: which one, between click and redraw)
+--                     editingText, priceError as in ProfitTab.PriceBox; held = the column
+--                     widths and the list's height at the last click on a Buy / Make switch:
+--                     only rows under it come or go, and with the columns no narrower and the
+--                     list's scroll kept it stays under the mouse, until the recipes change
 --
 -- What a click does. None has the recipes judged again but a new price of the player's own:
 --   OnView(window, view)               "leveling" | "order"
 --   OnCount(window, id, n)             every valid number typed is the order's at once
 --   OnRemove(window, id), OnFold(window, id)
---   OnWay(window, itemId, way, id)     clicked at recipe id; the way is the whole order's
+--   OnWay(window, itemId, way, id)     for recipe id alone; the total follows
 --   OnPrice(window, itemId, desc), CommitPrice(window, itemId, text)
 local ADDON_NAME, LazyProf = ...
 
@@ -49,8 +48,6 @@ local HEAD_BOTTOM = 4          -- under them, before the list's box
 local GOLD = { 1, 0.82, 0 }
 local TITLE = { 0.9, 0.9, 0.9 }
 local GREY = { 0.7, 0.7, 0.7 }
-
-local KeepSwitch   -- (below)
 
 local TEXT = { leveling = "Leveling", order = "Profit order", total = "Buy in total" }
 
@@ -78,10 +75,6 @@ local function Redraw(window)
     window:RenderTab()
 end
 
--- The switch clicked last need not stay where it was any more (see window.orderUi).
-local function Release(ui)
-    ui.held, ui.anchor, ui.pad = nil, nil, nil
-end
 
 -- Filling ------------------------------------------------------------------------------
 
@@ -179,7 +172,7 @@ function OrderTab:Rows(window, profKey)
     local recipes = {}
     for i, pick in ipairs(order.picks) do recipes[i] = pick.id end
     recipes = table.concat(recipes, ",")
-    if ui.recipes ~= recipes then Release(ui) end
+    if ui.recipes ~= recipes then ui.held = nil end
     ui.recipes = recipes
     local Metrics = LazyProf.Widgets.RowListMetrics
     window.list:SetColumnFloor("item", ui.held and ui.held.item or Metrics.ITEM_FLOORS)
@@ -216,7 +209,6 @@ end
 
 function OrderTab:BeforeRender(window)
     local ui = window.orderUi
-    window.list.topPad = ui and window.orderShown and ui.pad or 0
     if not ui then return end
     if not window.orderShown then
         window.orderUi, window.orderUiKey = nil, nil
@@ -236,37 +228,10 @@ function OrderTab:BeforeRender(window)
     end
 end
 
--- Put the switch just clicked (ui.anchor) back where it was in the window. Rows above it
--- may have come or gone, for a way is the whole order's; where the list cannot scroll far
--- enough back, room is left above its first row (ui.pad) until something else is clicked.
-KeepSwitch = function(window, ui)
-    local list, anchor = window.list, ui.anchor
-    ui.anchor = nil
-    local function Top()
-        for _, row in ipairs(list.rows) do
-            local desc = row.desc
-            if desc.switch and desc.recipeId == anchor.id and desc.itemId == anchor.itemId then return row.top end
-        end
-    end
-    local top = Top()
-    if not top then return end
-    local scroll = top - (list.topPad or 0) - anchor.y
-    local pad = math.max(0, -scroll)
-    if pad ~= (list.topPad or 0) then
-        local rows = {}
-        for i, row in ipairs(list.rows) do rows[i] = row.desc end
-        list.topPad, ui.pad = pad, pad
-        list:Render(rows)
-    end
-    list:HoldScroll(math.max(0, scroll), true)
-end
-
 function OrderTab:AfterRender(window)
     local ui = window.orderUi
     if not (ui and window.orderShown) then return end
-    if ui.anchor then
-        KeepSwitch(window, ui)
-    elseif ui.held and ui.scroll and ui.held.height == window.list.frame:GetHeight() then
+    if ui.held and ui.scroll and ui.held.height == window.list.frame:GetHeight() then
         window.list:HoldScroll(ui.scroll)
     end
     local typing = ui.typing
@@ -339,7 +304,6 @@ end
 -- An item's materials folded away or shown again, for the session.
 function OrderTab:OnFold(window, id)
     DropPriceError(window)
-    Release(window.orderUi)
     window.orderFolds = window.orderFolds or {}
     window.orderFolds[id] = not window.orderFolds[id] or nil
     Redraw(window)
@@ -353,7 +317,6 @@ end
 
 function OrderTab:OnCount(window, id, n)
     DropPriceError(window)
-    Release(window.orderUi)
     Order():SetCount(window.orderUiKey, id, n)
     Redraw(window)
     window:OrderChanged()
@@ -370,15 +333,7 @@ function OrderTab:OnWay(window, itemId, way, id)
     DropPriceError(window)
     local ui, list = window.orderUi, window.list
     ui.held = { item = list.columnWidths.item, total = list.columnWidths.total, height = list.frame:GetHeight() }
-    for _, row in ipairs(list.rows) do
-        if row.desc.switch and row.desc.recipeId == id and row.desc.itemId == itemId then
-            ui.anchor = { id = id, itemId = itemId, y = row.top - list.frame:GetVerticalScroll() }
-        end
-    end
-    Order():SetWay(window.orderUiKey, itemId, way)
-    -- The choice made last holds on the Profit tab too.
-    local profit = window.profitUis and window.profitUis[window.orderUiKey]
-    if profit then profit.ways[itemId] = nil end
+    Order():SetWay(window.orderUiKey, id, itemId, way)
     Redraw(window)
     window:OrderChanged()
 end

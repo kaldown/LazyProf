@@ -202,7 +202,7 @@ T.section("one total to buy", function()
     T.eq("110 hides owned", Lines({ RowOf(data.total.rows, "Cured Thick Hide"), RowOf(data.total.rows, "Thick Hide") }),
         "Cured Thick Hide: 110 | 110 | OK | 9s 90c | -\nThick Hide: 10 | 0 | 10 | 5s 68c | 7s 79c")
     T.eq("... for whom", Tip(RowOf(data.total.rows, "Cured Thick Hide"), 1),
-        "Wild Leather Leggings: 100; Wild Leather Vest: 20; 10 of them you make.")
+        "Wild Leather Leggings: 100; Wild Leather Vest: 10; The rest you make.")
     T.eq("... and why fewer", Tip(RowOf(data.total.rows, "Thick Hide"), 1), "Wild Leather Vest: 10; " .. FEWER)
     T.check("... the items say what they take", Lines(data.materials[1].rows):find("  Thick Hide: 2 | 100", 1, true))
     data = Drawn(Both(), { stock = { [HIDE] = 120 } })
@@ -245,6 +245,35 @@ T.section("an item that keeps its own way", function()
         Lines(data.materials[2].rows))
     T.check("the leggings buy it", Lines(data.materials[1].rows):find("{BUY|Make}: 2 | 100", 1, true))
     T.eq("the total has both", RowOf(data.total.rows, "Cured Thick Hide").need .. " " .. RowOf(data.total.rows, "Thick Hide").need, "100 20")
+end)
+
+T.section("one item makes it, the other buys it", function()
+    local order = Both()
+    order.ways = nil
+    order.picks[1].ways, order.picks[2].ways = { [HIDE] = "make" }, { [HIDE] = "buy" }
+    local data = Drawn(order)
+    T.check("the leggings make it", Lines(data.materials[1].rows):find("{Buy|MAKE}: 2 | 100 | 9s 90c(make 8s 47c)\n  Thick Hide: 2 | 100", 1, true),
+        Lines(data.materials[1].rows))
+    T.check("the vest buys it", Lines(data.materials[2].rows):find("{BUY|Make}: 1 | 20 | 9s 90c(make 8s 47c)", 1, true)
+        and #data.materials[2].rows == 3, Lines(data.materials[2].rows))
+    T.eq("the total: 20 ready, materials for 100", Lines(data.total.rows), table.concat({
+        "Thick Leather: 1040 | 103 | 937 | 3s 50c | 4s 80c",
+        "Wildvine: 140 | 0 | 140 | 28c | 38c",
+        "Cured Thick Hide: 20 | 0 | 20 | 9s 90c | 11s 62c",
+        "Thick Hide: 100 | 0 | 100 | 5s 68c | 8s 17c",
+        "Deeprock Salt: 100 | 18 | 82 | 2s 79c | 4s 1c" }, "\n"))
+    -- between all made (46g 95s 60c) and all bought: 20 hides at 1s 43c more
+    T.eq("the sums", BoxText(data.cost), "Vendor pays 73g 92s 90c; Reagents 47g 24s 20c (to buy 43g 13s 48c); "
+        .. "Profit 26g 68s 70c (at max prices " .. LazyProf.ProfitReport.Money(data.sum.atMax) .. ")")
+    order.picks[1].ways, order.picks[2].ways = { [HIDE] = "buy" }, { [HIDE] = "make" }
+    data = Drawn(order)
+    T.eq("the other way round", RowOf(data.total.rows, "Cured Thick Hide").need .. " " .. RowOf(data.total.rows, "Thick Hide").need, "100 20")
+    -- the merchant panel buys the same
+    local salt = {}
+    for i, row in ipairs(OV.MerchantRows(order, select(3, Drawn(order, { prices = { [8150] = World.fixed(279) } })))) do
+        salt[i] = row.itemId .. " " .. row.toBuy
+    end
+    T.eq("at the merchant: salt for 20, 18 owned", table.concat(salt, "; "), "8150 2")
 end)
 
 T.section("auction goods first, then a vendor's", function()
@@ -444,7 +473,7 @@ T.section("a recipe that keeps its own way", function()
         "Thick Hide: 100 | 0 | 100 | 5s 68c | 8s 17c",
         "Deeprock Salt: 100 | 18 | 82 | 2s 79c | 4s 1c" }, "\n"))
     T.eq("for whom", Tip(data.total.rows[3], 1),
-        "Wild Leather Leggings: 100; Wild Leather Vest: 20; 100 of them you make.")
+        "Wild Leather Vest: 20; The rest you make.")
     local total = 0
     for _, row in ipairs(data.total.rows) do total = total + row.toBuy * row.price end
     T.eq("the sums agree", total, data.sum.stillToBuy)
@@ -646,6 +675,10 @@ T.section("random orders", function()
         local ways = {}
         for item = 1, 5 do ways[item] = Random(1, 2) == 1 and "make" or "buy" end
         local order = OrderOf(rows, ways, { judge[1], Random(1, 30), Random(1, 2) == 1 and "auction" or "vendor" }, { judge[2], Random(1, 30) })
+        for _, pick in ipairs(order.picks) do   -- (each its own)
+            pick.ways = {}
+            for item = 1, 5 do pick.ways[item] = Random(1, 2) == 1 and "make" or "buy" end
+        end
         local data, _, ctx = Drawn(order, second)
         seen.orders = seen.orders + 1
         second.mode = "auction"

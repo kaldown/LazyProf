@@ -82,6 +82,13 @@ local function Copy(t)
     return out
 end
 
+-- The ways chosen in the Profit tab: a table for each recipe.
+local function CopyWays(ways)
+    local out = {}
+    for id, own in pairs(ways or {}) do out[id] = Copy(own) end
+    return out
+end
+
 local function Round(x)
     return math.floor(x + 0.5)
 end
@@ -352,7 +359,7 @@ local function ProfitUiSnapshot(window)
     local out = {}
     for key, ui in pairs(ProfitUiTables(window)) do
         out[key] = { sel = ui.sel, n = ui.n, last = ui.last, ordered = ui.ordered, search = ui.search,
-            ways = Copy(ui.ways), folds = Copy(ui.folds) }
+            ways = CopyWays(ui.ways), folds = Copy(ui.folds) }
     end
     return out
 end
@@ -373,7 +380,7 @@ local function PutProfitUiBack(self)
         ui.editing, ui.editingText, ui.priceError = nil, nil, nil
         ui.sel, ui.ordered, ui.search = found.sel, found.ordered, found.search
         ui.n, ui.last = found.n or 1, found.last or 1
-        ui.ways, ui.folds = Copy(found.ways), Copy(found.folds)
+        ui.ways, ui.folds = CopyWays(found.ways), Copy(found.folds)
     end
 end
 

@@ -135,7 +135,7 @@ local function OrderOf(ways, ...)
     for i, entry in ipairs({ ... }) do
         local row, n, mode, plan = entry[1], entry[2], entry[3], entry[4]
         order.picks[i] = { id = row.recipe.id, name = row.recipe.name, n = n, mode = mode or "vendor", at = 0,
-            plan = plan or P.Build(row, World.STOCK) }
+            ways = ways, plan = plan or P.Build(row, World.STOCK) }
     end
     return order
 end
@@ -733,15 +733,15 @@ T.section("panel: the order's max prices", function()
     T.eq("order: the lower max of the vest", leather.cols[4] .. ", " .. TipText(leather.colButtons[4].tooltip),
         "4s 80c, Set by Wild Leather Vest")
     T.eq("order: also of the hide and its materials", RowOf(panel.rows, "Cured Thick Hide").cols[4] .. " "
-        .. RowOf(panel.rows, "Thick Hide").cols[4] .. " " .. RowOf(panel.rows, "Deeprock Salt").cols[4], "11s 62c 7s 79c 3s 82c")
+        .. RowOf(panel.rows, "Thick Hide").cols[4] .. " " .. RowOf(panel.rows, "Deeprock Salt").cols[4], "12s 19c 7s 79c 3s 82c")
     T.eq("order: the sums are this recipe's, at the max prices of the table", BoxText(panel.cost),
         "Vendor pays 57g 92s 50c; Reagents 36g 75s (to buy 32g 64s 28c); Profit 21g 17s 50c (at max prices 7g 53s 50c)")
-    -- the order's way, and a click that holds until the recipe is added
+    -- a recipe's way is its own
     panel = PanelOf(nil, LEGGINGS, { order = OrderOf({ [HIDE] = "buy" }, { rows[VEST], 20 }) })
-    T.eq("order: its way", RowOf(panel.rows, "Cured Thick Hide").cols[2] .. " " .. panel.ways[HIDE], "100 buy")
+    T.eq("order: another recipe's way is not this one's", RowOf(panel.rows, "Cured Thick Hide").cols[2] .. " " .. panel.ways[HIDE], "make 100 make")
     panel = PanelOf(nil, LEGGINGS, { ways = { [HIDE] = "make" }, order = OrderOf({ [HIDE] = "buy" }, { rows[VEST], 20 }) })
-    T.eq("order: the way chosen here first", RowOf(panel.rows, "Cured Thick Hide").cols[2] .. " " .. panel.ways[HIDE], "make 100 make")
-    -- in the order, only the order's ways count
+    T.eq("order: the way chosen here", RowOf(panel.rows, "Cured Thick Hide").cols[2] .. " " .. panel.ways[HIDE], "make 100 make")
+    -- in the order, only its ways there count
     panel = PanelOf(nil, LEGGINGS, { ways = { [HIDE] = "make" }, order = OrderOf({ [HIDE] = "buy" }, { rows[LEGGINGS], 50 }) })
     T.eq("order: a recipe in it follows it", RowOf(panel.rows, "Cured Thick Hide").cols[2], "100")
     -- a way chosen for an item this recipe does not use is not handed on
@@ -1272,6 +1272,11 @@ T.section("random worlds: the table is the sum", function()
             Check(V.Reagents(picks, ways, sum, { priceOf = priceOf, stock = stock, nameOf = state.head.names,
                 recipeName = tostring }), sum, P.Maxes(picks, ways))
             CheckTotal(picks, ways, sum, priceOf, stock, state.head.names)
+            for _, pick in ipairs(picks) do   -- each recipe with ways of its own
+                pick.ways = {}
+                for item = 1, 5 do pick.ways[item] = Random(1, 2) == 1 and "make" or "buy" end
+            end
+            CheckTotal(picks, nil, P.Sum(picks, nil, stock, priceOf), priceOf, stock, state.head.names)
         end
     end
     T.eq("random: Buy x Price over the rows is still to buy", bad.sum, 0)

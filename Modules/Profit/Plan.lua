@@ -8,6 +8,7 @@
 --
 --   P.Build(row, stock) -> plan | nil       nil for a row whose recipe was read wrong
 --   P.Way(node, ways) -> "buy" | "make" | "bound" | "none"
+--   P.WaysOf(pick, ways) -> the ways that count for a pick: its own, else those given
 --   P.Walk(picks, ways, stock) -> { items = { [itemId] = { need, have, buy } },
 --                                   makes = { [itemId] = { crafts, units, leftover } },
 --                                   short = { itemId, ... }, lack = { [itemId] = units },
@@ -39,10 +40,11 @@
 --                 material always follows its `way`,
 --          make   = { id = maker's recipe id, q = its lowest yield, needs = { text, ... } | nil
 --                 (tools and stations), parts = { node, ... } }, also when it is bought }
--- picks = { { plan = plan, n = crafts, sale = { S, vendorS } | nil }, ... }; `sale` is
+-- picks = { { plan = plan, n = crafts, ways = its own | nil, sale = { S, vendorS } | nil }, ... }; `sale` is
 --   what one craft sells for and what a vendor gives for it, read by P.Sum only.
--- ways = { [itemId] = "buy" | "make" }: the ways chosen, one for the whole list. nil and
---   a way that is not offered leave a node on its own way.
+-- ways = { [itemId] = "buy" | "make" }: the ways chosen, for every pick without ways of its
+--   own (two recipes of an order may get the same item differently). nil and a way that is
+--   not offered leave a node on its own way.
 -- stock = { [itemId] = units owned }; nil = nothing.
 --
 -- Max prices. What a craft sells for less the wanted profit and less what is bought from
@@ -68,8 +70,8 @@
 -- units first (one stock for all), then what an earlier craft of the same maker left over,
 -- then whole crafts of the maker. `makes`: crafts of the maker, the units they give and
 -- those nobody uses. `short`: items that cannot be bought and are not owned, `lack` how
--- many of each. `order`: every item of `items`, as they come up. `uses[itemId][i]`: how much
--- of an item's `need` is for the i-th pick; together they are the need.
+-- many of each. `order`: every item of `items`, as they come up. `uses[itemId][i]`: what the
+-- i-th pick gets of an item, from the stock or from outside, so not what it makes.
 -- P.Maxes: the lowest max among the places an item is bought at with these ways, and the
 -- recipe that sets it. A place without a max leaves the item without one. Places that buy
 -- from a vendor set nothing, and neither do the materials of a way that is not taken.
@@ -239,6 +241,8 @@ function P.Way(node, ways)
     return offer.buy and "buy" or offer.make and "make" or node.way
 end
 
+function P.WaysOf(pick, ways) return pick.ways or ways end
+
 local function Chosen(ways)
     return function(node) return P.Way(node, ways) end
 end
@@ -254,12 +258,15 @@ local function Take(state, node, units)
     end
     local owned = math.min(units, (state.stock[itemId] or 0) - item.have)
     item.need, item.have = item.need + units, item.have + owned
-    local uses = walk.uses[itemId]
-    uses[state.pick] = (uses[state.pick] or 0) + units
     local left = units - owned
+    local way = state.wayOf(node)
+    local got = way == "make" and owned or units
+    if got > 0 then
+        local uses = walk.uses[itemId]
+        uses[state.pick] = (uses[state.pick] or 0) + got
+    end
     if left == 0 then return end
 
-    local way = state.wayOf(node)
     if way == "bound" then
         if not walk.lack[itemId] then walk.short[#walk.short + 1] = itemId end
         walk.lack[itemId] = (walk.lack[itemId] or 0) + left
@@ -289,7 +296,7 @@ local function Walk(picks, wayOf, stock)
     local walk = { items = {}, makes = {}, short = {}, lack = {}, order = {}, uses = {} }
     local state = { walk = walk, wayOf = wayOf, stock = stock or {}, spare = {} }
     for i, pick in ipairs(picks) do
-        state.pick = i
+        state.pick, state.wayOf = i, pick.ways and Chosen(pick.ways) or wayOf
         for _, node in ipairs(pick.plan.nodes) do Take(state, node, node.n * pick.n) end
     end
     return walk
@@ -317,9 +324,9 @@ function P.Batch(plan, ways)
 end
 
 function P.Maxes(picks, ways)
-    local maxes = {}
+    local maxes, chosen = {}, nil
     local function Go(node, recipeId)
-        local way = P.Way(node, ways)
+        local way = P.Way(node, chosen)
         if way == "make" then
             for _, part in ipairs(node.make.parts) do Go(part, recipeId) end
         elseif way ~= "bound" and not node.vendor then
@@ -332,6 +339,7 @@ function P.Maxes(picks, ways)
         end
     end
     for _, pick in ipairs(picks) do
+        chosen = P.WaysOf(pick, ways)
         for _, node in ipairs(pick.plan.nodes) do Go(node, pick.plan.id) end
     end
     return maxes

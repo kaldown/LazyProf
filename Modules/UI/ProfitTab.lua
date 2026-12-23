@@ -48,7 +48,7 @@
 --   n        its number of crafts; the order's number when it was chosen from there
 --   last     the number typed last, for a recipe that is not in the order
 --   ordered  the order's number of it as drawn last: when that changes, n follows
---   ways     [itemId] = "buy" | "make" chosen for recipes that are not in the order
+--   ways     [recipe id][itemId] = "buy" | "make" chosen for recipes that are not in the order
 --   folds    { unjudged = true | false }: he opened or closed that fold
 --   search   what stands in the search box. While it has text the list is what it finds
 --            (V.List), sel one of those when there is any, also one Min profit hides
@@ -412,8 +412,8 @@ local function FillPanel(self, window, order)
     ui.ordered = ordered
 
     local data = View().Panel(state, row, {
-        -- (A recipe the order has goes by the order's ways alone.)
-        n = ui.n, ways = ordered and {} or ui.ways, order = order, priceOf = ProfitTab.PriceReader(),
+        -- (A recipe the order has goes by its ways there alone.)
+        n = ui.n, ways = not ordered and ui.ways[ui.sel] or {}, order = order, priceOf = ProfitTab.PriceReader(),
         found = not View().Listed(row),
         houseKey = LazyProf.ProfitPrices:HouseKey(), icon = Icon, recipeOf = View().RecipeReader(state),
         onWay = function(itemId, way) self:OnWay(window, itemId, way) end,
@@ -784,11 +784,12 @@ function ProfitTab:OnWay(window, itemId, way)
     DropPriceError(window)
     panel.held = { widths = panel.list.columnWidths.order, most = panel.most }
     if O:Find(profKey, ui.sel) then
-        O:SetWay(profKey, itemId, way)
-        ui.ways[itemId] = nil     -- the choice made last holds
+        O:SetWay(profKey, ui.sel, itemId, way)
+        ui.ways[ui.sel] = nil     -- the choice made last holds
         window:OrderChanged()
     else
-        ui.ways[itemId] = way
+        ui.ways[ui.sel] = ui.ways[ui.sel] or {}
+        ui.ways[ui.sel][itemId] = way
     end
     RedrawPanel(self, window)
 end
@@ -808,8 +809,7 @@ function ProfitTab:OnButton(window)
             data.ways)
         if done then
             window.shoppingView = "order"
-            -- The order's now. (Its own reagents only: their materials offer no choice.)
-            for _, node in ipairs(data.plan.nodes) do ui.ways[node.item] = nil end
+            ui.ways[data.id] = nil   -- (the order's now)
         end
     elseif action == "count" then
         done = O:SetCount(profKey, data.id, data.n)

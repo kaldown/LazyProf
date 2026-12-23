@@ -56,7 +56,9 @@ local function Text(key)
 end
 local function Ways(key)
     local out = {}
-    for item, way in pairs(O:Get(key or LW).ways) do out[#out + 1] = item .. "=" .. way end
+    for _, pick in ipairs(O:Get(key or LW).picks) do
+        for item, way in pairs(pick.ways) do out[#out + 1] = pick.id .. ":" .. item .. "=" .. way end
+    end
     table.sort(out)
     return table.concat(out, " ")
 end
@@ -70,8 +72,7 @@ end
 T.section("adding and counting", function()
     Fresh()
     local order = O:Get(LW)
-    T.check("nothing saved: an empty order", type(order.picks) == "table" and #order.picks == 0
-        and type(order.ways) == "table" and next(order.ways) == nil and order.version == 1)
+    T.check("nothing saved: an empty order", type(order.picks) == "table" and #order.picks == 0 and order.version == 1)
     T.eq("reading saves no order", Saved(), nil)
     T.eq("count of nothing", O:Count(LW), 0)
     T.eq("find in nothing", O:Find(LW, 1), nil)
@@ -82,7 +83,7 @@ T.section("adding and counting", function()
     T.eq("add a second", O:Add(LW, Pick(2, { 12, 13 }, 12), { [12] = "buy", [13] = "buy" }), true)
     T.eq("in the order they were added", Text(), "1x50 vendor, 2x50 vendor")
     T.eq("count", O:Count(LW), 2)
-    T.eq("the ways shown are the order's; the later one counts", Ways(), "11=buy 12=buy 13=buy")
+    T.eq("each with the ways it was shown with", Ways(), "1:11=buy 1:12=make 2:12=buy 2:13=buy")
     local pick, index = O:Find(LW, 2)
     T.check("find gives the pick and its place", pick.id == 2 and pick.name == "Recipe 2" and index == 2)
     T.eq("the time it was added", pick.at, 1300)
@@ -90,7 +91,7 @@ T.section("adding and counting", function()
     T.eq("saved under the character's profession", Saved().version, 1)
 
     T.eq("the same recipe again: refused", O:Add(LW, Pick(1, { 11 }), { [11] = "make" }), false)
-    T.check("and nothing changed", O:Count(LW) == 2 and Ways() == "11=buy 12=buy 13=buy")
+    T.check("and nothing changed", O:Count(LW) == 2 and Ways() == "1:11=buy 1:12=make 2:12=buy 2:13=buy")
 
     local bad = Pick(3, { 11 })
     bad.plan = nil
@@ -114,7 +115,7 @@ T.section("plans of the profit view", function()
         T.check("recipe " .. id .. ": reads back as built", P.Same(O:Find(LW, id).plan, plan) and O:Count(LW) == i)
     end
     local order = O:Get(LW)
-    T.eq("the lower max of the two", P.Maxes(order.picks, order.ways)[4304].max, 480)
+    T.eq("the lower max of the two", P.Maxes(order.picks, nil)[4304].max, 480)
     local dear = Pick(1, { 11 })
     dear.plan.nodes[1].max = 9000000000   -- 900,000 gold
     T.eq("a max of 900,000 gold", O:Add(LW, dear), true)
@@ -185,7 +186,7 @@ T.section("removing", function()
     Two()
     T.eq("remove: done", O:Remove(LW, 1), true)
     T.eq("the first is gone", Text(), "2x50 vendor")
-    T.eq("a way another recipe uses stays, the other goes", Ways(), "12=make 13=buy")
+    T.eq("its ways go with it, the other's stay", Ways(), "2:12=make 2:13=buy")
     T.eq("remove what is not there: refused", O:Remove(LW, 9), false)
     T.eq("a recipe that is not there: nothing changes", Text(), "2x50 vendor")
     O:Remove(LW, 2)
@@ -195,16 +196,26 @@ T.section("removing", function()
     O:Add(LW, Pick(1, { 900 }), { [900] = "buy" })
     O:Add(LW, Pick(2, { 12 }, 12), { [12] = "make" })
     O:Remove(LW, 1)
-    T.eq("a material of a recipe is not its own reagent", Ways(), "12=make")
+    T.eq("one gone, the other as it was", Ways(), "2:12=make")
 end)
 
 T.section("ways", function()
     Two()
-    T.eq("set way: done", O:SetWay(LW, 12, "buy"), true)
-    T.eq("set for the whole order", Ways(), "11=buy 12=buy 13=buy")
-    T.eq("another way: refused", O:SetWay(LW, 12, "steal"), false)
-    T.eq("an item that is no id: refused", O:SetWay(LW, "12", "make"), false)
-    T.eq("the refused ones changed nothing", Ways(), "11=buy 12=buy 13=buy")
+    local before = Ways()
+    T.check("fixture: both make 12", before:find("1:12=make", 1, true) and before:find("2:12=make", 1, true), before)
+    T.eq("set way: done", O:SetWay(LW, 2, 12, "buy"), true)
+    T.eq("set for that recipe alone", Ways(), (before:gsub("2:12=make", "2:12=buy")))
+    before = Ways()
+    T.eq("another way: refused", O:SetWay(LW, 2, 12, "steal"), false)
+    T.eq("an item that is no id: refused", O:SetWay(LW, 2, "12", "make"), false)
+    T.eq("no reagent of its own: refused", O:SetWay(LW, 2, 900, "make"), false)
+    T.eq("a recipe that is not there: refused", O:SetWay(LW, 9, 12, "make"), false)
+    T.eq("the refused ones changed nothing", Ways(), before)
+    -- a save of before, with one set of ways for the whole order
+    local saved = Saved()
+    for _, pick in ipairs(saved.picks) do pick.ways = nil end
+    saved.ways = { [11] = "buy", [12] = "buy", [13] = "buy", [900] = "make" }
+    T.eq("one set for the whole order: each takes its own", Ways(), "1:11=buy 1:12=buy 2:12=buy 2:13=buy")
 end)
 
 T.section("whose order it is", function()
@@ -225,13 +236,13 @@ T.section("what a caller holds is its own", function()
     local given, ways = Pick(1, { 11, 12 }, 12), { [11] = "buy" }
     O:Add(LW, given, ways)
     given.n, given.plan.nodes[1].max, ways[11] = 7, 1, "make"
-    T.check("changing what was added", Text() == "1x50 vendor" and Ways() == "11=buy"
+    T.check("changing what was added", Text() == "1x50 vendor" and Ways() == "1:11=buy"
         and O:Find(LW, 1).plan.nodes[1].max == 100)
     local order = O:Get(LW)
-    order.picks[1].n, order.picks[1].plan.nodes[1].max, order.ways[11] = 7, 1, "make"
+    order.picks[1].n, order.picks[1].plan.nodes[1].max, order.picks[1].ways[11] = 7, 1, "make"
     order.picks[2] = Pick(2, { 11 })
     O:Find(LW, 1).n = 8
-    T.check("changing what was read", Text() == "1x50 vendor" and Ways() == "11=buy"
+    T.check("changing what was read", Text() == "1x50 vendor" and Ways() == "1:11=buy"
         and O:Find(LW, 1).plan.nodes[1].max == 100)
     local plan = Plan(1, { 11 })
     O:Update(LW, 1, plan, "vendor")
@@ -249,11 +260,11 @@ local function Used()
         pick.sale = { S = 1000, vendorS = 1000 }
         P.Fits(pick.plan, { reagents = {} })
         P.Same(pick.plan, pick.plan)
-        P.Batch(pick.plan, order.ways)
+        P.Batch(pick.plan, pick.ways)
         assert(type(pick.name) == "string" and type(pick.at) == "number")
     end
-    P.Walk(order.picks, order.ways, {})
-    P.Sum(order.picks, order.ways, {}, function() return 5, "market" end)
+    P.Walk(order.picks, nil, {})
+    P.Sum(order.picks, nil, {}, function() return 5, "market" end)
     return Text()
 end
 
@@ -274,7 +285,7 @@ T.section("damaged or newer saves: the order", function()
         O:Remove(LW, 1)
         T.eq(name .. ": a write that finds nothing to do as well", Saved(), order)
         T.check(name .. ": adding works", O:Add(LW, Pick(2, { 12 }), { [12] = "buy" })
-            and Text() == "2x50 vendor" and Ways() == "12=buy" and Saved().version == 1)
+            and Text() == "2x50 vendor" and Ways() == "2:12=buy" and Saved().version == 1)
     end
     for name, ways in pairs({ ["a text"] = "x", ["wrong entries"] = { [11] = 5, x = "buy", [12] = "steal" } }) do
         Fresh()
