@@ -448,9 +448,9 @@ T.section("the stock changes under the plan shown", function()
 
         buyAll(LazyProf, path)
         LazyProf:RefreshShoppingList()
-        env.advance(1.9)
-        T.check(p .. "bought: the old one stays for the quiet wait", env.offers == 1 and env.kept().offer == old)
-        env.advance(1.1)
+        env.advance(9.9)
+        T.check(p .. "bought: the old one stays for the 10 s wait", env.offers == 1 and env.kept().offer == old)
+        env.advance(0.2)
         T.eq(p .. "then it is worked out again, once", env.offers, 2)
         local fresh = LazyProf.Pathfinder:GreenOffer(path)
         T.eq(p .. "as a new one says", dump(env.kept() and env.kept().offer), dump(fresh))
@@ -470,25 +470,81 @@ T.section("the stock changes under the plan shown", function()
     buyAll(LazyProf, path)
     path.inventory, path.sourceBreakdown = LazyProf.Inventory:ScanAll()
     LazyProf:RefreshShoppingList()
-    env.advance(3)
+    env.advance(10.1)
     T.eq("counted by the merchant panel before: asked all the same", env.offers, 2)
-
-    -- Purchase after purchase: the wait starts again with each.
-    local count = 0
-    LazyProf.Inventory.ScanAll = function() count = count + 1 return { [2840] = count }, {} end
-    for _ = 1, 5 do
-        LazyProf:RefreshShoppingList()
-        env.advance(1.5)
-    end
-    T.eq("while buying nothing is worked out", env.offers, 2)
-    env.advance(1)
-    T.eq("after it once", env.offers, 3)
 
     -- Nothing left to offer: it goes.
     LazyProf.Pathfinder.GreenOffer = function() return nil end
+    LazyProf.Inventory.ScanAll = function() return {}, {} end
     LazyProf:RefreshShoppingList()
-    env.advance(3)
+    env.advance(10.1)
     T.eq("no offer any more: gone", env.kept(), nil)
+end)
+
+T.section("crafting without a skill-up", function()
+    -- An offer worked out, then `crafts` crafts, one every `seconds`.
+    local count = 0
+    local function begun()
+        local env = live({}, blacksmithing)
+        env.LazyProf.Pathfinder.currentPath = env.path
+        env.LazyProf.Inventory.ScanAll = function() count = count + 1 return { [2840] = count }, {} end
+        env.window:Update(env.path)
+        return env
+    end
+    local function craft(env, crafts, seconds)
+        for i = 1, crafts do
+            if i > 1 then env.advance(seconds) end
+            env.LazyProf:RefreshShoppingList()
+        end
+    end
+    for _, seconds in ipairs({ 1.5, 3, 5, 9.5 }) do
+        local p = seconds .. " s apart: "
+        local env = begun()
+        env.advance(3)
+        local plans = env.plans
+        craft(env, 20, seconds)
+        env.advance(9.9)
+        T.check(p .. "no routes are planned", env.offers == 1 and env.plans == plans, env.offers)
+        env.advance(0.2)
+        T.eq(p .. "10 s after the last, once", env.offers, 2)
+        env.advance(60)
+        T.eq(p .. "and no more", env.offers, 2)
+    end
+
+    -- A new path's own request is not held up by the crafts, and runs once.
+    local env = begun()
+    env.advance(0.5)
+    craft(env, 2, 1)
+    env.advance(0.6)
+    T.eq("a new path: after its 2 s", env.offers, 1)
+    env.advance(0.9)
+    craft(env, 10, 3)
+    T.eq("then the crafts wait", env.offers, 1)
+
+    -- Nor is a craft-or-buy choice; the stock's request goes with it.
+    env.LazyProf:ReconsiderGreenOffers()
+    env.window:Refresh()
+    env.advance(1)
+    craft(env, 1)
+    env.advance(1.1)
+    T.eq("a choice: after its 2 s", env.offers, 2)
+    env.advance(1.4)
+    craft(env, 1)
+    env.advance(9.9)
+    T.eq("the wait dropped does not cut the next one short", env.offers, 2)
+    env.advance(0.2)
+    T.eq("which ends in its time", env.offers, 3)
+
+    -- Hidden when its time comes: shown again, it still waits as the stock does.
+    craft(env, 1)
+    env.window.shown = false
+    env.advance(11)
+    env.window.shown = true
+    env.window:Refresh()
+    env.advance(9.9)
+    T.eq("hidden meanwhile: the wait of the stock again", env.offers, 3)
+    env.advance(0.2)
+    T.eq("then worked out", env.offers, 4)
 end)
 
 T.section("craft or buy is chosen", function()

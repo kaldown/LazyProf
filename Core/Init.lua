@@ -377,22 +377,31 @@ function LazyProf:ScheduleIconRedraw()
 end
 
 -- What green recipes would change in the plan shown (Pathfinder:GreenOffer)
--- plans the routes once more, so it waits until the window has shown nothing
--- new for GREEN_OFFER_QUIET seconds: never in a calculation, never while
--- skill-ups follow each other. The window asks at every redraw; a path is
--- worked out once, so the redraw the result asks for does not ask again -
--- until its stock or a craft-or-buy choice changes (ReconsiderGreenOffer).
+-- plans the routes once more, so it waits: GREEN_OFFER_QUIET seconds after a
+-- new path or a craft-or-buy choice, so never in a calculation and never while
+-- skill-ups follow each other more closely; GREEN_OFFER_STOCK_QUIET seconds
+-- after the last change when only the stock changed (every craft and every
+-- purchase does that), so never between crafts that give no skill-up. A
+-- request of the first kind is not put off by the stock: it counts the stock
+-- there is when its time comes.
+-- The window asks at every redraw; a path is worked out once, so the redraw
+-- the result asks for does not ask again - until its stock (TakeStock) or a
+-- choice (ReconsiderGreenOffers) changes. On the path:
+--   greenOfferAsked   a request is waiting, or was answered
+--   greenOfferDone    worked out since the path or the last choice was new:
+--                     only its stock can ask again
+--   greenOfferStock   the stock when it was asked for or worked out last
 -- While crafted items' sale values are loading it waits for them: their data
 -- plans again, and the redraw after the timeout asks anew.
 -- Dropped when the window has gone on to another path, or a recalculation is
 -- coming (its path asks for itself); with the window hidden (combat, or the
 -- player closed it) the redraw when it shows again asks anew.
 local GREEN_OFFER_QUIET = 2.0
-local greenOfferPath = nil
-local greenOfferWork = TrailingDebounce(GREEN_OFFER_QUIET, math.huge, function()
-    local path, window = greenOfferPath, LazyProf.GuideWindow
-    greenOfferPath = nil
-    if not (path and window) then return end
+local GREEN_OFFER_STOCK_QUIET = 10.0
+local greenOfferRequest = nil   -- { path = path }, the one waiting: a new one replaces it
+local function WorkOutGreenOffer(path)
+    local window = LazyProf.GuideWindow
+    if not window then return end
     if window.path ~= path or recalcPending or itemInfoRecalcPending() then
         path.greenOfferAsked = nil
         return
@@ -410,33 +419,33 @@ local greenOfferWork = TrailingDebounce(GREEN_OFFER_QUIET, math.huge, function()
         return
     end
     local Pathfinder = LazyProf.Pathfinder
-    path.greenOfferStock = path.inventory
+    path.greenOfferStock, path.greenOfferDone = path.inventory, true
     if Pathfinder:KeepGreenOffer(path, Pathfinder:GreenOffer(path)) then
         window:Refresh()
     end
-end)
+end
 function LazyProf:ScheduleGreenOffer(path)
     if not path or not path.planArgs or path.planFromOne or path.greenOfferAsked then return end
-    if greenOfferPath then
-        greenOfferPath.greenOfferAsked = nil
+    if greenOfferRequest then
+        greenOfferRequest.path.greenOfferAsked = nil
     end
     path.greenOfferAsked = true
     path.greenOfferStock = path.inventory
-    greenOfferPath = path
-    greenOfferWork()
+    local request = { path = path }
+    greenOfferRequest = request
+    C_Timer.After(path.greenOfferDone and GREEN_OFFER_STOCK_QUIET or GREEN_OFFER_QUIET, function()
+        if greenOfferRequest ~= request then return end
+        greenOfferRequest = nil
+        WorkOutGreenOffer(path)
+    end)
 end
 
--- What the costs of `path` rest on has changed without a new plan: its next
--- redraw asks again (and the quiet wait starts again). The offer kept stays
--- until then.
-local function ReconsiderGreenOffer(path)
-    if path then path.greenOfferAsked = nil end
-end
-
--- A craft-or-buy choice counts for every plan there is.
+-- A craft-or-buy choice changes the costs of every plan there is: the next
+-- redraw of each asks again. The offer kept stays until then.
 function LazyProf:ReconsiderGreenOffers()
-    ReconsiderGreenOffer(self.Pathfinder.currentPath)
-    ReconsiderGreenOffer(self.GuideWindow and self.GuideWindow:PlanningPath())
+    local live, planning = self.Pathfinder.currentPath, self.GuideWindow and self.GuideWindow:PlanningPath()
+    if live then live.greenOfferAsked, live.greenOfferDone = nil, nil end
+    if planning then planning.greenOfferAsked, planning.greenOfferDone = nil, nil end
 end
 
 -- Do two scans count the same?
@@ -451,11 +460,13 @@ local function SameStock(a, b)
     return true
 end
 
--- New stock for a path already planned. Held against the stock its offer
--- counted: the merchant panel puts scans of its own into the path.
+-- New stock for a path already planned. When its offer was worked out with
+-- another, the next redraw asks again, and the wait starts again with every
+-- change. (Held against the stock its offer counted: the merchant panel puts
+-- scans of its own into the path.)
 local function TakeStock(path, inventory, sourceBreakdown, stockMeta)
-    if not SameStock(path.greenOfferStock or path.inventory or {}, inventory) then
-        ReconsiderGreenOffer(path)
+    if path.greenOfferDone and not SameStock(path.greenOfferStock or {}, inventory) then
+        path.greenOfferAsked = nil
     end
     path.inventory, path.sourceBreakdown, path.stockMeta = inventory, sourceBreakdown, stockMeta
 end
