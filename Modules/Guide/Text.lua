@@ -84,10 +84,14 @@ function Text.GapHint(gap)
     if gap.reason ~= "cooldown" then return nil end
     local items = CooldownItems(gap)
     if #items == 0 then return "LazyProf never picks those by itself." end
-    if #items == 1 then
-        return "It is made " .. Text.Every(items[1].seconds) .. ", so LazyProf never picks it itself."
+    local every = Text.Every(items[1].seconds)
+    if #items == 1 then return "It is made " .. every .. ", so LazyProf never picks it itself." end
+    for _, item in ipairs(items) do
+        if Text.Every(item.seconds) ~= every then
+            return "They have long cooldowns, so LazyProf never picks them itself."
+        end
     end
-    return "They are made once every few days, so LazyProf never picks them itself."
+    return "They are made " .. every .. ", so LazyProf never picks them itself."
 end
 
 -- Long cooldowns -------------------------------------------------------------

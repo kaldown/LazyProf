@@ -3424,7 +3424,10 @@ T.section("a gap left by long cooldowns", function()
     for i = 1, 3 do T.check("row " .. i .. " wraps", rows[i].wrap == true) end
     T.eq("several materials", (drawn(gap({ items = { item, arcanite }, patterns = {} }))),
         "No recipe without Mooncloth and Arcanite Bar for 245-250. | NOW\n"
-        .. "They are made once every few days, so LazyProf never picks them itself.\n[Other recipes (3)]")
+        .. "They have long cooldowns, so LazyProf never picks them itself.\n[Other recipes (3)]")
+    local cloth = { itemId = 24271, name = "Spellcloth", seconds = 331200 }
+    T.check("several materials, one wait", (drawn(gap({ items = { item, cloth }, patterns = {} }))):find(
+        "They are made once every 4 days, so LazyProf never picks them itself.", 1, true))
     T.eq("cooldowns of their own only", (drawn(gap({ items = {}, patterns = {}, greens = {} }))),
         "No recipe without a long cooldown for 245-250. | NOW\nLazyProf never picks those by itself.\n[Other recipes (2)]")
     -- Both kinds in one stretch: a transmute that takes no Arcanite Bar, beside
