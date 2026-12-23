@@ -23,7 +23,7 @@
 --       and then `reversed` (the other way round than the column starts) does not count.
 --   V.List(state, prefs, ui) -> rows, firstId        state as Profit:TabState gives it;
 --       prefs = { sort, reversed, mode } (mode only when head.mode says none)
---       ui = { sel, folds = { unjudged }, order, icon(itemId), names(itemId) (else
+--       ui = { sel, folds = { unjudged }, search (text | nil), order, icon(itemId), names(itemId) (else
 --       head.names), onRow(recipeId), onFold(name of a fold), onClearPrices(itemIds) }
 --       Min profit (head.minLeave) filters: only the recipes that leave it at the prices of
 --       now are drawn (row.group "earns"), as `entry` rows { recipeId, itemId, text, icon,
@@ -38,6 +38,12 @@
 --       Cost: lowest first; the others highest first (prefs.reversed: the other way round);
 --       then the higher `leaves`, name, id; a sale price two sources disagree on last.
 --       firstId: the first recipe drawn, nil when none is.
+--       With a search of more than spaces: of all recipes only those whose name has it: what
+--       leaves Min profit, then under a line (note = "under") what does not, in the same
+--       order, then under a line (note = "unpriced") those without figures; no fold, no
+--       word on what leaves most. None at all: one line (note = "notFound").
+--   V.Matches(row, text) -> bool    is the text in the recipe's name? Upper and lower case are
+--       the same, spaces at its ends do not count, no text is in every name
 --   V.Listed(row) -> bool     whether the list has a place for a judged row (above)
 --   V.ScanText(scan) -> "21 Dec 23:50" | "21 Dec" | "TSM" | "no scan"   (head.scan)
 --   V.DayText(now, ageDays) -> "21 Dec"              local time
@@ -108,7 +114,9 @@
 --   V.TotalTitles(scan) -> columns, sortedKey
 --   V.Panel(state, row, ui) -> panel                 the chosen recipe
 --       ui = { n, ways = { [itemId] = way }, order, priceOf, houseKey, icon, names, onWay,
---       onPrice, recipeOf (optional: V.RecipeReader's; without it a changed recipe of a made
+--       onPrice, found (a search shows it though Min profit hides it: unless it is in the
+--       order it has no max prices, which would ask for prices under today's, and the
+--       note says what it leaves), recipeOf (optional: V.RecipeReader's; without it a changed recipe of a made
 --       reagent is not noticed) }; order as ProfitOrder:Get gives it. n: 1 to 9999; anything else is brought
 --       into that range (a fraction cut off, no number 1) and panel.n says what was used.
 --       "at max prices" is every needed unit at the max price the table shows.
@@ -145,6 +153,8 @@ local function ByName(a, b)
     if nameA ~= nameB then return nameA < nameB end
     return a.recipe.id < b.recipe.id
 end
+
+local function RecipeName(recipe) return recipe.name or ("recipe " .. recipe.id) end
 
 local function Plural(n, one, many) return n .. " " .. (n == 1 and one or many) end
 
@@ -412,6 +422,15 @@ local function CollectNotes(row, sum, plan, n, ctx)
     end
     for _, reasonNote in ipairs(why) do Add(reasonNote.text, reasonNote.long) end
     if changed then Add(changed) end
+    if ctx.noMax and row.leaves then   -- found by its name: why it cannot be added
+        local sure = SoldToVendor(row, ctx.mode)
+        if row.leaves < 0 then
+            Add("Loses " .. Money(-row.leaves) .. (sure and " at today's prices" or " even if it sells"))
+        else
+            Add("Leaves " .. Money(row.leaves) .. (sure and "" or " if it sells") .. ", under your Min profit of "
+                .. Money(ctx.minLeave or 0))
+        end
+    end
 
     -- prices that count, of an earlier day than the others: the old ones here, those of
     -- yesterday after what matters more
@@ -446,7 +465,9 @@ local function CollectNotes(row, sum, plan, n, ctx)
     AddDated(true)
 
     -- (Not in the list: only a recipe of the order is still shown.)
-    if row.group == "falls" or row.group == "never" then Add("under Min profit at today's prices", nil, true) end
+    if (row.group == "falls" or row.group == "never") and not ctx.noMax then
+        Add("under Min profit at today's prices", nil, true)
+    end
     if sum then
         local ids = {}
         for itemId in pairs(sum.leftover) do ids[#ids + 1] = itemId end
@@ -499,25 +520,36 @@ local function InOrderOf(sort, direction, mode)
     end
 end
 
+local function Trimmed(text) return ((text or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
+
+function V.Matches(row, text)
+    text = Trimmed(text)
+    return text == "" or RecipeName(row.recipe):lower():find(text:lower(), 1, true) ~= nil
+end
+
 function V.Listed(row) return row.group == "earns" or row.group == "unjudged" end
 
 -- The rows drawn, each part in its order, and the one that leaves most of those that leave
 -- less than Min profit.
-local function Sections(state, sort, direction, mode)
-    local top, unjudged, best = {}, {}, nil
+local function Sections(state, sort, direction, mode, search)
+    local top, unjudged, under, best = {}, {}, {}, nil
     local more = InOrderOf("profit", "down")
     for _, row in ipairs(state.result and state.result.rows or {}) do
-        if row.group == "earns" then
+        if not V.Matches(row, search) then
+            -- (not asked for)
+        elseif row.group == "earns" then
             top[#top + 1] = row
         elseif row.group == "unjudged" then
             unjudged[#unjudged + 1] = row
-        elseif not best or more(row, best) then
-            best = row
+        else
+            under[#under + 1] = row
+            if not best or more(row, best) then best = row end
         end
     end
     table.sort(top, InOrderOf(sort, direction, mode))
+    table.sort(under, InOrderOf(sort, direction, mode))
     table.sort(unjudged, ByName)
-    return top, unjudged, best
+    return top, unjudged, best, under
 end
 
 local function SureColor(copper, wanted)
@@ -543,8 +575,6 @@ local function MoneyCells(row, mode, Z)
     local unsold = V.Unsold(row)
     return { cost, listing, profit, { text = Money(unsold), color = unsold < 0 and RED or GREEN } }
 end
-
-local function RecipeName(recipe) return recipe.name or ("recipe " .. recipe.id) end
 
 function V.List(state, prefs, ui)
     prefs, ui = prefs or {}, ui or {}
@@ -576,19 +606,34 @@ function V.List(state, prefs, ui)
             onClick = function() if ui.onRow then ui.onRow(id) end end,
         }
     end
-    local top, unjudged, best = Sections(state, sort, direction, mode)
-    if #top == 0 and best and (head.loading or 0) == 0 then
+    local searching = Trimmed(ui.search) ~= ""
+    local top, unjudged, best, under = Sections(state, sort, direction, mode, ui.search)
+    local function Note(note, text)
+        local line = Line(text)
+        line.note = note
+        out[#out + 1] = line
+    end
+    if searching and #top + #unjudged + #under == 0 then
+        Note("notFound", "No recipe you know has this in its name.")
+    elseif #top == 0 and not searching and best and (head.loading or 0) == 0 then
         local text = (Z > 0 and "Nothing leaves " .. Money(Z) or "Nothing earns") .. " at today's prices"
             .. (mode == "auction" and ", even if it sells." or ".")
         if best.leaves > 0 then
             text = text .. " The most is " .. Money(best.leaves) .. ": " .. RecipeName(best.recipe) .. "."
         end
-        local line = Line(text)
-        line.note = "none"
-        out[#out + 1] = line
+        Note("none", text)
     end
     for _, row in ipairs(top) do Recipe(row) end
-    if #unjudged > 0 then
+    if searching then
+        if #under > 0 then
+            Note("under", Z > 0 and "Under your Min profit" or "Earn nothing today")
+            for _, row in ipairs(under) do Recipe(row) end
+        end
+        if #unjudged > 0 then
+            Note("unpriced", "Without a price")
+            for _, row in ipairs(unjudged) do Recipe(row) end
+        end
+    elseif #unjudged > 0 then
         local open = ui.folds and ui.folds.unjudged
         out[#out + 1] = { kind = "group", fold = "unjudged", toggle = open and "open" or "closed",
             text = Plural(#unjudged, "without a price", "without a price"),
@@ -987,7 +1032,8 @@ function V.Reagents(picks, ways, sum, ctx)
             PutBuy(desc, place, ways, sum, ctx)
         end
 
-        local max, by, readyMade = MaxOf(place)
+        local max, by, readyMade
+        if not ctx.noMax then max, by, readyMade = MaxOf(place) end
         -- (What is made costs too much ready-made: a max under its price would ask for a
         -- price nobody sells at. It shows once buying it is worth it as well.)
         local price = readyMade and type(max) == "number" and ctx.priceOf(itemId)
@@ -1244,9 +1290,10 @@ function V.Panel(state, row, ui)
         ways = ways, priceOf = ui.priceOf, stock = state.stock, breakdown = state.breakdown, scan = head.scan,
         houseKey = ui.houseKey, nameOf = ui.names or head.names, icon = ui.icon, onWay = ui.onWay,
         onPrice = ui.onPrice, loading = V.LoadingReader(state, { row }, ui.priceOf), changed = changed, unread = unread,
-        mode = mode,
+        mode = mode, minLeave = head.minLeave,
         recipeName = function(recipeId) return recipeNames[recipeId] or "recipe " .. recipeId end,
     }
+    ctx.noMax = ui.found and not inOrder and (row.group == "falls" or row.group == "never")
     local sum, rows, step = nil, {}, 1
     if plan then
         local pick = { plan = plan, n = n }
@@ -1282,6 +1329,7 @@ function V.Panel(state, row, ui)
 
     local notes = CollectNotes(row, sum, plan, n, ctx)
     local titles, sorted = V.ReagentColumns(head.scan)
+    if ctx.noMax and sum then sum.atMax = nil end
     local output = row.recipe.output
     return {
         id = id, itemId = output, icon = output and ui.icon and ui.icon(output) or nil, name = recipeNames[id],

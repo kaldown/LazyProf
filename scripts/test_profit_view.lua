@@ -283,6 +283,87 @@ T.section("list: sorted", function()
     T.check("auction: disputed is marked", list[5].mark and TipText(list[5].tooltip) == "prices disagree")
 end)
 
+-- Finding a recipe by its name ------------------------------------------------------
+
+T.section("list: a search", function()
+    local function State(minLeave, mode)
+        local rows = { Row("Turtle Scale Gloves", 2168, 7612), Row("Green Leather Armor", 3669, 3741),
+            Row("Turtle Scale Breastplate", 932, 8888), Row("Turtle Scale Helm", 4833, 16796), Unjudged("Turtle Hat"),
+            Row("Wool Bag (large)", 1500, 100), Row("Turtle Rag", -5, 100) }
+        for _, row in ipairs(rows) do
+            if row.leaves then row.group = row.leaves >= minLeave and "earns" or "falls" end
+        end
+        local state = OkState(rows)
+        state.head.minLeave, state.head.mode, state.stock = minLeave, mode or "vendor", {}
+        state.head.names = function(id) return "item " .. id end
+        return state
+    end
+    local function Names(state, search, prefs, ui)
+        ui = ui or {}
+        ui.search = search
+        local rows, firstId = V.List(state, prefs or { sort = "profit" }, ui)
+        local out, first = {}, nil
+        for i, row in ipairs(rows) do
+            out[i] = row.recipeId and row.text or "[" .. row.text .. "]"
+            if firstId and row.recipeId == firstId then first = first or row.text end
+        end
+        return table.concat(out, ", "), first
+    end
+    local state = State(1000)
+    local names, first = Names(state, "  TURTLE ")
+    T.eq("what leaves it, what does not, what has no price", names, "Turtle Scale Helm, Turtle Scale Gloves, "
+        .. "[Under your Min profit], Turtle Scale Breastplate, Turtle Rag, [Without a price], Turtle Hat")
+    T.eq("the first one", first, "Turtle Scale Helm")
+    T.eq("in the order of the titles", Names(state, "scale", { sort = "cost" }),
+        "Turtle Scale Gloves, Turtle Scale Helm, [Under your Min profit], Turtle Scale Breastplate")
+    T.eq("... the other way round", Names(state, "scale", { sort = "cost", reversed = true }),
+        "Turtle Scale Helm, Turtle Scale Gloves, [Under your Min profit], Turtle Scale Breastplate")
+    T.eq("anywhere in the name", Names(state, "scale h"), "Turtle Scale Helm")
+    names, first = Names(state, "breastp")
+    T.eq("only one Min profit hides", names .. " " .. first, "[Under your Min profit], Turtle Scale Breastplate Turtle Scale Breastplate")
+    T.eq("a bracket is a bracket", Names(state, "bag ("), "Wool Bag (large)")
+    for _, text in ipairs({ "%", "t.r", "[", "scale-", "xyz" }) do
+        names, first = Names(state, text)
+        T.eq("nothing found: " .. text, names .. " " .. tostring(first), "[No recipe you know has this in its name.] nil")
+    end
+    for _, text in ipairs({ "", "   " }) do
+        T.eq("no text, the list as always", Names(state, text), (Names(state, nil)))
+    end
+    T.eq("no Min profit", Names(State(0), "turtle s"), "Turtle Scale Helm, Turtle Scale Gloves, Turtle Scale Breastplate")
+    T.eq("no Min profit: what loses", Names(State(0), "rag"), "[Earn nothing today], Turtle Rag")
+    T.eq("nothing leaves so much", Names(State(90000), "helm"), "[Under your Min profit], Turtle Scale Helm")
+    T.check("Matches", V.Matches(state.result.rows[1], "GLOVES ") and not V.Matches(state.result.rows[1], "helm")
+        and V.Matches(state.result.rows[1], "") and V.Matches(state.result.rows[1], nil))
+end)
+
+T.section("panel: a recipe found that Min profit hides", function()
+    local function Text(panel)
+        local out = {}
+        for i, row in ipairs(panel.rows) do
+            out[i] = row.cols[4] .. (Color(row.colColors[3]) == "1 0.3 0.3" and " red" or "")
+        end
+        return tostring(panel.note) .. " / " .. table.concat(out, ",") .. " / " .. tostring(panel.button.enabled) .. " / "
+            .. (BoxText(panel.cost):find("at max prices", 1, true) and "at max" or "no at max")
+    end
+    local state, rows, ctx = World.state({ minLeave = 10000 })   -- the leggings leave 42s 35c
+    local ui = PanelUi(ctx, { n = 1, found = true })
+    T.eq("fixture: hidden", V.Listed(rows[LEGGINGS]), false)
+    T.eq("to a vendor", Text(V.Panel(state, rows[LEGGINGS], ui)),
+        "Leaves 42s 35c, under your Min profit of 1g / -,-,-,-,- / false / no at max")
+    state, rows, ctx = World.state({ minLeave = 20000, mode = "auction", sales = { [8212] = World.market(20000) } })
+    T.eq("at auction", Text(V.Panel(state, rows[LEGGINGS], PanelUi(ctx, { n = 1, found = true }))),
+        "Leaves 1g 16s 50c if it sells, under your Min profit of 2g / -,-,-,-,- / false / no at max")
+    state, rows, ctx = World.state({ facts = { [8212] = { sell = 7248, bind = 0 } } })
+    T.eq("a loss", Text(V.Panel(state, rows[LEGGINGS], PanelUi(ctx, { n = 1, found = true }))),
+        "Loses 1s 2c at today's prices / -,-,-,-,- / false / no at max")
+    state, rows, ctx = World.state({ mode = "auction", facts = { [8212] = { sell = 0, bind = 0 } }, sales = { [8212] = World.market(7630) } })
+    T.eq("a loss at auction", (Text(V.Panel(state, rows[LEGGINGS], PanelUi(ctx, { n = 1, found = true }))):match("^[^/]+")),
+        "Loses 1s 2c even if it sells ")
+    state, rows, ctx = World.state()
+    local shown = V.Panel(state, rows[LEGGINGS], PanelUi(ctx, { n = 1, found = true }))
+    T.check("one that leaves it: as always", shown.button.enabled and shown.rows[1].max ~= nil and shown.note == nil)
+end)
+
 T.section("list: the auction house's price", function()
     local function List(sales, sort, reversed)
         return V.List(World.state({ mode = "auction", minLeave = 0, sales = sales }), { sort = sort, reversed = reversed }, {})
