@@ -297,7 +297,8 @@ end
 -- written bounds: a range covers [from - tolerance, to - tolerance). A run
 -- that lands a hair under a fractional end then does not get one more craft,
 -- the next range takes over exactly where the run stops, and the sliver just
--- under a recipe's grey point belongs to no range: no craft is spent on it.
+-- under a recipe's grey point belongs to no range: the planner's own choice
+-- applies there.
 local RANGE_END_TOLERANCE = 1e-6
 
 -- The range (a pin, or a remembered route's range) covering `skill`, nil when

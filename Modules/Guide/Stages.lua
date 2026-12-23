@@ -146,7 +146,15 @@ function Stages.RunIcon(recipe)
     return QUESTION_MARK, true
 end
 
+-- The skill a craft stage has to bring the character to: its end, but not
+-- beyond its recipe's grey point. (The expected gain of a run's last craft
+-- can carry stage.to a fraction past grey, where no craft of it is made.)
+local function RunEnd(stage, racialBonus)
+    return math.max(stage.from, math.min(stage.to, stage.recipe.skillRange.gray + racialBonus))
+end
+
 -- Colour at the stage's start and the skills inside it where it changes.
+-- Grey is no change inside a run: it is where a run ends at the latest.
 local function Colors(recipe, from, to, racialBonus)
     local range = recipe.skillRange
     local color = Utils.GetSkillColor(from - racialBonus, range)
@@ -154,7 +162,6 @@ local function Colors(recipe, from, to, racialBonus)
     for _, t in ipairs({
         { skill = range.yellow + racialBonus, color = "yellow" },
         { skill = range.green + racialBonus, color = "green" },
-        { skill = range.gray + racialBonus, color = "gray" },
     }) do
         if t.skill > from and t.skill < to then
             changes[#changes + 1] = t
@@ -206,7 +213,7 @@ end
 -- An alternative with a reagent that has no price (priced = false) names
 -- those reagents in unpricedNames.
 -- One left out for a long cooldown carries leftOut (Cooldowns:Of).
--- An alternative that cannot bring the skill to the stage's end has
+-- An alternative that cannot bring the skill to the stage's end (RunEnd) has
 -- covers = false and coversTo, the skill it gets to, and no projected figures
 -- or differences: they would compare a part of the run with the whole.
 local function Alternatives(stage, inventoryBefore, prices, stagePay, saleValues, margin, racialBonus, madePrices)
@@ -221,9 +228,10 @@ local function Alternatives(stage, inventoryBefore, prices, stagePay, saleValues
         if made ~= nil and made > 0 then return made end
         return nil
     end
+    local runEnd = RunEnd(stage, racialBonus)
     for _, alt in ipairs(stage.fragments[1].alternatives or {}) do
         if alt.recipe.id ~= stage.recipe.id then
-            local crafts, reached = CraftsOver(alt.recipe, stage.from, stage.to, racialBonus)
+            local crafts, reached = CraftsOver(alt.recipe, stage.from, runEnd, racialBonus)
             if crafts then crafts = WithMargin(crafts, margin) end
             -- Priced when every reagent has a price (to buy, or to make), or
             -- the stock before the stage covers it: for all the crafts over
@@ -551,7 +559,8 @@ function Stages.Build(path, opts)
     for i = #stages, 1, -1 do
         local stage = stages[i]
         if stage.kind == "craft" or stage.kind == "gap" then
-            stage.done = (actual ~= nil and actual >= stage.to) or false
+            local stageEnd = stage.kind == "craft" and RunEnd(stage, racialBonus) or stage.to
+            stage.done = (actual ~= nil and actual >= stageEnd) or false
         else
             stage.done = (stages[i + 1] ~= nil and stages[i + 1].done) or false
         end

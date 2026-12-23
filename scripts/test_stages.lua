@@ -524,6 +524,53 @@ T.section("an alternative's crafts over the run", function()
     T.eq("the planner's own count is the rule's", planned[1].baseQuantity, (crafts(R, planned[1].from, planned[1].to)))
 end)
 
+-- A run followed to its recipe's grey point ends a fraction past it: the last
+-- craft's expected gain carries it over. An alternative that turns grey at the
+-- same point covers that run just as well.
+T.section("an alternative with the run's own grey point", function()
+    local MatA = { { itemId = 101, count = 1, name = "MatA" } }
+    local Half = { { itemId = 104, count = 1, name = "Cheap" } }
+    LazyProf.db.profile.strategy = "cheapest"
+    LazyProf.db.profile.includeGreenRecipes = true
+    for _, bonus in ipairs({ 0, 15 }) do
+        local label = "bonus " .. bonus .. ": "
+        local Run = recipe(1, "Run", 1, 10, 15, 20, { reagents = MatA })
+        local Twin = recipe(2, "Twin", 1, 10, 15, 20, { reagents = MatA })
+        local Cheap = recipe(3, "Cheap", 1, 10, 15, 20, { reagents = Half })
+        local Sooner = recipe(4, "Sooner", 1, 10, 14, 19, { reagents = Half })
+        -- The run is planned by the planner itself; the others are put beside it.
+        LazyProf.RecipeAvailability:BeginRecalc()
+        local steps, meta = LazyProf.PathfinderStrategies.cheapest:Calculate(5 + bonus, 40 + bonus, { Run }, {},
+            PRICES, bonus, {})
+        LazyProf.RecipeAvailability:EndRecalc()
+        for _, r in ipairs({ Twin, Cheap, Sooner }) do
+            table.insert(steps[1].alternatives, { recipe = r, score = 1, color = "orange", expectedSkillups = 1, craftCost = 0 })
+        end
+        local path = { targetSkill = 40 + bonus, steps = steps, gaps = meta.gaps }
+        for _, margin in ipairs({ 0, 15 }) do
+            local l = label .. "margin " .. margin .. ": "
+            local st = Stages.Build(path, { prices = PRICES, milestones = MILESTONES, racialBonus = bonus, marginPercent = margin })[1]
+            local by = {}
+            for _, a in ipairs(st.alternatives) do by[a.recipe.id] = a end
+            T.check(l .. "fixture: the run ends a fraction past grey", st.to > 20 + bonus and st.to < 21 + bonus, st.to)
+            T.check(l .. "the twin covers the run", by[2].covers == true and by[2].coversTo == nil, by[2].coversTo)
+            T.eq(l .. "the twin: the same crafts", by[2].craftsDelta, 0)
+            T.eq(l .. "the twin: the same cost", by[2].costDelta, 0)
+            T.check(l .. "one at half the price covers it", by[3].covers == true)
+            T.eq(l .. "at half the cost", by[3].costDelta, -50 * st.quantity)
+            T.check(l .. "one that turns grey a point sooner does not", by[4].covers == false)
+            T.eq(l .. "with the skill it gets to", by[4].coversTo, 19 + bonus)
+            T.check(l .. "not done a point before grey",
+                not Stages.Build(path, { prices = PRICES, racialBonus = bonus, actualSkill = 19 + bonus })[1].done)
+            T.check(l .. "done at its grey point, where no craft of it helps any more",
+                Stages.Build(path, { prices = PRICES, racialBonus = bonus, actualSkill = 20 + bonus })[1].done == true)
+            local last = st.colorChanges[#st.colorChanges]
+            T.eq(l .. "the run's last colour is green: no craft is made at grey", last and last.color, "green")
+        end
+    end
+    LazyProf.db.profile.includeGreenRecipes = false
+end)
+
 T.section("alternatives with the margin on", function()
     -- A twin of the stage's recipe: same reagent price, same chance. With the
     -- margin on, both sides carry it, so the twin costs the same.
