@@ -42,6 +42,7 @@ See [CraftLib's profession coverage](https://github.com/kaldown/CraftLib#profess
 - **Buy vendor reagents in one click** - At a merchant that sells reagents on your list, a small panel offers a Buy button per reagent and "Buy all" with the total on the button. Limited-stock items and items not sold for gold are listed but never bought automatically
 - **Skill gaps** - Paths bridge a gap with a green recipe while its skill-up chance is at least 10%, otherwise the gap is shown
 - **Recipe Availability Filtering** - Only suggests recipes you can actually obtain - checks inventory, trainers, vendors, and Auction House listings
+- **Craft for profit (WoW Forever)** - The Profit tab lists the recipes you know that leave at least your Min profit when you buy the reagents and sell to a vendor or at auction, with one max price to pay per reagent. Buy or make a reagent with one click, find a recipe by its name, and add it to a shopping order: each recipe with its materials, and one total to buy for all of them
 - **Recipe details panel** - Opened with "Recipe details" on a step: ingredients, difficulty thresholds, sources, and Wowhead links; it moves aside when the Other recipes panel is open
 - **Planning mode** - The same window, opened from the minimap button or `/lp browse`, plans any profession without opening it - or without having learned it
 - **Every Classic expansion** - One install plans correctly on Classic Era / Vanilla, Season of Discovery, The Burning Crusade, and Wrath of the Lich King (including Inscription, skill cap 450)
@@ -72,7 +73,7 @@ An Auctionator price from a scan you made this session (since login or /reload) 
    - Right-click: Open settings
 6. **At a vendor** - If the vendor sells reagents on your list, the LazyProf panel next to the merchant window buys them
 
-The merchant panel uses the shopping list of the path you last looked at in this play session, so open the profession (or the LazyProf window) once before shopping.
+The merchant panel uses the list the Shopping tab showed last in this play session (the leveling path's, or your profit order), so open the profession (or the LazyProf window) once before shopping.
 
 Commands:
 - `/lazyprof` or `/lp` - Open settings

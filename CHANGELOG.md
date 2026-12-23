@@ -2,7 +2,9 @@
 
 All notable changes to LazyProf will be documented in this file.
 
-## [Unreleased]
+## [0.15.0] - 2026-12-23
+
+**Craft for profit (WoW Forever).** A Profit tab shows which of your recipes earn at today's prices and the most to pay for each reagent, and a shopping order adds up what to buy for all of them.
 
 ### Added
 
