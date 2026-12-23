@@ -1127,7 +1127,7 @@ local function CheckColumns(name, window)
     for _, row in ipairs(window.profitPanel.list.rows) do
         if row.desc.kind == "cols" then
             Compare(window.profitPanel.titles, row, row.cols, row.desc.colChecks,
-                window.profitPanel.list.boxedColumns)
+                window.profitPanel.list.boxedColumns.order)
         end
     end
     T.eq(name, table.concat(wrong, "; "), "")

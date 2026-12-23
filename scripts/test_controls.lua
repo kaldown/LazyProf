@@ -1953,11 +1953,24 @@ T.section("picked rows", function()
     T.check("picked: the row grows with it", row.height > 26 and second.height > row.height, second.height)
     T.check("picked: what is wrong stands under it", second.sub.points[1][5] < second.info.points[1][5])
 
+    -- A fold head: the chevron first, a click on it is the row's.
+    local folds, plainLeft = 0, left(row.text)
+    local folding = order()
+    for _, desc in ipairs(folding) do desc.toggle, desc.onClick = "closed", function() folds = folds + 1 end end
+    list:Render(folding)
+    T.check("picked: a chevron, icon and name after it", row.chevron.shown
+        and left(row.icon) >= left(row.chevron) + row.chevron:GetWidth() and left(row.text) > plainLeft)
+    ui.fire(row.chevron, "OnClick", "LeftButton")
+    ui.fire(row, "OnClick", "LeftButton")
+    ui.fire(row.stepper.plus, "OnClick")
+    T.eq("picked: folded by chevron and row, not by the number", folds, 2)
+
     list:Render({ { kind = "picked", text = "Bare" } })
     local reused = list.rows[1]
     T.check("picked reuse: the same frame", reused == row)
     T.check("picked reuse: nothing left over", not reused.stepper.shown and not reused.tag.shown
-        and not reused.action.shown and not reused.sub.shown and not reused.info.shown and not reused.icon.shown and reused.height == 26)
+        and not reused.action.shown and not reused.sub.shown and not reused.info.shown and not reused.icon.shown and not reused.chevron.shown
+        and reused.height == 26)
     T.check("picked reuse: the box gave the keyboard up", not box:HasFocus())
 
     list:Render({ { kind = "picked", text = "A Very Long Recipe Name That Cannot Possibly Fit In The Row At All",
@@ -2010,7 +2023,8 @@ T.section("lines between the columns", function()
     list:Render({ { kind = "entry", text = "A", cells = { { text = BIG }, { text = BIG }, { text = BIG }, { text = BIG } } },
         { kind = "cols", layout = "order", goldCol = 4, text = "B", cols = { "1040", "make 1040", BIG, BIG }, colBoxes = { [3] = true } } })
     check("recipes", list.rows[1], list.rows[1].cells)
-    check("reagents", list.rows[2], list.rows[2].cols)
+    local cols = list.rows[2].cols
+    check("reagents", list.rows[2], { cols[1], cols[2], cols[3], cols[4] })
     list:SetColumnFloor("entry", { 40, 40, 40 })
     list:Render({ { kind = "entry", text = "A", cells = { { text = BIG }, { text = BIG }, { text = BIG } } },
         { kind = "cols", layout = "order", text = "The same at a second place", cols = { "", "", "1s", "2s" } },
@@ -2022,26 +2036,10 @@ T.section("lines between the columns", function()
     lines = list.rows[3].columnLines or {}
     T.check("none in the leveling tables", not (lines[1] and lines[1].shown) and not (lines[4] and lines[4].shown))
 
-    -- A line of text inside the table carries on those right of it.
-    list:Render({ { kind = "cols", layout = "order", text = "B", indent = 1, cols = { "1", "2", "3s", "4s" } },
-        { kind = "line", text = ("x"):rep(38), columnLines = true, indent = 30, bg = { 1, 1, 1, 0.1 }, bgWide = true },
-        { kind = "line", text = "x" } })
-    local table_, inside, outside = list.rows[1], list.rows[2], list.rows[3]
-    local free = inside.width - 4 - inside.text:GetUnboundedStringWidth()
-    local through = 0
-    for i = 1, 4 do
-        local line = inside.columnLines[i]
-        local at = -table_.columnLines[i].points[1][4]
-        if line and line.shown then
-            through = through + 1
-            T.eq("inside: line " .. i .. " goes on", -line.points[1][4], at)
-            T.check("inside: clear of the text", at < free, at)
-        end
-    end
-    T.check("inside: some, not all", through > 0 and through < 4 and inside.columnLines[4].shown, through)
-    T.check("inside: shaded from the list's edge", inside.bg.points[1][4] == -30 and inside.bg.shown)
-    lines = outside.columnLines or {}
-    T.check("another line has none", not (lines[4] and lines[4].shown) and outside.bg.points[1][4] == 0)
+    -- Shaded from the list's edge, also an indented row.
+    list:Render({ { kind = "cols", layout = "order", text = "B", indent = 1, cols = { "1", "2", "3s", "4s" },
+        bg = { 1, 1, 1, 0.1 }, bgWide = true } })
+    T.check("shaded from the list's edge", list.rows[1].bg.points[1][4] == -14 and list.rows[1].bg.shown)
 
     -- The titles have theirs at the same places.
     local titles = W.CreateColumnTitles(_G.UIParent, function() end)
@@ -2049,6 +2047,67 @@ T.section("lines between the columns", function()
     titles:Layout(0, 0, 400)
     T.check("titles: no line before the names", not titles.columnLines[1])
     T.eq("titles: before each column", titles.columnLines[2].points[1][4] .. " " .. titles.columnLines[3].points[1][4], "-144 -74")
+end)
+
+T.section("item and total: two tables in one list", function()
+    local _, _, list = loadRows()
+    local function rows()
+        return {
+            { kind = "cols", layout = "item", text = "Thick Leather", cols = { "16", "800", "3s 50c" } },
+            { kind = "cols", layout = "item", indent = 1, text = "Salt", cols = { "2", "100", "2s 79c" } },
+            { kind = "cols", layout = "item", text = "Hide", cols = { "2", "100", "9s 90c" }, colSubs = { [3] = "make 8s 47c" },
+              switch = { way = "make", onWay = function() end } },
+            { kind = "cols", layout = "total", goldCol = 5, text = "Thick Leather",
+              cols = { "1040", "103", "937", "3s 50c", "4s 80c" }, colBoxes = { [4] = true } },
+            { kind = "cols", layout = "total", goldCol = 5, text = "Salt", cols = { "120", "18", "", "2s 79c", "vendor" },
+              colChecks = { [3] = true } },
+        }
+    end
+    list:Render(rows())
+    local R = list.rows
+    T.eq("three columns and five", #list.columnWidths.item .. " " .. #list.columnWidths.total, "3 5")
+    T.check("no order columns", list.columnWidths.order == nil)
+    T.eq("the total's boxes move nothing in the item table", -R[1].cols[3].points[1][4], 4)
+    T.check("a figure beside a box ends where the boxed one does", R[4].cols[4].points[1][4] == R[5].cols[4].points[1][4]
+        and R[5].cols[4].points[1][4] < R[5].cols[5].points[1][4] - R[5].cols[5].width)
+    T.eq("the gold behind the last column", R[4].gold.shown and R[4].gold.points[1][4], 0)
+    T.check("every cell of the total", R[4].cols[1].text == "1040" and R[4].cols[5].shown and whole(R[4].cols[5]))
+    T.check("an indented row, the switch", R[2].points[1][4] == 14 and R[3].switch.shown)
+
+    -- lines: each row has every one, over its whole height, at one place per table
+    for i, row in ipairs(R) do
+        local first = R[i <= 3 and 1 or 4]
+        for c = 1, i <= 3 and 3 or 5 do
+            local line = row.columnLines[c]
+            T.check("line " .. c .. " of row " .. i, line.shown and line.points[1][1] == "TOPRIGHT"
+                and line.points[2][1] == "BOTTOMRIGHT" and line.points[1][5] == 0 and line.points[2][5] == 0)
+            T.eq("at one place " .. i .. "/" .. c, line.points[1][4], first.columnLines[c].points[1][4])
+        end
+        if R[i + 1] then T.eq("no gap under row " .. i, -R[i + 1].points[1][5], -row.points[1][5] + row.height) end
+    end
+
+    local five = R[4]
+    list:Render({ rows()[1], rows()[2], rows()[3], rows()[1] })
+    T.check("a reused row keeps no fourth and fifth", list.rows[4] == five and not five.columnLines[4].shown
+        and not five.columnLines[5].shown and not five.cols[5].shown)
+    list:SetColumnFloor("total", { 90, 36, 44, 60, 60 })
+    list:Render(rows())
+    T.eq("a floor of its own", list.columnWidths.total[1] .. " " .. (list.columnWidths.item[1] < 90 and "less" or "?"), "90 less")
+end)
+
+T.section("lines one pixel wide at every scale", function()
+    local _, W = loadRows()
+    local region = CreateFrame("Frame", nil, UIParent)
+    W.SetColumnLine(region, 1, 50)
+    T.eq("without the client's help: one unit", region.columnLines[1].width, 1)
+    local asked = {}
+    _G.PixelUtil = { SetWidth = function(line, width, least)
+        asked[#asked + 1] = width .. "/" .. least
+        line:SetWidth(0.83)
+    end }
+    W.SetColumnLine(region, 1, 60)
+    _G.PixelUtil = nil
+    T.eq("one pixel, asked at every drawing", table.concat(asked, " ") .. " " .. region.columnLines[1].width, "1/1 0.83")
 end)
 
 -- The money columns are as wide as what the render puts in them.

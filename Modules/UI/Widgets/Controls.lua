@@ -543,7 +543,8 @@ local LINE_COLOR = { 0.90, 0.84, 0.70, 0.75 }
 local TITLE_AIR = Widgets.COLUMN_AIR
 
 -- region.columnLines[i]: the line at the left of column i, over the region's height.
--- `edge` = the column's left edge, from the region's right; nil hides the line.
+-- `edge` = the column's left edge, from the region's right; nil hides the line. One pixel
+-- wide at every UI scale: one unit can be 1.2 pixels, drawn as one here and as two there.
 function Widgets.SetColumnLine(region, i, edge)
     region.columnLines = region.columnLines or {}
     local line = region.columnLines[i]
@@ -554,9 +555,9 @@ function Widgets.SetColumnLine(region, i, edge)
     if not line then
         line = region:CreateTexture(nil, "ARTWORK")
         line:SetColorTexture(LINE_COLOR[1], LINE_COLOR[2], LINE_COLOR[3], LINE_COLOR[4])
-        line:SetWidth(1)
         region.columnLines[i] = line
     end
+    if PixelUtil and PixelUtil.SetWidth then PixelUtil.SetWidth(line, 1, 1) else line:SetWidth(1) end
     line:ClearAllPoints()
     line:SetPoint("TOPRIGHT", region, "TOPRIGHT", LINE_X - edge, 0)
     line:SetPoint("BOTTOMRIGHT", region, "BOTTOMRIGHT", LINE_X - edge, 0)

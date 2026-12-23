@@ -57,12 +57,15 @@
 --                text, e.g. "vendor") or a button in its place
 --     "nomark"   need / have / buy / cost up to the right edge, with neither
 --                mark nor button
---     "order"    the reagent table with a max price, of a recipe or of an
---                order: Have / Buy / Price / Max price, up to the right edge,
+--     "order"    the reagent table with a max price of a chosen recipe:
+--                Have / Buy / Price / Max price, up to the right edge,
 --                no mark; the columns are fitted (see "Fitted columns");
 --                `indent` counts levels (0 to 3, 14 pixels each); rows are
 --                22 high, never dimmed below alpha 0.55, and a name that is
 --                cut is in the tooltip (unless the item's tooltip is)
+--     "item"     the same with three columns: for 1 / for N / Price (the
+--                materials of one item of an order)
+--     "total"    the same with five: Need / Have / Buy / Price / Max price
 --   Per cell i: colFonts[i] (font object name of the value), colSubs[i]
 --   (small grey text under the value, may carry colour codes; the row is 30
 --   high when any cell has one, row.colSubs[i]), colChecks[i] (a green tick
@@ -75,7 +78,7 @@
 --   = { right, width, y } says where each column of the last render is (from
 --   the row's right edge, y from its middle), and box = { right, width } where
 --   its cell's box is.
---   Layout "order" only:
+--   Layouts "order", "item" and "total" only:
 --     colBoxes[i] = true | "yours"   the cell looks like an input: a dark inset
 --                with a thin border behind the value (row.cellBoxes[i], its
 --                ground .fill), soft gold with "yours", as wide as the column
@@ -150,21 +153,23 @@
 --   as on "entry". A render takes the
 --   keyboard from the stepper's box: a caller that draws again while the
 --   player may be typing reads row.stepper:Typing() before Render and calls
---   ResumeTyping on the recipe's row after it.
+--   ResumeTyping on the recipe's row after it. toggle = "open" | "closed": the
+--   chevron of a fold head before the icon, as on "group"; a click on it is the
+--   row's onClick.
 -- "sep": a thin line.
 --
--- Fitted columns ("entry" rows, and "cols" rows of layout "order"): all rows
--- of one kind in a render share their column widths. A column is the widest
+-- Fitted columns ("entry" rows, and "cols" rows of layout "order", "item" and
+-- "total"): all rows of one kind or layout in a render share their column widths. A column is the widest
 -- thing in it (a cell's text with its coins, the line under it, a tick's
 -- room, a box) and Widgets.COLUMN_AIR of air, and never under its floor. In the middle
 -- of the air stands a thin line, before every column (row.columnLines[i]); a name that
--- reaches over empty columns has none in it. A "line" row between rows of layout "order"
--- carries the lines on with columnLines = true, those right of its text.
+-- reaches over empty columns has none in it.
 --   list:SetColumnFloor("entry", { w1, w2, w3[, w4] })   as many as given are drawn; kept until set again;
 --   list:SetColumnFloor("order", { w1, w2, w3, w4 })  what the caller's titles
---       need. Never set: RowListMetrics.ENTRY_FLOORS (56 each) and
---       ORDER_FLOORS (36 / 56 / 60 / 60)
---   list.columnWidths = { entry = { w1, w2, w3 }, order = { w1, w2, w3, w4 } }
+--       need; "item" (3) and "total" (5) likewise. Never set:
+--       RowListMetrics.ENTRY_FLOORS (56 each), ORDER_FLOORS (36 / 56 / 60 / 60),
+--       ITEM_FLOORS and TOTAL_FLOORS
+--   list.columnWidths = { entry = { w1, w2, w3 }, order = { w1, w2, w3, w4 }, item, total }
 --       what the last render used; nil for a kind it did not draw
 -- The name has all that is left. The columns are never narrowed for it, not
 -- even under RowListMetrics.NAME_FLOOR: a figure is never cut.
@@ -325,20 +330,31 @@ local COL_NUMBER_WIDTH = 36
 local COL_EDGE = 4
 Widgets.RowListMetrics.COL_MARK_WIDTH = COL_MARK_WIDTH
 Widgets.RowListMetrics.COL_NUMBER_WIDTH = COL_NUMBER_WIDTH
-local MAX_COLUMNS = 4
+local MAX_COLUMNS = 5
+local MAX_CELLS = 4            -- of an "entry" row
 local REAGENT_WIDTHS = { COL_NUMBER_WIDTH, COL_NUMBER_WIDTH, COL_NUMBER_WIDTH, COL_COST_WIDTH }
 local DEFAULT_LAYOUT = { widths = REAGENT_WIDTHS, trailing = COL_MARK_WIDTH, mark = true }
 local ENTRY_FLOORS = { 56, 56, 56 }
 local ORDER_FLOORS = { COL_NUMBER_WIDTH, 56, 60, 60 }
+local ITEM_FLOORS = { 44, 56, 60 }
+local TOTAL_FLOORS = { 40, COL_NUMBER_WIDTH, 44, 60, 60 }
 Widgets.RowListMetrics.ENTRY_FLOORS = ENTRY_FLOORS
 Widgets.RowListMetrics.ORDER_FLOORS = ORDER_FLOORS
+Widgets.RowListMetrics.ITEM_FLOORS = ITEM_FLOORS
+Widgets.RowListMetrics.TOTAL_FLOORS = TOTAL_FLOORS
 Widgets.RowListMetrics.NAME_FLOOR = NAME_FLOOR
 Widgets.RowListMetrics.ENTRY_EDGE = COL_EDGE
 local MAX_INDENT_LEVEL = 3
+-- A reagent table with columns as wide as what is in them.
+local function Fitted(name, floors)
+    return { widths = floors, fit = name, trailing = COL_EDGE, indentStep = 14, height = 22, minAlpha = 0.55,
+        nameTooltip = true }
+end
 local LAYOUTS = {
     nomark = { widths = REAGENT_WIDTHS, trailing = COL_EDGE },
-    order = { widths = ORDER_FLOORS, fit = "order", trailing = COL_EDGE, indentStep = 14, height = 22,
-        minAlpha = 0.55, nameTooltip = true },
+    order = Fitted("order", ORDER_FLOORS),
+    item = Fitted("item", ITEM_FLOORS),
+    total = Fitted("total", TOTAL_FLOORS),
 }
 
 local function Font(name)
@@ -852,15 +868,6 @@ KINDS.line = {
             end
         end
 
-        -- The lines between the columns of the table it stands in.
-        local columns = desc.columnLines and row.rowList.columnWidths.order or {}
-        local edge = COL_EDGE
-        local textEnd = desc.columnLines and width - x - math.ceil(Widgets.OneLineWidth(row.text)) - FIT_PAD or 0
-        for i = MAX_COLUMNS, 1, -1 do
-            edge = edge + (columns[i] or 0)
-            Widgets.SetColumnLine(row, i, columns[i] and edge <= textEnd and edge or nil)
-        end
-
         -- A wrapped line is as tall as its text needs.
         if desc.wrap then
             row.text:SetWidth(math.max(40, width - x - rightOffset))
@@ -1041,7 +1048,7 @@ KINDS.cols = {
         -- Columns from the right edge inwards. A ticked cell keeps the tick's
         -- room right of its number, a figure in a column with boxes the box's
         -- edge and padding, boxed itself or not.
-        local boxedColumns = layout.fit and not header and row.rowList.boxedColumns or {}
+        local boxedColumns = layout.fit and not header and row.rowList.boxedColumns[layout.fit] or {}
         local right = layout.trailing
         for i = MAX_COLUMNS, 1, -1 do
             local col, tick, sub = row.cols[i], row.colTicks[i], row.colSubs[i]
@@ -1537,7 +1544,7 @@ KINDS.entry = {
         row.suffix:SetJustifyH("LEFT")
         row.suffix:SetWordWrap(false)
         row.cells = {}
-        for i = 1, MAX_COLUMNS do
+        for i = 1, MAX_CELLS do
             local cell = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
             cell:SetJustifyH("RIGHT")
             cell:SetWordWrap(false)
@@ -1649,12 +1656,20 @@ KINDS.picked = {
         -- Everything of the first line hangs from the top: the row may grow.
         local middle = -PICKED_HEIGHT / 2
         local x = 4
+        local chevronW = ApplyChevron(row, desc.toggle, desc.onClick)
+        if chevronW > 0 then
+            row.chevron:ClearAllPoints()
+            row.chevron:SetPoint("LEFT", row, "TOPLEFT", x, middle)
+            local spare = math.max(0, (PICKED_HEIGHT - row.chevron:GetHeight()) / 2)
+            SetChevronReach(row, spare, spare)
+            x = x + chevronW + 4
+        end
         if desc.icon then
             row.icon:ClearAllPoints()
-            row.icon:SetPoint("LEFT", row, "TOPLEFT", 2, middle)
+            row.icon:SetPoint("LEFT", row, "TOPLEFT", x - 2, middle)
             row.icon:SetTexture(desc.icon)
             row.icon:Show()
-            x = PICKED_ICON + 6
+            x = x + PICKED_ICON + 2
         else
             row.icon:Hide()
         end
@@ -1761,14 +1776,14 @@ local function EntryCellWidth(list, desc, i)
     return TextWidth(list, spec and spec.text, Widgets.Fonts.body)
 end
 
-local function OrderCellWidth(list, desc, i)
+local function TableCellWidth(list, desc, i)
     local text = desc.cols and desc.cols[i]
     local font = desc.colFonts and desc.colFonts[i]
         or (desc.header and "GameFontNormalSmall" or "GameFontHighlightSmall")
     local width = TextWidth(list, text, font)
     if desc.colChecks and desc.colChecks[i] then width = width + COL_CHECK_ROOM end
     local subWidth = TextWidth(list, desc.colSubs and desc.colSubs[i], "GameFontDisableSmall")
-    if list.boxedColumns[i] and not desc.header then
+    if list.boxedColumns[desc.layout][i] and not desc.header then
         if width > 0 then width = width + CELL_BOX_INSET end
         if subWidth > 0 then subWidth = subWidth + CELL_BOX_INSET end
     end
@@ -1778,7 +1793,9 @@ end
 
 local FITS = {
     entry = { floors = ENTRY_FLOORS, measure = EntryCellWidth },
-    order = { floors = ORDER_FLOORS, measure = OrderCellWidth },
+    order = { floors = ORDER_FLOORS, measure = TableCellWidth },
+    item = { floors = ITEM_FLOORS, measure = TableCellWidth },
+    total = { floors = TOTAL_FLOORS, measure = TableCellWidth },
 }
 
 local function FitName(desc)
@@ -1789,13 +1806,12 @@ end
 
 local function FitColumns(list, descriptors)
     local fitted = {}
-    -- The columns of the "order" rows with a box in any row.
-    list.boxedColumns = {}
+    -- Of each table the columns with a box in any row.
+    list.boxedColumns = { order = {}, item = {}, total = {} }
     for _, desc in ipairs(descriptors) do
-        if FitName(desc) == "order" then
-            for i, box in pairs(desc.colBoxes or {}) do
-                if box then list.boxedColumns[i] = true end
-            end
+        local boxed = list.boxedColumns[FitName(desc)]
+        for i, box in pairs(boxed and desc.colBoxes or {}) do
+            if box then boxed[i] = true end
         end
     end
     for _, desc in ipairs(descriptors) do
@@ -1818,7 +1834,7 @@ local function FitColumns(list, descriptors)
     return fitted
 end
 
--- The least widths of the fitted columns of `name` ("entry" or "order").
+-- The least widths of the fitted columns of `name` ("entry", "order", "item" or "total").
 function RowList:SetColumnFloor(name, widths)
     local kept = {}
     for i, width in ipairs(widths) do kept[i] = width end
