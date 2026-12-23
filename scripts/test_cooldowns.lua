@@ -2,7 +2,7 @@
 --
 -- The planner never chooses by itself a recipe on a long cooldown, nor one
 -- that takes a material only such a cooldown makes, and never makes such a
--- material by itself. The player's own choice (a pin, "I craft it") holds.
+-- material by itself, nor anything from one. The player's own choice (a pin, "I craft it") holds.
 -- On the bundled WoW Forever data (scripts/lib/cooldownworld.lua).
 --
 -- Run from the addon root:  lua5.1 scripts/test_cooldowns.lua
@@ -15,7 +15,9 @@ local T = require("scripts.lib.check").new()
 local FELCLOTH, MOONCLOTH, SALT = World.FELCLOTH, World.MOONCLOTH, World.SALT
 local MOON_RECIPE = World.MOONCLOTH_RECIPE
 local ROBE, CUFFS, BELT = 22902, 1257487, 24902   -- Mooncloth Robe, Runecloth Cuffs, Runed Stygian Belt
-local RUNECLOTH_BOLT, HIDE, ARCANITE = 14048, 15407, 12360
+local RUNECLOTH_BOLT, HIDE, ARCANITE, OIL, RUGGED_LEATHER = 14048, 15407, 12360, 13423, 8170
+local CONVERTER = 16006   -- Delicate Arcanite Converter: an Arcanite Bar and a silk
+local BRACERS, MODULATOR = 19048, 19819   -- Heavy Scorpid Bracers, Voice Amplification Modulator
 
 -- Tailoring to 300: Felcloth 47s, Mooncloth 21g, Mooncloth known, no pattern
 -- at the auction house. `false` for a price: none.
@@ -28,8 +30,11 @@ local function tailoring(o)
     return World.run(o)
 end
 
+-- o.also: { [itemId] = copper }, prices besides the evening's; false: none.
 local function leatherworking(o)
-    o.prof, o.to, o.prices = "leatherworking", 300, World.LEATHERWORKING_PRICES
+    o.prof, o.to, o.prices = "leatherworking", 300, {}
+    for itemId, price in pairs(World.LEATHERWORKING_PRICES) do o.prices[itemId] = price end
+    for itemId, price in pairs(o.also or {}) do o.prices[itemId] = price or nil end
     return World.run(o)
 end
 
@@ -75,7 +80,6 @@ T.section("which recipes are left out", function()
         takes and takes.seconds == 342000 and takes.itemId == MOONCLOTH and takes.name == "Mooncloth")
     T.check("an ordinary recipe is not", Cooldowns:Of({ id = 2, name = "Plain", reagents = { reagent(1, "Thread") } }) == nil)
     T.check("the answer is kept", Cooldowns:Of({ id = 1, reagents = {} }) == takes)
-    T.check("Makes: only a cooldown of its own", Cooldowns:Makes({ id = MOON_RECIPE }) and not Cooldowns:Makes({ id = 1 }))
     T.check("Direct: the salt, not the hide made from it, not a thread",
         Cooldowns:Direct(SALT) and not Cooldowns:Direct(HIDE) and not Cooldowns:Direct(1))
     _G.CraftLib.GetActiveProfile = function() return "WOTLK" end
@@ -145,6 +149,16 @@ T.section("a green bridge without such a recipe works as before", function()
     end
     T.check("by green recipes", bridges > 0, bridges)
     T.check("though recipes that take the unpriced hide stand there", waits)
+    -- With a price for everything else those recipes take, only the hide is
+    -- missing. It is made from the salt, so it has no price by itself, and
+    -- the bridge stays.
+    for _, resolution in ipairs({ "cost", "craft" }) do
+        local oil = leatherworking({ from = 260, learned = "trainer", also = { [OIL] = 3000 },
+            profile = { materialResolution = resolution } })
+        T.check("Stonescale Oil priced, " .. resolution .. ": the hide has no made price", oil.madePrices[HIDE] == nil,
+            oil.madePrices[HIDE])
+        T.eq("Stonescale Oil priced, " .. resolution .. ": the steps stay", planText(oil), planText(path))
+    end
 end)
 
 T.section("leatherworking at real prices: today's recipes", function()
@@ -184,6 +198,38 @@ T.section("craft or buy: a reagent is not made on a cooldown", function()
     T.check("the player's I craft it: made", result.shouldCraft == true and result.craftRecipe.id == MOON_RECIPE)
     T.check("allowed without the choice: made", resolve("craft", nil, true).shouldCraft == true)
     T.check("GetEffectivePrice: no price from it", Resolver:GetEffectivePrice(MOONCLOTH, {}, prices, "craft") == nil)
+end)
+
+T.section("craft or buy: nor made from a material on a cooldown", function()
+    -- The hide from the salt: bought even where the salt is a bargain.
+    local _, LazyProf = leatherworking({ from = 260, learned = "trainer" })
+    local prices = { [8171] = 100, [SALT] = 100, [HIDE] = 90000 }
+    for _, mode in ipairs({ "cost", "craft" }) do
+        local result = LazyProf.MaterialResolver:ResolveMaterial(HIDE, 2, {}, prices, {}, mode)
+        T.check(mode .. ": the hide is bought", result.shouldCraft == false and result.craftable == true)
+        T.check(mode .. ": also with the salt owned",
+            LazyProf.MaterialResolver:ResolveMaterial(HIDE, 2, { [SALT] = 9 }, prices, {}, mode).shouldCraft == false)
+    end
+    T.check("the hide with I craft it: made",
+        LazyProf.MaterialResolver:ResolveMaterial(HIDE, 2, {}, prices, {}, "cost", "craft").shouldCraft == true)
+
+    -- An ordinary recipe whose reagent takes Arcanite Bars.
+    local function modulators(o)
+        o.prof, o.from, o.to, o.learned = "engineering", 290, 300, "all"
+        o.prices = { [CONVERTER] = 300000, [ARCANITE] = 1000, [14227] = 100, [10558] = 100, [15994] = 100, [12799] = 100 }
+        return World.run(o)
+    end
+    for _, resolution in ipairs({ "cost", "craft" }) do
+        local path, LP = modulators({ profile = { materialResolution = resolution } })
+        local row = reagentRow(path, LP, CONVERTER)
+        T.check(resolution .. ": the modulators are planned", path.steps[1]
+            and path.steps[1].recipe.id == MODULATOR)
+        T.check(resolution .. ": their converters are bought", row and not row.crafted and row.toBuy == row.need)
+        T.check(resolution .. ": no Arcanite Bar", reagentRow(path, LP, ARCANITE) == nil)
+    end
+    local path, LP = modulators({ choices = { [CONVERTER] = "craft" } })
+    local row, bar = reagentRow(path, LP, CONVERTER), reagentRow(path, LP, ARCANITE)
+    T.check("I craft it: made from bought bars", row and row.crafted and row.toBuy == 0 and bar and bar.toBuy > 0)
 end)
 
 T.section("made prices", function()
@@ -229,6 +275,25 @@ T.section("a pin is followed", function()
         table.concat(World.recipes(path), " ") .. " / " .. gapText(path), CUFFS .. " / 295-300 cooldown")
     path = tailoring({ from = 293, pins = { { from = 293, to = 300, recipeId = CUFFS } } })
     T.eq("and from 293, under the bridge's floor", path.steps[1] and path.steps[1].recipe.id, CUFFS)
+
+    -- The same in an ordinary bridge stretch and in a "no price" gap: grey at
+    -- 270, the bracers fall under the floor (10%) from 268 on.
+    local function bracers(case)
+        case.learned, case.pins = "trainer", { { from = 265, to = 270, recipeId = BRACERS } }
+        local plan, low, other = leatherworking(case), false, false
+        for _, step in ipairs(plan.steps) do
+            if step.skillStart >= 265 and step.skillStart < 270 then
+                other = other or step.recipe.id ~= BRACERS
+                low = low or (step.recipe.id == BRACERS and step.skillStart > 268)
+            end
+        end
+        return plan, low and not other
+    end
+    local plan, held = bracers({ from = 265 })
+    T.check("a bridge stretch: the pin holds to 270, under the floor too", held and #plan.gaps == 0, planText(plan))
+    plan, held = bracers({ from = 260, also = { [RUGGED_LEATHER] = false } })
+    T.check("a no price gap: the pin holds to 270", held, planText(plan))
+    T.eq("a no price gap: open on both sides of it", gapText(plan), "260-265 no price; 270-300 no price")
 end)
 
 T.section("a remembered route", function()
@@ -271,7 +336,7 @@ T.section("a CraftLib without cooldowns", function()
         CraftLib.GetRecipeCooldown, CraftLib.GetCooldownItem = nil, nil
     end })
     T.check("nothing is left out", LazyProf.Cooldowns:Of({ id = MOON_RECIPE, reagents = {} }) == nil
-        and not LazyProf.Cooldowns:Makes({ id = MOON_RECIPE }) and not LazyProf.Cooldowns:Direct(MOONCLOTH))
+        and not LazyProf.Cooldowns:Direct(MOONCLOTH))
     T.eq("the old plan: Mooncloth, then the Robe", table.concat(World.recipes(path), " "), MOON_RECIPE .. " " .. ROBE)
 end)
 

@@ -57,7 +57,8 @@ end
 -- unless the player chose "craft", or the player's choice "buy".
 -- Only from priced reagents: owned stock is not counted (a reagent of the
 -- craft without a price makes the craft unusable here, owned or not). An item
--- made on a long cooldown has one only when the player chose "craft" for it.
+-- made on a long cooldown, or from a material only such a cooldown makes, has
+-- one only when the player chose "craft" for it.
 local function CollectMadePrices(ids, prices)
     local made = {}
     local Resolver = LazyProf.MaterialResolver

@@ -4,7 +4,7 @@
 -- such a cooldown makes (Mooncloth, Arcanite Bar, Refined Deeprock Salt and
 -- what is made from it). Learned or not, material owned or not: they stay
 -- among the other recipes and the player's own choice (a pin, "I craft it")
--- still uses them.
+-- still uses them. The same holds for making a reagent (MaterialResolver).
 --
 -- What has a long cooldown is CraftLib's data, per client (GetRecipeCooldown,
 -- GetCooldownItem). A CraftLib without these functions: no rule.
@@ -13,7 +13,6 @@
 --                             { seconds, itemId, name } - itemId is the
 --                             material, nil for a cooldown of its own; name
 --                             the material's or the recipe's
---   Cooldowns:Makes(recipe)   does the recipe itself have a long cooldown?
 --   Cooldowns:Direct(itemId)  is the item on the list with a maker that has
 --                             the cooldown (not made from another listed one)?
 local ADDON_NAME, LazyProf = ...
@@ -25,10 +24,6 @@ LazyProf.Cooldowns = Cooldowns
 -- profile: the planner asks for every candidate at every step.
 local memo, memoLib, memoProfile = {}, nil, nil
 
-local function OwnCooldown(lib, recipe)
-    return lib and lib.GetRecipeCooldown and lib:GetRecipeCooldown(recipe.id) or nil
-end
-
 local function ItemEntry(lib, itemId)
     return lib and lib.GetCooldownItem and lib:GetCooldownItem(itemId) or nil
 end
@@ -36,7 +31,7 @@ end
 -- Its own cooldown first; else the listed reagent with the longest one (the
 -- first of equals).
 local function Work(lib, recipe)
-    local own = OwnCooldown(lib, recipe)
+    local own = lib:GetRecipeCooldown(recipe.id)
     if own then
         return { seconds = own, name = recipe.name }
     end
@@ -63,10 +58,6 @@ function Cooldowns:Of(recipe)
         memo[recipe.id] = known
     end
     return known or nil
-end
-
-function Cooldowns:Makes(recipe)
-    return OwnCooldown(_G.CraftLib, recipe) ~= nil
 end
 
 function Cooldowns:Direct(itemId)

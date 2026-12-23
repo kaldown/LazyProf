@@ -33,7 +33,8 @@ local GAP_NO_RECIPE = "no recipe"
 -- Recipes there were, but every one needs a reagent to buy that has no price
 -- (Cheapest never picks such a recipe itself).
 local GAP_NO_PRICE = "no price"
--- Only recipes left out for a long cooldown could have been used.
+-- No recipe the loop may choose, but an obtainable one left out for a long
+-- cooldown. (Green recipes may stand there too: the bridge is held back.)
 local GAP_COOLDOWN = "cooldown"
 
 -- The lowest skill above `skill` at which a recipe becomes learnable; false
@@ -349,8 +350,9 @@ end
 
 -- Is a bridge of green recipes held back here? It is when a recipe left out
 -- for a long cooldown could be crafted but for that: it is obtainable, and no
--- reagent lacks a price except the materials on a cooldown themselves (one
--- made from such a material, Cured Rugged Hide, does count as lacking one).
+-- reagent lacks a price except the materials on a cooldown themselves. (One
+-- made from such a material, Cured Rugged Hide, has no made price by itself,
+-- so without a buy price it does count as lacking one.)
 local function BridgeHeld(alternatives, inventory, prices, madePrices)
     for _, alt in ipairs(alternatives) do
         if alt.leftOut and not alt.recipe._isUnavailable then
