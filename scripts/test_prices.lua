@@ -114,6 +114,7 @@ local function loadPricing(opts)
     end
     assert(loadfile("Modules/Pricing/PriceManager.lua"))("LazyProf", addon)
     assert(loadfile("Modules/Recipes/Availability.lua"))("LazyProf", addon)
+    assert(loadfile("Modules/Recipes/Cooldowns.lua"))("LazyProf", addon)
     addon.PriceManager:Initialize()
     return addon
 end
@@ -667,6 +668,33 @@ section("diagnostic", function()
     check(p .. "auction-bought recipe line, once per recipe",
         found["recipe 3001 Pattern Recipe: 4g 20s 15c Auctionator, seen 2 days ago"] == 1, text)
     check(p .. "a trainer recipe gets no recipe line", text:find("\nrecipe 1 ", 1, true) == nil, text)
+
+    check(p .. "no cooldown data: said once", found["cooldowns: data no, 0 recipes left out in range"] == 1, text)
+
+    -- What long cooldowns keep out of the plan.
+    local moon = { id = 18560, name = "Mooncloth", itemId = 14342, skillRequired = 250, skillRange = { gray = 290 }, reagents = {} }
+    local robe = { id = 18414, name = "Robe", itemId = 1, skillRequired = 250, skillRange = { gray = 290 }, reagents = {} }
+    local late = { id = 18560, name = "Later", itemId = 14342, skillRequired = 280, skillRange = { gray = 300 }, reagents = {} }
+    local lib = _G.CraftLib
+    _G.CraftLib = {
+        GetRecipeCooldown = function(_, id) return id == 18560 and 342000 or nil end,
+        GetCooldownItem = function() return nil end,
+    }
+    assert(loadfile("Modules/Recipes/Cooldowns.lua"))("LazyProf", addon)
+    gapped.currentSkill, gapped.targetSkill = 245, 280
+    gapped.planArgs = { recipes = { moon, late, { id = 5, name = "Plain", skillRequired = 1, skillRange = { gray = 300 }, reagents = {} } } }
+    gapped.gaps = { { from = 245, to = 250, reason = "cooldown", items = { { itemId = 14342, name = "Mooncloth", seconds = 342000 } },
+        leftOut = { { recipe = moon, seconds = 342000, name = "Mooncloth" },
+            { recipe = robe, seconds = 342000, itemId = 14342, name = "Mooncloth" },
+            { recipe = late, seconds = 342000, itemId = 14342, name = "Mooncloth" } } } }
+    lines, found = {}, {}
+    ok, err = pcall(pm.RunDiagnostic, pm, lines)
+    for _, line in ipairs(lines) do found[line] = (found[line] or 0) + 1 end
+    text = table.concat(lines, "\n")
+    check(p .. "cooldowns: how many are left out", ok and found["cooldowns: data yes, 1 recipe left out in range"] == 1, text)
+    check(p .. "cooldowns: the gap's materials, each once",
+        found["gap 245-250 cooldown | left out: recipe 18560 Mooncloth, 14342 Mooncloth"] == 1, text)
+    _G.CraftLib = lib
 
     addon = loadPricing({ tsm = false, auctionator = false })
     addon.Pathfinder = { currentPath = pathWith(2589, 2592, 2320, 4306, 2996, 7777) }

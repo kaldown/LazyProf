@@ -34,12 +34,25 @@ end
 -- The second line of a "no price" gap: what the player can do.
 Text.GAP_NO_PRICE_HINT = "Scan the auction house, or choose a recipe and get the reagents yourself."
 
+-- Names of a list of { name = ... }.
+local function Names(list)
+    local names = {}
+    for _, entry in ipairs(list or {}) do names[#names + 1] = entry.name or "?" end
+    return names
+end
+
 -- Row text for a skill range the path could not cover (a gap, or a gap
--- stage): with reason "no price" it names the reagents without a price.
+-- stage): with reason "no price" it names the reagents without a price, with
+-- reason "cooldown" the materials only a long cooldown makes (none named when
+-- the recipes left out have a cooldown of their own).
 function Text.GapText(gap)
+    if gap.reason == "cooldown" then
+        local names = Names(gap.items)
+        return string.format("No recipe without %s for %d-%d.",
+            #names > 0 and Text.ItemList(names) or "a long cooldown", math.floor(gap.from), math.floor(gap.to))
+    end
     if gap.reason == "no price" then
-        local names = {}
-        for _, item in ipairs(gap.items or {}) do names[#names + 1] = item.name or "?" end
+        local names = Names(gap.items)
         if #names == 0 then
             return string.format("No priced recipe for %d-%d.", math.floor(gap.from), math.floor(gap.to))
         end
@@ -48,6 +61,126 @@ function Text.GapText(gap)
     end
     return string.format("No recipe for %d-%d: train elsewhere or missing data",
         math.floor(gap.from), math.floor(gap.to))
+end
+
+-- The line under GapText: what the player can do, or why nothing was chosen;
+-- nil when there is nothing to say ("no recipe").
+function Text.GapHint(gap)
+    if gap.reason == "no price" then return Text.GAP_NO_PRICE_HINT end
+    if gap.reason ~= "cooldown" then return nil end
+    local items = gap.items or {}
+    if #items == 0 then return "LazyProf never picks those by itself." end
+    if #items == 1 then
+        return "It is made " .. Text.Every(items[1].seconds) .. ", so LazyProf never picks it itself."
+    end
+    return "They are made once every few days, so LazyProf never picks them itself."
+end
+
+-- Long cooldowns -------------------------------------------------------------
+
+local HOUR, DAY = 3600, 86400
+local DAYS_FROM = 20 * HOUR   -- a wait this long is said in days
+
+-- How often a cooldown lets a craft happen: "once an hour", "once every 5
+-- hours", "once a day", "once every 4 days" (rounded up).
+function Text.Every(seconds)
+    if seconds >= DAYS_FROM then
+        local days = math.ceil(seconds / DAY)
+        return days == 1 and "once a day" or string.format("once every %d days", days)
+    end
+    local hours = math.ceil(seconds / HOUR)
+    return hours <= 1 and "once an hour" or string.format("once every %d hours", hours)
+end
+
+-- "every 4 days", "a day": Text.Every after a word of its own.
+local function Per(seconds)
+    return (Text.Every(seconds):gsub("^once ", ""))
+end
+
+-- Why a recipe is left out (Cooldowns:Of), as a note under its name.
+function Text.LeftOutNote(why)
+    if why.itemId then
+        return "needs " .. (why.name or "?") .. ", " .. Text.Every(why.seconds)
+    end
+    return "one craft " .. Per(why.seconds)
+end
+
+-- The line under a run the player chose though its recipe is left out: how
+-- many of the material it needs (`need`), or how long its `crafts` take with
+-- the wait between them (none after the last; a single craft has none).
+function Text.CooldownRun(why, crafts, need)
+    if why.itemId then
+        return string.format("Needs %d %s, made %s.", need, why.name or "?", Text.Every(why.seconds))
+    end
+    local text = "One craft " .. Per(why.seconds)
+    local wait = (crafts - 1) * why.seconds
+    if wait <= 0 then return text .. "." end
+    local n, unit = math.floor(wait / HOUR + 0.5), "hour"
+    if wait >= DAYS_FROM then n, unit = math.floor(wait / DAY + 0.5), "day" end
+    n = math.max(1, n)
+    return string.format("%s: about %d %s%s.", text, n, unit, n == 1 and "" or "s")
+end
+
+-- Patterns that would help ------------------------------------------------------
+
+-- Where a pattern comes from, in a word or two (a gap pattern's `source`).
+function Text.PatternSource(source)
+    if source == nil or source == "unknown" then return "source not known" end
+    return source
+end
+
+-- "A pattern would help: X (drop), Y (quest) and 9 more."; nil without any.
+function Text.PatternHelp(patterns)
+    local names = {}
+    for i, entry in ipairs(patterns or {}) do
+        names[i] = (entry.recipe.name or "?") .. " (" .. Text.PatternSource(entry.source) .. ")"
+    end
+    if #names == 0 then return nil end
+    return "A pattern would help: " .. Text.ItemList(names) .. "."
+end
+
+-- Green recipes ------------------------------------------------------------------
+
+Text.GREEN_OFFER_NOTE = "Green crafts give a point only now and then, so the real number can differ."
+Text.GREEN_TAKEN = "Green recipes are in this plan."
+
+-- An amount that is only about right: whole gold from 10g up, else to the
+-- copper; nil when it rounds to nothing.
+local function About(copper)
+    local amount = math.floor(math.abs(copper) + 0.5)
+    if amount == 0 then return nil end
+    if amount >= 100000 then return "about " .. math.floor(amount / 10000 + 0.5) .. "g" end
+    return "about " .. LazyProf.Utils.FormatMoney(amount)
+end
+
+-- "about 110 more crafts", "about 3 fewer crafts"; nil for as many.
+local function CraftsMore(n)
+    if n == 0 then return nil end
+    local count = math.abs(n)
+    return string.format("about %d %s craft%s", count, n < 0 and "fewer" or "more", count == 1 and "" or "s")
+end
+
+-- What green recipes would change (Pathfinder:GreenOffer), as a sentence.
+function Text.GreenOffer(offer)
+    local crafts, amount = CraftsMore(offer.crafts), About(offer.copper)
+    local details = {}
+    if crafts then details[1] = crafts end
+    local text
+    if offer.kind == "cheaper" then
+        text = "Green recipes would save " .. amount .. " after selling what you make"
+    else
+        if offer.reaches then
+            text = string.format("Green recipes would take this plan to %d", offer.reaches)
+        else
+            local points = math.max(1, math.floor(offer.points + 0.5))
+            text = string.format("Green recipes would cover %d more point%s", points, points == 1 and "" or "s")
+        end
+        if amount then
+            details[#details + 1] = amount .. (offer.copper < 0 and " less" or " more") .. " after selling what you make"
+        end
+    end
+    if #details > 0 then text = text .. ": " .. table.concat(details, ", ") end
+    return text .. "."
 end
 
 -- "<qty>x <recipe>". Works for a path step and for a craft stage.

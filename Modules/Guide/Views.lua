@@ -27,6 +27,10 @@
 --                                recipes panel shows, or nil
 --   profile, liveCap             the client profile ("VANILLA", ...) and the cap the
 --                                character works under
+--   greenOffer                   what green recipes would change in the plan
+--                                (Pathfinder:GreenOffer), or nil
+--   greenTaken                   true when green recipes are in the plan because the
+--                                player took that offer (not by the option)
 --   hiddenRecipeId               the next recipe when the profession window hides it
 local ADDON_NAME, LazyProf = ...
 local Utils = LazyProf.Utils
@@ -563,8 +567,9 @@ Views.GAP_TOOLTIP = {
 
 local function GapTooltip(stage)
     local lines = { { text = Text.GapText(stage), r = 1, g = 0.5, b = 0.4 } }
-    if stage.reason == "no price" then
-        lines[#lines + 1] = { text = Text.GAP_NO_PRICE_HINT, r = 0.7, g = 0.7, b = 0.7 }
+    local hint = Text.GapHint(stage)
+    if hint then
+        lines[#lines + 1] = { text = hint, r = 0.7, g = 0.7, b = 0.7 }
         lines[#lines + 1] = { text = Views.GAP_TOOLTIP[3], r = 0.7, g = 0.7, b = 0.7 }
         return lines
     end
@@ -898,6 +903,20 @@ local function GetYourselfLines(rows, stage, crafted, card, alpha, onClick)
     end
 end
 
+-- One orange line on a run whose recipe LazyProf never picks by itself (it is
+-- in the plan because the player chose it): how long its own cooldown makes
+-- the run, or how many of the material on a cooldown it needs.
+local function CooldownLine(rows, stage, card, alpha, onClick)
+    local why = LazyProf.Cooldowns:Of(stage.recipe)
+    if not why then return end
+    local need = 0
+    for _, mat in ipairs(stage.materials or {}) do
+        if mat.itemId == why.itemId then need = need + mat.need end
+    end
+    rows[#rows + 1] = { kind = "line", card = card, stage = stage, wrap = true, color = ORANGE, alpha = alpha,
+                        text = Text.CooldownRun(why, stage.quantity, need), onClick = onClick }
+end
+
 -- Every reagent of the run without a price to buy it is one the shopping
 -- list makes (`crafted` as in ReagentChips).
 local function UnpricedAllMade(stage, crafted)
@@ -1074,8 +1093,8 @@ end
 
 -- A craft run as a framed step: its header row, the "Learn first" strip
 -- while its recipe is still to learn, then - closed - its reagents as chips
--- (with the hint when the profession window hides the recipe, and the close
--- alternative), or - opened - what AddOpenedRun shows. Every row carries the
+-- (with the line of a long cooldown (CooldownLine), the hint when the
+-- profession window hides the recipe, and the close alternative), or - opened - what AddOpenedRun shows. Every row carries the
 -- card "step:<number>". `number` is the run's number in the list; `index` is
 -- Views.CraftIndex of the stages and `crafted` the shopping list's crafted
 -- items (ReagentChips); `place` the run's place among its recipe's runs
@@ -1123,6 +1142,7 @@ local function AddRun(rows, stage, learn, isCurrent, number, place, index, craft
     end
 
     if open then
+        CooldownLine(rows, stage, card, alpha, toggle)
         GetYourselfLines(rows, stage, crafted, card, alpha, toggle)
         AddOpenedRun(rows, stage, (learn and not learn.done) and learn or nil, view, ctx, card, toggle)
         return
@@ -1131,6 +1151,7 @@ local function AddRun(rows, stage, learn, isCurrent, number, place, index, craft
         kind = "chips", card = card, stage = stage, chips = ReagentChips(stage, index.numberOf, crafted),
         toggle = { text = "Details", onClick = toggle }, onClick = toggle, alpha = alpha,
     }
+    CooldownLine(rows, stage, card, alpha, toggle)
     GetYourselfLines(rows, stage, crafted, card, alpha, toggle)
     -- Said once, in the run with the "Learn first" strip (a rank step can
     -- split a recipe into several runs); inside an opened run the same text
@@ -1167,33 +1188,50 @@ local function RankRow(stage, view)
              color = GOLD, alpha = stage.done and 0.5 or 1, tooltip = tooltip }
 end
 
--- The recipes of a "no price" gap that Use can put into the plan and the
--- panel has words for: the unpriced and the green ones.
-local function UsableInGap(stage)
-    local out = {}
-    for _, alt in ipairs(stage.alternatives or {}) do
-        if alt.kind == "unpriced" or alt.kind == "green" then out[#out + 1] = alt end
+-- Green recipes, above the plan: the offer (what they would change, how sure
+-- that is, and the two answers), or - once taken - that they are in the plan,
+-- with the way back. Nothing after a no or with the option on.
+local function AddGreen(rows, view, ctx)
+    local card = "green"
+    if view.greenTaken then
+        rows[#rows + 1] = {
+            kind = "line", card = card, cardStyle = "ready", wrap = true, color = GREY, text = Text.GREEN_TAKEN,
+            button = { text = "Leave them out", full = true, onClick = function() ctx.onGreen("no") end },
+        }
+    elseif view.greenOffer then
+        rows[#rows + 1] = { kind = "line", card = card, cardStyle = "ready", wrap = true, color = WHITE,
+                            text = Text.GreenOffer(view.greenOffer) }
+        rows[#rows + 1] = { kind = "line", card = card, wrap = true, color = DIM, text = Text.GREEN_OFFER_NOTE }
+        rows[#rows + 1] = { kind = "actions", card = card, buttons = {
+            { text = "Use green recipes", onClick = function() ctx.onGreen("yes") end },
+            { text = "No thanks", onClick = function() ctx.onGreen("no") end },
+        } }
     end
-    return out
 end
 
 -- A range no recipe covers: a red-tinted frame of its own, "NOW" at its right
--- while the player is in it. A "no price" gap (recipes there are, but each
--- needs a reagent without an auction price) says what to do in a dim line
--- under it, and offers its recipes in the Other recipes panel.
+-- while the player is in it. Under it, each only when there is something to
+-- say: a dim line (Text.GapHint: what to do about missing prices, or why
+-- recipes on a long cooldown are not chosen), the patterns that would help
+-- (Text.PatternHelp), and the button for what could cover the stretch, in the
+-- Other recipes panel.
 local function AddGap(rows, stage, isCurrent, view, ctx)
     local card = "gap:" .. stage.key
     local alpha = stage.done and 0.5 or 1
     rows[#rows + 1] = {
         kind = "line", card = card, cardStyle = "gap", stage = stage,
-        text = Text.GapText(stage), color = GAP_RED,
+        text = Text.GapText(stage), color = GAP_RED, wrap = true,
         right = isCurrent and "NOW" or nil, rightColor = isCurrent and GOLD or nil,
         alpha = alpha, tooltip = GapTooltip(stage),
     }
-    if stage.reason ~= "no price" then return end
-    rows[#rows + 1] = { kind = "line", card = card, stage = stage, wrap = true, color = DIM, alpha = alpha,
-                        text = Text.GAP_NO_PRICE_HINT }
-    local alts = UsableInGap(stage)
+    local hint, help = Text.GapHint(stage), Text.PatternHelp(stage.patterns)
+    if hint then
+        rows[#rows + 1] = { kind = "line", card = card, stage = stage, wrap = true, color = DIM, alpha = alpha, text = hint }
+    end
+    if help then
+        rows[#rows + 1] = { kind = "line", card = card, stage = stage, wrap = true, color = GREY, alpha = alpha, text = help }
+    end
+    local alts = stage.alternatives or {}
     if #alts > 0 then
         rows[#rows + 1] = { kind = "actions", card = card, stage = stage, buttons = {
             { text = "Other recipes (" .. #alts .. ")", pressed = (view.otherRecipesFrom == stage.from),
@@ -1205,8 +1243,9 @@ end
 -- The Crafts tab: the path in skill order, each craft run a framed, numbered
 -- step (AddRun) - the run the player is on singled out ("current" frame and
 -- badge, "NOW") - with rank steps and gaps as frames of their own without a
--- number. A last dim line says what Details shows. (The title above the list,
--- "2 recipes, 8 crafts", is Views.ListTitle.)
+-- number. Above them, in a frame of its own, the offer of green recipes or
+-- that they are in the plan (AddGreen). A last dim line says what
+-- Details shows. (The title above the list, "2 recipes, 8 crafts", is Views.ListTitle.)
 -- Rows carry `stage` for the caller (and `alt` on the close alternative); a
 -- step's row also `open` (true | false): whether it is shown opened.
 -- State is kept under Views.RowKey(stage), which does not change when the
@@ -1216,7 +1255,8 @@ end
 --   view.otherRecipesFrom    the start skill (stage.from) of the run the
 --                            Other recipes panel shows: its button is pressed
 -- ctx: onToggleExpand(stage, open) - `open` is the state the click asks for -
--- onShowRecipe(recipe, skill), onOtherRecipes(stage), onResetPin(stage).
+-- onShowRecipe(recipe, skill), onOtherRecipes(stage), onResetPin(stage),
+-- onGreen("yes" | "no").
 function Views.Path(view, ctx)
     local path = view.path
     if not path then return {} end
@@ -1236,6 +1276,7 @@ function Views.Path(view, ctx)
     local rows = {}
     local current = CurrentRow(view)
     local places = Views.RunPlaces(stages)
+    AddGreen(rows, view, ctx)
     local learn = nil   -- the learn step waiting for its run's row
     for _, stage in ipairs(stages) do
         if stage.kind == "learn" then
@@ -1307,26 +1348,33 @@ local function LearnNote(alt, profile)
     return "to learn"
 end
 
--- The Other recipes panel for a "no price" gap: what could cover the
--- stretch, each with Use.
+-- The Other recipes panel for a gap: what could cover the stretch.
 --   a section title, "Gap" with "skill 245 to 250" at the right
---   the hint (scan, or choose a recipe and get the reagents yourself)
+--   the gap's hint (Text.GapHint), when it has one
 --   the column titles, "Recipe" and "Cost a point"
---   one row per alternative (Stages' order: unpriced first, then green):
+--   one row per alternative (Stages' order), each with Use but the patterns:
 --     unpriced - known or to learn, and which reagents have no auction price
+--     pattern  - where it comes from and its cost a point; no Use: the
+--                player cannot get it yet
 --     green    - known or to learn; its cost a point (the fee not in it) and
 --                its chance
---   a last line saying what Use does
+--     leftOut  - known or to learn, and what is on a long cooldown
+--   a last line saying what Use does, when a row has it
 local function GapRecipes(view, stage, ctx)
     local range = string.format("%d to %d", stage.fromDisplay, stage.toDisplay)
     local metrics = LazyProf.Widgets and LazyProf.Widgets.RowListMetrics
     local rows = {
         { kind = "group", stage = stage, text = "Gap", right = "skill " .. range, rightColor = GREY },
-        { kind = "line", stage = stage, wrap = true, color = GREY, text = Text.GAP_NO_PRICE_HINT },
-        { kind = "line", font = "GameFontNormalSmall", color = GOLD, text = "Recipe",
-          right = "Cost a point", rightColor = GOLD, rightInset = metrics and metrics.PICK_BUTTON_ROOM },
     }
-    for _, alt in ipairs(UsableInGap(stage)) do
+    local hint = Text.GapHint(stage)
+    if hint then
+        rows[#rows + 1] = { kind = "line", stage = stage, wrap = true, color = GREY, text = hint }
+    end
+    local buttonRoom = metrics and metrics.PICK_BUTTON_ROOM
+    rows[#rows + 1] = { kind = "line", font = "GameFontNormalSmall", color = GOLD, text = "Recipe",
+                        right = "Cost a point", rightColor = GOLD, rightInset = buttonRoom }
+    local usable = false
+    for _, alt in ipairs(stage.alternatives or {}) do
         local icon, iconMissing = LazyProf.Stages.RunIcon(alt.recipe)
         local row = {
             kind = "pick", stage = stage, alt = alt, icon = icon, iconMissing = iconMissing, linkId = alt.recipe.itemId,
@@ -1335,16 +1383,32 @@ local function GapRecipes(view, stage, ctx)
             onClick = function() ctx.onShowRecipe(alt.recipe, stage.fromDisplay) end,
             button = { text = "Use", tooltip = UseTooltip(alt), onClick = function() ctx.onUseAlternative(stage, alt) end },
         }
-        if alt.kind == "green" then
+        if alt.kind == "pattern" then
+            -- (Its cost stands over the others', which have a button.)
+            row.button, row.rightInset = nil, buttonRoom
+            row.sub = "pattern: " .. Text.PatternSource(alt.source)
+            row.tooltip = { { text = alt.recipe.name or "Unknown", r = 1, g = 1, b = 1 },
+                { text = "Not currently obtainable", r = 1, g = 0.3, b = 0.3 },
+                { text = "Click for recipe details", r = 0.5, g = 0.5, b = 0.5 } }
+        else
+            usable = true
+        end
+        if alt.kind == "leftOut" then
+            row.sub = row.sub .. ", " .. Text.LeftOutNote(alt)
+        elseif alt.costPerPoint then
             row.right, row.rightColor = Short(Round(alt.costPerPoint)) .. " a point", WHITE
+        end
+        if alt.kind == "green" then
             row.right2, row.right2Color = string.format("%d%% chance", math.floor(alt.expectedSkillups * 100 + 0.5)), GREY
         elseif alt.unpricedNames and #alt.unpricedNames > 0 then
             row.sub = row.sub .. ", " .. Text.NoPriceFor(alt.unpricedNames)
         end
         rows[#rows + 1] = row
     end
-    rows[#rows + 1] = { kind = "line", wrap = true, color = GREY,
-                        text = "Use puts the recipe into the plan for skill " .. range .. " and plans again." }
+    if usable then
+        rows[#rows + 1] = { kind = "line", wrap = true, color = GREY,
+                            text = "Use puts the recipe into the plan for skill " .. range .. " and plans again." }
+    end
     return rows
 end
 
@@ -1363,8 +1427,9 @@ end
 --     crafts (CostDifference, CraftsDifference; the crafts only when the
 --     run's own cost leaves out a reagent without a price), or how far it gets when it
 --     cannot cover the run; one without a price says under its name which
---     reagents have none ("no auction price for ..."); half strength when it cannot be
---     obtained; a click shows its recipe details, Use puts it into the plan
+--     reagents have none ("no auction price for ..."), one LazyProf never picks
+--     by itself what is on a long cooldown (Text.LeftOutNote);
+--     half strength when it cannot be obtained; a click shows its recipe details, Use puts it into the plan
 --   a last line saying what Use does
 -- Rows carry `stage`, and `alt` on an alternative's row.
 -- ctx: onShowRecipe(recipe, skill), onUseAlternative(stage, alt), onResetPin(stage).
@@ -1407,6 +1472,9 @@ function Views.OtherRecipes(view, stage, ctx)
             onClick = function() ctx.onShowRecipe(alt.recipe, stage.fromDisplay) end,
             button = { text = "Use", tooltip = UseTooltip(alt), onClick = function() ctx.onUseAlternative(stage, alt) end },
         }
+        if alt.leftOut then
+            row.sub = row.sub .. ", " .. Text.LeftOutNote(alt.leftOut)
+        end
         if alt.covers == false then
             row.right, row.rightColor = ReachText(stage, alt), GREY
         elseif alt.priced and runUnpriced then

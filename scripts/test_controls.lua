@@ -1009,6 +1009,7 @@ end)
 -- render. Nothing of what it showed before may be left on it.
 T.section("a reused row shows nothing of its previous use", function()
     local ui, W = load("forever")
+    W.OneLineWidth = function(fs) return fs:GetUnboundedStringWidth() end   -- (Kit.lua's)
     local list = W.CreateRowList(CreateFrame("Frame", nil, UIParent), "TestReuse")
     list:SetWidth(376)
     local function nothing() end

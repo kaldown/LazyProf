@@ -1675,4 +1675,28 @@ T.section("a player who sells at auction gets the vendor scene, not a skipped on
     T.eq("auction is back", env.addon.db.profile.profit.mode, "auction")
 end)
 
+T.section("green recipes in the report", function()
+    local function walked(green)
+        local env = setup()
+        local answered = false
+        env.addon.Pathfinder.SetGreen = function() answered = true end
+        env.addon.Pathfinder.greenOffers = { tailoring = not green and { offer = { kind = "cheaper", points = 0, crafts = 170, copper = 230000 } } or nil }
+        env.addon.CharStore:Profession("tailoring").green = green
+        live(env)
+        env.walk:Start()
+        drive(env)
+        local run = env.walk.run
+        return scene(run, "crafts") or "", answered
+    end
+    local text, answered = walked()
+    T.check("the offer", text:find("Green recipes would save about 23g after selling what you make: about 170 more crafts.", 1, true) ~= nil, text)
+    T.check("its buttons", text:find("[Use green recipes] [No thanks]", 1, true) ~= nil, text)
+    T.check("offered", text:find("\ngreens: offered\n", 1, true) ~= nil, text)
+    T.eq("never answered", answered, false)
+    text, answered = walked("yes")
+    T.check("in the plan", text:find("\ngreens: in the plan\n", 1, true) ~= nil and text:find("Green recipes are in this plan.", 1, true) ~= nil, text)
+    T.eq("never taken back", answered, false)
+    T.check("nothing to say, no line", walked("no"):find("greens:", 1, true) == nil)
+end)
+
 T.finish()

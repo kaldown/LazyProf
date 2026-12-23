@@ -3026,16 +3026,18 @@ T.section("no-price gap", function()
     end
     local gap = gapOf()
     T.eq("gap text", Text.GapText(gap), "No priced recipe for 245-250: no auction price for Raw Summer Bass.")
-    -- What the plan cannot get or leaves out is known, but not offered here
-    -- like a recipe to use.
+    -- A pattern the player cannot get yet is listed, without Use; a recipe
+    -- left out for a cooldown can be used.
     local more = LazyProf.Stages.Build({ targetSkill = 250, steps = {}, prices = {}, gaps = { gapOf({
         patterns = { { recipe = BASS, color = "orange", expectedSkillups = 1, costPerPoint = 5, source = "drop" } },
         leftOut = { { recipe = GREENR, color = "yellow", expectedSkillups = 1, seconds = 3600, name = "Chili" } },
     }) } }, {})
     local shownRows = Views.OtherRecipes({ path = { prices = {} }, stages = more }, more[1], {})
-    local picks = 0
-    for _, row in ipairs(shownRows) do if row.kind == "pick" then picks = picks + 1 end end
-    T.eq("gap panel: patterns and left-out recipes get no Use row", #more[1].alternatives .. " " .. picks, "3 1")
+    local picks = {}
+    for _, row in ipairs(shownRows) do
+        if row.kind == "pick" then picks[#picks + 1] = row.alt.kind .. (row.button and " Use" or " -") end
+    end
+    T.eq("gap panel: every row, Use on all but the pattern", table.concat(picks, ", "), "unpriced Use, pattern -, leftOut Use")
     T.eq("item list: one", Text.ItemList({ "A" }), "A")
     T.eq("item list: two", Text.ItemList({ "A", "B" }), "A and B")
     T.eq("item list: five", Text.ItemList({ "A", "B", "C", "D", "E" }), "A, B and 3 more")
@@ -3313,6 +3315,231 @@ T.section("not counted", function()
     for _, r in ipairs(Views.OtherRecipes(gapView, gapView.stages[1], {})) do
         if r.alt then T.eq("gap panel: no names, the learn note alone", r.sub, "you know it") end
     end
+end)
+
+
+-- Long cooldowns, patterns that would help, green recipes ---------------------------
+
+T.section("cooldown words", function()
+    local Text = LazyProf.GuideText
+    for _, case in ipairs({ { 3600, "once an hour" }, { 18000, "once every 5 hours" }, { 71999, "once every 20 hours" },
+            { 72000, "once a day" }, { 82800, "once a day" }, { 86400, "once a day" }, { 169200, "once every 2 days" },
+            { 255600, "once every 3 days" }, { 342000, "once every 4 days" } }) do
+        T.eq("every " .. case[1] .. " s", Text.Every(case[1]), case[2])
+    end
+    local own, moon = { seconds = 342000, name = "Mooncloth" }, { seconds = 342000, name = "Mooncloth", itemId = 14342 }
+    T.eq("61 Mooncloth", Text.CooldownRun(own, 61, 0), "One craft every 4 days: about 238 days.")
+    T.eq("one craft waits for nothing", Text.CooldownRun(own, 1, 0), "One craft every 4 days.")
+    T.eq("two a day apart", Text.CooldownRun({ seconds = 82800 }, 2, 0), "One craft a day: about 1 day.")
+    T.eq("hours", Text.CooldownRun({ seconds = 18000 }, 3, 0), "One craft every 5 hours: about 10 hours.")
+    T.eq("one hour", Text.CooldownRun({ seconds = 3600 }, 2, 0), "One craft an hour: about 1 hour.")
+    T.eq("hours that become days", Text.CooldownRun({ seconds = 3600 }, 25, 0), "One craft an hour: about 1 day.")
+    T.eq("22 Robes", Text.CooldownRun(moon, 22, 88), "Needs 88 Mooncloth, made once every 4 days.")
+    T.eq("note: material", Text.LeftOutNote(moon), "needs Mooncloth, once every 4 days")
+    T.eq("note: own", Text.LeftOutNote(own), "one craft every 4 days")
+
+    local function help(...)
+        local list = {}
+        for i, source in ipairs({ ... }) do list[i] = { recipe = { name = "P" .. i }, source = source } end
+        return Text.PatternHelp(list)
+    end
+    T.eq("no pattern: no line", help(), nil)
+    T.eq("nil: no line", Text.PatternHelp(nil), nil)
+    T.eq("one", help("drop"), "A pattern would help: P1 (drop).")
+    T.eq("two", help("quest", "unknown"), "A pattern would help: P1 (quest) and P2 (source not known).")
+    T.eq("three", help("reputation", "drop", "drop"), "A pattern would help: P1 (reputation), P2 (drop) and 1 more.")
+    T.eq("eleven", help("drop", "drop", "drop", "drop", "drop", "drop", "drop", "drop", "drop", "drop", "drop"),
+        "A pattern would help: P1 (drop), P2 (drop) and 9 more.")
+
+    local function offer(kind, reaches, points, crafts, copper)
+        return Text.GreenOffer({ kind = kind, reaches = reaches, points = points, crafts = crafts, copper = copper })
+    end
+    T.eq("offer: further", offer("further", 295, 15, 110, 4341820),
+        "Green recipes would take this plan to 295: about 110 more crafts, about 434g more after selling what you make.")
+    T.eq("offer: points", offer("further", nil, 7.2, 1, 95050),
+        "Green recipes would cover 7 more points: about 1 more craft, about 9g 50s 50c more after selling what you make.")
+    T.eq("offer: one point", offer("further", nil, 1.2, 2, 0), "Green recipes would cover 1 more point: about 2 more crafts.")
+    T.eq("offer: further and less", offer("further", 290, 9, -3, -120000),
+        "Green recipes would take this plan to 290: about 3 fewer crafts, about 12g less after selling what you make.")
+    T.eq("offer: no crafts more, no money", offer("further", 290, 9, 0, 0.4), "Green recipes would take this plan to 290.")
+    T.eq("offer: cheaper", offer("cheaper", nil, 0, 170, 230000),
+        "Green recipes would save about 23g after selling what you make: about 170 more crafts.")
+    T.eq("offer: cheaper, as many crafts", offer("cheaper", nil, 0, 0, 230000),
+        "Green recipes would save about 23g after selling what you make.")
+end)
+
+-- Rows as "<kind> <text> | <right> [<button>]", for one card.
+local function told(rows, card)
+    local out = {}
+    for _, r in ipairs(rows) do
+        if r.card == card then
+            local text = r.text or ""
+            if r.right and r.right ~= "" then text = text .. " | " .. r.right end
+            for _, b in ipairs(r.buttons or { r.button }) do text = text .. "[" .. b.text .. "]" end
+            out[#out + 1] = text
+        end
+    end
+    return table.concat(out, "\n")
+end
+
+T.section("a gap left by long cooldowns", function()
+    local GREENR = recipe(61, "Spiced Chili", 200, 215, 230, 252)
+    local MOON = recipe(62, "Mooncloth", 200, 215, 230, 252)
+    local ROBE = recipe(63, "Robe", 200, 215, 230, 252)
+    local GLOVE = recipe(64, "Inferno Gloves", 240, 250, 262, 275, { unlearned = true })
+    local item = { itemId = 14342, name = "Mooncloth", seconds = 342000 }
+    local arcanite = { itemId = 12360, name = "Arcanite Bar", seconds = 172800 }
+    local function gap(extra)
+        local g = { from = 245, to = 250, reason = "cooldown", items = { item }, candidates = {},
+            patterns = { { recipe = GLOVE, color = "orange", expectedSkillups = 1, costPerPoint = 5000, source = "drop" } },
+            greens = { { recipe = GREENR, color = "green", expectedSkillups = 0.1, costPerPoint = 900 } },
+            leftOut = { { recipe = MOON, color = "orange", expectedSkillups = 1, seconds = 342000, name = "Mooncloth" },
+                { recipe = ROBE, color = "orange", expectedSkillups = 1, seconds = 342000, itemId = 14342, name = "Mooncloth" } } }
+        for k, v in pairs(extra or {}) do g[k] = v end
+        return g
+    end
+    local calls = {}
+    local ctx = { onOtherRecipes = function() calls[#calls + 1] = "other" end, onToggleExpand = function() end,
+        onShowRecipe = function() end, onResetPin = function() end,
+        onUseAlternative = function(stage, alt) calls[#calls + 1] = alt.recipe.name .. " " .. stage.from .. "-" .. stage.to end }
+    local function viewOf(g)
+        return shopView(makePath({ currentSkill = 245, actualSkill = 245, targetSkill = 250, steps = {}, gaps = { g }, totalCost = 0 }))
+    end
+    local function drawn(g)
+        local view = viewOf(g)
+        local rows = Views.Path(view, ctx)
+        return told(rows, "gap:" .. view.stages[1].key), rows, view
+    end
+    local text, rows, view = drawn(gap())
+    T.eq("title, why, patterns, button", text, "No recipe without Mooncloth for 245-250. | NOW\n"
+        .. "It is made once every 4 days, so LazyProf never picks it itself.\n"
+        .. "A pattern would help: Inferno Gloves (drop).\n[Other recipes (4)]")
+    for i = 1, 3 do T.check("row " .. i .. " wraps", rows[i].wrap == true) end
+    T.eq("several materials", (drawn(gap({ items = { item, arcanite }, patterns = {} }))),
+        "No recipe without Mooncloth and Arcanite Bar for 245-250. | NOW\n"
+        .. "They are made once every few days, so LazyProf never picks them itself.\n[Other recipes (3)]")
+    T.eq("cooldowns of their own only", (drawn(gap({ items = {}, patterns = {}, greens = {} }))),
+        "No recipe without a long cooldown for 245-250. | NOW\nLazyProf never picks those by itself.\n[Other recipes (2)]")
+    T.eq("no recipe, but a pattern", (drawn({ from = 245, to = 250, reason = "no recipe", patterns = gap().patterns })),
+        "No recipe for 245-250: train elsewhere or missing data | NOW\n"
+        .. "A pattern would help: Inferno Gloves (drop).\n[Other recipes (1)]")
+    local tip = {}
+    for _, line in ipairs(rows[1].tooltip) do tip[#tip + 1] = line.text end
+    T.eq("its tooltip claims no missing data", table.concat(tip, " | "),
+        "No recipe without Mooncloth for 245-250. | It is made once every 4 days, so LazyProf never picks it itself. | "
+        .. "The path continues after the gap; totals exclude it.")
+    local arrow = {}
+    for _, line in ipairs(Views.ArrowTooltip(view)) do arrow[#arrow + 1] = line.text or line.left or "" end
+    T.check("the arrow says the same", table.concat(arrow, "\n"):find("No recipe without Mooncloth for 245-250.", 1, true), table.concat(arrow, " / "))
+    T.eq("nothing before you craft", Views.NextStep(view), nil)
+
+    local panel = Views.OtherRecipes(view, view.stages[1], ctx)
+    local lines = {}
+    for _, r in ipairs(panel) do
+        if r.kind == "pick" then
+            lines[#lines + 1] = r.text .. " / " .. r.sub .. " / " .. (r.right or "-") .. " / " .. (r.button and r.button.text or "-")
+        end
+    end
+    T.eq("the panel's rows", table.concat(lines, "\n"),
+        "Inferno Gloves / pattern: drop / 50s a point / -\n"
+        .. "Spiced Chili / you know it / 9s a point / Use\n"
+        .. "Mooncloth / you know it, one craft every 4 days / - / Use\n"
+        .. "Robe / you know it, needs Mooncloth, once every 4 days / - / Use")
+    T.eq("its hint", panel[2].text, "It is made once every 4 days, so LazyProf never picks it itself.")
+    panel[#panel - 1].button.onClick()
+    T.eq("Use on a left-out recipe, over the gap", calls[#calls], "Robe 245-250")
+    local only = viewOf({ from = 245, to = 250, reason = "no recipe", patterns = gap().patterns })
+    panel = Views.OtherRecipes(only, only.stages[1], ctx)
+    T.eq("patterns only: no hint", panel[2].text, "Recipe")
+    T.eq("and no line about Use", panel[#panel].kind, "pick")
+
+    -- Among the other recipes of an ordinary run.
+    local run = shopView(makePath({ currentSkill = 143, actualSkill = 143, targetSkill = 160, gaps = {},
+        prices = { [101] = 100, [163] = 100 }, steps = {
+        step(A, 143, 160, 19, 1900, { alternatives = {
+            { recipe = ROBE, color = "orange", expectedSkillups = 1, craftCost = 100, score = math.huge,
+              leftOut = { seconds = 342000, itemId = 14342, name = "Mooncloth" } } } }) } }))
+    local marked
+    for _, r in ipairs(Views.OtherRecipes(run, run.stages[1], ctx)) do if r.alt then marked = r end end
+    T.eq("an ordinary run's panel marks it", marked and marked.sub, "you know it, needs Mooncloth, once every 4 days")
+    T.eq("with Use", marked and marked.button and marked.button.text, "Use")
+end)
+
+T.section("green recipes above the plan", function()
+    local answers = {}
+    local ctx = { onGreen = function(answer) answers[#answers + 1] = answer end, onToggleExpand = function() end,
+        onOtherRecipes = function() end, onShowRecipe = function() end, onResetPin = function() end }
+    local view = shopView(makePath())
+    T.eq("nothing to offer: nothing", told(Views.Path(view, ctx), "green"), "")
+    view.greenOffer = { kind = "further", reaches = 295, points = 15, crafts = 110, copper = 4341820 }
+    local rows = Views.Path(view, ctx)
+    T.eq("the offer", told(rows, "green"),
+        "Green recipes would take this plan to 295: about 110 more crafts, about 434g more after selling what you make.\n"
+        .. "Green crafts give a point only now and then, so the real number can differ.\n[Use green recipes][No thanks]")
+    T.check("on top, wrapped", rows[1].card == "green" and rows[1].wrap and rows[2].wrap)
+    rows[3].buttons[1].onClick()
+    rows[3].buttons[2].onClick()
+    view.greenOffer = { kind = "cheaper", points = 0, crafts = 170, copper = 230000 }
+    T.check("cheaper", told(Views.Path(view, ctx), "green"):find("^Green recipes would save about 23g after"))
+    view.greenOffer, view.greenTaken = nil, true
+    rows = Views.Path(view, ctx)
+    T.eq("taken", told(rows, "green"), "Green recipes are in this plan.[Leave them out]")
+    rows[1].button.onClick()
+    T.eq("the answers", table.concat(answers, ","), "yes,no,no")
+end)
+
+-- The planner's own plan on the bundled data, through the views. (Last: it
+-- puts another CraftLib in place.)
+T.section("Use and Reset on real data", function()
+    local World = require("scripts.lib.cooldownworld")
+    local function plan(pin)
+        local path, addon, lib = World.run({ prof = "tailoring", from = 280, to = 300, learned = "moon", felcloth = 4700,
+            mooncloth = 210000, pins = pin and { { from = 280, to = 300, recipeId = pin } } })
+        addon.PriceManager.PriceLine = function() return "" end
+        for _, f in ipairs({ "Modules/Guide/Views.lua", "Modules/UI/Widgets/Kit.lua", "Modules/UI/Widgets/RowList.lua" }) do
+            assert(loadfile(f))("LazyProf", addon)
+        end
+        local stages, summary = addon.Stages.Build(path, { inventory = {}, includeLearn = true,
+            pins = addon.Pathfinder:GetPins("tailoring") })
+        local ctx = {}
+        for _, name in ipairs({ "onToggleExpand", "onOtherRecipes", "onShowRecipe", "onResetPin", "onGreen" }) do ctx[name] = function() end end
+        local view = { path = path, stages = stages, summary = summary, skill = 280, expanded = {}, missing = { rows = {}, recipeRows = {} } }
+        function ctx.onUseAlternative(stage, alt) addon.Pathfinder:PinRange("tailoring", stage.from, stage.to, alt.recipe.id) end
+        return view, addon, ctx, lib
+    end
+    local function lineWith(view, addon, ctx, needle)
+        for _, r in ipairs(addon.GuideViews.Path(view, ctx)) do
+            if r.text and r.text:find(needle, 1, true) then return r end
+        end
+    end
+    local view, addon, ctx = plan()
+    T.eq("the gap", view.stages[1].kind .. " " .. view.stages[1].reason, "gap cooldown")
+    T.check("its title", lineWith(view, addon, ctx, "No recipe without Mooncloth for 280-300.") ~= nil)
+    local robe
+    for _, r in ipairs(addon.GuideViews.OtherRecipes(view, view.stages[1], ctx)) do
+        if r.kind == "pick" and r.text == "Mooncloth Robe" then robe = r end
+    end
+    T.check("the Robe is offered", robe and robe.button)
+    robe.button.onClick()
+    local pin = addon.Pathfinder:GetPins("tailoring")[1]
+    T.eq("Use pins the gap", pin.from .. "-" .. pin.to, "280-300")
+
+    local pinned, padd, pctx = plan(pin.recipeId)
+    local stage
+    for _, s in ipairs(pinned.stages) do if s.kind == "craft" then stage = stage or s end end
+    T.eq("the Robe is the run", stage and stage.recipe.name, "Mooncloth Robe")
+    local want = "Needs " .. (stage.quantity * 4) .. " Mooncloth, made once every 4 days."
+    local line = lineWith(pinned, padd, pctx, want)
+    T.check("its line", line ~= nil and line.wrap, want)
+    pinned.expanded[padd.GuideViews.RowKey(stage)] = 1
+    T.check("opened too", lineWith(pinned, padd, pctx, want) ~= nil)
+    padd.Pathfinder:UnpinAt("tailoring", 280)
+    T.eq("Reset takes the choice back", #padd.Pathfinder:GetPins("tailoring"), 0)
+
+    pinned, padd, pctx = plan(World.MOONCLOTH_RECIPE)
+    for _, s in ipairs(pinned.stages) do if s.kind == "craft" then stage = s end end
+    T.eq("Mooncloth is the run", stage.recipe.name, "Mooncloth")
+    T.check("one craft every 4 days", lineWith(pinned, padd, pctx, "One craft every 4 days: about ") ~= nil)
 end)
 
 T.finish()

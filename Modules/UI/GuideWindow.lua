@@ -338,6 +338,14 @@ function GuideWindow:BuildView(path, mode, plain)
         view.priceLines = pm.SummaryLines(view.priceSummary)
     end
 
+    -- Green recipes: what they would change here, or that the player took
+    -- them (with the option on there is nothing to offer or to take back).
+    if not LazyProf.StrategyCore.GreenSetting() then
+        local kept = LazyProf.Pathfinder.greenOffers and LazyProf.Pathfinder.greenOffers[path.professionKey]
+        view.greenOffer = kept and not path.planFromOne and kept.offer or nil
+        view.greenTaken = LazyProf.CharStore:Profession(path.professionKey).green == "yes"
+    end
+
     -- The next recipe is unlearned and the profession window hides unlearned
     -- recipes, so the arrow has no row to point at: its run says so.
     if mode == "live" then
@@ -1620,6 +1628,12 @@ function GuideWindow:Context()
         onCraftChoice = function(row, choice)
             LazyProf.CharStore:Get().craftChoices[row.itemId] = choice
             self:Render()
+        end,
+        -- The offer of green recipes taken ("yes"), or turned down or taken
+        -- back ("no"): kept per character and profession.
+        onGreen = function(answer)
+            LazyProf.Pathfinder:SetGreen(self.path.professionKey, answer)
+            self:Recalculate("green recipes")
         end,
         onResetPin = function(stage)
             LazyProf.Pathfinder:UnpinAt(self.path.professionKey, stage.from)

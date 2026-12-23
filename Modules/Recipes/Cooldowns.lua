@@ -13,6 +13,7 @@
 --                             { seconds, itemId, name } - itemId is the
 --                             material, nil for a cooldown of its own; name
 --                             the material's or the recipe's
+--   Cooldowns:HasData()       does this CraftLib know cooldowns at all?
 --   Cooldowns:Direct(itemId)  is the item on the list with a maker that has
 --                             the cooldown (not made from another listed one)?
 local ADDON_NAME, LazyProf = ...
@@ -45,9 +46,14 @@ local function Work(lib, recipe)
     return found
 end
 
+function Cooldowns:HasData()
+    local lib = _G.CraftLib
+    return (lib and lib.GetRecipeCooldown and lib.GetCooldownItem) and true or false
+end
+
 function Cooldowns:Of(recipe)
     local lib = _G.CraftLib
-    if not (lib and lib.GetRecipeCooldown and lib.GetCooldownItem) then return nil end
+    if not self:HasData() then return nil end
     local profile = lib.GetActiveProfile and lib:GetActiveProfile() or nil
     if lib ~= memoLib or profile ~= memoProfile then
         memo, memoLib, memoProfile = {}, lib, profile

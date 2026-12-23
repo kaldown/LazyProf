@@ -464,4 +464,34 @@ for _, family in ipairs({ "forever", "classic" }) do
     end)
 end
 
+-- A gap left by a long cooldown: a pattern (no Use), a green and a left-out recipe.
+T.section("a cooldown gap", function()
+    local env = load("forever")
+    local other = env.addon.OtherRecipes
+    local moon = W.recipe(7, "Mooncloth", 190, 250, 270, 300)
+    env.window:Update(path({ gaps = { { from = 200, to = 300, reason = "cooldown", items = { { itemId = 107, name = "Mooncloth", seconds = 342000 } },
+        candidates = {}, patterns = { { recipe = BASS, color = "orange", expectedSkillups = 1, costPerPoint = 700, source = "drop" } },
+        greens = { { recipe = W.CAPE, color = "green", expectedSkillups = 0.1, costPerPoint = 900 } },
+        leftOut = { { recipe = moon, color = "orange", expectedSkillups = 1, seconds = 342000, name = "Mooncloth" } } } } }))
+    press(env, "Other recipes (3)")
+    local rows = altRows(other)
+    T.eq("three recipes", #rows, 3)
+    T.check("the pattern has no button", not (rows[1].button and rows[1].button.shown))
+    -- What costs a point stands in one column, button or not.
+    local function edge(row) return row.right.points[1][4] end
+    T.eq("its cost over the green's", edge(rows[1]), edge(rows[2]))
+    for n = 2, 3 do
+        env.calls = {}
+        local id = pressUse(env, other, n).recipe.id
+        local pins = env.addon.CharStore:Profession("tailoring").pins
+        T.check("Use pins the gap's range: " .. n, #pins == 1 and pins[1].from == 200 and pins[1].to == 300 and pins[1].recipeId == id)
+        env.addon.Pins.RemoveAt(pins, 200)
+    end
+    -- Patterns alone open the panel too.
+    env.window:Update(path({ gaps = { { from = 200, to = 300, reason = "no recipe",
+        patterns = { { recipe = BASS, color = "orange", expectedSkillups = 1, costPerPoint = 700, source = "drop" } } } } }))
+    T.eq("the gap at the same skill: still open", other.frame.shown, true)
+    T.eq("one recipe", #altRows(other), 1)
+end)
+
 T.finish()

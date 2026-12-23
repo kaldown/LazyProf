@@ -133,7 +133,8 @@
 --   row.chevron), before the icon; a click on it is the row's onClick.
 -- "pick": icon (28), text (strong, `color`), sub (dim, under the text), right
 --   and right2 (right-aligned, rightColor / right2Color), button = { text,
---   onClick, tooltip } at the right (row.button). The text and the sub wrap
+--   onClick, tooltip } at the right (row.button), or without one rightInset, the
+--   pixels kept free there. The text and the sub wrap
 --   in the room left of the right texts and the button and the row grows
 --   with them. Height 40 at least.
 -- "entry" (a recipe of the Profit tab's list): 22 high: icon, text
@@ -873,7 +874,8 @@ KINDS.line = {
 
         -- A wrapped line is as tall as its text needs.
         if desc.wrap then
-            row.text:SetWidth(math.max(40, width - x - rightOffset))
+            local rightRoom = (desc.right and desc.right ~= "") and (Widgets.OneLineWidth(row.right) + 6) or 0
+            row.text:SetWidth(math.max(40, width - x - rightOffset - rightRoom))
             local needed = (row.text:GetStringHeight() or 0) + 6
             if needed > height then height = needed end
         end
@@ -1486,7 +1488,7 @@ KINDS.pick = {
         else
             row.icon:Hide()
         end
-        local rightOffset = 4
+        local rightOffset = 4 + (desc.rightInset or 0)
         if desc.button then
             local button = FullButton(row, nil, "button")
             SetFullButton(button, desc.button)

@@ -8,13 +8,13 @@
 -- "Compare" (the window's ctx.onOtherRecipes, which calls Toggle); asking
 -- for the step it already shows closes it.
 --
--- It shows a "no price" gap too (the gap's "Other recipes (N)"): the
--- recipes that could cover the stretch, each with Use.
+-- It shows a gap too (the gap's "Other recipes (N)"): what could cover the
+-- stretch, each with Use but the patterns the player cannot get yet.
 --
 -- It remembers the skill its run starts at (`from`) and the run's recipe
 -- (`recipeId`; nil for a gap). Whenever the window draws a new view (a Use,
 -- a Reset, a skill-up, another target or selling mode) it calls Refresh: the
--- panel then shows the craft run or "no price" gap that covers that skill,
+-- panel then shows the craft run or gap that covers that skill,
 -- else the first run of that recipe, else it closes.
 --
 -- It belongs to the window: the window closes it when it hides itself or
@@ -51,13 +51,14 @@ local function Showing(self)
     return frame:IsShown() or frame._wasShownBeforeCombat == true or frame._pendingShow == true
 end
 
--- A stage the panel can show: a craft run, or a gap with recipes left out
--- for a reagent without a price.
+-- A stage the panel can show: a craft run, or a gap with something that could
+-- cover it.
 local function Shows(stage)
-    return stage ~= nil and (stage.kind == "craft" or (stage.kind == "gap" and stage.reason == "no price"))
+    return stage ~= nil and (stage.kind == "craft"
+        or (stage.kind == "gap" and #(stage.alternatives or {}) > 0))
 end
 
--- The stage of `view` the panel is about: the craft run or "no price" gap
+-- The stage of `view` the panel is about: the craft run or gap
 -- that covers `from`, else the first run of the recipe, else nil.
 local function FindRun(view, from, recipeId)
     local stages = view and view.stages or {}
@@ -165,7 +166,7 @@ function OtherRecipes:Draw(stage, toTop)
     self.list:Render(rows, toTop)
 end
 
--- Show the other recipes of the craft run or "no price" gap `stage` (a
+-- Show the other recipes of the craft run or gap `stage` (a
 -- stage of the window's view).
 function OtherRecipes:Show(stage)
     if not Shows(stage) then return end

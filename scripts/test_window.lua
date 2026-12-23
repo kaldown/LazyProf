@@ -2924,4 +2924,76 @@ T.section("profit order: Classic shows nothing of it", function()
     T.check("the leveling top", window.targetRow.shown and window.costBlock.shown)
 end)
 
+-- Green recipes: the offer, the answers, and what stands there after a yes.
+T.section("green recipes", function()
+    local OFFER = "Green recipes would take this plan to 295: about 110 more crafts, about 434g more after selling what you make."
+    local TAKEN = "Green recipes are in this plan."
+    local function open(planning)
+        local env = W.load("forever")
+        local Pathfinder = env.addon.Pathfinder
+        Pathfinder.greenOffers = { tailoring = { offer = { kind = "further", reaches = 295, points = 15, crafts = 110, copper = 4341820 } } }
+        function Pathfinder:SetGreen(key, answer)
+            env.answer = key .. " " .. answer
+            env.addon.CharStore:Profession(key).green = answer
+            self.greenOffers[key] = nil
+        end
+        if planning then env.window:OpenPlanning("tailoring") else env.window:Update(W.path()) end
+        return env
+    end
+    local function press(env, text)
+        local _, button = W.findButton(env.window, text)
+        assert(button, "no button " .. text)
+        env.ui.fire(button, "OnClick", "LeftButton")
+    end
+    for _, planning in ipairs({ false, true }) do
+        local p = planning and "planning: " or "live: "
+        local env = open(planning)
+        T.eq(p .. "the offer on top", W.rowTexts(env.window)[1], OFFER)
+        T.eq(p .. "its buttons", W.rowTexts(env.window)[3], "[Use green recipes] [No thanks]")
+        press(env, "Use green recipes")
+        T.eq(p .. "yes", env.answer, "tailoring yes")
+        T.check(p .. "planned again", planning and #env.planCalls > 1 or #env.recalcs == 1)
+        env.window:Refresh()
+        T.eq(p .. "in the plan", W.rowTexts(env.window)[1], TAKEN)
+        press(env, "Leave them out")
+        T.eq(p .. "taken back", env.answer, "tailoring no")
+        env.window:Refresh()
+        T.check(p .. "nothing after a no", W.findRow(env.window, "Green recipes") == nil)
+    end
+    local env = open()
+    env.addon.db.profile.includeGreenRecipes = true
+    env.window:Refresh()
+    T.check("with the option on: nothing", W.findRow(env.window, "Green recipes") == nil)
+    env.addon.CharStore:Profession("tailoring").green = "yes"
+    env.window:Refresh()
+    T.check("nor after a yes", W.findRow(env.window, "Green recipes") == nil)
+    env = open()
+    local path = W.path({ planFromOne = true })
+    env.window:Update(path)
+    T.check("not on a plan from skill 1", W.findRow(env.window, "Green recipes") == nil)
+
+    -- At the smallest and the default width nothing is cut.
+    for _, width in ipairs({ 460, 560 }) do
+        env = open()
+        env.window.frame:SetWidth(width)
+        env.window:Update(W.path({ currentSkill = 200, actualSkill = 200, steps = {}, gaps = { { from = 200, to = 300, reason = "cooldown",
+            items = { { itemId = 1, name = "Mooncloth", seconds = 342000 }, { itemId = 2, name = "Refined Deeprock Salt", seconds = 259200 } },
+            leftOut = { { recipe = W.CAPE, color = "orange", expectedSkillups = 1, seconds = 342000, itemId = 1, name = "Mooncloth" } } } } }))
+        local seen = 0
+        for _, row in ipairs(env.window.list.rows) do
+            local d = row.desc
+            if d.kind == "line" and (d.card or ""):find("^g") then
+                seen = seen + 1
+                local taken = row.text.width + (d.right and row.right:GetStringWidth() or 0)
+                T.check(width .. ": wraps in its room: " .. d.text, row.text.wordWrap and taken <= row.width, taken .. " of " .. row.width)
+            elseif d.kind == "actions" then
+                local used = 0
+                for i in ipairs(d.buttons) do used = used + row.buttons[i]:GetWidth() + 8 end
+                T.check(width .. ": the buttons fit", used <= row.width + 8, used .. " of " .. row.width)
+            end
+        end
+        T.eq(width .. ": the rows looked at", seen, 4)
+    end
+end)
+
 T.finish()

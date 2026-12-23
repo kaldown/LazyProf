@@ -97,6 +97,8 @@ Per view, under `== NN scene ==`:
 - `title:`, `status:`, `tab: <tab>  more options: <on|off>`.
 - `cost: <caption> | <amount> | <note>; <note>` per box of the cost, `cost note: <text>` per
   footnote.
+- `greens: offered` or `greens: in the plan`: the frame about green recipes above the plan, Crafts tab only; no line
+  without one. The walk never presses its buttons.
 - `next: <kind> | <text>`: the line before the list ("Before you craft: ..."), Crafts tab only.
 - `list: <title> | <right>`: the title over the list ("Your plan | 2 recipes, 59 crafts").
 - `frames: <count>`, then one line per frame of rows: `<n> <style> rows <first>-<last>`, and

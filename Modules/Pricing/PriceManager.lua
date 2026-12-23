@@ -456,14 +456,31 @@ function PriceManager:RunDiagnostic(lines)
         end
     end)
 
+    -- Is the data on long cooldowns there, and how many recipes of the
+    -- skills planned it keeps out of the plan (obtainable or not).
+    section("cooldowns", function()
+        local Cooldowns = LazyProf.Cooldowns
+        local count, bonus = 0, path.racialBonus or 0
+        for _, recipe in ipairs(path.planArgs and path.planArgs.recipes or {}) do
+            if (recipe.skillRequired or 0) < (path.targetSkill or 0)
+                    and recipe.skillRange and recipe.skillRange.gray + bonus > (path.currentSkill or 0)
+                    and Cooldowns:Of(recipe) then
+                count = count + 1
+            end
+        end
+        add(string.format("cooldowns: data %s, %d recipe%s left out in range",
+            Cooldowns:HasData() and "yes" or "no", count, count == 1 and "" or "s"))
+    end)
+
     -- Stretches the plan does not cover: why, which reagents have no price,
-    -- and the recipes that could cover the stretch.
+    -- the recipes that could cover the stretch, and what was left out for a
+    -- long cooldown (the materials, or a recipe with a cooldown of its own).
     section("gaps", function()
         for _, gap in ipairs(path.gaps or {}) do
             local line = string.format("gap %d-%d %s", math.floor(gap.from or 0), math.floor(gap.to or 0),
                 tostring(gap.reason or "no recipe"))
             local items = {}
-            for _, item in ipairs(gap.items or {}) do
+            for _, item in ipairs(gap.reason ~= "cooldown" and gap.items or {}) do
                 items[#items + 1] = tostring(item.itemId) .. " " .. tostring(item.name or ("item:" .. tostring(item.itemId)))
             end
             if #items > 0 then line = line .. ": " .. table.concat(items, ", ") end
@@ -473,6 +490,16 @@ function PriceManager:RunDiagnostic(lines)
                 candidates[#candidates + 1] = tostring(recipe.id) .. " " .. tostring(recipe.name or "?")
             end
             if #candidates > 0 then line = line .. " | candidates: " .. table.concat(candidates, ", ") end
+            local leftOut, seen = {}, {}
+            for _, entry in ipairs(gap.leftOut or {}) do
+                local what = entry.itemId and (entry.itemId .. " " .. tostring(entry.name))
+                    or ("recipe " .. tostring(entry.recipe.id) .. " " .. tostring(entry.name))
+                if not seen[what] then
+                    seen[what] = true
+                    leftOut[#leftOut + 1] = what
+                end
+            end
+            if #leftOut > 0 then line = line .. " | left out: " .. table.concat(leftOut, ", ") end
             add(line)
         end
     end)
