@@ -1133,8 +1133,8 @@ T.section("random worlds: the table is the sum", function()
         return from + seed % (to - from + 1)
     end
     local bad, seen = { sum = 0, text = 0, twice = 0, switch = 0, unused = 0, max = 0, red = 0, vendor = 0, atMax = 0,
-            total = 0, totalSum = 0, listed = 0 },
-        { single = 0, tables = 0, several = 0, orders = 0, behind = 0, lower = 0, none = 0 }
+            total = 0, totalSum = 0, listed = 0, steps = 0, tick = 0 },
+        { single = 0, tables = 0, several = 0, orders = 0, behind = 0, lower = 0, none = 0, ticks = 0, fetched = 0 }
     -- What is left with every needed unit at the max its row shows (a vendor's price, what an
     -- unbuyable one is counted at); nil when one shows none.
     local function LeftAtShown(panel, row, plan, priceOf)
@@ -1168,22 +1168,46 @@ T.section("random worlds: the table is the sum", function()
         if not panel.sum.atMax then seen.none = seen.none + 1 end
         if (panel.sum.atMax or nil) ~= LeftAtShown(panel, row, panel.plan, priceOf) then bad.atMax = bad.atMax + 1 end
     end
+    -- Where the units owned are, each somewhere or other.
+    local function Places(stock)
+        local breakdown = {}
+        for itemId = 1, 9 do
+            local left, where = stock[itemId] or 0, { alts = { ["Aa-PvP"] = {}, ["Bb-PvP"] = {} } }
+            local spots = { { where, "bags" }, { where, "bank" }, { where, "mail" }, { where, "auctions" }, { where, "guildBank" },
+                { where.alts["Aa-PvP"], "bags" }, { where.alts["Aa-PvP"], "mail" }, { where.alts["Bb-PvP"], "bank" } }
+            if Random(1, 3) == 1 then where.bags, left = left, 0 end
+            while left > 0 do
+                local spot, units = spots[Random(1, #spots)], Random(1, left)
+                spot[1][spot[2]] = (spot[1][spot[2]] or 0) + units
+                left = left - units
+            end
+            if stock[itemId] then breakdown[itemId] = where end
+        end
+        return breakdown
+    end
     -- The one total of an order: its counts, its money, and with nothing owned and makers of
     -- one what the items list.
     local function CheckTotal(picks, ways, sum, priceOf, stock, names)
-        local ctx = { priceOf = priceOf, stock = stock, nameOf = names, recipeName = tostring }
+        local ctx = { priceOf = priceOf, stock = stock, breakdown = Places(stock), nameOf = names, recipeName = tostring }
         local money, had = 0, {}
         for _, row in ipairs(V.Totals(picks, ways, sum, ctx)) do
             local item = sum.items[row.itemId]
             local lack = sum.lack[row.itemId] or 0
-            if had[row.itemId] or row.need ~= item.have + item.buy + lack or row.need == 0 or row.toBuy ~= item.buy then
+            if had[row.itemId] or row.need ~= item.need or row.need == 0 or row.toBuy ~= item.buy then
                 bad.total = bad.total + 1
             end
+            local where = ctx.breakdown[row.itemId]
+            local carried = math.min(where and where.bags or 0, item.have)
+            if row.need ~= carried + row.toGet + row.toBuy + lack + row.toMake then bad.steps = bad.steps + 1 end
+            local nothing = row.toGet == 0 and row.toBuy == 0 and lack == 0 and row.toMake == 0
+            if (row.colChecks[3] or false) ~= nothing or (row.cols[3] == "") ~= nothing then bad.tick = bad.tick + 1 end
+            if nothing then seen.ticks = seen.ticks + 1 end
+            if row.toGet > 0 then seen.fetched = seen.fetched + 1 end
             had[row.itemId] = true
             money = money + row.toBuy * (row.price or 0)
         end
         for itemId, item in pairs(sum.items) do
-            if item.buy > 0 and not had[itemId] then bad.total = bad.total + 1 end
+            if item.need > 0 and not had[itemId] then bad.total = bad.total + 1 end
         end
         if sum.stillToBuy and money ~= sum.stillToBuy then bad.totalSum = bad.totalSum + 1 end
 
@@ -1194,7 +1218,7 @@ T.section("random worlds: the table is the sum", function()
         end
         if not single then return end
         seen.single = seen.single + 1
-        ctx.stock = {}
+        ctx.stock, ctx.breakdown = {}, nil
         for _, row in ipairs(V.Totals(picks, ways, P.Sum(picks, ways, {}, priceOf), ctx)) do
             if P.Walk(picks, ways, {}).makes[row.itemId] == nil and row.need ~= listed[row.itemId] then
                 bad.listed = bad.listed + 1
@@ -1291,6 +1315,9 @@ T.section("random worlds: the table is the sum", function()
     T.eq("random: the total's counts are the walk's, each item once", bad.total, 0)
     T.eq("random: the total's money is still to buy", bad.totalSum, 0)
     T.eq("random: with nothing owned the total is what the items list", bad.listed, 0)
+    T.eq("random: what is in the bags and the steps are what is needed", bad.steps, 0)
+    T.eq("random: a tick exactly when nothing is left to do", bad.tick, 0)
+    T.check("random: enough ticks and places", seen.ticks > 200 and seen.fetched > 500, seen.ticks .. " " .. seen.fetched)
     T.check("random: enough of those", seen.single > 100, seen.single)
     T.check("random: enough was tried", seen.tables > 2500 and seen.several > 500 and seen.orders > 800
         and seen.behind > 1500 and seen.lower > 300 and seen.none > 20, seen.tables .. " " .. seen.several .. " "

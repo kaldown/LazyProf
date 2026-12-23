@@ -102,11 +102,13 @@ local function Lines(rows)
 end
 
 local PICTURE = table.concat({
-    "Thick Leather: 1040 | 103 | 937 | 3s 50c | 4s 80c",
-    "Wildvine: 140 | 0 | 140 | 28c | 38c",
-    "Thick Hide: 120 | 0 | 120 | 5s 68c | 7s 79c",
-    "Deeprock Salt: 120 | 18 | 102 | 2s 79c | 3s 82c" }, "\n")
-local MAXES = "4s 80c, 38c, 7s 79c, 3s 82c"
+    "Thick Leather: 1040 | 103 | buy 937 | 3s 50c | 4s 80c",
+    "Wildvine: 140 | 0 | buy 140 | 28c | 38c",
+    "Thick Hide: 120 | 0 | buy 120 | 5s 68c | 7s 79c",
+    "Deeprock Salt: 120 | 18 | buy 102 | 2s 79c | 3s 82c",
+    "Cured Thick Hide: 120 | 0 | make 120 | - | -" }, "\n")
+local COUNTS = "buy 937, buy 140, buy 120, buy 102, make 120"
+local MAXES = "4s 80c, 38c, 7s 79c, 3s 82c, -"
 local NO_SUM = "Vendor pays -; Reagents -; Profit -"
 
 T.section("50 leggings and 20 vests", function()
@@ -175,23 +177,24 @@ T.section("one total to buy", function()
     local order = Both()
     local data = Drawn(order, nil, boxed)
     T.eq("hides made", Lines(data.total.rows), table.concat({
-        "Thick Leather: 1040 | 103 | 937 | [3s 50c] | 4s 80c",
-        "Wildvine: 140 | 0 | 140 | [28c] | 38c",
-        "Thick Hide: 120 | 0 | 120 | [5s 68c] | 7s 79c",
-        "Deeprock Salt: 120 | 18 | 102 | [2s 79c] | 3s 82c" }, "\n"))
+        "Thick Leather: 1040 | 103 | buy 937 | [3s 50c] | 4s 80c",
+        "Wildvine: 140 | 0 | buy 140 | [28c] | 38c",
+        "Thick Hide: 120 | 0 | buy 120 | [5s 68c] | 7s 79c",
+        "Deeprock Salt: 120 | 18 | buy 102 | [2s 79c] | 3s 82c",
+        "Cured Thick Hide: 120 | 0 | make 120 | - | -" }, "\n"))
     T.eq("for whom", Tip(data.total.rows[1], 1), "Wild Leather Leggings: 800; Wild Leather Vest: 240")
     T.eq("who sets the max", Tip(data.total.rows[1], 5), "Set by Wild Leather Vest")
     local titles = {}
     for i, title in ipairs(data.total.titles) do titles[i] = title.text end
-    T.eq("titles", table.concat(titles, " ") .. " " .. data.total.titlesSorted, "Material Need Have Buy Price Max price max")
+    T.eq("titles", table.concat(titles, " ") .. " " .. data.total.titlesSorted, "Material Need Have To do Price Max price max")
     T.check("its layout", data.total.rows[1].layout == "total" and data.total.rows[1].priceCol == 4 and data.total.rows[1].goldCol == 5)
 
     order.ways = { [HIDE] = "buy" }
     data = Drawn(order, nil, boxed)
     T.eq("hides bought", Lines(data.total.rows), table.concat({
-        "Thick Leather: 1040 | 103 | 937 | [3s 50c] | 4s 80c",
-        "Wildvine: 140 | 0 | 140 | [28c] | 38c",
-        "Cured Thick Hide: 120 | 0 | 120 | [9s 90c] | 11s 62c" }, "\n"))
+        "Thick Leather: 1040 | 103 | buy 937 | [3s 50c] | 4s 80c",
+        "Wildvine: 140 | 0 | buy 140 | [28c] | 38c",
+        "Cured Thick Hide: 120 | 0 | buy 120 | [9s 90c] | 11s 62c" }, "\n"))
     T.check("the items follow", Lines(data.materials[1].rows):find("{BUY|Make}: 2 | 100", 1, true)
         and not Lines(data.materials[1].rows):find("Salt", 1, true))
     T.eq("too dear in red", Color(RowOf(Drawn(Both(), { prices = { [4304] = World.market(540) } }).total.rows,
@@ -200,9 +203,9 @@ T.section("one total to buy", function()
     -- some of what is made is owned
     data = Drawn(Both(), { stock = { [HIDE] = 110 } })
     T.eq("110 hides owned", Lines({ RowOf(data.total.rows, "Cured Thick Hide"), RowOf(data.total.rows, "Thick Hide") }),
-        "Cured Thick Hide: 110 | 110 | OK | 9s 90c | -\nThick Hide: 10 | 0 | 10 | 5s 68c | 7s 79c")
+        "Cured Thick Hide: 120 | 110 | make 10 | - | -\nThick Hide: 10 | 0 | buy 10 | 5s 68c | 7s 79c")
     T.eq("... for whom", Tip(RowOf(data.total.rows, "Cured Thick Hide"), 1),
-        "Wild Leather Leggings: 100; Wild Leather Vest: 10; The rest you make.")
+        "Wild Leather Leggings: 100; Wild Leather Vest: 20")
     T.eq("... and why fewer", Tip(RowOf(data.total.rows, "Thick Hide"), 1), "Wild Leather Vest: 10; " .. FEWER)
     T.check("... the items say what they take", Lines(data.materials[1].rows):find("  Thick Hide: 2 | 100", 1, true))
     data = Drawn(Both(), { stock = { [HIDE] = 120 } })
@@ -223,6 +226,97 @@ T.section("one total to buy", function()
     end
 end)
 
+T.section("what to do for each", function()
+    local LEATHER, NAME = 4304, { [4304] = "Thick Leather", [HIDE] = "Cured Thick Hide" }
+    local ORANGE, VIOLET, FETCH = "1 0.5 0", "0.8 0.65 1", BLUE
+    -- The row of an item with this much of it owned, and nothing else.
+    local function Row(itemId, owned, where)
+        local data = Drawn(Both(), { stock = { [itemId] = owned } }, { breakdown = where and { [itemId] = where } })
+        return RowOf(data.total.rows, NAME[itemId]), data
+    end
+    local function Cells(row) return (Lines({ row }):gsub("^.-: ", ""):gsub("^(.- | .- | .-) |.*$", "%1")) end
+    local function Leather(owned, where) return Cells(Row(LEATHER, owned, where)) end
+    local one = { bags = 1000, alts = { ["Bank Kaldown-PvP"] = { bags = 30, bank = 10 } } }
+    local two = { bags = 1000, alts = { ["Aa-PvP"] = { bags = 10 }, ["Bb-PvP"] = { mail = 30 } } }
+
+    T.eq("in the bank", Leather(1040, { bags = 1000, bank = 40 }), "1040 | 1040 | bank 40")
+    T.eq("enough in the bags, more in the bank", Leather(2000, { bags = 1040, bank = 960 }), "1040 | 2000 | OK")
+    T.eq("not known where", Leather(1040), "1040 | 1040 | OK")
+    T.eq("on an alt, wherever there", Leather(1040, one), "1040 | 1040 | alt 40(Bank Kaldown)")
+    T.eq("on two alts", Leather(1040, two), "1040 | 1040 | alt 40")
+    T.eq("the alt with the most first", Leather(1020, { bags = 1000, bank = 0,
+        alts = { ["Aa-PvP"] = { bags = 5 }, ["Bb-PvP"] = { mail = 15 } } }), "1040 | 1020 | buy 20(alt 20)")
+    T.eq("in his auctions", Leather(1040, { bags = 1000, auctions = 40 }), "1040 | 1040 | your auctions 40")
+    T.eq("in the guild bank", Leather(1040, { bags = 1000, guildBank = 40 }), "1040 | 1040 | guild bank 40")
+    T.eq("three steps", Leather(300, { bags = 100, bank = 150, mail = 50 }), "1040 | 300 | buy 740(bank 150, mail 50)")
+    T.eq("more than three", Leather(300, { bags = 100, bank = 50, mail = 50, guildBank = 50, auctions = 20,
+        alts = { ["Aa-PvP"] = { bags = 30 } } }), "1040 | 300 | buy 740(bank 50, mail 50 ...)")
+    T.eq("only as many as it takes", Leather(1500, { bags = 1000, bank = 30, mail = 470 }), "1040 | 1500 | bank 30(mail 10)")
+    local hides = Row(HIDE, 110, { bags = 100, bank = 10 })
+    T.eq("some there, the rest to make", Cells(hides), "120 | 110 | bank 10(make 10)")
+    local all, data = Row(HIDE, 120, { bags = 120 })
+    T.eq("all made already", Cells(all), "120 | 120 | OK")
+    T.eq("... and nothing to make them of", RowOf(data.total.rows, "Thick Hide"), nil)
+
+    local row = Row(LEATHER, 1030, { bags = 1000, bank = 10 })
+    T.eq("units nobody knows the place of count as in the bags", Cells(row) .. ", " .. row.toGet, "1040 | 1030 | buy 10(bank 10), 10")
+    T.eq("the numbers", hides.need .. " " .. hides.have .. " " .. hides.toBuy .. " " .. hides.toGet .. " " .. hides.toMake
+        .. " " .. tostring(hides.price) .. " " .. tostring(hides.max), "120 110 0 10 10 nil nil")
+    T.eq("only made: no price in white or gold", Color(hides.colColors[4]) .. ", " .. Color(hides.colColors[5]), "0.7 0.7 0.7, 0.7 0.7 0.7")
+    T.eq("fetch is blue", Color(hides.colColors[3]), FETCH)
+    T.eq("a second step in its own colour", hides.colSubs[3], "|cffcca6ffmake 10|r")
+    T.eq("one step: the small line keeps its grey", Row(LEATHER, 1040, one).colSubs[3], "Bank Kaldown")
+    T.eq("buy is white", Color(Row(LEATHER, 0).colColors[3]), WHITE)
+    T.eq("make is violet", Color(Row(HIDE, 0).colColors[3]), VIOLET)
+
+    local BAGS = "Only what is in your bags can be crafted with."
+    local function Said(...) return Tip(Row(...), 3) end
+    T.eq("said: bank", Said(LEATHER, 1040, { bags = 1000, bank = 40 }), "Take 40 from your bank.; " .. BAGS)
+    T.eq("said: alts", Said(LEATHER, 1040, two), "Get 30 from Bb.; Get 10 from Aa.; " .. BAGS)
+    T.eq("said: everything", Said(LEATHER, 300, { bags = 100, bank = 50, mail = 50, guildBank = 50, auctions = 20,
+        alts = { ["Aa-PvP"] = { bags = 30 } } }), "Buy 740.; Take 50 from your bank.; Take 50 out of your mail.; "
+        .. "Take 50 from the guild bank.; Get 30 from Aa.; Cancel your own auctions: 20.; " .. BAGS)
+    T.eq("said: make", Said(HIDE, 0), "Make 120 yourself: 120 crafts.; One craft takes 1 x Thick Hide, 1 x Deeprock Salt.")
+    T.eq("said: a tick", Said(LEATHER, 1040), "All of it is in your bags.")
+    local order = Both()
+    for _, pick in ipairs(order.picks) do pick.plan.nodes[3].make.needs = { "Tanning Rack" } end
+    T.eq("said: where to make it", Tip(RowOf(Drawn(order).total.rows, "Cured Thick Hide"), 3),
+        "Make 120 yourself: 120 crafts.; One craft takes 1 x Thick Hide, 1 x Deeprock Salt.; Needs Tanning Rack.")
+    T.eq("said: the title", table.concat(data.total.titles[4].tooltip, "; "), "What is left to do for it.; A tick: all of it is in your bags.")
+
+    -- a maker that gives three
+    local maker = World.recipe(901, 900, 3, { { LEATHER, 1 } }, { name = "Maker" })
+    local user = World.recipe(902, 8212, 1, { { 900, 1 } }, { name = "User" })
+    local world = { recipes = { maker, user }, judge = { 902 }, stock = {}, names = { [900] = "Part" } }
+    local _, rows = World.state(world)
+    local function Parts(n) return RowOf(Drawn(OrderOf(rows, { [900] = "make" }, { 902, n }), world).total.rows, "Part") end
+    T.eq("whole crafts", Cells(Parts(6)) .. "; " .. Cells(Parts(5)) .. "; " .. Cells(Parts(3)) .. "; " .. Cells(Parts(1)),
+        "6 | 0 | make 6(2 crafts); 5 | 0 | make 5(2 crafts); 3 | 0 | make 3(1 craft); 1 | 0 | make 1(1 craft)")
+    T.eq("said: one craft", Tip(Parts(3), 3), "Make 3 yourself: 1 craft.; One craft takes 1 x Thick Leather.")
+
+    -- something nobody sells
+    world = { recipes = { World.recipe(1, 90, 1, { { 60, 2 } }) }, judge = { 1 }, stock = { [60] = 3 },
+        facts = { [90] = { sell = 5000, bind = 0 }, [60] = { sell = 40, bind = 1 } }, names = { [60] = "Soul" } }
+    _, rows = World.state(world)
+    local soul = Drawn(OrderOf(rows, {}, { 1, 4 }), world, { breakdown = { [60] = { bags = 1, bank = 2 } } }).total.rows[1]
+    T.eq("missing", Lines({ soul }) .. " " .. Color(soul.colColors[3]), "Soul: 8 | 3 | missing 5(bank 2) | - | - " .. ORANGE)
+    T.eq("said: missing", Tip(soul, 3), "Missing 5: it cannot be bought.; Take 2 from your bank.; " .. BAGS)
+end)
+
+T.section("what is made stands in the order to craft in", function()
+    local frame = World.recipe(904, 950, 1, { { HIDE, 2 } }, { name = "Frame" })
+    local case = World.recipe(905, 8301, 1, { { 950, 1 } }, { name = "Case" })
+    local world = { recipes = { frame, case }, judge = { 905 }, stock = {}, facts = { [8301] = { sell = 9000, bind = 0 } },
+        prices = { [HIDE] = World.market(5000) }, names = { [950] = "Frame" } }
+    local _, rows = World.state(world)
+    local names = {}
+    for i, row in ipairs(Drawn(OrderOf(rows, { [950] = "make" }, { 905, 5 }), world).total.rows) do
+        names[i] = row.text .. " " .. row.cols[3]
+    end
+    T.eq("the hides before the frames", table.concat(names, ", "),
+        "Thick Hide buy 10, Deeprock Salt buy 10, Cured Thick Hide make 10, Frame make 5")
+end)
+
 T.section("why the total needs fewer than the items list", function()
     -- a case takes a frame, a frame two hides: both can be made, some of each is owned
     local frame = World.recipe(904, 950, 1, { { HIDE, 2 } }, { name = "Frame" })
@@ -235,9 +329,9 @@ T.section("why the total needs fewer than the items list", function()
         world.stock = { [950] = frames, [HIDE] = owned }
         return Tip(RowOf(Drawn(order, world).total.rows, "Cured Thick Hide"), 1)
     end
-    T.eq("the rest is made", hides(0, 30), "Wild Leather Leggings: 20; Case: 10; The rest you make.")
+    T.eq("some of it is made", hides(0, 30), "Wild Leather Leggings: 20; Case: 40")
     T.eq("none is made: half the frames are there", hides(10, 100), "Wild Leather Leggings: 20; Case: 20; " .. FEWER)
-    T.eq("both", hides(10, 30), "Wild Leather Leggings: 20; Case: 10; You make 10 more.; " .. FEWER)
+    T.eq("both", hides(10, 30), "Wild Leather Leggings: 20; Case: 20; " .. FEWER)
 end)
 
 T.section("one item, used itself and as a material", function()
@@ -261,7 +355,7 @@ T.section("an item that keeps its own way", function()
     T.check("the vest makes it all the same", Lines(data.materials[2].rows):find("Cured Thick Hide: 1 | 20 | 9s 90c(make 8s 47c)\n  Thick Hide: 1 | 20", 1, true),
         Lines(data.materials[2].rows))
     T.check("the leggings buy it", Lines(data.materials[1].rows):find("{BUY|Make}: 2 | 100", 1, true))
-    T.eq("the total has both", RowOf(data.total.rows, "Cured Thick Hide").need .. " " .. RowOf(data.total.rows, "Thick Hide").need, "100 20")
+    T.eq("the total has both", RowOf(data.total.rows, "Cured Thick Hide").need .. " " .. RowOf(data.total.rows, "Thick Hide").need, "120 20")
 end)
 
 T.section("one item makes it, the other buys it", function()
@@ -274,17 +368,17 @@ T.section("one item makes it, the other buys it", function()
     T.check("the vest buys it", Lines(data.materials[2].rows):find("{BUY|Make}: 1 | 20 | 9s 90c(make 8s 47c)", 1, true)
         and #data.materials[2].rows == 3, Lines(data.materials[2].rows))
     T.eq("the total: 20 ready, materials for 100", Lines(data.total.rows), table.concat({
-        "Thick Leather: 1040 | 103 | 937 | 3s 50c | 4s 80c",
-        "Wildvine: 140 | 0 | 140 | 28c | 38c",
-        "Cured Thick Hide: 20 | 0 | 20 | 9s 90c | 11s 62c",
-        "Thick Hide: 100 | 0 | 100 | 5s 68c | 8s 17c",
-        "Deeprock Salt: 100 | 18 | 82 | 2s 79c | 4s 1c" }, "\n"))
+        "Thick Leather: 1040 | 103 | buy 937 | 3s 50c | 4s 80c",
+        "Wildvine: 140 | 0 | buy 140 | 28c | 38c",
+        "Cured Thick Hide: 120 | 0 | buy 20(make 100) | 9s 90c | 11s 62c",
+        "Thick Hide: 100 | 0 | buy 100 | 5s 68c | 8s 17c",
+        "Deeprock Salt: 100 | 18 | buy 82 | 2s 79c | 4s 1c" }, "\n"))
     -- between all made (46g 95s 60c) and all bought: 20 hides at 1s 43c more
     T.eq("the sums", BoxText(data.cost), "Vendor pays 73g 92s 90c; Reagents 47g 24s 20c (to buy 43g 13s 48c); "
         .. "Profit 26g 68s 70c (at max prices " .. LazyProf.ProfitReport.Money(data.sum.atMax) .. ")")
     order.picks[1].ways, order.picks[2].ways = { [HIDE] = "buy" }, { [HIDE] = "make" }
     data = Drawn(order)
-    T.eq("the other way round", RowOf(data.total.rows, "Cured Thick Hide").need .. " " .. RowOf(data.total.rows, "Thick Hide").need, "100 20")
+    T.eq("the other way round", RowOf(data.total.rows, "Cured Thick Hide").need .. " " .. RowOf(data.total.rows, "Thick Hide").need, "120 20")
     -- the merchant panel buys the same
     local salt = {}
     for i, row in ipairs(OV.MerchantRows(order, select(3, Drawn(order, { prices = { [8150] = World.fixed(279) } })))) do
@@ -299,7 +393,7 @@ T.section("auction goods first, then a vendor's", function()
     local data = Drawn(OrderOf(rows, { [HIDE] = "make" }, { LEGGINGS, 50 }), world)
     local names = {}
     for i, row in ipairs(data.total.rows) do names[i] = row.text .. " " .. (row.cols[5] == "vendor" and "v" or "a") end
-    T.eq("the vendor's last", table.concat(names, ", "), "Thick Leather a, Thick Hide a, Deeprock Salt a, Wildvine v")
+    T.eq("the vendor's after them, what is made last", table.concat(names, ", "), "Thick Leather a, Thick Hide a, Deeprock Salt a, Wildvine v, Cured Thick Hide a")
     T.eq("in the item as the recipe has them", data.materials[1].rows[2].text, "Wildvine")
 end)
 
@@ -308,7 +402,7 @@ T.section("the total of something nobody sells", function()
         prices = { [51] = World.market(1000) }, facts = { [90] = { sell = 5000, bind = 0 }, [60] = { sell = 40, bind = 1 } },
         names = { [51] = "Hide", [60] = "Soul" } }
     local _, rows = World.state(world)
-    T.eq("short: no number to buy", Lines({ Drawn(OrderOf(rows, {}, { 1, 4 }), world).total.rows[2] }), "Soul: 8 | 3 | - | - | -")
+    T.eq("short: how many are missing", Lines({ Drawn(OrderOf(rows, {}, { 1, 4 }), world).total.rows[2] }), "Soul: 8 | 3 | missing 5 | - | -")
     T.eq("enough: a tick", Lines({ Drawn(OrderOf(rows, {}, { 1, 1 }), world).total.rows[2] }), "Soul: 2 | 3 | OK | - | -")
 end)
 
@@ -368,7 +462,7 @@ T.section("recipes that cannot be costed", function()
         .. "Wild Leather Vest x20 !recipe changed: update it on the Profit tab, or remove it")
     T.eq("maker changed: no sum", BoxText(data.cost), NO_SUM)
     T.eq("maker changed: counts and max prices of the plans saved", Column(data.total.rows, 3) .. "; " .. Column(data.total.rows, 5),
-        "937, 140, 120, 102; " .. MAXES)
+        COUNTS .. "; " .. MAXES)
 
     -- a cooldown noted after they were added, and no hide to buy
     hide = World.recipe(10482, HIDE, 1, { { 8171, 1 }, { 8150, 1 } }, { name = "Cured Thick Hide", cooldown = true })
@@ -378,12 +472,12 @@ T.section("recipes that cannot be costed", function()
         .. "Wild Leather Vest x20 !recipe changed: update it on the Profit tab, or remove it")
     T.eq("maker on a cooldown: no sum", BoxText(data.cost), NO_SUM)
     T.eq("maker on a cooldown: counts and max prices of the plans saved", Column(data.total.rows, 3) .. "; "
-        .. Column(data.total.rows, 5), "937, 140, 120, 102; " .. MAXES)
+        .. Column(data.total.rows, 5), COUNTS .. "; " .. MAXES)
 
     data = Drawn(Both(), { prices = { [8153] = false } })
     T.eq("no price: every recipe that needs it", data.picks[1].sub .. ", " .. data.picks[2].sub,
         "no price for Wildvine, no price for Wildvine")
-    T.eq("no price: the row", data.total.rows[2].cols[3] .. " " .. data.total.rows[2].cols[4] .. " " .. data.total.rows[2].cols[5], "140 no price 38c")
+    T.eq("no price: the row", data.total.rows[2].cols[3] .. " " .. data.total.rows[2].cols[4] .. " " .. data.total.rows[2].cols[5], "buy 140 no price 38c")
     T.eq("no price: no sum", BoxText(data.cost), NO_SUM)
     data = Drawn(Both(), { facts = { [8153] = false } })
     T.eq("loading", data.picks[1].sub .. ", " .. data.total.rows[2].cols[4], "loading, loading")
@@ -484,13 +578,13 @@ T.section("a recipe that keeps its own way", function()
     order.picks[2].plan.nodes[3].offer.make = false
     local data = Drawn(order)
     T.eq("made for one, bought for the other", Lines(data.total.rows), table.concat({
-        "Thick Leather: 1040 | 103 | 937 | 3s 50c | 4s 80c",
-        "Wildvine: 140 | 0 | 140 | 28c | 38c",
-        "Cured Thick Hide: 20 | 0 | 20 | 9s 90c | 11s 62c",
-        "Thick Hide: 100 | 0 | 100 | 5s 68c | 8s 17c",
-        "Deeprock Salt: 100 | 18 | 82 | 2s 79c | 4s 1c" }, "\n"))
+        "Thick Leather: 1040 | 103 | buy 937 | 3s 50c | 4s 80c",
+        "Wildvine: 140 | 0 | buy 140 | 28c | 38c",
+        "Cured Thick Hide: 120 | 0 | buy 20(make 100) | 9s 90c | 11s 62c",
+        "Thick Hide: 100 | 0 | buy 100 | 5s 68c | 8s 17c",
+        "Deeprock Salt: 100 | 18 | buy 82 | 2s 79c | 4s 1c" }, "\n"))
     T.eq("for whom", Tip(data.total.rows[3], 1),
-        "Wild Leather Vest: 20; The rest you make.")
+        "Wild Leather Leggings: 100; Wild Leather Vest: 20")
     local total = 0
     for _, row in ipairs(data.total.rows) do total = total + row.toBuy * row.price end
     T.eq("the sums agree", total, data.sum.stillToBuy)
@@ -610,7 +704,7 @@ T.section("at the merchant", function()
     local dear = { prices = { [8153] = World.fixed(600) } }
     local vine = RowOf(Drawn(Both(), dear).total.rows, "Wildvine")
     T.eq("above its max: in the table, red", vine.cols[3] .. " " .. vine.cols[4] .. " " .. vine.cols[5] .. " "
-        .. Color(vine.colColors[4]), "140 6s 38c " .. RED)
+        .. Color(vine.colColors[4]), "buy 140 6s 38c " .. RED)
     T.eq("above its max: not at the merchant", Rows(Both(), dear), "")
     T.eq("at its max", Rows(Both(), { prices = { [8153] = World.fixed(38) } }), "8153 Wildvine 140")
     T.eq("under its max", Rows(Both(), { prices = { [8153] = World.fixed(30) } }), "8153 Wildvine 140")

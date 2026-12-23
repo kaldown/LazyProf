@@ -104,14 +104,18 @@
 --       owned are NOT taken off, so nothing is said of what to buy: no box, no red.
 --   V.MaterialTitles(n) -> columns
 --   V.Totals(picks, ways, sum, ctx) -> rows   the one total of an order; sum as for
---       V.Reagents. `cols` rows of layout "total", one for each item that is got: bought,
---       or taken from the stock. What is only made has none, its materials have. Cells
---       Need, Have, Buy, Price, Max price; numbers need, have, toBuy, price, max;
---       priceCol = 4, place. need = units taken from the stock + to buy + lacking, so of a
---       made item the owned ones only. The Need cell's tooltip says for which recipes, and
---       why they are fewer than V.Materials lists.
---       First what the auction house has, then a vendor's, then what cannot be bought.
---       Buy, Price and Max price as in V.Reagents, without the "make" line.
+--       V.Reagents. `cols` rows of layout "total", one for each item that is needed, also
+--       for one that is only made. Cells Need, Have, To do, Price, Max price; priceCol = 4,
+--       place; numbers need (all units, those to make included), have, toBuy, toGet (owned,
+--       not in the bags), toMake, price, max. The Need cell's tooltip says for which
+--       recipes, and why the units are fewer than V.Materials lists.
+--       To do: the steps left - buy, missing, fetch, make -, the first in the cell and the
+--       next two under it, all of them as sentences in its tooltip; a tick alone when every
+--       unit is in the bags. Without ctx.breakdown what is owned counts as in the bags.
+--       First what the auction house has, then a vendor's, then what cannot be bought, then
+--       what is only made, a material before what is made from it.
+--       Price and Max price as in V.Reagents, without the "make" line; "-" for what is only
+--       made.
 --   V.TotalTitles(scan) -> columns, sortedKey
 --   V.Panel(state, row, ui) -> panel                 the chosen recipe
 --       ui = { n, ways = { [itemId] = way }, order, priceOf, houseKey, icon, names, onWay,
@@ -141,6 +145,7 @@ local WHITE = { 1, 1, 1 }
 local PALE = { 1, 0.85, 0.45 }
 local RED = { 1, 0.3, 0.3 }
 local BLUE = { 0.45, 0.75, 1 }
+local VIOLET = { 0.8, 0.65, 1 }
 local ORANGE_CODE = "|cffff8000"
 local GREEN_CODE = "|cff66ff66"
 
@@ -1131,7 +1136,9 @@ function V.TotalTitles(scan)
     return {
         { key = "name", text = "Material" },
         { key = "need", text = "Need", tooltip = { "For all items together.", "What you have is counted in." } },
-        { key = "have", text = "Have" }, { key = "buy", text = "Buy" }, order[4], order[5],
+        { key = "have", text = "Have" },
+        { key = "todo", text = "To do", tooltip = { "What is left to do for it.", "A tick: all of it is in your bags." } },
+        order[4], order[5],
     }, "max"
 end
 
@@ -1149,19 +1156,143 @@ local function GotAndMade(picks, ways)
 end
 
 -- Whose the units needed are, as tooltip lines, and why they are fewer than the items'
--- tables add up to (`listed`): `made` of them the order makes, and those of what is owned
--- or left over already are not needed at all.
-local function NeedLines(itemId, need, listed, made, picks, sum, ctx)
+-- tables add up to (`listed`): the materials of what is owned or left over already are not
+-- needed at all.
+local function NeedLines(itemId, need, listed, picks, sum, ctx)
     local lines = {}
     for i, pick in ipairs(picks) do
         local units = sum.uses[itemId] and sum.uses[itemId][i] or 0
         if units > 0 then lines[#lines + 1] = { ctx.recipeName(pick.plan.id) .. ": " .. units } end
     end
-    local function Add(text) lines[#lines + 1] = { text, GREY[1], GREY[2], GREY[3] } end
-    local fewer = listed > need + made
-    if made > 0 then Add(fewer and "You make " .. made .. " more." or "The rest you make.") end
-    if fewer then Add("Fewer than listed above: some of what it makes is there already.") end
+    if listed > need then
+        lines[#lines + 1] = { "Fewer than listed above: some of what it makes is there already.", GREY[1], GREY[2], GREY[3] }
+    end
     return lines
+end
+
+-- Where units are fetched from, in this order; the alts come after these, his own auctions last.
+local FETCH = {
+    { "bank", "bank", "Take %d from your bank." },
+    { "mail", "mail", "Take %d out of your mail." },
+    { "guildBank", "guild bank", "Take %d from the guild bank." },
+}
+
+-- The alts that have some of an item, the one with the most first.
+local function AltsWith(where)
+    local alts = {}
+    for name, has in pairs(where.alts or {}) do
+        local units = 0
+        for _, source in ipairs(SOURCES) do units = units + (has[source[1]] or 0) end
+        if units > 0 then alts[#alts + 1] = { name = name, units = units } end
+    end
+    table.sort(alts, function(a, b)
+        if a.units ~= b.units then return a.units > b.units end
+        return a.name < b.name
+    end)
+    return alts
+end
+
+-- The steps that bring `units` owned ones into the bags, and how many units they bring.
+-- where: the item's places; what they do not account for counts as in the bags.
+local function Fetch(units, where)
+    local steps, toGet = {}, 0
+    if not where then return steps, toGet end
+    local left = math.max(0, units - (where.bags or 0))
+    local function Take(there)
+        local taken = math.min(left, there or 0)
+        left, toGet = left - taken, toGet + taken
+        return taken
+    end
+    local function Add(name, count, lines, sub)
+        steps[#steps + 1] = { text = name .. " " .. count, color = BLUE, lines = lines, sub = sub }
+    end
+
+    for _, place in ipairs(FETCH) do
+        local count = Take(where[place[1]])
+        if count > 0 then Add(place[2], count, { place[3]:format(count) }) end
+    end
+    local fromAlts, lines, lastName = 0, {}, nil
+    for _, alt in ipairs(AltsWith(where)) do
+        local count = Take(alt.units)
+        if count > 0 then
+            lastName = alt.name:match("^[^-]+") or alt.name   -- (without the realm)
+            fromAlts = fromAlts + count
+            lines[#lines + 1] = ("Get %d from %s."):format(count, lastName)
+        end
+    end
+    if fromAlts > 0 then Add("alt", fromAlts, lines, #lines == 1 and lastName or nil) end
+    local listed = Take(where.auctions)
+    if listed > 0 then Add("your auctions", listed, { ("Cancel your own auctions: %d."):format(listed) }) end
+
+    if #steps > 0 then
+        table.insert(steps[#steps].lines, "Only what is in your bags can be crafted with.")
+    end
+    return steps, toGet
+end
+
+-- The step of making `units`: make = the walk's crafts of the item, node = one that is made.
+local function MakeStep(units, make, node, ctx)
+    local crafts, parts = Plural(make.crafts, "craft", "crafts"), {}
+    for i, part in ipairs(node.make.parts) do parts[i] = part.n .. " x " .. ctx.nameOf(part.item) end
+    local lines = { ("Make %d yourself: %s."):format(units, crafts), "One craft takes " .. table.concat(parts, ", ") .. "." }
+    if node.make.needs then lines[3] = "Needs " .. table.concat(node.make.needs, ", ") .. "." end
+    -- (A craft that gives several: how many crafts it takes is not the number of units.)
+    return { text = "make " .. units, color = VIOLET, lines = lines, sub = make.units ~= make.crafts and crafts or nil }
+end
+
+local function Colored(text, color)
+    local function Byte(share) return math.floor(share * 255 + 0.5) end
+    return ("|cff%02x%02x%02x%s|r"):format(Byte(color[1]), Byte(color[2]), Byte(color[3]), text)
+end
+
+-- The To do cell: what is left to do until all units needed are there. node: one that is
+-- made, nil when none is.
+local function ToDo(desc, itemId, item, lack, make, node, ctx)
+    local steps = {}
+    if item.buy > 0 then
+        steps[1] = { text = "buy " .. item.buy, color = WHITE, lines = { "Buy " .. item.buy .. "." } }
+    end
+    if lack > 0 then
+        steps[#steps + 1] = { text = "missing " .. lack, color = ORANGE, lines = { "Missing " .. lack .. ": it cannot be bought." } }
+    end
+    local fetches, toGet = Fetch(item.have, ctx.breakdown and ctx.breakdown[itemId])
+    for _, step in ipairs(fetches) do steps[#steps + 1] = step end
+    local toMake = item.need - item.have - item.buy - lack
+    if toMake > 0 then steps[#steps + 1] = MakeStep(toMake, make, node, ctx) end
+    desc.toBuy, desc.toGet, desc.toMake = item.buy, toGet, toMake
+
+    if #steps == 0 then
+        desc.cols[3], desc.colChecks[3] = "", true
+        desc.colButtons[3] = { tooltip = { { "All of it is in your bags." } } }
+        return
+    end
+    desc.cols[3], desc.colColors[3], desc.colSubs[3] = steps[1].text, steps[1].color, steps[1].sub
+    if #steps > 1 then
+        local more = Colored(steps[2].text, steps[2].color)
+        if steps[3] then more = more .. ", " .. Colored(steps[3].text, steps[3].color) end
+        desc.colSubs[3] = more .. (#steps > 3 and " ..." or "")
+    end
+    local lines = {}
+    for _, step in ipairs(steps) do
+        for _, line in ipairs(step.lines) do lines[#lines + 1] = { line } end
+    end
+    desc.colButtons[3] = { tooltip = lines }
+end
+
+-- The place of each made item in the order to craft in: its materials come before it.
+local function CraftOrder(made, order)
+    local places, count, seen = {}, 0, {}
+    local function Go(itemId)
+        if seen[itemId] or not made[itemId] then return end
+        seen[itemId] = true
+        for _, node in ipairs(made[itemId]) do
+            for _, part in ipairs(node.make.parts) do Go(part.item) end
+        end
+        count = count + 1
+        places[itemId] = count
+    end
+    for _, itemId in ipairs(order) do Go(itemId) end
+    return places
 end
 
 function V.Totals(picks, ways, sum, ctx)
@@ -1172,43 +1303,44 @@ function V.Totals(picks, ways, sum, ctx)
         EachMaterial(pick, ways, function(node, _, _, _, all) listed[node.item] = (listed[node.item] or 0) + all end)
     end
 
-    local classes = { {}, {}, {} }   -- the auction house's, a vendor's, what cannot be bought
+    -- the auction house's, a vendor's, what cannot be bought, what is only made
+    local classes = { {}, {}, {}, {} }
     for _, itemId in ipairs(sum.order) do
         local item, lack = sum.items[itemId], sum.lack[itemId] or 0
-        local need = item.have + item.buy + lack
+        local need, onlyMade = item.need, not got[itemId]
         if need > 0 then
             local place = { item = itemId, nodes = got[itemId] or made[itemId] or {}, depth = 0, parts = {} }
             local bound, vendor = AnyNode(place, IsBound), AnyNode(place, function(node) return node.vendor end)
             local have = ctx.stock and ctx.stock[itemId] or 0
             local desc = TableRow("total", itemId, ctx, { place = tostring(itemId), priceCol = 4, goldCol = 5, noMake = true,
-                need = need, have = have, toBuy = item.buy })
-            desc.cols[1], desc.cols[2], desc.cols[3] = tostring(need), tostring(have), ""
-            desc.colButtons[1] = { tooltip = NeedLines(itemId, need, listed[itemId] or 0, item.need - need, picks, sum, ctx) }
+                need = need, have = have })
+            desc.cols[1], desc.cols[2] = tostring(need), tostring(have)
+            desc.colButtons[1] = { tooltip = NeedLines(itemId, need, listed[itemId] or 0, picks, sum, ctx) }
             local where = have > 0 and WhereLines(ctx.breakdown and ctx.breakdown[itemId])
             if where then desc.colButtons[2] = { tooltip = where } end
-            if lack > 0 then
-                desc.cols[3], desc.colColors[3] = "-", ORANGE
-            elseif item.buy > 0 then
-                desc.cols[3] = tostring(item.buy)
-            else
-                desc.colChecks[3] = true
-            end
+            ToDo(desc, itemId, item, lack, sum.makes[itemId], made[itemId] and made[itemId][1], ctx)
 
-            local entry, _, kind = not bound and maxes[itemId] or nil, ctx.priceOf(itemId)
+            local entry, _, kind = not (bound or onlyMade) and maxes[itemId] or nil, ctx.priceOf(itemId)
             local max = entry and entry.max
             desc.max = max
             if max then
                 desc.cols[5], desc.colColors[5] = Money(max), GOLD
                 if #picks > 1 then desc.colButtons[5] = { tooltip = { { "Set by " .. ctx.recipeName(entry.by) } } } end
             else
-                desc.cols[5] = not entry and got[itemId] and vendor and kind == "fixed" and "vendor" or "-"
+                desc.cols[5] = not entry and not onlyMade and vendor and kind == "fixed" and "vendor" or "-"
                 desc.colColors[5] = GREY
             end
-            PutPrice(desc, place, ways, ctx, item.buy, max, false)
-            local class = classes[bound and 3 or vendor and got[itemId] and 2 or 1]
+            if onlyMade then
+                desc.cols[4], desc.colColors[4] = "-", GREY
+            else
+                PutPrice(desc, place, ways, ctx, item.buy, max, false)
+            end
+            local class = classes[onlyMade and 4 or bound and 3 or vendor and 2 or 1]
             class[#class + 1] = desc
         end
     end
+    local places = CraftOrder(made, sum.order)
+    table.sort(classes[4], function(a, b) return places[a.itemId] < places[b.itemId] end)
     local rows = {}
     for _, class in ipairs(classes) do for _, desc in ipairs(class) do rows[#rows + 1] = desc end end
     return rows

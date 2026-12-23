@@ -70,8 +70,8 @@
 -- units first (one stock for all), then what an earlier craft of the same maker left over,
 -- then whole crafts of the maker. `makes`: crafts of the maker, the units they give and
 -- those nobody uses. `short`: items that cannot be bought and are not owned, `lack` how
--- many of each. `order`: every item of `items`, as they come up. `uses[itemId][i]`: what the
--- i-th pick gets of an item, from the stock or from outside, so not what it makes.
+-- many of each. `order`: every item of `items`, as they come up. `uses[itemId][i]`: all
+-- units the i-th pick needs of an item, those to make included.
 -- P.Maxes: the lowest max among the places an item is bought at with these ways, and the
 -- recipe that sets it. A place without a max leaves the item without one. Places that buy
 -- from a vendor set nothing, and neither do the materials of a way that is not taken.
@@ -260,10 +260,9 @@ local function Take(state, node, units)
     item.need, item.have = item.need + units, item.have + owned
     local left = units - owned
     local way = state.wayOf(node)
-    local got = way == "make" and owned or units
-    if got > 0 then
+    if units > 0 then
         local uses = walk.uses[itemId]
-        uses[state.pick] = (uses[state.pick] or 0) + got
+        uses[state.pick] = (uses[state.pick] or 0) + units
     end
     if left == 0 then return end
 

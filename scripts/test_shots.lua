@@ -1056,7 +1056,7 @@ T.section("the new Profit scenes: what each one shows", function()
         and order:find("\norder sum: Reagents | ", 1, true) ~= nil and order:find("\norder sum: Profit | ", 1, true) ~= nil, order)
     T.check("a recipe of the order", order:find("| Wild Leather Leggings | x1 | Each: cost ", 1, true) ~= nil, order)
     T.check("the table's titles, the scan under Price",
-        order:find("| Material | Need | Have | Buy | Price (no scan) | Max price (each)\n", 1, true) ~= nil, order)
+        order:find("| Material | Need | Have | To do | Price (no scan) | Max price (each)\n", 1, true) ~= nil, order)
     T.check("a reagent of the total: six cells",
         order:find("cols h=%d+ | item 4304 | 28 | %d+ | [%w ]+ | %[4s 99c%][^|\n]* | [^|\n]+\n") ~= nil, order)
     T.check("the item's own table", order:find("| Material | for 1 | for 1 | Price\n", 1, true) ~= nil

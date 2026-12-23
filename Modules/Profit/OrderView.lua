@@ -37,7 +37,7 @@
 --         materials     of the i-th pick { titles, rows }: what it is made of, for one
 --                       craft and for all of its crafts (V.MaterialTitles, V.Materials)
 --         total         { titles, titlesSorted, rows }: the one table of what the whole order
---                       needs, has and still buys (V.TotalTitles, V.Totals)
+--                       needs, has and leaves to do (V.TotalTitles, V.Totals)
 --         sum           P.Sum over the whole order
 --   OV.MerchantRows(order, ctx) -> { { itemId, name, toBuy }, ... }
 --       what the order still has to buy and a vendor's price counts for, in the order the

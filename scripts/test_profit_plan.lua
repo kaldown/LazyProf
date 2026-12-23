@@ -360,6 +360,16 @@ T.section("a maker of two", function()
     T.eq("yield: what one recipe leaves over the next uses", MakeText(P.Walk({ pick, pick }, {}, {}).makes), "50=1/2/0")
 end)
 
+T.section("whose the units are", function()
+    local part = { item = 51, n = 2, way = "buy", max = 100 }
+    local function Using(n)
+        return { plan = { nodes = { { item = 50, n = 1, way = "make", make = { id = 7, q = 1, parts = { part } } } } }, n = n }
+    end
+    local uses = P.Walk({ Using(4), Using(3) }, {}, { [50] = 5 }).uses
+    T.eq("uses: all a recipe needs, those to make included", uses[50][1] .. " " .. uses[50][2], "4 3")
+    T.eq("uses: of the materials what is still to make takes", tostring(uses[51][1]) .. " " .. uses[51][2], "nil 4")
+end)
+
 T.section("one item made in two manners", function()
     -- Two recipes each use one 50, which makers give two at a time.
     local function Using(id, makerId, part)
