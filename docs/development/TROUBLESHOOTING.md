@@ -450,7 +450,7 @@ for the first click on an item whose data the game has not loaded yet. An enchan
 
 **The order (Shopping tab):** the recipes you added, each with its number, `-`, `+` and `Remove`,
 the three boxes for all of them together, under each recipe the table of its own materials, and at
-the end `Buy in total`, one table for the whole order. The tab's label counts the recipes:
+the end `Materials in total`, one table for the whole order. The tab's label counts the recipes:
 `Shopping (2)`. A click on a recipe's name folds its materials away until you log out; the total
 counts them all the same.
 
@@ -458,13 +458,21 @@ counts them all the same.
   What you own is not taken off here. `Buy` / `Make` stands after the name of what you can get
   either way; on `Make` its own materials are listed under it. Every recipe has
   its own choice: one can buy what another one makes, and the total then lists both.
-- **Buy in total:** every material once, added up over all recipes, and it follows each switch and
-  number at once. `Need` is the full number, also when you own enough (hover it for how many each
-  recipe gets); `Have` is what you own; `Buy` is the rest, a tick when nothing is left. What you
-  make yourself is not listed, its materials are. Own some of it already, and those stand there
-  with a tick while its materials are counted for the rest only, so they can be fewer than in the
-  recipes' tables. What a vendor sells comes last. Prices of your own are typed here.
-
+- **Materials in total:** every material once, added up over all recipes, and it follows each
+  switch and number at once. What you make yourself has a row of its own, after the rest, a
+  material before what is made from it: the order to craft in. `Need` is the full number, also when
+  you own enough (hover it for how many each recipe gets); `Have` is what you own, wherever it is.
+  The materials of what you make are counted for the units still to make only, so they can be fewer
+  than in the recipes' tables. Prices of your own are typed here; a row you only make has no price.
+- **To do** says what is left, in this order: `buy 15`; `missing 5` (orange: it cannot be bought
+  and you do not own it); `bank 3`, `mail 2`, `guild bank 4`, `alt 5`, `your auctions 2` (yours, but
+  not in your bags: what is in the bags counts first, then these places, the alt with the most
+  first); `make 4` (yourself). The first step is in the cell and the second under it, ` ...` when
+  there are more; hover the cell to read them all. A single step can have a small line under it: the
+  alt's name, or the number of crafts when one craft gives several (that is the number to type in
+  the profession window). **A tick means that every unit needed is in your bags**, never anything
+  else. The game crafts only with what is in your bags. Without Syndicator only your bags are
+  counted, so nothing is ever to be fetched.
 - Under a recipe's name stands what one item of it costs to make at today's prices, the way the
   order makes it, and what it sells for: `Each: cost 73s 50c, AH price 1g 44s 50c` (before the cut),
   or `vendor pays` for a recipe added with `Sell to` on `Vendor`. Where a vendor pays more than the

@@ -63,6 +63,7 @@ local function ItemInfo(name, icon) return name, nil, nil, nil, nil, nil, nil, n
 -- The window with the Profit tab at the cap (Tailoring at 300 reads the book above).
 --   env.prices   price infos laid over PRICES; env.own  the player's own (CommitPrice)
 --   env.unknown  [itemId] = true: PriceNow finds its data still loading
+--   env.owned, env.breakdown   the stock and where it is, when not STOCK in the bags
 --   env.judges, env.tabStates   counted
 local function load(opts)
     opts = opts or {}
@@ -78,7 +79,7 @@ local function load(opts)
     addon.Client.GetItemInfo = function(_, id)
         if not opts.noItems then return ItemInfo(NameOf(id), "icon" .. id) end
     end
-    addon.Inventory.ScanAll = function() return env.owned or STOCK, {} end
+    addon.Inventory.ScanAll = function() return env.owned or STOCK, env.breakdown or {} end
     addon.db.profile.profit = { minLeave = 1000, mode = "vendor", sort = "profit" }
     env.house = opts.house == nil and "EU-PvP-Alliance" or (opts.house or nil)
     env.judges, env.tabStates, env.yours, env.own, env.prices, env.unknown = 0, 0, {}, {}, {}, {}
@@ -153,7 +154,7 @@ local function load(opts)
         local head = { mode = o.mode, minLeave = o.minLeave, book = { learned = #JUDGE }, loading = 0, names = names,
             nameless = nameless, namelessSet = waiting, scan = { time = NOW - 60, age = 0, now = NOW },
             sources = { auctionator = true }, todayCount = 4, marketCount = 4, yoursCount = 0 }
-        return result, head, env.owned or STOCK, {}
+        return result, head, env.owned or STOCK, env.breakdown or {}
     end
     local tabState = addon.Profit.TabState
     addon.Profit.TabState = function(self, ...)
@@ -509,7 +510,7 @@ T.section("the items, each with its materials, then the total", function()
         "item10544 cols Cured Thick Hide 1|20",
         "item10544 cols Thick Hide 1|20",
         "item10544 cols Deeprock Salt 1|20",
-        "nil group Buy in total  for all 2 items",
+        "nil group Materials in total  for all 2 items",
         "total cols Material Need|Have",
         "total cols Thick Leather 1040|100",
         "total cols Wildvine 140|0",
@@ -541,7 +542,7 @@ T.section("the items, each with its materials, then the total", function()
     env.ui.fire(pickRow(env, "Wild Leather Vest").action, "OnClick")
     local head
     for _, row in ipairs(window.list.rows) do if row.desc.kind == "group" then head = plain(row.desc.text) end end
-    T.eq("one item", head, "Buy in total  for 1 item")
+    T.eq("one item", head, "Materials in total  for 1 item")
 end)
 
 T.section("an item folded away", function()
@@ -612,6 +613,7 @@ T.section("the switch of the order stays under the mouse", function()
         end
         T.eq(name .. ": fixture: made", hide().desc.switch.way, "make")
         local before, first = at(), list.rows[1].points[1][5]
+        T.check(name .. ": fixture: its materials in the total", total(env, "Deeprock Salt") ~= nil)
         env.ui.fire(hide().switch.buy, "OnClick")
         T.eq(name .. ": Buy", at() .. " " .. list.rows[1].points[1][5], before .. " " .. first)
         window:Refresh()
@@ -875,6 +877,22 @@ T.section("another profession's order in planning", function()
     T.check("the profession's dropdown stays", env.window.planRow.shown)
 end)
 
+T.section("what was in the bank is in the bags", function()
+    local env = load()
+    env.owned, env.breakdown = { [4304] = 2000 }, { [4304] = { bags = 1960, bank = 40 } }
+    env.addon.Profit:Invalidate()
+    fill(env, { "Wild Leather Leggings", 125 })
+    local function todo()
+        local row = total(env, "Thick Leather")
+        return plain(row.desc.cols[3]) .. (row.colTicks[3].shown and "tick" or "")
+    end
+    T.eq("fixture: to fetch", todo(), "bank 40")
+    env.breakdown = { [4304] = { bags = 2000 } }
+    env.addon.Profit:Invalidate()
+    env.window:Refresh()                                   -- (bags changed)
+    T.eq("a tick", todo(), "tick")
+end)
+
 T.section("item data the order waits for", function()
     local env = load({ noItems = true })
     both(env)
@@ -887,6 +905,13 @@ T.section("item data the order waits for", function()
     T.eq("a price on its way", item(env, "Wildvine").desc.cols[3] .. " " .. total(env, "Wildvine").desc.cols[4], "loading loading")
     for _, row in ipairs(env.window.list.rows) do if row.desc.itemId == 8153 then row.desc.icon = "icon8153" end end
     T.check("is waited for, its icon there or not", env.window:ProfitWaitsForIcon(8153))
+    -- what is only made shows "-" for its price; its name is waited for by its icon
+    env = load({ noItems = true })
+    both(env)
+    env.ui.fire(pickRow(env, "Wild Leather Leggings"), "OnClick", "LeftButton")
+    env.ui.fire(pickRow(env, "Wild Leather Vest"), "OnClick", "LeftButton")
+    T.eq("fixture: only made, folded away", total(env, "Cured Thick Hide").desc.cols[4], "-")
+    T.check("its row is waited for", env.window:ProfitWaitsForIcon(8172))
     env = load()
     both(env)
     T.check("all there: nothing waits", not env.window:ProfitWaitsForIcon(4304))
@@ -1052,6 +1077,71 @@ T.section("the smallest window, three recipes, nine reagents, 9999 crafts", func
     env.window.frame:SetSize(640, 900)
     env.window:Render()
     CheckLayout("the largest window", env)
+end)
+
+-- The materials of the total whose longest word does not fit the name's room (it would be
+-- broken in the middle). With WIDTHS set the rooms are printed.
+local function BrokenNames(env)
+    local broken = {}
+    for _, row in ipairs(env.window.list.rows) do
+        if row.desc.layout == "total" and not row.desc.header then
+            local name = row.text
+            local left, _, right = Rect(name, env.window.frame)
+            local text, longest = name.text, 0
+            for word in text:gmatch("%S+") do
+                name:SetText(word)
+                longest = math.max(longest, name:GetUnboundedStringWidth())
+            end
+            name:SetText(text)
+            if longest > right - left then broken[#broken + 1] = text end
+            if os.getenv("WIDTHS") then
+                print(("%s: room %d, longest word %d: %s / %s"):format(text, right - left, longest,
+                    plain(row.desc.cols[3]), plain(row.desc.colSubs[3] or "")))
+            end
+        end
+    end
+    return table.concat(broken, ", ")
+end
+
+-- An order made at everyday prices (at dear ones nothing would be listed to add), then
+-- these prices, this stock and these places of it, in a window `width` wide.
+local function Stocked(width, price, owned, breakdown)
+    local env = load()
+    env.window.frame:SetSize(460, 660)
+    fill(env, { "Wild Leather Leggings", 370 }, { "Wild Leather Vest", 100 })
+    for _, id in ipairs({ 4304, 8153, 8171, 8150 }) do env.prices[id] = price and Today(price) end
+    env.owned, env.breakdown = owned, breakdown
+    env.addon.Profit:Invalidate()
+    env.window.frame:SetSize(width, 660)
+    env.window:Refresh()
+    return env
+end
+
+-- The widest the To do cell gets, beside prices of more than ten gold.
+T.section("every kind of step", function()
+    -- each item with its own places; Cured Thick Hide: fetched and made
+    local owned = { [4304] = 300, [8153] = 400, [8171] = 400, [8150] = 450, [8172] = 200 }
+    local breakdown = {
+        [4304] = { bags = 100, bank = 150, mail = 50 },
+        [8153] = { bags = 200, guildBank = 150, auctions = 50 },
+        [8171] = { bags = 100, mail = 150, guildBank = 150 },
+        [8150] = { bags = 100, mail = 150, guildBank = 150, alts = { ["Bankalton-PvP"] = { bank = 50 } } },
+        [8172] = { bags = 50, alts = { ["Bankalton-PvP"] = { bank = 150 } } },
+    }
+    local env = Stocked(460, 129148, owned, breakdown)
+    CheckLayout("the smallest window: nothing cut", env)
+    env = Stocked(560, 129148, owned, breakdown)
+    CheckLayout("the window as it opens: nothing cut", env)
+    T.eq("... and no word of a name broken", BrokenNames(env), "")
+end)
+
+T.section("the smallest window, to buy and to fetch", function()
+    local env = Stocked(460, nil, { [4304] = 300 }, { [4304] = { bags = 100, bank = 150, mail = 50 } })
+    CheckLayout("nothing cut", env)
+    T.eq("no word of a name broken", BrokenNames(env), "")
+    env = Stocked(460, 129148, { [4304] = 300 }, { [4304] = { bags = 100, bank = 150, mail = 50 } })
+    CheckLayout("beside prices over ten gold: nothing cut", env)
+    if os.getenv("WIDTHS") then BrokenNames(env) end
 end)
 
 T.section("where the order's sums and list stand", function()

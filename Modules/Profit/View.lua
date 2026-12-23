@@ -110,8 +110,9 @@
 --       not in the bags), toMake, price, max. The Need cell's tooltip says for which
 --       recipes, and why the units are fewer than V.Materials lists.
 --       To do: the steps left - buy, missing, fetch, make -, the first in the cell and the
---       next two under it, all of them as sentences in its tooltip; a tick alone when every
---       unit is in the bags. Without ctx.breakdown what is owned counts as in the bags.
+--       second under it (" ..." when there are more), all as sentences in its tooltip; a
+--       tick alone when every unit is in the bags. Without ctx.breakdown what is owned
+--       counts as in the bags.
 --       First what the auction house has, then a vendor's, then what cannot be bought, then
 --       what is only made, a material before what is made from it.
 --       Price and Max price as in V.Reagents, without the "make" line; "-" for what is only
@@ -1267,10 +1268,9 @@ local function ToDo(desc, itemId, item, lack, make, node, ctx)
         return
     end
     desc.cols[3], desc.colColors[3], desc.colSubs[3] = steps[1].text, steps[1].color, steps[1].sub
+    -- (One step there: two side by side leave the material's name no room in the smallest window.)
     if #steps > 1 then
-        local more = Colored(steps[2].text, steps[2].color)
-        if steps[3] then more = more .. ", " .. Colored(steps[3].text, steps[3].color) end
-        desc.colSubs[3] = more .. (#steps > 3 and " ..." or "")
+        desc.colSubs[3] = Colored(steps[2].text, steps[2].color) .. (#steps > 2 and " ..." or "")
     end
     local lines = {}
     for _, step in ipairs(steps) do

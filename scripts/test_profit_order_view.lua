@@ -248,9 +248,9 @@ T.section("what to do for each", function()
         alts = { ["Aa-PvP"] = { bags = 5 }, ["Bb-PvP"] = { mail = 15 } } }), "1040 | 1020 | buy 20(alt 20)")
     T.eq("in his auctions", Leather(1040, { bags = 1000, auctions = 40 }), "1040 | 1040 | your auctions 40")
     T.eq("in the guild bank", Leather(1040, { bags = 1000, guildBank = 40 }), "1040 | 1040 | guild bank 40")
-    T.eq("three steps", Leather(300, { bags = 100, bank = 150, mail = 50 }), "1040 | 300 | buy 740(bank 150, mail 50)")
+    T.eq("three steps: one under the first", Leather(300, { bags = 100, bank = 150, mail = 50 }), "1040 | 300 | buy 740(bank 150 ...)")
     T.eq("more than three", Leather(300, { bags = 100, bank = 50, mail = 50, guildBank = 50, auctions = 20,
-        alts = { ["Aa-PvP"] = { bags = 30 } } }), "1040 | 300 | buy 740(bank 50, mail 50 ...)")
+        alts = { ["Aa-PvP"] = { bags = 30 } } }), "1040 | 300 | buy 740(bank 50 ...)")
     T.eq("only as many as it takes", Leather(1500, { bags = 1000, bank = 30, mail = 470 }), "1040 | 1500 | bank 30(mail 10)")
     local hides = Row(HIDE, 110, { bags = 100, bank = 10 })
     T.eq("some there, the rest to make", Cells(hides), "120 | 110 | bank 10(make 10)")
@@ -385,6 +385,29 @@ T.section("one item makes it, the other buys it", function()
         salt[i] = row.itemId .. " " .. row.toBuy
     end
     T.eq("at the merchant: salt for 20, 18 owned", table.concat(salt, "; "), "8150 2")
+end)
+
+T.section("one craft covers what two recipes need", function()
+    local maker = World.recipe(901, 900, 3, { { 4304, 1 } }, { name = "Maker" })
+    local first = World.recipe(902, 8212, 1, { { 900, 1 } }, { name = "First" })
+    local second = World.recipe(903, 8211, 1, { { 900, 1 } }, { name = "Second" })
+    local world = { recipes = { maker, first, second }, judge = { 902, 903 }, stock = {}, names = { [900] = "Part" } }
+    local _, rows = World.state(world)
+    local data = Drawn(OrderOf(rows, { [900] = "make" }, { 902, 1 }, { 903, 1 }), world)
+    T.eq("two of three", (Lines({ RowOf(data.total.rows, "Part") })), "Part: 2 | 0 | make 2(1 craft) | - | -")
+end)
+
+-- Today's behaviour, pinned: the ways say it is bought, so the row is a bought good's.
+T.section("one recipe buys what is all owned, the other makes it", function()
+    local order = OrderOf(select(2, World.state()), nil, { VEST, 20 }, { LEGGINGS, 50 })
+    order.picks[1].ways, order.picks[2].ways = { [HIDE] = "buy" }, { [HIDE] = "make" }
+    local data = Drawn(order, { stock = { [HIDE] = 20 } })
+    local hides = RowOf(data.total.rows, "Cured Thick Hide")
+    T.eq("to make, with a price and a max", (Lines({ hides })), "Cured Thick Hide: 120 | 20 | make 100 | 9s 90c | 11s 62c")
+    local names = {}
+    for i, row in ipairs(data.total.rows) do names[i] = row.text end
+    T.eq("among the bought goods", table.concat(names, ", "),
+        "Thick Leather, Wildvine, Cured Thick Hide, Thick Hide, Deeprock Salt")
 end)
 
 T.section("auction goods first, then a vendor's", function()

@@ -1061,7 +1061,7 @@ T.section("the new Profit scenes: what each one shows", function()
         order:find("cols h=%d+ | item 4304 | 28 | %d+ | [%w ]+ | %[4s 99c%][^|\n]* | [^|\n]+\n") ~= nil, order)
     T.check("the item's own table", order:find("| Material | for 1 | for 1 | Price\n", 1, true) ~= nil
         and order:find("cols h=%d+ | item 4304 | 16 | 16 | 4s 99c\n") ~= nil, order)
-    T.check("the total's head", order:find("group h=24 | Buy in total  for all 2 items\n", 1, true) ~= nil, order)
+    T.check("the total's head", order:find("group h=24 | Materials in total  for all 2 items\n", 1, true) ~= nil, order)
     T.check("a material under it", order:find("item 8171 |[^\n]*%(indent 1%)") ~= nil, order)
     T.check("the leveling list is not there", order:find("Gloves", 1, true) == nil)
     for _, name in ipairs({ "shopping", "shopping-more" }) do

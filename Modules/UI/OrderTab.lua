@@ -49,7 +49,7 @@ local GOLD = { 1, 0.82, 0 }
 local TITLE = { 0.9, 0.9, 0.9 }
 local GREY = { 0.7, 0.7, 0.7 }
 
-local TEXT = { leveling = "Leveling", order = "Profit order", total = "Buy in total" }
+local TEXT = { leveling = "Leveling", order = "Profit order", total = "Materials in total" }
 
 local function Order() return LazyProf.ProfitOrder end
 local function PriceBox() return LazyProf.ProfitTab.PriceBox end
