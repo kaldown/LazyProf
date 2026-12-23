@@ -142,7 +142,9 @@ end
 -- Green recipes ------------------------------------------------------------------
 
 Text.GREEN_OFFER_NOTE = "Green crafts give a point only now and then, so the real number can differ."
+-- After a yes: whether a run of the plan is made with one (Views.GreenInPlan).
 Text.GREEN_TAKEN = "Green recipes are in this plan."
+Text.GREEN_UNUSED = "Green recipes are allowed; this plan needs none."
 
 -- An amount that is only about right: whole gold from 10g up, else to the
 -- copper; nil when it rounds to nothing.
@@ -153,10 +155,12 @@ local function About(copper)
     return "about " .. LazyProf.Utils.FormatMoney(amount)
 end
 
--- "about 110 more crafts", "about 3 fewer crafts"; nil for as many.
+-- "about 110 more crafts", "about 3 fewer crafts"; nil for as many. More than
+-- 20 are rounded to the nearest ten: the count is a guess at that size.
 local function CraftsMore(n)
     if n == 0 then return nil end
     local count = math.abs(n)
+    if count > 20 then count = math.floor(count / 10 + 0.5) * 10 end
     return string.format("about %d %s craft%s", count, n < 0 and "fewer" or "more", count == 1 and "" or "s")
 end
 

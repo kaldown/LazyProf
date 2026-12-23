@@ -1099,10 +1099,12 @@ local function Describe(self)
     Add(self, "title:", Plain(frame.title and frame.title:GetText()))
     Add(self, "status:", Plain(window.status and window.status:GetText()))
     Add(self, "tab:", tostring(window.tab), " more options:", tostring(self.addon.db.profile.showAdvanced and "on" or "off"))
-    -- Green recipes above the plan (Crafts tab): offered, or in the plan.
+    -- Green recipes above the plan (Crafts tab): offered, in the plan, or
+    -- allowed and not needed.
     local view = window.view
     if window.tab == "path" and view and (view.greenOffer or view.greenTaken) then
-        Add(self, "greens:", view.greenTaken and "in the plan" or "offered")
+        Add(self, "greens:", not view.greenTaken and "offered"
+            or self.addon.GuideViews.GreenInPlan(view) and "in the plan" or "allowed, none needed")
     end
     -- With a shopping order: what the Shopping tab is called, and the switch
     -- between its two lists while that shows.

@@ -2931,7 +2931,14 @@ end)
 -- Green recipes: the offer, the answers, and what stands there after a yes.
 T.section("green recipes", function()
     local OFFER = "Green recipes would take this plan to 295: about 110 more crafts, about 434g more after selling what you make."
-    local TAKEN = "Green recipes are in this plan."
+    local TAKEN, UNUSED = "Green recipes are in this plan.", "Green recipes are allowed; this plan needs none."
+    -- A path whose first run is made with a green recipe.
+    local function greenPath(o)
+        local path = W.path(o)
+        local range = path.steps[1].recipe.skillRange
+        range.green, range.yellow, range.orange = 3, 2, 1
+        return path
+    end
     local function open(planning)
         local env = W.load("forever")
         local Pathfinder = env.addon.Pathfinder
@@ -2958,7 +2965,7 @@ T.section("green recipes", function()
         T.eq(p .. "yes", env.answer, "tailoring yes")
         T.check(p .. "planned again", planning and #env.planCalls > 1 or #env.recalcs == 1)
         env.window:Refresh()
-        T.eq(p .. "in the plan", W.rowTexts(env.window)[1], TAKEN)
+        T.eq(p .. "allowed, and none in this plan", W.rowTexts(env.window)[1], UNUSED)
         press(env, "Leave them out")
         T.eq(p .. "taken back", env.answer, "tailoring no")
         env.window:Refresh()
@@ -2975,6 +2982,11 @@ T.section("green recipes", function()
     local path = W.path({ planFromOne = true })
     env.window:Update(path)
     T.check("not on a plan from skill 1", W.findRow(env.window, "Green recipes") == nil)
+    env.addon.CharStore:Profession("tailoring").green = "yes"
+    env.window:Refresh()
+    T.eq("a plan from skill 1 after a yes, no green step", W.rowTexts(env.window)[1], UNUSED)
+    env.window:Update(greenPath({ planFromOne = true }))
+    T.eq("and with one", W.rowTexts(env.window)[1], TAKEN)
 
     -- At the smallest and the default width nothing is cut.
     for _, width in ipairs({ 460, 560 }) do

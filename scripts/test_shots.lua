@@ -1676,8 +1676,9 @@ T.section("a player who sells at auction gets the vendor scene, not a skipped on
 end)
 
 T.section("green recipes in the report", function()
-    local function walked(green)
+    local function walked(green, inPlan)
         local env = setup()
+        if inPlan then env.addon.GuideViews.GreenInPlan = function() return true end end
         local answered = false
         env.addon.Pathfinder.SetGreen = function() answered = true end
         env.addon.Pathfinder.greenOffers = { tailoring = not green and { offer = { kind = "cheaper", points = 0, crafts = 170, copper = 230000 } } or nil }
@@ -1694,8 +1695,11 @@ T.section("green recipes in the report", function()
     T.check("offered", text:find("\ngreens: offered\n", 1, true) ~= nil, text)
     T.eq("never answered", answered, false)
     text, answered = walked("yes")
-    T.check("in the plan", text:find("\ngreens: in the plan\n", 1, true) ~= nil and text:find("Green recipes are in this plan.", 1, true) ~= nil, text)
+    T.check("allowed, none needed", text:find("\ngreens: allowed, none needed\n", 1, true) ~= nil
+        and text:find("Green recipes are allowed; this plan needs none.", 1, true) ~= nil, text)
     T.eq("never taken back", answered, false)
+    text = walked("yes", true)
+    T.check("in the plan", text:find("\ngreens: in the plan\n", 1, true) ~= nil and text:find("Green recipes are in this plan.", 1, true) ~= nil, text)
     T.check("nothing to say, no line", walked("no"):find("greens:", 1, true) == nil)
 end)
 

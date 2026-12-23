@@ -3358,6 +3358,12 @@ T.section("cooldown words", function()
         "Green recipes would take this plan to 295: about 110 more crafts, about 434g more after selling what you make.")
     T.eq("offer: points", offer("further", nil, 7.2, 1, 95050),
         "Green recipes would cover 7 more points: about 1 more craft, about 9g 50s 50c more after selling what you make.")
+    -- Up to 20 crafts to the craft, more to the nearest ten.
+    for crafts, text in pairs({ [14] = "14 more", [20] = "20 more", [21] = "20 more", [25] = "30 more", [169] = "170 more",
+            [-20] = "20 fewer", [-37] = "40 fewer" }) do
+        T.eq("offer: " .. crafts .. " crafts", offer("further", 290, 9, crafts, 0),
+            "Green recipes would take this plan to 290: about " .. text .. " crafts.")
+    end
     T.eq("offer: one point", offer("further", nil, 1.2, 2, 0), "Green recipes would cover 1 more point: about 2 more crafts.")
     T.eq("offer: further and less", offer("further", 290, 9, -3, -120000),
         "Green recipes would take this plan to 290: about 3 fewer crafts, about 12g less after selling what you make.")
@@ -3483,8 +3489,20 @@ T.section("green recipes above the plan", function()
     T.check("cheaper", told(Views.Path(view, ctx), "green"):find("^Green recipes would save about 23g after"))
     view.greenOffer, view.greenTaken = nil, true
     rows = Views.Path(view, ctx)
-    T.eq("taken", told(rows, "green"), "Green recipes are in this plan.[Leave them out]")
+    T.eq("taken, but no step is green", told(rows, "green"),
+        "Green recipes are allowed; this plan needs none.[Leave them out]")
+    T.check("wrapped", rows[1].wrap)
     rows[1].button.onClick()
+    local run
+    for _, stage in ipairs(view.stages) do
+        if stage.kind == "craft" then run = stage end
+    end
+    local color, changes = run.color, run.colorChanges
+    run.color = "green"
+    T.eq("taken: a run green from its start", told(Views.Path(view, ctx), "green"), "Green recipes are in this plan.[Leave them out]")
+    run.color, run.colorChanges = "yellow", { { skill = run.to - 0.5, color = "green" } }
+    T.eq("taken: a run that turns green", told(Views.Path(view, ctx), "green"), "Green recipes are in this plan.[Leave them out]")
+    run.color, run.colorChanges = color, changes
     T.eq("the answers", table.concat(answers, ","), "yes,no,no")
 end)
 

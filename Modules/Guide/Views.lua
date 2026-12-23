@@ -29,8 +29,9 @@
 --                                character works under
 --   greenOffer                   what green recipes would change in the plan
 --                                (Pathfinder:GreenOffer), or nil
---   greenTaken                   true when green recipes are in the plan because the
---                                player took that offer (not by the option)
+--   greenTaken                   true when green recipes are allowed because the
+--                                player took that offer (not by the option);
+--                                Views.GreenInPlan says whether the plan uses any
 --   hiddenRecipeId               the next recipe when the profession window hides it
 local ADDON_NAME, LazyProf = ...
 local Utils = LazyProf.Utils
@@ -1188,14 +1189,29 @@ local function RankRow(stage, view)
              color = GOLD, alpha = stage.done and 0.5 or 1, tooltip = tooltip }
 end
 
+-- Is a run of the plan made with a recipe that is green somewhere in it?
+function Views.GreenInPlan(view)
+    for _, stage in ipairs(view.stages or {}) do
+        if stage.kind == "craft" then
+            if stage.color == "green" then return true end
+            for _, change in ipairs(stage.colorChanges or {}) do
+                if change.color == "green" then return true end
+            end
+        end
+    end
+    return false
+end
+
 -- Green recipes, above the plan: the offer (what they would change, how sure
 -- that is, and the two answers), or - once taken - that they are in the plan,
--- with the way back. Nothing after a no or with the option on.
+-- or allowed and not needed, with the way back. Nothing after a no or with
+-- the option on.
 local function AddGreen(rows, view, ctx)
     local card = "green"
     if view.greenTaken then
         rows[#rows + 1] = {
-            kind = "line", card = card, cardStyle = "ready", wrap = true, color = GREY, text = Text.GREEN_TAKEN,
+            kind = "line", card = card, cardStyle = "ready", wrap = true, color = GREY,
+            text = Views.GreenInPlan(view) and Text.GREEN_TAKEN or Text.GREEN_UNUSED,
             button = { text = "Leave them out", full = true, onClick = function() ctx.onGreen("no") end },
         }
     elseif view.greenOffer then
@@ -1244,7 +1260,7 @@ end
 -- step (AddRun) - the run the player is on singled out ("current" frame and
 -- badge, "NOW") - with rank steps and gaps as frames of their own without a
 -- number. Above them, in a frame of its own, the offer of green recipes or
--- that they are in the plan (AddGreen). A last dim line says what
+-- that they are in the plan or allowed (AddGreen). A last dim line says what
 -- Details shows. (The title above the list, "2 recipes, 8 crafts", is Views.ListTitle.)
 -- Rows carry `stage` for the caller (and `alt` on the close alternative); a
 -- step's row also `open` (true | false): whether it is shown opened.
