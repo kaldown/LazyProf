@@ -669,9 +669,11 @@ function GuideWindow:Build()
         -- target the path was planned for.
         self:ShowTarget()
         -- Escape (see SetEscapeCloses) hides the frame directly: the player
-        -- closed it. Not when combat, this file or the close button hid it,
-        -- and not when the frame is merely out of sight because the whole
-        -- interface is hidden (it is then still "shown").
+        -- closed it. So does the client when it closes all its windows (the
+        -- interface hidden, the game menu, death, loss of control): the two
+        -- cannot be told apart here. Not when combat, this file or the close
+        -- button hid it, and not when only a parent is hidden (the frame is
+        -- then still "shown").
         if not self.hidingSelf and not f._wasShownBeforeCombat and not f.userClosed and not f:IsShown() then
             self:OnEscape()
         end

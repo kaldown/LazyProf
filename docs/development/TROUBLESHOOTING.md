@@ -678,7 +678,9 @@ That is the default. Turn on "Keep it open when the profession window closes" (S
 Display; it needs "Open with the profession window"). The window then stays where it was, with
 the same tab, recipe and order. Drag it and it goes to that place the next time. Escape closes it
 together with every other window (the profession window, the auction house), and so does its own
-close button; a loading screen does not. To keep it, close the profession window with that
+close button; a loading screen does not. The game also closes it together with its own
+windows when you hide the interface, open the game menu or the settings, die, or lose control
+of your character. To keep it, close the profession window with that
 window's own close button. Opening a profession puts it back beside the profession window; a
 window you closed yourself stays closed.
 
