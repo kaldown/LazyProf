@@ -56,7 +56,8 @@ end
 -- "never" (or the Fastest strategy, whose list never makes automatically)
 -- unless the player chose "craft", or the player's choice "buy".
 -- Only from priced reagents: owned stock is not counted (a reagent of the
--- craft without a price makes the craft unusable here, owned or not).
+-- craft without a price makes the craft unusable here, owned or not). An item
+-- made on a long cooldown has one only when the player chose "craft" for it.
 local function CollectMadePrices(ids, prices)
     local made = {}
     local Resolver = LazyProf.MaterialResolver
@@ -77,7 +78,7 @@ local function CollectMadePrices(ids, prices)
             if choice ~= "buy" and itemMode ~= MR.NONE then
                 -- No stock and no choice passed: a craft with a reagent
                 -- without a price is never usable here.
-                local result = Resolver:ResolveMaterial(itemId, 1, {}, prices, {}, itemMode, nil)
+                local result = Resolver:ResolveMaterial(itemId, 1, {}, prices, {}, itemMode, nil, choice == "craft")
                 if result.shouldCraft and result.craftRecipe and result.craftsNeeded and result.yield then
                     local each = result.craftCost / (result.craftsNeeded * result.yield)
                     if each > 0 then made[itemId] = each end
@@ -94,6 +95,24 @@ local function InRange(recipe, startSkill, targetSkill, racialBonus)
     local range = recipe.skillRange
     return (recipe.skillRequired or 0) <= targetSkill
         and (not range or (range.gray or math.huge) + racialBonus > startSkill)
+end
+
+-- A remembered route without the ranges that name a recipe left out for a long
+-- cooldown (Cooldowns:Of): one saved by an older version, or by a pin that is
+-- gone. The planner fills their place; a pin still there is followed as a pin.
+local function WithoutLeftOut(route, recipes)
+    if type(route) ~= "table" then return nil end
+    local leftOut = {}
+    for _, recipe in ipairs(recipes) do
+        leftOut[recipe.id] = LazyProf.Cooldowns:Of(recipe) and true or nil
+    end
+    local kept = { at = route.at }
+    for _, range in ipairs(route) do
+        if not (type(range) == "table" and range.recipeId ~= nil and leftOut[range.recipeId]) then
+            kept[#kept + 1] = range
+        end
+    end
+    return kept
 end
 
 -- What the planner needs before it plans: nil when it can plan, else the
@@ -308,12 +327,13 @@ function Pathfinder:BuildPath(run)
     -- replaces what is remembered).
     local store = LazyProf.CharStore:Profession(profKey)
     local remembers = (strategyName == Constants.STRATEGY.CHEAPEST) and not run.planFromOne
+    local remembered = remembers and WithoutLeftOut(store.route, run.recipes) or nil
     local steps, meta, route = self:PlanRoutes({
         strategy = strategy, strategyName = strategyName,
         startSkill = startSkill, targetSkill = targetSkill, recipes = run.recipes,
         prices = prices, madePrices = madePrices, racialBonus = racialBonus, pins = pins,
         inventory = inventory, sourceBreakdown = sourceBreakdown, sale = sale,
-        previous = remembers and store.route or nil,
+        previous = remembered,
     })
     LazyProf.RecipeAvailability:EndRecalc()
     if remembers then
@@ -322,8 +342,9 @@ function Pathfinder:BuildPath(run)
         elseif route.kept == "previous" then
             -- The plan in hand goes on: its remembered ranges stay as they
             -- are (rewriting them from each replay would let rounding creep
-            -- in), and what was planned beyond them is added.
-            store.route = self:ExtendRanges(store.route, steps, startSkill)
+            -- in), and what was planned beyond them is added. (Without the
+            -- ranges of left-out recipes: they would hide what replaced them.)
+            store.route = self:ExtendRanges(remembered, steps, startSkill)
         else
             store.route = self:RouteRanges(steps, startSkill)
         end
@@ -395,14 +416,18 @@ end
 local GAP_TOLERANCE = 1
 
 -- The owned stock a route from startSkill to targetSkill can use: the counts
--- of the reagents of recipes that can be on it. nil when there is none. (The
+-- of the reagents of recipes that can be on it (one left out for a long
+-- cooldown only when it is pinned). nil when there is none. (The
 -- strategy copies its inventory at every step, so it is handed this and not
 -- the whole scan.)
-local function UsableStock(recipes, inventory, startSkill, targetSkill, racialBonus)
+local function UsableStock(recipes, inventory, startSkill, targetSkill, racialBonus, pins)
     if not inventory or next(inventory) == nil then return nil end
+    local pinned = {}
+    for _, pin in ipairs(pins or {}) do pinned[pin.recipeId] = true end
     local stock
     for _, recipe in ipairs(recipes) do
-        if InRange(recipe, startSkill, targetSkill, racialBonus) then
+        if InRange(recipe, startSkill, targetSkill, racialBonus)
+                and (pinned[recipe.id] or not LazyProf.Cooldowns:Of(recipe)) then
             for _, reagent in ipairs(recipe.reagents or {}) do
                 local owned = inventory[reagent.itemId] or 0
                 if owned > 0 then
@@ -603,7 +628,7 @@ function Pathfinder:PlanRoutes(args)
             built[#built + 1] = build("sale", {}, sale.rank)
         end
         local stock = UsableStock(args.recipes, args.inventory, args.startSkill, args.targetSkill,
-            args.racialBonus or 0)
+            args.racialBonus or 0, args.pins)
         if stock then
             built[#built + 1] = build("stock", stock, sale.rank)
             local replay = ValidRanges(args.previous, args.startSkill)

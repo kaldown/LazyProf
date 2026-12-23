@@ -21,6 +21,7 @@ local LazyProf = harness.loadLazyProf({
     "Core/Client/Classic.lua",
     "Core/Config.lua",
     "Core/CharStore.lua",
+    "Modules/Recipes/Cooldowns.lua",
     "Modules/Pathfinder/Pins.lua",
     "Modules/Pathfinder/StrategyCore.lua",
     "Modules/Pathfinder/MaterialResolver.lua",
@@ -1867,6 +1868,11 @@ T.section("path list", function()
     T.eq("fixture: the unobtainable one is cheaper", Stages.Build(onlyHat, {})[2].alternatives[1].costDelta, -750)
     T.check("best alternative unobtainable: none offered",
         closeAlt(Views.Path(shopView(onlyHat, { liveCap = 150, expanded = closed() }), ctx)) == nil)
+    local onCooldown = listPath()
+    onCooldown.steps[3].alternatives = { onCooldown.steps[3].alternatives[1], onCooldown.steps[3].alternatives[2] }
+    onCooldown.steps[3].alternatives[2].leftOut = { seconds = 342000, name = "Dark Pants" }
+    T.check("best alternative left out for a long cooldown: none offered",
+        closeAlt(Views.Path(shopView(onCooldown, { liveCap = 150, expanded = closed() }), ctx)) == nil)
     local noPrice = listPath()
     noPrice.steps[3].alternatives = { noPrice.steps[3].alternatives[1], noPrice.steps[3].alternatives[2] }
     noPrice.prices[135] = nil
@@ -2903,6 +2909,7 @@ T.section("uses line on bundled Forever data: what an earlier craft made", funct
     local LP = harness.loadLazyProf({
         "Core/Constants.lua", "Core/Utils.lua", "Core/Client/Family.lua", "Core/Client/Classic.lua",
         "Core/Config.lua", "Core/CharStore.lua", "Modules/Recipes/Availability.lua",
+        "Modules/Recipes/Cooldowns.lua",
         "Modules/Pathfinder/Pins.lua", "Modules/Pathfinder/StrategyCore.lua",
         "Modules/Pathfinder/Strategies/Cheapest.lua", "Modules/Pathfinder/MaterialResolver.lua",
         "Modules/Pathfinder/Pathfinder.lua", "Modules/Guide/Text.lua", "Modules/Guide/Stages.lua",

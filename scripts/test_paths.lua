@@ -19,6 +19,7 @@ local LAZYPROF_FILES = {
     "Core/Client/Classic.lua",
     "Core/Config.lua",
     "Modules/Recipes/Availability.lua",
+    "Modules/Recipes/Cooldowns.lua",
     "Modules/Pathfinder/Pins.lua",
     "Modules/Pathfinder/StrategyCore.lua",
     "Modules/Pathfinder/Strategies/Cheapest.lua",
@@ -116,7 +117,8 @@ end
 -- Forever Tailoring with its own made reagents (bolts, mooncloth) not on the
 -- auction house: without made prices most of the range is "no price" gaps;
 -- with them (what the reagents cost to make from priced cloth, as the
--- planner's made prices give) the whole range is covered.
+-- planner's made prices give) the range is covered up to about 280, where only
+-- Mooncloth recipes are left.
 do
     local CraftLib = harness.loadCraftLib(16001, { camelot = true })
     local LazyProf = harness.loadLazyProf(LAZYPROF_FILES)
@@ -153,14 +155,15 @@ do
         LazyProf.RecipeAvailability:EndRecalc()
         local length = 0
         for _, gap in ipairs(meta.gaps) do length = length + (gap.to - gap.from) end
-        return length, steps
+        return length, steps, meta.gaps
     end
     check("forever tailoring made reagents: fixture removes their prices", removed >= 4, removed)
     local without = uncovered(nil)
     check("forever tailoring made reagents: without made prices, gaps", without > 50, without)
-    local with, steps = uncovered({ madePrices = madePrices })
-    check("forever tailoring made reagents: with made prices, no gap", with == 0, with)
-    check("forever tailoring made reagents: reaches 300", lastSkill(steps) >= 299, lastSkill(steps))
+    local with, steps, gaps = uncovered({ madePrices = madePrices })
+    check("forever tailoring made reagents: with made prices, one cooldown gap from about 280",
+        #gaps == 1 and gaps[1].reason == "cooldown" and math.abs(gaps[1].from - 280) < 1 and gaps[1].to == 300, with)
+    check("forever tailoring made reagents: planned up to it", lastSkill(steps) >= 279, lastSkill(steps))
     summary[#summary + 1] = string.format("forever tailoring, %d made reagents unpriced: %.1f points uncovered without made prices, %.1f with",
         removed, without, with)
 end

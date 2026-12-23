@@ -62,6 +62,7 @@ local FILES = {
     "Core/Utils.lua",
     "Core/Config.lua",
     "Core/CharStore.lua",
+    "Modules/Recipes/Cooldowns.lua",
     "Modules/Pathfinder/Pins.lua",
     "Modules/Pathfinder/StrategyCore.lua",
     "Modules/Guide/Text.lua",

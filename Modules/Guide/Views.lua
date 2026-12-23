@@ -951,13 +951,14 @@ end
 -- and chasing that is not what the list is for.
 -- Only the first of the stage's alternatives is considered. They are sorted
 -- usable, covering the run and priced first, so when that one cannot be
--- obtained, cannot cover the run or has no price, there is none to offer.
+-- obtained, is left out for a long cooldown, cannot cover the run or has no
+-- price, there is none to offer.
 -- None either on a run the player pinned or has finished, or whose own cost
 -- is not known.
 local function CloseAlternative(stage)
     if stage.pinned or stage.done or UnpricedToBuy(stage) then return nil end
     local alt = stage.alternatives and stage.alternatives[1]
-    if not alt or alt.unavailable or alt.covers == false or not alt.priced then return nil end
+    if not alt or alt.unavailable or alt.leftOut or alt.covers == false or not alt.priced then return nil end
     local net = stage.outOfPocketCost + (stage.feeIncluded and 0 or (stage.fee or 0)) - (stage.sale or 0)
     if net > 0 and alt.costDelta <= Views.CLOSE_ALTERNATIVE * net then
         return alt

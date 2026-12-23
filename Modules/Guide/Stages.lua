@@ -205,6 +205,7 @@ end
 -- carry the margin when it is on, so like is compared with like.
 -- An alternative with a reagent that has no price (priced = false) names
 -- those reagents in unpricedNames.
+-- One left out for a long cooldown carries leftOut (Cooldowns:Of).
 -- An alternative that cannot bring the skill to the stage's end has
 -- covers = false and coversTo, the skill it gets to, and no projected figures
 -- or differences: they would compare a part of the run with the whole.
@@ -250,6 +251,7 @@ local function Alternatives(stage, inventoryBefore, prices, stagePay, saleValues
                 saleEach = saleEach,
                 covers = true,
                 unavailable = alt.recipe._isUnavailable and true or false,
+                leftOut = alt.leftOut,
                 -- The reagents with no price to buy or make them and not
                 -- owned for its crafts, by name ("no auction price for ...").
                 unpricedNames = unpricedNames,
@@ -273,10 +275,12 @@ local function Alternatives(stage, inventoryBefore, prices, stagePay, saleValues
             out[#out + 1] = entry
         end
     end
-    -- Usable ones first; of those, the ones that cover the run, cheapest for
+    -- Usable ones first (then those left out for a long cooldown, then those
+    -- that cannot be obtained); of those, the ones that cover the run, cheapest for
     -- the player first, then the ones that do not, furthest reach first.
     table.sort(out, function(a, b)
         if a.unavailable ~= b.unavailable then return not a.unavailable end
+        if (a.leftOut ~= nil) ~= (b.leftOut ~= nil) then return a.leftOut == nil end
         if a.covers ~= b.covers then return a.covers end
         if not a.covers then
             if a.coversTo ~= b.coversTo then return a.coversTo > b.coversTo end

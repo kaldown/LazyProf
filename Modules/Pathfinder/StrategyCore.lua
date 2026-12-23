@@ -7,16 +7,23 @@
 -- is then cut where owned stock of a reagent without a price runs out).
 --
 -- Run returns `steps, meta` with meta = { complete = bool, gaps = { {from, to, reason}, ... } }.
--- reason is GAP_NO_RECIPE, or GAP_NO_PRICE when recipes were there but each
--- needs a reagent to buy without a price; such a gap also carries
--- items = { {itemId, name}, ... } (by name), candidates = { {recipe, color,
+-- reason is GAP_NO_PRICE when recipes were there but each needs a reagent to
+-- buy without a price; else GAP_COOLDOWN when an obtainable recipe was there
+-- that is left out for a long cooldown; else GAP_NO_RECIPE. A "no price" gap
+-- also carries items = { {itemId, name}, ... } (by name), candidates = { {recipe, color,
 -- expectedSkillups}, ... } and greens = { {recipe, color, expectedSkillups,
 -- costPerPoint}, ... } (priced green recipes the bridge turned down). The
 -- loop never picks a recipe whose score is math.huge itself; a pin may.
+-- A recipe on a long cooldown, or one that takes a material only a long
+-- cooldown makes (LazyProf.Cooldowns:Of), is left out: its alternative carries
+-- leftOut = { seconds, itemId, name } and the score math.huge under every
+-- strategy, so only a pin uses it.
 -- When no recipe can be chosen at the simulated skill the loop never stops
 -- silently: (1) with green recipes excluded by the setting it retries with
 -- green allowed, keeping only recipes whose skill-up chance is at least
--- Constants.BRIDGE_MIN_CHANCE, and marks that step `bridge = true`; (2) else it
+-- Constants.BRIDGE_MIN_CHANCE, and marks that step `bridge = true` - but not
+-- where a left-out recipe stands that lacks nothing else (BridgeHeld): green
+-- recipes are not slipped in for it, only a pinned one is used; (2) else it
 -- records a gap up to the next skill where a recipe becomes learnable and
 -- continues there; (3) with no such skill it records a gap up to the target.
 local ADDON_NAME, LazyProf = ...
@@ -26,6 +33,8 @@ local GAP_NO_RECIPE = "no recipe"
 -- Recipes there were, but every one needs a reagent to buy that has no price
 -- (Cheapest never picks such a recipe itself).
 local GAP_NO_PRICE = "no price"
+-- Only recipes left out for a long cooldown could have been used.
+local GAP_COOLDOWN = "cooldown"
 
 -- The lowest skill above `skill` at which a recipe becomes learnable; false
 -- when there is none. (A run is cut there: the new recipe may be better.)
@@ -203,7 +212,8 @@ end
 -- (recipe, skill, targetSkill, inventory, prices, racialBonus, purchasedRecipes, scoreCtx);
 -- a strategy ignores what it does not use. scoreCtx is the run's context
 -- (see Run): { rankSale, sale, recipes }; this pass also marks it as a bridge
--- pass or not and starts a fresh per-recipe cost memo.
+-- pass or not and starts a fresh per-recipe cost memo. A recipe left out for
+-- a long cooldown keeps its cost for display but no score (see the header).
 local function ScoreCandidates(strategy, candidates, skill, targetSkill, inventory, prices, racialBonus, purchasedRecipes, label, scoreCtx, bridge)
     local effectiveSkill = skill - racialBonus
     if scoreCtx then
@@ -218,6 +228,8 @@ local function ScoreCandidates(strategy, candidates, skill, targetSkill, invento
     for _, recipe in ipairs(candidates) do
         local score, leaves = strategy:ScoreRecipe(recipe, skill, targetSkill, inventory, prices, racialBonus,
             purchasedRecipes, scoreCtx)
+        local leftOut = LazyProf.Cooldowns:Of(recipe)
+        if leftOut then score, leaves = math.huge, nil end
         local color = Utils.GetSkillColor(effectiveSkill, recipe.skillRange)
         local expectedSkillups = strategy:GetExpectedSkillups(recipe, skill, racialBonus)
 
@@ -234,6 +246,7 @@ local function ScoreCandidates(strategy, candidates, skill, targetSkill, invento
             craftCost = craftCost,
             stockCap = stockCap,
             unpriced = (not priced) or nil,
+            leftOut = leftOut,
         })
     end
     table.sort(alternatives, Better)
@@ -252,9 +265,10 @@ local function ScoreCandidates(strategy, candidates, skill, targetSkill, invento
 end
 
 -- Select the best available recipe: unavailable ones and ones whose score is
--- unknown (math.huge: a reagent to buy without a price) are never
--- auto-selected; a pinned recipe overrides the optimizer, whatever its score.
--- `accept`, when given, must also hold for the chosen recipe, pinned or not.
+-- unknown (math.huge: a reagent to buy without a price, or left out for a long
+-- cooldown) are never auto-selected; a pinned recipe overrides the optimizer,
+-- whatever its score. `accept`, when given, must also hold for the recipe the
+-- optimizer selects; a pin is the player's word and needs no leave.
 local function PickBest(alternatives, pinnedId, accept)
     local best, bestScore
     for _, alt in ipairs(alternatives) do
@@ -268,7 +282,7 @@ local function PickBest(alternatives, pinnedId, accept)
 
     if pinnedId then
         for _, alt in ipairs(alternatives) do
-            if alt.recipe.id == pinnedId and (not accept or accept(alt.recipe)) then
+            if alt.recipe.id == pinnedId then
                 best = alt.recipe
                 bestScore = alt.score
                 LazyProf:Debug("scoring", ">>> PINNED: " .. best.name .. " (overriding optimizer)")
@@ -332,6 +346,40 @@ local function Replayable(alternatives, recipeId, accept)
     return nil
 end
 
+-- Is a bridge of green recipes held back here? It is when a recipe left out
+-- for a long cooldown could be crafted but for that: it is obtainable, and no
+-- reagent lacks a price except the materials on a cooldown themselves (one
+-- made from such a material, Cured Rugged Hide, does count as lacking one).
+local function BridgeHeld(alternatives, inventory, prices, madePrices)
+    for _, alt in ipairs(alternatives) do
+        if alt.leftOut and not alt.recipe._isUnavailable then
+            local usable = true
+            for _, item in ipairs(UnpricedReagents(alt.recipe, inventory, prices, madePrices)) do
+                usable = usable and LazyProf.Cooldowns:Direct(item.itemId)
+            end
+            if usable then return true end
+        end
+    end
+    return false
+end
+
+-- Was an obtainable recipe left out for a long cooldown in this stretch? Of
+-- the bridge pass (wide, nil when it chose nothing by design) only one whose
+-- chance is at or over the bridge floor counts, as in NoPriceInfo.
+local function AnyLeftOut(main, wide, effectiveSkill)
+    for _, alt in ipairs(main) do
+        if alt.leftOut and not alt.recipe._isUnavailable then return true end
+    end
+    for _, alt in ipairs(wide or {}) do
+        if alt.leftOut and not alt.recipe._isUnavailable
+                and Utils.GetSkillUpChance(effectiveSkill, alt.recipe.skillRange)
+                    >= LazyProf.Constants.BRIDGE_MIN_CHANCE then
+            return true
+        end
+    end
+    return false
+end
+
 local function ItemOrder(a, b)
     local nameA, nameB = a.name or "", b.name or ""
     if nameA ~= nameB then return nameA < nameB end
@@ -386,8 +434,9 @@ end
 
 -- What a "no price" gap says, or nil when the stretch has no recipe at all.
 -- main: the alternatives of the main pass; wide: those of the bridge pass
--- (nil when it did not run). candidates: the obtainable recipes left out
--- for a reagent without a price (the main pass's, and the bridge pass's
+-- (nil when it did not run or was held back). Recipes left out for a long
+-- cooldown lack more than a price and do not count. candidates: the
+-- obtainable recipes left out for a reagent without a price (the main pass's, and the bridge pass's
 -- whose chance is at or over the bridge floor); items: those reagents; greens:
 -- priced green recipes the bridge turned down for their low chance.
 local function NoPriceInfo(main, wide, skill, racialBonus, inventory, prices, madePrices)
@@ -406,7 +455,7 @@ local function NoPriceInfo(main, wide, skill, racialBonus, inventory, prices, ma
         end
     end
     for _, alt in ipairs(main or {}) do
-        if not alt.recipe._isUnavailable and alt.unpriced and alt.score == math.huge then
+        if not alt.recipe._isUnavailable and not alt.leftOut and alt.unpriced and alt.score == math.huge then
             add(alt)
         end
     end
@@ -414,7 +463,7 @@ local function NoPriceInfo(main, wide, skill, racialBonus, inventory, prices, ma
     -- floor) but for a reagent without a price: the stretch has recipes,
     -- just no priced one (ruling R3).
     for _, alt in ipairs(wide or {}) do
-        if not alt.recipe._isUnavailable and alt.unpriced and alt.score == math.huge
+        if not alt.recipe._isUnavailable and not alt.leftOut and alt.unpriced and alt.score == math.huge
                 and Utils.GetSkillUpChance(skill - racialBonus, alt.recipe.skillRange) >= minChance then
             add(alt)
         end
@@ -440,6 +489,7 @@ LazyProf.StrategyCore = {
     Better = Better,
     GAP_NO_RECIPE = GAP_NO_RECIPE,
     GAP_NO_PRICE = GAP_NO_PRICE,
+    GAP_COOLDOWN = GAP_COOLDOWN,
 
     -- pins: optional pin list (Modules/Pathfinder/Pins.lua); with none the
     -- loop's output is what the optimizer picks.
@@ -517,16 +567,19 @@ LazyProf.StrategyCore = {
 
             -- (1) Bridge: nothing to choose while green recipes are excluded by the
             -- setting - allow green ones whose chance is still >= BRIDGE_MIN_CHANCE.
+            -- Held back (BridgeHeld) none is chosen; a pin is followed either way.
             local worthIt = nil
-            if not best and not LazyProf.db.profile.includeGreenRecipes then
+            local held = not best and not LazyProf.db.profile.includeGreenRecipes
+                and BridgeHeld(main, simulatedInventory, prices, scoreCtx.madePrices)
+            if not best and not LazyProf.db.profile.includeGreenRecipes and (pinnedId or not held) then
                 local minChance = LazyProf.Constants.BRIDGE_MIN_CHANCE
                 local effectiveSkill = simulatedSkill - racialBonus
                 local wideCandidates = self:GetCandidates(recipes, simulatedSkill, racialBonus, true)
                 local wideAlternatives = ScoreCandidates(self, wideCandidates, simulatedSkill, targetSkill,
                     simulatedInventory, prices, racialBonus, purchasedRecipes, " [bridge: green allowed]", scoreCtx, true)
-                wide = wideAlternatives
+                if not held then wide = wideAlternatives end
                 local function overFloor(recipe)
-                    return Utils.GetSkillUpChance(effectiveSkill, recipe.skillRange) >= minChance
+                    return not held and Utils.GetSkillUpChance(effectiveSkill, recipe.skillRange) >= minChance
                 end
                 best, bestScore = PickBest(wideAlternatives, pinnedId, overFloor)
                 if range then
@@ -581,8 +634,9 @@ LazyProf.StrategyCore = {
                 local quantity = self:CalculateQuantity(best, simulatedSkill, runEnd, recipes, racialBonus)
 
                 -- A bridge stops at the skill where its chance falls under the floor,
-                -- so the gap (if any) starts there.
-                if bridge then
+                -- so the gap (if any) starts there. (Not a pinned one: it is
+                -- used over the range the player chose it for.)
+                if bridge and not pinned then
                     quantity = BridgeCut(self, best, simulatedSkill, quantity, racialBonus)
                 end
 
@@ -643,10 +697,12 @@ LazyProf.StrategyCore = {
                 -- (2) Gap up to the next skill where a recipe becomes learnable,
                 -- (3) or up to the target when there is none.
                 -- A stretch where recipes were left out for a reagent without
-                -- a price is a "no price" gap, saying which.
+                -- a price is a "no price" gap, saying which; where only
+                -- cooldown recipes were left out, a "cooldown" gap.
                 local info = NoPriceInfo(main, wide, simulatedSkill, racialBonus, simulatedInventory, prices,
                     scoreCtx.madePrices)
-                local reason = info and GAP_NO_PRICE or GAP_NO_RECIPE
+                local reason = info and GAP_NO_PRICE
+                    or (AnyLeftOut(main, wide, simulatedSkill - racialBonus) and GAP_COOLDOWN or GAP_NO_RECIPE)
                 local nextSkill = self:FindNextRecipeSkill(recipes, simulatedSkill, targetSkill, racialBonus)
                 if nextSkill then
                     AddGap(gaps, simulatedSkill, nextSkill, reason, info)

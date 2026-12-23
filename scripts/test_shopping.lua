@@ -18,6 +18,7 @@ local LazyProf = harness.loadLazyProf({
     "Core/Client/Classic.lua",
     "Core/Config.lua",
     "Core/CharStore.lua",
+    "Modules/Recipes/Cooldowns.lua",
     "Modules/Pathfinder/Pins.lua",
     "Modules/Pathfinder/MaterialResolver.lua",
     "Modules/Pathfinder/Pathfinder.lua",
@@ -454,6 +455,26 @@ T.section("craft-or-buy without a buy price", function()
 
     local res4 = R:ResolveMaterial(BOLT, 4, {}, noBolt, {}, cost, "buy")
     T.check("craft-or-buy: the player's buy still wins", res4.shouldCraft == false)
+end)
+
+-- The recipe that makes the bolts is on a long cooldown: they are bought,
+-- whatever is cheaper, until the player says "I craft it".
+T.section("a reagent made on a long cooldown", function()
+    _G.CraftLib.GetRecipeCooldown = function(_, id) return id == 500 and 342000 or nil end
+    _G.CraftLib.GetCooldownItem = function(_, id) return id == BOLT and { seconds = 342000 } or nil end
+    for _, mode in ipairs({ "cost", "craft" }) do
+        LazyProf.db.profile.materialResolution = mode
+        local bolt = rowOf(calc(), BOLT)
+        T.check(mode .. ": bought", not bolt.crafted and bolt.toBuy == 20, bolt.toBuy)
+        T.check(mode .. ": the choice stays open", bolt.craftable == true)
+        T.check(mode .. ": also with its cloth owned",
+            not rowOf(calc({ inventory = { [CLOTH] = 500 }, breakdown = { [CLOTH] = { bags = 500 } } }), BOLT).crafted)
+    end
+    LazyProf.db.profile.materialResolution = "cost"
+    choose(BOLT, "craft")
+    T.check("I craft it: made", rowOf(calc(), BOLT).crafted == true and rowOf(calc(), BOLT).toBuy == 0)
+    choose(BOLT, nil)
+    _G.CraftLib.GetRecipeCooldown, _G.CraftLib.GetCooldownItem = nil, nil
 end)
 
 T.finish()

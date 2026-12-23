@@ -10,6 +10,8 @@
 --   otherwise ("automatic") the material-resolution setting decides, as it
 --   always has: never, when cheaper, or always - and only under the Cheapest
 --   strategy (the caller passes the mode).
+-- A recipe on a long cooldown (LazyProf.Cooldowns:Makes) is used only on the
+-- player's own "craft": no setting makes Mooncloth by itself.
 local ADDON_NAME, LazyProf = ...
 local Constants = LazyProf.Constants
 local Utils = LazyProf.Utils
@@ -72,9 +74,13 @@ end
 
 -- Resolve a material: determine if it should be crafted or bought.
 -- choice: "craft" | "buy" | nil (automatic: resolutionMode decides)
+-- allowCooldown: the player chose "craft" but the caller passes no choice (made
+--   prices, Pathfinder's CollectMadePrices): recipes on a long cooldown are
+--   options too, as they are with choice "craft". Otherwise they are not; the
+--   item still counts as craftable, so the player can choose.
 -- Returns: { shouldCraft, craftable, craftRecipe, professionKey, sourceItems,
 --            craftCost, buyCost, effectiveCost, yield, craftsNeeded }
-function Resolver:ResolveMaterial(itemId, quantity, inventory, prices, visitedSet, resolutionMode, choice)
+function Resolver:ResolveMaterial(itemId, quantity, inventory, prices, visitedSet, resolutionMode, choice, allowCooldown)
     -- Default to cost-compare if not specified
     resolutionMode = resolutionMode or Constants.MATERIAL_RESOLUTION.COST_COMPARE
 
@@ -115,7 +121,7 @@ function Resolver:ResolveMaterial(itemId, quantity, inventory, prices, visitedSe
         -- Calculate cost of source materials (single level, no recursion)
         local craftCost = 0
         local sourceItems = {}
-        local usable = true
+        local usable = choice == "craft" or allowCooldown or not LazyProf.Cooldowns:Makes(recipe)
 
         for _, reagent in ipairs(recipe.reagents) do
             local reagentNeeded = reagent.count * craftsNeeded
