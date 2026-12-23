@@ -807,9 +807,9 @@ local function profitEnv(atCap, noWindow)
 end
 
 local MIN_SCENES = "profit-min-10s,profit-min-1g-2s-3c,profit-min-widest,profit-reached,profit-price-box"
-local PROFIT_SCENES = "profit,profit-2,profit-folds,profit-cost,profit-auction,profit-50," .. MIN_SCENES
+local PROFIT_SCENES = "profit,profit-2,profit-folds,profit-cost,profit-auction,profit-search,profit-50," .. MIN_SCENES
 -- The same in a world where a reagent can be bought or made, one of them beside a dear one.
-local SWITCH_SCENES = "profit,profit-2,profit-folds,profit-cost,profit-auction,profit-50,"
+local SWITCH_SCENES = "profit,profit-2,profit-folds,profit-cost,profit-auction,profit-search,profit-50,"
     .. "profit-switch,profit-dear," .. MIN_SCENES
 -- The probe's own orders, taken away again.
 local ADDED_SCENES = "order-50,order-two"
@@ -833,7 +833,7 @@ local function uiState(ui)
     for k, v in pairs(ui.folds or {}) do folds[#folds + 1] = k .. "=" .. tostring(v) end
     table.sort(ways) table.sort(folds)
     return table.concat({ tostring(ui.sel), tostring(ui.n), tostring(ui.last), tostring(ui.ordered),
-        table.concat(ways, ","), table.concat(folds, ","), tostring(ui.editing) }, "|")
+        table.concat(ways, ","), table.concat(folds, ","), tostring(ui.editing), tostring(ui.search) }, "|")
 end
 
 -- The session's state as shown, the saved choices, and what the shopping order holds.
@@ -862,7 +862,7 @@ T.section("the Profit tab at the cap: its scenes, and the Crafts scenes are skip
     T.check("no screenshot of Profit under a Crafts name", (scene(run, "crafts") or "") == "")
     local head = scene(run, "profit") or ""
     T.check("the head line, whole", head:find("\nprofit head: sell to=vendor | min profit=0g 10s 0c | order=profit\n", 1, true) ~= nil, head)
-    T.check("the titles, whole", head:find("\nprofit titles: Recipe (per craft) | Cost | Vendor pays | Profit [sorted]\n", 1, true) ~= nil, head)
+    T.check("the titles, whole", head:find("\nprofit titles: [] | Cost | Vendor pays | Profit [sorted]\n", 1, true) ~= nil, head)
     T.check("a recipe row, whole", head:find("\n  [1] entry h=22 | Wild Leather Leggings | 99s 98c | 1g 15s 85c | 15s 87c"
         .. "  (chosen)\n", 1, true) ~= nil, head)
     T.check("the chosen recipe, whole", head:find("\nchosen: Wild Leather Leggings | x1 | no note | [Add 1 to Shopping]\n", 1, true) ~= nil, head)
@@ -980,6 +980,7 @@ local function playerState(env)
     local ui = env.window.profitUi
     ui.n, ui.last = 7, 7
     ui.folds.unjudged = true
+    ui.search = "leather"
     ui.ways[8172] = "make"
     env.addon.db.profile.profit.sort = "sale"
     env.addon.CharStore:Get().lastTab = "shopping"
@@ -1034,9 +1035,13 @@ T.section("the new Profit scenes: what each one shows", function()
 
     local cost = of("profit-cost")
     T.check("sorted by Cost", cost:find("order=cost\n", 1, true) ~= nil
-        and cost:find("\nprofit titles: Recipe (per craft) | Cost [sorted] | Vendor pays | Profit\n", 1, true) ~= nil, cost)
+        and cost:find("\nprofit titles: [] | Cost [sorted] | Vendor pays | Profit\n", 1, true) ~= nil, cost)
 
+    local search = of("profit-search")
+    T.check("a word typed into the search", search:find("\nprofit titles: [wild] | Cost", 1, true) ~= nil
+        and search:find('search: "wild" finds %d recipes, keyboard kept: yes\n') ~= nil, search)
     local fifty = of("profit-50")
+    T.check("... and gone after it", fifty:find("\nprofit titles: [] | Cost", 1, true) ~= nil, fifty)
     T.check("50 crafts", fifty:find("\nchosen: Wild Leather Leggings | x50 | ", 1, true) ~= nil, fifty)
     T.check("the button offers to set them", fifty:find("| [Set to 50]\n", 1, true) ~= nil, fifty)
 

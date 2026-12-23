@@ -268,7 +268,7 @@ T.section("as it opens", function()
     T.check("no list title", not window.listTitle.shown)
     local titles = {}
     for i, column in ipairs(head.titles.columns) do titles[i] = head.titles.cells[i].text.text end
-    T.eq("the titles", table.concat(titles, " | "), "Recipe | Cost | Vendor pays | Profit")
+    T.eq("the titles, the search over the names", table.concat(titles, " | "), " | Cost | Vendor pays | Profit")
     T.eq("the first row is the chosen one", selected(window), "Wild Leather Leggings")
     T.eq("its name", panel.name.text, "Wild Leather Leggings")
     T.eq("its icon", panel.icon.texture, "icon8212")
@@ -455,7 +455,7 @@ T.section("Sell to and Min profit", function()
     T.eq("judged once", env.judges, 2)
     local titles = {}
     for i, column in ipairs(head.titles.columns) do titles[i] = column.text end
-    T.eq("auction titles", table.concat(titles, " | "), "Recipe | Cost | AH price | If sold | If unsold")
+    T.eq("auction titles", table.concat(titles, " | "), " | Cost | AH price | If sold | If unsold")
     T.check("auction boxes", sums(window):find("^If sold ") ~= nil, sums(window))
     env.ui.fire(head.sell.buttons.vendor, "OnClick")
     T.eq("back: judged once more", env.judges, 3)
@@ -559,6 +559,80 @@ T.section("the fold of what has no price", function()
     env.ui.fire(fold(), "OnClick", "LeftButton")
     T.eq("closed", #window.list.rows, before)
     T.eq("nothing judged", env.judges, judges)
+end)
+
+T.section("finding a recipe by its name", function()
+    local env = load()
+    local window, head = env.window, env.window.profitHead
+    local box = head.find.frame
+    local function names()
+        local out = {}
+        for i, row in ipairs(window.list.rows) do out[i] = W.plain(row.desc.text) end
+        return table.concat(out, ", ")
+    end
+    local function typeIn(text) box:SetFocus() for key in text:gmatch(".") do box:type(key) end end
+    local all, judges = names(), env.judges
+    T.check("its hint", head.find.hint.shown and head.find.hint.text == "Find a recipe")
+
+    -- where it stands
+    for _, case in ipairs({ { 460, "auction" }, { 560, "auction" }, { 460, "vendor" } }) do
+        window.frame:SetSize(case[1], 660)
+        env.addon.ProfitTab:OnMode(window, case[2])
+        window:Render()
+        local l, t, right, b = Rect(box, window.frame)
+        local costLeft = Rect(head.titles.cells[2], window.frame)
+        local _, listTop = Rect(window.list.frame, window.frame)
+        local _, headBottom = Rect(head.minBox, window.frame)
+        T.check("over the names, " .. case[2] .. " at " .. case[1], l >= 10 and right <= costLeft and right - l >= 80
+            and t >= headBottom and b <= listTop, table.concat({ l, t, right, b, costLeft, listTop }, " "))
+    end
+    judges = env.judges
+
+    window.list.frame:SetVerticalScroll(30)
+    typeIn("ves")
+    T.eq("filters at every key", names(), "Wild Leather Vest")
+    T.eq("the one found is chosen", window.profitPanel.data.name, "Wild Leather Vest")
+    T.eq("the list at its top", window.list.frame:GetVerticalScroll(), 0)
+    T.check("he goes on typing", box:HasFocus() and box.text == "ves")
+    env.addon.Profit:Invalidate()
+    window:Refresh()                                   -- (bags changed)
+    T.check("... through a redraw", box:HasFocus() and box.text == "ves" and names() == "Wild Leather Vest")
+    judges = env.judges
+    typeIn("tz")
+    T.eq("nothing found", names(), "No recipe you know has this in its name.")
+    T.eq("the panel stays", window.profitPanel:IsShown() and window.profitPanel.data.name, "Wild Leather Vest")
+    env.ui.fire(box, "OnEscapePressed")
+    T.eq("Escape: the whole list", names(), all)
+    T.eq("... and the chosen one stays", window.profitPanel.data.name, "Wild Leather Vest")
+
+    -- one Min profit hides: to look at, not to add
+    typeIn("cloak")
+    T.check("found under a line", names():find("^Under your Min profit, .*Wild Leather Cloak") ~= nil, names())
+    choose(env, "Wild Leather Cloak")
+    local panel = window.profitPanel
+    T.check("shown", panel.data.name == "Wild Leather Cloak" and not panel.button:IsEnabled()
+        and (panel.data.note or ""):find("under your Min profit of 10s", 1, true) or (panel.data.note or ""):find("Loses", 1, true),
+        tostring(panel.data.note))
+    for _, row in ipairs(panel.data.rows) do T.eq("no max price: " .. row.text, row.cols[4], "-") end
+    window:Refresh()
+    T.eq("through a redraw", panel.data.name, "Wild Leather Cloak")
+    env.ui.fire(head.find.clear, "OnClick")
+    T.eq("cleared: the whole list", names(), all)
+    T.eq("... and a recipe of it chosen", selected(window), panel.data.name)
+    T.check("... not the hidden one", panel.data.name ~= "Wild Leather Cloak")
+
+    -- added with the search on
+    typeIn("vest")
+    env.ui.fire(panel.button, "OnClick")
+    T.eq("added", order(env).picks[1].name, "Wild Leather Vest")
+    T.eq("the text stays", box.text .. " / " .. names(), "vest / Wild Leather Vest")
+    T.eq("nothing judged for any of it", env.judges, judges)
+
+    -- each profession its own
+    env.playerSkill, env.playerCap = 300, 300
+    window:OpenPlanning("alchemy")
+    T.eq("another profession: no text", box.text, "")
+    window:ClosePlanning()
 end)
 
 T.section("Min profit filters the list", function()

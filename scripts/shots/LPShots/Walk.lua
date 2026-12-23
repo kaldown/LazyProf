@@ -11,7 +11,7 @@
 -- click of a Crafts step, the "Recipe details" and "Other recipes" buttons
 -- of an opened step, a row's hover, the list's scroll offset, and planning
 -- when it opened planning itself. On the Profit tab also: the chosen recipe,
--- the folds, "Sell to", a column title, the number of crafts (the session's
+-- the folds, the search box, "Sell to", a column title, the number of crafts (the session's
 -- field alone), a click on a price, whose box it disarms and closes, the Min
 -- profit boxes, into which it types amounts of its own, and one Buy / Make
 -- switch of a recipe that is not in the shopping order (the session's choice
@@ -351,7 +351,7 @@ end
 local function ProfitUiSnapshot(window)
     local out = {}
     for key, ui in pairs(ProfitUiTables(window)) do
-        out[key] = { sel = ui.sel, n = ui.n, last = ui.last, ordered = ui.ordered,
+        out[key] = { sel = ui.sel, n = ui.n, last = ui.last, ordered = ui.ordered, search = ui.search,
             ways = Copy(ui.ways), folds = Copy(ui.folds) }
     end
     return out
@@ -371,7 +371,7 @@ local function PutProfitUiBack(self)
     for key, ui in pairs(ProfitUiTables(self.window)) do
         local found = self.before.profitUis[key] or {}
         ui.editing, ui.editingText, ui.priceError = nil, nil, nil
-        ui.sel, ui.ordered = found.sel, found.ordered
+        ui.sel, ui.ordered, ui.search = found.sel, found.ordered, found.search
         ui.n, ui.last = found.n or 1, found.last or 1
         ui.ways, ui.folds = Copy(found.ways), Copy(found.folds)
     end
@@ -421,6 +421,7 @@ local function Base(self, tab, advanced)
     PutOrderBack(self)
     PutProfitSettingsBack(self)
     PutProfitUiBack(self)
+    for _, ui in pairs(ProfitUiTables(window)) do ui.search = nil end   -- (the whole list)
     if (addon.db.profile.showAdvanced and true or false) ~= (advanced and true or false) then
         window:OnMoreOptions()
     end
@@ -660,6 +661,27 @@ SCENES[#SCENES + 1] = { name = "profit-auction", setup = function(self)
     self.addon.ProfitTab:OnMode(self.window, other)
     WithRecipes(self)
     return true, "profit-" .. other
+end }
+-- What the search box finds for a word of the shown list's first recipe, typed key by key.
+SCENES[#SCENES + 1] = { name = "profit-search", setup = function(self)
+    if not RecipeBase(self) then return false end
+    local window = self.window
+    local find = window.profitHead and window.profitHead.find
+    local data = window.profitPanel.data
+    local word = find and data and tostring(data.name):match("%a+")
+    if not word then return false end
+    local text = word:lower():sub(1, 5)
+    find.frame:SetFocus()
+    for i = 1, #text do
+        find:SetText(text:sub(1, i))
+        self.addon.ProfitTab:OnFind(window, text:sub(1, i))
+    end
+    local rows = 0
+    for _, row in ipairs(Rows(window)) do if row.desc.recipeId then rows = rows + 1 end end
+    self.sceneLines = { string.format("search: \"%s\" finds %d recipes, keyboard kept: %s", text, rows,
+        find.frame:HasFocus() and "yes" or "NO") }
+    find:ClearFocus()
+    return true
 end }
 -- 50 crafts of the chosen recipe: the session's number alone, nothing pressed
 -- (the number of a recipe in the order is saved only by the button).
@@ -1162,7 +1184,7 @@ local function Describe(self)
                 head.minBox.copper:GetText()) .. " | order=" .. tostring(profit.sort) .. (profit.reversed and " reversed" or ""))
         local view = self.addon.ProfitView
         local sorted = view and select(2, view.Columns(profit.mode, profit.sort))
-        Add(self, "profit titles:", titles(head.titles, sorted))
+        Add(self, "profit titles:", "[" .. (head.find and head.find:GetText() or "") .. "]" .. titles(head.titles, sorted))
         Add(self, "list:", ListState(window))
     end
     -- The order's sums stand over the window's list.

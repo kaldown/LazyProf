@@ -21,7 +21,8 @@
 --   ProfitTab:Hide(window)
 --   ProfitTab:WaitsFor(window, itemId) -> bool   does the panel lack this item's data?
 --
--- window.profitHead   .sell, .minBox (controls), .titles (the list's column titles)
+-- window.profitHead   .sell, .minBox (controls), .titles (the list's column titles), .find
+--                     (the search box, in the place of the names' title)
 -- window.profitPanel  .icon, .name, .stepper, .note, .sums, .titles, .list, .button, and
 --                     .data = what V.Panel gave for the last redraw (nil: no recipe)
 -- window.profitState, window.profitPrefs   the state and the choices last drawn
@@ -49,6 +50,8 @@
 --   ordered  the order's number of it as drawn last: when that changes, n follows
 --   ways     [itemId] = "buy" | "make" chosen for recipes that are not in the order
 --   folds    { unjudged = true | false }: he opened or closed that fold
+--   search   what stands in the search box. While it has text the list is what it finds
+--            (V.List), sel one of those when there is any, also one Min profit hides
 --   editing, editingPlace, editingText   the price box: its item, the place of
 --            its row (the view's desc.place), and what is typed while it is drawn again;
 --            the box goes, with nothing saved, when a switch takes that row away
@@ -64,6 +67,7 @@
 --   CommitPrice(window, itemId, text)   ProfitPrices:SetYours; empty clears it
 --   OnSort(window, key)          profile.profit.sort; the title it is sorted by again: .reversed
 --   OnRow(window, id)            the list scrolls as far as the recipe needs to show
+--   OnFind(window, text)         at every key; the list goes to its top
 --   OnFold(window, name)         the opposite of what the fold shows, for the session
 --   OnPrice(window, itemId, desc)
 --   OnCount(window, n)           every number typed; the panel only
@@ -71,7 +75,7 @@
 --                                the game changed since; else this session's; the panel only
 --   OnButton(window)             adds the recipe to the order, sets its number or takes
 --                                new max prices (LazyProf.ProfitOrder)
--- Typing survives every redraw: the stepper and the Min profit boxes are never hidden by one,
+-- Typing survives every redraw: the stepper, the search and the Min profit boxes are never hidden by one,
 -- and the price box is opened again as it was.
 --
 -- What the shopping order's reagent table (Modules/UI/OrderTab.lua) shares with the panel's:
@@ -93,6 +97,10 @@ LazyProf.ProfitTab = ProfitTab
 
 -- Geometry (first guesses until a screenshot).
 local MARGIN = 12
+local FIND_LEFT = 6            -- the search box in the names' title: its art reaches left
+local FIND_AIR = 13            -- between it and the column right of it
+local FIND_LEAST = 80
+local FIND_BOTTOM = 3
 local LABEL_GAP = 8            -- between a label and what it names
 local BOX_GAP = 12             -- between a label and a number box (its art reaches left)
 local GROUP_GAP = 12           -- between "Sell to" with its buttons and "Min profit"
@@ -129,6 +137,7 @@ local PRICE_COL = 3
 local TEXT = {
     sellTo = "Sell to", vendor = "Vendor", auction = "Auction",
     minProfit = "Min profit", perCraft = "per craft", craft = "Craft",
+    find = "Find a recipe",
     zeroPrice = "a price must be more than 0c",
 }
 
@@ -305,6 +314,8 @@ local function BuildHead(self, window)
     head.minBox = Widgets.CreateMoneyInput(head, function(copper) self:OnMinLeave(window, copper) end)
     head.perCraft = Text(head, "body", TEXT.perCraft)
     head.titles = Widgets.CreateColumnTitles(head, function(key) self:OnSort(window, key) end)
+    head.find = Widgets.CreateSearchBox(head, "LazyProfProfitFind", TEXT.find, function(text) self:OnFind(window, text) end)
+    head.find.frame:SetFrameLevel((head.titles:GetFrameLevel() or 1) + 5)   -- (it stands on a title's button)
     return head
 end
 
@@ -371,11 +382,13 @@ local function OrderedNumber(order, id)
     end
 end
 
+local function Searching(ui) return Trim(ui.search) ~= "" end
+
 -- The chosen recipe's row, unless Min profit keeps it off the list. One in the order is
--- shown all the same: its max prices are those it was added with.
+-- shown all the same: its max prices are those it was added with. So is one found by name.
 local function Shown(state, ui, order)
     local row = RowById(state, ui.sel)
-    return row and (View().Listed(row) or OrderedNumber(order, row.recipe.id)) and row or nil
+    return row and (View().Listed(row) or OrderedNumber(order, row.recipe.id) or Searching(ui)) and row or nil
 end
 
 local function Choose(ui, id, order)
@@ -401,6 +414,7 @@ local function FillPanel(self, window, order)
     local data = View().Panel(state, row, {
         -- (A recipe the order has goes by the order's ways alone.)
         n = ui.n, ways = ordered and {} or ui.ways, order = order, priceOf = ProfitTab.PriceReader(),
+        found = not View().Listed(row),
         houseKey = LazyProf.ProfitPrices:HouseKey(), icon = Icon, recipeOf = View().RecipeReader(state),
         onWay = function(itemId, way) self:OnWay(window, itemId, way) end,
         onPrice = function(itemId, desc) self:OnPrice(window, itemId, desc) end,
@@ -446,6 +460,8 @@ function ProfitTab:Rows(window, profKey)
     head.sell:SetSelected(prefs.mode)
     head.minBox:SetCopper(settings.minLeave or 0)
     local columns, sorted, direction = V.Columns(state.head.mode or prefs.mode, prefs.sort, prefs.reversed)
+    if head.find:GetText() ~= (ui.search or "") then head.find:SetText(ui.search) end   -- (another profession's)
+    columns[1].text, columns[1].sub = "", nil   -- (the search box stands there)
     head.titles:Set(columns, sorted, direction)
     local natural, floor = head.titles:NaturalWidths(), {}
     for i = 2, #columns do floor[i - 1] = natural[columns[i].key] end
@@ -453,13 +469,16 @@ function ProfitTab:Rows(window, profKey)
 
     local order = LazyProf.ProfitOrder:Get(profKey)
     local drawn, firstId = V.List(state, prefs, {
-        sel = ui.sel, folds = ui.folds, order = order, icon = Icon,
+        sel = ui.sel, folds = ui.folds, search = ui.search, order = order, icon = Icon,
         onRow = function(id) self:OnRow(window, id) end,
         onFold = function(name) self:OnFold(window, name) end,
         onClearPrices = function(itemIds) self:OnClearPrices(window, itemIds) end,
     })
+    -- While he searches the chosen recipe is one of those found, if any is.
+    local astray = Searching(ui) and firstId ~= nil
+    for _, row in ipairs(drawn) do if row.recipeId and row.recipeId == ui.sel then astray = false end end
     -- (With no other recipe to choose, one kept off the list is chosen again once it is back.)
-    if not Shown(state, ui, order) and (firstId or not RowById(state, ui.sel)) then
+    if astray or not Shown(state, ui, order) and (firstId or not RowById(state, ui.sel)) then
         Choose(ui, firstId, order)
         for _, row in ipairs(drawn) do
             if row.recipeId then row.selected = row.recipeId == ui.sel end
@@ -496,8 +515,14 @@ local function PlaceTitles(titles, list, kind, left, top, width)
 end
 
 local function PlaceListTitles(window, top)
-    return PlaceTitles(window.profitHead.titles, window.list, "entry", LIST_LEFT, top,
+    local head = window.profitHead
+    local height = PlaceTitles(head.titles, window.list, "entry", LIST_LEFT, top,
         window.frame:GetWidth() - LIST_LEFT - LIST_RIGHT)
+    local names, box = head.titles.cells[1], head.find.frame
+    box:ClearAllPoints()
+    box:SetPoint("BOTTOMLEFT", names, "BOTTOMLEFT", FIND_LEFT, FIND_BOTTOM)
+    box:SetWidth(math.max(FIND_LEAST, names:GetWidth() - FIND_LEFT - FIND_AIR))
+    return height
 end
 
 local function Commit(self, window)
@@ -720,6 +745,14 @@ function ProfitTab:OnRow(window, id)
     Choose(ui, id, LazyProf.ProfitOrder:Get(window.profitUiKey))
     Redraw(window)
     ShowChosen(window)
+end
+
+-- Typed into the search box, or cleared.
+function ProfitTab:OnFind(window, text)
+    DropPriceError(window)
+    self:Ui(window).search = text
+    Redraw(window)
+    window.list.frame:SetVerticalScroll(0)
 end
 
 function ProfitTab:OnFold(window, name)
