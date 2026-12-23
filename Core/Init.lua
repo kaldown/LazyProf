@@ -228,11 +228,14 @@ end
 
 -- /lp reset and "Reset All Settings": every setting goes back to its default,
 -- and with the settings the rest of what the database holds (vendor prices,
--- trainers, the characters' targets and craft-or-buy choices). Then what is
--- shown is planned and drawn again (Recalculate drops the frame's scan, which
--- was made under the old settings).
+-- trainers, the characters' targets, craft-or-buy choices and answers about
+-- green recipes). Then what is shown is planned and drawn again (Recalculate
+-- drops the frame's scan, which was made under the old settings).
 function LazyProf:ResetSettings()
     self.db:ResetDB()
+    if self.Pathfinder then
+        self.Pathfinder.greenOffers = {}
+    end
     self:Recalculate("settings reset")
 end
 
@@ -371,6 +374,46 @@ local iconRedraw = TrailingDebounce(ITEMINFO_QUIET, ITEMINFO_MAX_WAIT, function(
 end)
 function LazyProf:ScheduleIconRedraw()
     iconRedraw()
+end
+
+-- What green recipes would change in the plan shown (Pathfinder:GreenOffer)
+-- plans the routes once more, so it waits until the window has shown nothing
+-- new for GREEN_OFFER_QUIET seconds: never in a calculation, never while
+-- skill-ups follow each other. The window asks at every redraw; a path is
+-- worked out once, so the redraw the result asks for does not ask again.
+-- Dropped when the window has gone on to another path, or a recalculation is
+-- coming (its path asks for itself); with the window hidden (combat, or the
+-- player closed it) the redraw when it shows again asks anew.
+local GREEN_OFFER_QUIET = 2.0
+local greenOfferPath = nil
+local greenOfferWork = TrailingDebounce(GREEN_OFFER_QUIET, math.huge, function()
+    local path, window = greenOfferPath, LazyProf.GuideWindow
+    greenOfferPath = nil
+    if not (path and window) then return end
+    if window.path ~= path or recalcPending or itemInfoRecalcPending() then
+        path.greenOfferAsked = nil
+        return
+    end
+    if not window:IsShown() or InCombatLockdown() then
+        path.greenOfferAsked = nil
+        if not window:IsShown() then
+            window:Refresh()   -- (hidden: only notes that it has to be redrawn)
+        end
+        return
+    end
+    local Pathfinder = LazyProf.Pathfinder
+    if Pathfinder:KeepGreenOffer(path, Pathfinder:GreenOffer(path)) then
+        window:Refresh()
+    end
+end)
+function LazyProf:ScheduleGreenOffer(path)
+    if not path or not path.planArgs or path.greenOfferAsked then return end
+    if greenOfferPath then
+        greenOfferPath.greenOfferAsked = nil
+    end
+    path.greenOfferAsked = true
+    greenOfferPath = path
+    greenOfferWork()
 end
 
 -- The Profit tab (WoW Forever) ---------------------------------------------------

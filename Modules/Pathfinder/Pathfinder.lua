@@ -237,7 +237,7 @@ function Pathfinder:BuildPath(run)
         LazyProf.db.profile.strategy,
         tostring(LazyProf.db.profile.includeBankItems),
         tostring(LazyProf.db.profile.includeAltCharacters),
-        tostring(LazyProf.db.profile.includeGreenRecipes)))
+        tostring(self:GreensAllowed(profKey))))
 
     -- Pins the real skill has passed are done with; the rest override the
     -- optimizer over their skill range.
@@ -329,13 +329,14 @@ function Pathfinder:BuildPath(run)
     local store = LazyProf.CharStore:Profession(profKey)
     local remembers = (strategyName == Constants.STRATEGY.CHEAPEST) and not run.planFromOne
     local remembered = remembers and WithoutLeftOut(store.route, run.recipes) or nil
-    local steps, meta, route = self:PlanRoutes({
+    local planArgs = {
         strategy = strategy, strategyName = strategyName,
         startSkill = startSkill, targetSkill = targetSkill, recipes = run.recipes,
         prices = prices, madePrices = madePrices, racialBonus = racialBonus, pins = pins,
         inventory = inventory, sourceBreakdown = sourceBreakdown, sale = sale,
-        previous = remembered,
-    })
+        previous = remembered, allowGreen = self:GreensAllowed(profKey),
+    }
+    local steps, meta, route = self:PlanRoutes(planArgs)
     LazyProf.RecipeAvailability:EndRecalc()
     if remembers then
         if #steps == 0 then
@@ -385,7 +386,10 @@ function Pathfinder:BuildPath(run)
         -- route was kept (PlanRoutes)
         sale = sale,
         route = route,
+        -- What the routes were planned from (GreenOffer plans them again)
+        planArgs = planArgs,
     }
+    self:DropStaleGreenOffer(path)
 
     if LazyProf:IsDebugEnabled("pathfinder") then
         LazyProf:Debug("pathfinder", string.format("Path calculated: %d steps, %d gaps, %s total",
@@ -561,7 +565,8 @@ local KEEP_MARGIN = 0.05
 -- args: strategy, strategyName, startSkill, targetSkill, recipes, prices,
 --       racialBonus, pins, inventory, sourceBreakdown (the real stock),
 --       sale (SaleValue:Build; may be nil), previous (the route the last
---       calculation kept, as RouteRanges gives it; may be nil)
+--       calculation kept, as RouteRanges gives it; may be nil), madePrices,
+--       allowGreen (are green recipes ordinary candidates? nil: the setting)
 -- Cheapest builds, in this order:
 --   market  market prices, nothing owned, sale values not used for ranking -
 --           the route as it was before sale values and stock counted. Always.
@@ -612,7 +617,8 @@ function Pathfinder:PlanRoutes(args)
     local function build(key, inventory, rankSale, replay)
         local steps, meta = strategy:Calculate(args.startSkill, args.targetSkill, args.recipes, inventory,
             args.prices, args.racialBonus, args.pins,
-            { rankSale = rankSale, sale = saleValues, replay = replay, madePrices = args.madePrices })
+            { rankSale = rankSale, sale = saleValues, replay = replay, madePrices = args.madePrices,
+              allowGreen = args.allowGreen })
         local account = self:Account(steps, args.inventory, args.sourceBreakdown, args.prices, saleValues)
         return {
             key = key, steps = steps, meta = meta,
@@ -1334,6 +1340,150 @@ end
 function Pathfinder:StockSaving(steps, prices, spend)
     local without = self:Account(steps, {}, {}, prices)
     return math.max(0, without.spend - (spend or 0))
+end
+
+-- Green recipes: allowed, or offered -------------------------------------------
+-- With the option "Include green recipes" off, the player is told what green
+-- recipes would change in the plan shown, and answers per character and
+-- profession (CharStore:Profession(key).green). The option is never changed.
+
+-- An offer goes further when it covers more than this many skill points more;
+-- else it has to lower the net cost by this share of what the plan spends and
+-- by this much copper.
+local OFFER_POINTS = 1
+local OFFER_SHARE = 0.10
+local OFFER_COPPER = 10000
+-- A cheaper plan that covers this much less is not cheaper, only shorter (a
+-- run can end a fraction past a whole skill, so equal plans differ by less).
+local OFFER_SHORTFALL = 0.1
+
+-- The offers worked out last: [profKey] = { offer, target, settings }. Not
+-- saved. One stays through skill-ups until the next replaces it
+-- (LazyProf:ScheduleGreenOffer, DropStaleGreenOffer).
+Pathfinder.greenOffers = {}
+
+-- The settings a plan depends on: an offer made under others is stale.
+local PLAN_SETTINGS = { "strategy", "materialResolution", "suggestUnlearnedRecipes", "includeGreenRecipes",
+    "includeCurrencyRecipes", "saleValueMode", "includeBankItems", "includeAltCharacters", "includeGuildBank",
+    "tsmPriceSource" }
+local function SettingsKey()
+    local parts = {}
+    for i, name in ipairs(PLAN_SETTINGS) do
+        parts[i] = tostring(LazyProf.db.profile[name])
+    end
+    return table.concat(parts, "|")
+end
+
+-- May the planner use green recipes in this profession: by the option, or
+-- because the player took the offer.
+function Pathfinder:GreensAllowed(profKey)
+    return LazyProf.StrategyCore.GreenSetting()
+        or (profKey ~= nil and LazyProf.CharStore:Profession(profKey).green == "yes")
+end
+
+-- The player's answer to the offer, "yes" or "no". The caller recalculates.
+-- The remembered route was chosen under the other rule: a yes, or taking one
+-- back, forgets it.
+function Pathfinder:SetGreen(profKey, answer)
+    local store = LazyProf.CharStore:Profession(profKey)
+    if store.green ~= answer and (store.green == "yes" or answer == "yes") then
+        self:ForgetRoute(profKey)
+    end
+    store.green = answer
+    self.greenOffers[profKey] = nil
+end
+
+-- What green recipes would change in `path`: the same plan worked out once
+-- more with them allowed, both costed by Account with the stock the path
+-- shows. nil when that is nothing worth asking about, when they are allowed
+-- already, when the player said no, or for a "Plan from skill 1" what-if. Else
+--   kind     "further": covers more than 1 skill point more (it wins when
+--            both hold) | "cheaper": the net cost is clearly lower
+--   reaches  further: the skill where the plan would first stop, when that is
+--            more than 1 point past where it stops now; else nil
+--   points   skill points covered more
+--   crafts   crafts more
+--   copper   further: net cost more (below zero: less); cheaper: net saved
+-- Nothing the path, the window or the next calculation uses is changed: the
+-- planner marks recipes as it goes, so it gets copies of them, and no route
+-- is remembered.
+function Pathfinder:GreenOffer(path)
+    local args = path and path.planArgs
+    if not args or path.planFromOne or path.nothingLeft then return nil end
+    local profKey = path.professionKey
+    if args.allowGreen or self:GreensAllowed(profKey)
+            or LazyProf.CharStore:Profession(profKey).green == "no" then
+        return nil
+    end
+
+    local again = {}
+    for key, value in pairs(args) do again[key] = value end
+    again.allowGreen, again.previous = true, nil
+    again.inventory, again.sourceBreakdown = path.inventory, path.sourceBreakdown
+    again.recipes = {}
+    for i, recipe in ipairs(args.recipes) do
+        local copy = {}
+        for key, value in pairs(recipe) do copy[key] = value end
+        again.recipes[i] = copy
+    end
+
+    LazyProf.RecipeAvailability:BeginRecalc()
+    local steps, meta = self:PlanRoutes(again)
+    LazyProf.RecipeAvailability:EndRecalc()
+
+    local values = args.sale and args.sale.values
+    local now = self:Account(path.steps, path.inventory, path.sourceBreakdown, args.prices, values)
+    local green = self:Account(steps, path.inventory, path.sourceBreakdown, args.prices, values)
+    local offer = {
+        points = GapLength(path.gaps) - GapLength(meta.gaps),
+        crafts = Utils.Sum(steps, "quantity") - Utils.Sum(path.steps, "quantity"),
+    }
+    if offer.points > OFFER_POINTS then
+        offer.kind = "further"
+        offer.copper = green.net - now.net
+        local reaches = meta.gaps[1] and meta.gaps[1].from or path.targetSkill
+        if reaches > path.gaps[1].from + OFFER_POINTS then
+            offer.reaches = math.floor(reaches)
+        end
+        return offer
+    end
+    local saved = now.net - green.net
+    if offer.points > -OFFER_SHORTFALL and saved >= OFFER_COPPER and saved >= OFFER_SHARE * now.spend then
+        offer.kind = "cheaper"
+        offer.copper = saved
+        return offer
+    end
+    return nil
+end
+
+-- Keep what GreenOffer gave for `path` (nil: no offer). Returns true when
+-- that is not what was kept before, so the window has something new to draw.
+function Pathfinder:KeepGreenOffer(path, offer)
+    local profKey = path.professionKey
+    local before = self.greenOffers[profKey]
+    self.greenOffers[profKey] = offer and { offer = offer, target = path.targetSkill, settings = SettingsKey() } or nil
+    if not (before and offer) then
+        return (before ~= nil) ~= (offer ~= nil)
+    end
+    for _, field in ipairs({ "kind", "reaches", "points", "crafts", "copper" }) do
+        if before.offer[field] ~= offer[field] then return true end
+    end
+    return false
+end
+
+-- A new path was planned: the profession's kept offer goes when it was made
+-- for another target or other settings, when green recipes are allowed now,
+-- when the skill has come as far as it promised, or when the path is
+-- finished or a what-if. Else it stays until the next one is worked out.
+function Pathfinder:DropStaleGreenOffer(path)
+    local kept = self.greenOffers[path.professionKey]
+    if not kept then return end
+    local reaches = kept.offer.reaches
+    if kept.target ~= path.targetSkill or kept.settings ~= SettingsKey()
+            or path.planArgs.allowGreen or path.planFromOne or path.nothingLeft
+            or (reaches and path.actualSkill >= reaches) then
+        self.greenOffers[path.professionKey] = nil
+    end
 end
 
 -- The step the arrow points at: the first step the player's real skill has not

@@ -1534,6 +1534,10 @@ function GuideWindow:Render()
     self:SetListTitle(title)
     self:Layout()
     self:RenderList(rows)
+    -- (Once a path, after a quiet moment; the Profit tab shows none of it.)
+    if self.tab ~= "profit" and LazyProf.ScheduleGreenOffer then
+        LazyProf:ScheduleGreenOffer(self.path)
+    end
 end
 
 -- Draw the list. Before it the order's list keeps what is being typed in it,

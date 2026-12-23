@@ -12,6 +12,8 @@
 --   CharStore:Profession(key)     { target = number|nil, pins = { {from, to, recipeId}, ... },
 --                                   route = the route kept last (ranges like pins, plus `at`,
 --                                   the skill it was planned from), or nil,
+--                                   green = "yes" | "no" | nil, the player's answer to
+--                                   the offer of green recipes (Pathfinder:SetGreen),
 --                                   profitOrder = the shopping order of the profit view, or nil;
 --                                   read and changed only through Modules/Profit/Order.lua }
 --   Field profitHouse: the auction house visited last, as Client:AuctionHouseKey(true)
@@ -27,7 +29,7 @@ LazyProf.CharStore = CharStore
 
 local function NewCharacter()
     return {
-        professions = {},     -- [profKey] = { target, pins, route (the route kept last, Pathfinder:RouteRanges) }
+        professions = {},     -- [profKey] = { target, pins, route (the route kept last, Pathfinder:RouteRanges), green }
         craftChoices = {},    -- [itemId] = "craft" | "buy" (absent: automatic)
         vendorPrices = {},    -- [itemId] = copper per item this character pays at a merchant (VendorMemory)
     }

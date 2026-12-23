@@ -695,7 +695,7 @@ T.section("init wiring", function()
         -- A reset wipes the whole saved database (AceDB ResetDB): the message
         -- names everything that goes, so nothing is a surprise later.
         local msg = LazyProf.RESET_MESSAGE
-        for _, what in ipairs({ "vendor prices", "trainers", "targets", "chosen recipes", "routes",
+        for _, what in ipairs({ "vendor prices", "trainers", "targets", "chosen recipes", "routes", "green recipe answers",
                 "craft-or-buy choices", "window positions", "known recipes" }) do
             T.check("the message names what is cleared: " .. what, msg:find(what, 1, true) ~= nil, msg)
         end
@@ -713,7 +713,7 @@ T.section("init wiring", function()
         T.check("Reset All Settings: its texts say nothing of remembered stock",
             not button.desc:find("remembered stock", 1, true) and not button.confirmText:find("remembered stock", 1, true)
             and not button.desc:find("bank", 1, true) and not button.confirmText:find("bank", 1, true), button.desc)
-        for _, what in ipairs({ "chosen recipes", "routes", "craft-or-buy choices", "window positions", "known recipes" }) do
+        for _, what in ipairs({ "chosen recipes", "routes", "green recipe answers", "craft-or-buy choices", "window positions", "known recipes" }) do
             T.check("Reset All Settings: its confirmation names " .. what, button.confirmText:find(what, 1, true) ~= nil,
                 button.confirmText)
         end

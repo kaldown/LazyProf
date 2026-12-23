@@ -99,7 +99,7 @@ LazyProf.defaults = {
 -- /lp reset, LazyProf:ResetSettings in Core/Init.lua): what went with the
 -- settings.
 LazyProf.RESET_MESSAGE = "Settings reset to defaults. Also cleared: the vendor prices and trainers LazyProf has seen; "
-    .. "every character's targets, chosen recipes, remembered routes, and craft-or-buy choices; "
+    .. "every character's targets, chosen recipes, remembered routes, green recipe answers, and craft-or-buy choices; "
     .. "your own auction prices; the recipe lists read for the Profit tab; "
     .. "window positions; the known recipes (read again when you open each profession)."
 
@@ -568,7 +568,7 @@ LazyProf.options = {
                     name = "Reset All Settings",
                     desc = "Reset all settings to defaults. This also clears the vendor " ..
                            "prices and trainers LazyProf has seen, every character's " ..
-                           "targets, chosen recipes, remembered routes and craft-or-buy " ..
+                           "targets, chosen recipes, remembered routes, green recipe answers and craft-or-buy " ..
                            "choices, your own auction prices, the recipe lists read for the Profit tab, " ..
                            "window positions and the known recipes " ..
                            "(read again when you open each profession).\n\n" ..
@@ -578,7 +578,7 @@ LazyProf.options = {
                     confirm = true,
                     confirmText = "Reset all settings to their defaults? This also clears the vendor " ..
                                   "prices and trainers LazyProf has seen, every character's " ..
-                                  "targets, chosen recipes, remembered routes and craft-or-buy " ..
+                                  "targets, chosen recipes, remembered routes, green recipe answers and craft-or-buy " ..
                                   "choices, your own auction prices, the recipe lists read for the Profit tab, " ..
                                   "window positions and the known recipes " ..
                                   "(read again when you open each profession).",

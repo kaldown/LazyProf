@@ -24,11 +24,12 @@ LazyProf.PathfinderStrategies.cheapest = {
 
     -- Get recipes that can be crafted and give skillups at current skill
     -- racialBonus: extends color ranges (e.g., Gnome +15 Engineering)
-    -- includeGreen: optional; true allows green recipes regardless of the setting
-    --               (used to bridge a range with no orange/yellow recipe)
+    -- includeGreen: true allows green recipes, false leaves them out; nil:
+    --               by the setting (StrategyCore.GreenSetting)
     GetCandidates = function(self, recipes, currentSkill, racialBonus, includeGreen)
         racialBonus = racialBonus or 0
-        local allowGreen = includeGreen or LazyProf.db.profile.includeGreenRecipes
+        local allowGreen = includeGreen
+        if allowGreen == nil then allowGreen = LazyProf.StrategyCore.GreenSetting() end
         local candidates = {}
         -- Effective skill for color calculations (racial bonus extends color ranges)
         local effectiveSkill = currentSkill - racialBonus
@@ -41,7 +42,7 @@ LazyProf.PathfinderStrategies.cheapest = {
                     -- Skip green recipes unless setting enabled
                     local color = Utils.GetSkillColor(effectiveSkill, recipe.skillRange)
                     if color == "green" and not allowGreen then
-                        -- Green recipes excluded by setting
+                        -- Green recipes are not allowed
                     elseif LazyProf.RecipeAvailability:SpecializationBlocks(recipe) then
                         -- Needs a specialization the character does not know
                         -- (or one the data cannot name): left out entirely, so

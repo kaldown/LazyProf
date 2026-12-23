@@ -1,8 +1,8 @@
 -- scripts/lib/cooldownworld.lua
 --
--- WoW Forever Tailoring and Leatherworking planned through
+-- WoW Forever professions (Tailoring and Leatherworking above all) planned through
 -- Pathfinder:BuildPath on the bundled recipe data, with prices close to real
--- ones (scripts/test_cooldowns.lua).
+-- ones (scripts/test_cooldowns.lua, scripts/test_green_offer.lua).
 --
 -- World.run(o) -> path, LazyProf, CraftLib. o:
 --   prof, from, to      the profession and the skills
@@ -10,6 +10,8 @@
 --                       "moon": that and Mooncloth; else nothing
 --   prices              { [itemId] = copper }: with it an item in neither list
 --                       has no price; without it, vendor value x 3.3
+--   values              { [itemId] = copper }: what a vendor pays, in place of the
+--                       list below (a profession it does not cover)
 --   felcloth, mooncloth copper, or nil: no price
 --   patterns            what every pattern costs at the auction house, or
 --                       { [pattern's itemId] = copper }, or nil: none is listed
@@ -96,14 +98,15 @@ local VENDOR_VALUE = {
 }
 
 function World.run(o)
+    local values = o.values or VENDOR_VALUE
     local CraftLib = harness.loadCraftLib(16001, { camelot = true })
     if o.craftLib then o.craftLib(CraftLib) end
     local LazyProf = harness.loadLazyProf(FILES)
     LazyProf.Client = LazyProf.Client or {}
     LazyProf.Client.PlayerSkill = function() return o.from end
     LazyProf.Client.GetItemInfo = function(_, id)
-        if VENDOR_VALUE[id] then
-            return "item " .. id, nil, 1, 1, 1, "", "", 1, "", 1, VENDOR_VALUE[id]
+        if values[id] then
+            return "item " .. id, nil, 1, 1, 1, "", "", 1, "", 1, values[id]
         end
     end
     for key, value in pairs(o.profile or {}) do LazyProf.db.profile[key] = value end
@@ -114,8 +117,8 @@ function World.run(o)
         if o.prices and o.prices[id] then return o.prices[id], "TSM" end
         local vendor = CraftLib:GetVendorBuyPrice(id)
         if vendor then return vendor, "Vendor" end
-        if o.prices or not VENDOR_VALUE[id] then return nil end
-        return math.floor(VENDOR_VALUE[id] * 3.3 + 0.5), "TSM"
+        if o.prices or not values[id] then return nil end
+        return math.floor(values[id] * 3.3 + 0.5), "TSM"
     end
     LazyProf.PriceManager = {
         PeekPriceInfo = function(_, id)

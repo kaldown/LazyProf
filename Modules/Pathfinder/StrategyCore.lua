@@ -35,9 +35,9 @@
 -- leftOut = { seconds, itemId, name } and the score math.huge under every
 -- strategy, so only a pin uses it.
 -- When no recipe can be chosen at the simulated skill the loop never stops
--- silently: (1) with green recipes excluded by the setting it retries with
--- green allowed, keeping only recipes whose skill-up chance is at least
--- Constants.BRIDGE_MIN_CHANCE, and marks that step `bridge = true` - but not
+-- silently: (1) with green recipes not allowed (ctx.allowGreen, else the
+-- setting) it retries with green allowed, keeping only recipes whose
+-- skill-up chance is at least Constants.BRIDGE_MIN_CHANCE, and marks that step `bridge = true` - but not
 -- where a left-out recipe stands that lacks nothing else (BridgeHeld): green
 -- recipes are not slipped in for it, only a pinned one is used; (2) else it
 -- records a gap up to the next skill where a recipe becomes learnable and
@@ -541,7 +541,14 @@ local function GapInfo(main, wide, held, effectiveSkill, inventory, prices, made
     return reason, info
 end
 
+-- The option "Include green recipes": the one place outside the options that
+-- reads it. What holds for a profession is Pathfinder:GreensAllowed.
+local function GreenSetting()
+    return LazyProf.db.profile.includeGreenRecipes and true or false
+end
+
 LazyProf.StrategyCore = {
+    GreenSetting = GreenSetting,
     ReagentCostPerCraft = ReagentCostPerCraft,
     UnpricedReagents = UnpricedReagents,
     Better = Better,
@@ -552,7 +559,8 @@ LazyProf.StrategyCore = {
     -- pins: optional pin list (Modules/Pathfinder/Pins.lua); with none the
     -- loop's output is what the optimizer picks.
     -- ctx: optional { rankSale = { [recipeId] = copper }, sale = { [recipeId] = copper },
-    --                 replay = { { from, to, recipeId }, ... } }
+    --                 replay = { { from, to, recipeId }, ... }, allowGreen = bool }
+    --   allowGreen  are green recipes ordinary candidates? nil: by the setting
     --   rankSale  what one craft sells for, for the recipes whose ranking may
     --             use it (a strategy that ranks by cost takes it off)
     --   sale      what one craft sells for, put on the steps (saleEach, sale)
@@ -573,6 +581,8 @@ LazyProf.StrategyCore = {
         local scoreCtx = { rankSale = ctx and ctx.rankSale or nil, sale = ctx and ctx.sale or nil, recipes = recipes,
             madePrices = ctx and ctx.madePrices or nil }
         local replay = ctx and ctx.replay or nil
+        local allowGreen = ctx and ctx.allowGreen
+        if allowGreen == nil then allowGreen = GreenSetting() end
         local wholeBounds = replay ~= nil and replay.at ~= currentSkill
 
         -- Can the recipe be crafted for skill-ups at `skill`? (For cutting a
@@ -605,7 +615,7 @@ LazyProf.StrategyCore = {
 
             -- Get craftable recipes that can still give skillups
             -- Use effective skill (base - bonus) for color calculations
-            local candidates = self:GetCandidates(recipes, simulatedSkill, racialBonus)
+            local candidates = self:GetCandidates(recipes, simulatedSkill, racialBonus, allowGreen)
             local alternatives = ScoreCandidates(self, candidates, simulatedSkill, targetSkill,
                 simulatedInventory, prices, racialBonus, purchasedRecipes, nil, scoreCtx)
             local best, bestScore = PickBest(alternatives, pinnedId)
@@ -623,14 +633,14 @@ LazyProf.StrategyCore = {
                 end
             end
 
-            -- (1) Bridge: nothing to choose while green recipes are excluded by the
-            -- setting - allow green ones whose chance is still >= BRIDGE_MIN_CHANCE.
+            -- (1) Bridge: nothing to choose while green recipes are not allowed -
+            -- allow green ones whose chance is still >= BRIDGE_MIN_CHANCE.
             -- Held back (BridgeHeld) none is chosen, the gap only lists them; a pin is
             -- followed either way.
             local worthIt = nil
-            local held = not best and not LazyProf.db.profile.includeGreenRecipes
+            local held = not best and not allowGreen
                 and BridgeHeld(main, simulatedInventory, prices, scoreCtx.madePrices)
-            if not best and not LazyProf.db.profile.includeGreenRecipes then
+            if not best and not allowGreen then
                 local minChance = LazyProf.Constants.BRIDGE_MIN_CHANCE
                 local effectiveSkill = simulatedSkill - racialBonus
                 local wideCandidates = self:GetCandidates(recipes, simulatedSkill, racialBonus, true)
