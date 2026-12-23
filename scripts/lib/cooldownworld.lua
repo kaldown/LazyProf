@@ -11,8 +11,8 @@
 --   prices              { [itemId] = copper }: with it an item in neither list
 --                       has no price; without it, vendor value x 3.3
 --   felcloth, mooncloth copper, or nil: no price
---   patterns            what every pattern costs at the auction house, or nil:
---                       none is listed
+--   patterns            what every pattern costs at the auction house, or
+--                       { [pattern's itemId] = copper }, or nil: none is listed
 --   own                 { [itemId] = count }, in the bags
 --   pins, route         saved for the profession before planning
 --   choices             { [itemId] = "craft" | "buy" }
@@ -132,7 +132,10 @@ function World.run(o)
             return prices
         end,
     }
-    _G.TSM_API = { GetCustomPriceValue = function() return o.patterns end }
+    _G.TSM_API = { GetCustomPriceValue = function(_, item)
+        if type(o.patterns) ~= "table" then return o.patterns end
+        return o.patterns[tonumber(item:match("%d+"))]
+    end }
 
     local prof = CraftLib:GetProfession(o.prof)
     local recipes, known = LazyProf.Utils.DeepCopy(prof.recipes), {}

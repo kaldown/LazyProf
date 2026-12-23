@@ -1167,6 +1167,16 @@ local function RankRow(stage, view)
              color = GOLD, alpha = stage.done and 0.5 or 1, tooltip = tooltip }
 end
 
+-- The recipes of a "no price" gap that Use can put into the plan and the
+-- panel has words for: the unpriced and the green ones.
+local function UsableInGap(stage)
+    local out = {}
+    for _, alt in ipairs(stage.alternatives or {}) do
+        if alt.kind == "unpriced" or alt.kind == "green" then out[#out + 1] = alt end
+    end
+    return out
+end
+
 -- A range no recipe covers: a red-tinted frame of its own, "NOW" at its right
 -- while the player is in it. A "no price" gap (recipes there are, but each
 -- needs a reagent without an auction price) says what to do in a dim line
@@ -1183,7 +1193,7 @@ local function AddGap(rows, stage, isCurrent, view, ctx)
     if stage.reason ~= "no price" then return end
     rows[#rows + 1] = { kind = "line", card = card, stage = stage, wrap = true, color = DIM, alpha = alpha,
                         text = Text.GAP_NO_PRICE_HINT }
-    local alts = stage.alternatives or {}
+    local alts = UsableInGap(stage)
     if #alts > 0 then
         rows[#rows + 1] = { kind = "actions", card = card, stage = stage, buttons = {
             { text = "Other recipes (" .. #alts .. ")", pressed = (view.otherRecipesFrom == stage.from),
@@ -1316,7 +1326,7 @@ local function GapRecipes(view, stage, ctx)
         { kind = "line", font = "GameFontNormalSmall", color = GOLD, text = "Recipe",
           right = "Cost a point", rightColor = GOLD, rightInset = metrics and metrics.PICK_BUTTON_ROOM },
     }
-    for _, alt in ipairs(stage.alternatives or {}) do
+    for _, alt in ipairs(UsableInGap(stage)) do
         local icon, iconMissing = LazyProf.Stages.RunIcon(alt.recipe)
         local row = {
             kind = "pick", stage = stage, alt = alt, icon = icon, iconMissing = iconMissing, linkId = alt.recipe.itemId,

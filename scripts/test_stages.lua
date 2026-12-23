@@ -122,6 +122,60 @@ T.section("bridge and gaps", function()
     T.eq("a gap before the first step comes first", kinds((Stages.Build(gapFirst, { prices = PRICES, milestones = MILESTONES }))),
         "gap:1-50 craft:B:10x")
 
+    -- What could cover a gap, in the panel's order.
+    local function entry(id, name, orange, yellow, green, gray, more)
+        local e = { recipe = recipe(id, name, orange, yellow, green, gray), color = "yellow", expectedSkillups = 0.5 }
+        for k, v in pairs(more or {}) do e[k] = v end
+        return e
+    end
+    local function gapPath(gap)
+        gap.from, gap.to = 40, 60
+        return { targetSkill = 60, steps = {}, gaps = { gap }, totalCost = 0 }
+    end
+    local function names(list)
+        local out = {}
+        for _, alt in ipairs(list) do out[#out + 1] = (alt.kind or "?") .. ":" .. alt.recipe.name end
+        return table.concat(out, " ")
+    end
+    local function lists() return {
+        patterns = {
+            entry(20, "Short", 30, 40, 50, 60, { costPerPoint = 1, source = "drop" }),
+            entry(24, "Late", 45, 60, 70, 80, { costPerPoint = 2, source = "quest" }),
+            entry(23, "Dear", 40, 60, 70, 80, { costPerPoint = 300, source = "drop" }),
+            entry(22, "Cheap", 30, 60, 70, 80, { costPerPoint = 200, source = "unknown" }),
+            entry(21, "Cheap too", 30, 50, 61, 80, { costPerPoint = 200, source = "reputation" }),
+        },
+        greens = { entry(31, "Poor", 1, 20, 30, 62, { color = "green", expectedSkillups = 0.1, costPerPoint = 9 }),
+                   entry(32, "Better", 1, 20, 30, 70, { color = "green", expectedSkillups = 0.3, costPerPoint = 90 }) },
+        leftOut = { entry(41, "Robe", 40, 60, 70, 80, { seconds = 342000, itemId = 7, name = "Mooncloth" }) },
+    } end
+    local ordered = "pattern:Cheap too pattern:Cheap pattern:Dear pattern:Late pattern:Short green:Better green:Poor leftOut:Robe"
+    local gap = lists()
+    gap.reason, gap.items = "cooldown", { { itemId = 7, name = "Mooncloth", seconds = 342000 } }
+    local stage = Stages.Build(gapPath(gap), { prices = PRICES })[1]
+    T.eq("a cooldown gap: patterns by points, then cost; greens; left out", names(stage.alternatives), ordered)
+    T.eq("its patterns, in that order", names(stage.patterns), ordered:match("^(.-) green"))
+    T.eq("a pattern's points of the stretch", stage.patterns[1].points .. " " .. stage.patterns[4].points .. " "
+        .. stage.patterns[5].points, "20 15 10")
+    T.check("a pattern: its source, its cost, not obtainable", stage.patterns[1].source == "reputation"
+        and stage.patterns[1].costPerPoint == 200 and stage.patterns[1].unavailable == true)
+    local out = stage.leftOut[1]
+    T.check("a left-out one: why, and obtainable", #stage.leftOut == 1 and out.seconds == 342000 and out.itemId == 7
+        and out.name == "Mooncloth" and out.unavailable == false)
+    T.eq("the materials", stage.items[1].name, "Mooncloth")
+    T.eq("a racial bonus keeps them yellow for longer",
+        Stages.Build(gapPath(gap), { prices = PRICES, racialBonus = 15 })[1].patterns[5].points, 15)
+
+    gap = lists()
+    gap.reason, gap.items = "no price", { { itemId = 150, name = "MatBass" } }
+    gap.candidates = { entry(50, "Bass", 30, 60, 70, 80) }
+    stage = Stages.Build(gapPath(gap), { prices = PRICES })[1]
+    T.eq("a no price gap: the unpriced first", names(stage.alternatives), "unpriced:Bass " .. ordered)
+    stage = Stages.Build(gapPath({ reason = "no recipe", patterns = lists().patterns, leftOut = {} }), { prices = PRICES })[1]
+    T.eq("a no recipe gap: patterns only", #stage.alternatives .. " " .. #stage.patterns .. " " .. #stage.leftOut, "5 5 0")
+    stage = Stages.Build(gapPath({ reason = "no recipe" }), { prices = PRICES })[1]
+    T.eq("a gap without the lists: nothing", #stage.alternatives .. " " .. #stage.patterns .. " " .. #stage.leftOut, "0 0 0")
+
     local empty = { targetSkill = 75, steps = {}, gaps = {}, totalCost = 0 }
     local s3, sum3 = Stages.Build(empty, { prices = PRICES, milestones = MILESTONES, actualSkill = 75 })
     T.eq("an empty path gives no stages", #s3, 0)

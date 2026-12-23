@@ -581,5 +581,167 @@ section("no price: gap stage", function()
 end)
 
 
+-- ===========================================================================
+-- 11. What a gap knows: patterns that would cover it, recipes left out for a
+--     long cooldown, green recipes that were not used
+-- ===========================================================================
+local function ids(list)
+    local out = {}
+    for _, entry in ipairs(list or { { recipe = { id = "none" } } }) do out[#out + 1] = entry.recipe.id end
+    return table.concat(out, " ")
+end
+local function find(list, id)
+    for _, entry in ipairs(list or {}) do if entry.recipe.id == id then return entry end end
+    return nil
+end
+local function pattern(id, name, orange, yellow, green, gray, source)
+    local r = recipe(id, name, orange, yellow, green, gray, { unlearned = true })
+    r.source = source
+    return r
+end
+
+section("patterns", function()
+    local p = "patterns: "
+    local prices = {}
+    for id = 121, 140 do prices[id] = 100 end
+    prices[128] = nil
+    local all = {
+        pattern(21, "Drop", 40, 50, 60, 70, { type = "drop", itemId = 9021 }),
+        pattern(22, "World", 40, 50, 60, 70, { type = "world_drop", itemId = 9022 }),
+        pattern(23, "Quest", 40, 50, 60, 70, { type = "quest" }),
+        pattern(24, "Faction", 40, 50, 60, 70, { type = "reputation", cost = 500, itemId = 9024 }),
+        pattern(25, "Unknown", 40, 50, 60, 70, { type = "unknown" }),
+        pattern(26, "Nothing", 40, 50, 60, 70, nil),
+        pattern(27, "Later", 52, 60, 70, 80, { type = "drop", itemId = 9027 }),
+        -- Not patterns to look for:
+        pattern(28, "Unpriced", 40, 50, 60, 70, { type = "drop", itemId = 9028 }),
+        pattern(29, "Green", 20, 30, 38, 70, { type = "drop", itemId = 9029 }),
+        pattern(30, "Favor", 40, 50, 60, 70, { type = "vendor", currency = { name = "Favor", amount = 3 } }),
+        pattern(31, "Favor faction", 40, 50, 60, 70, { type = "reputation", currency = { name = "Favor", amount = 3 } }),
+        pattern(32, "Discovery", 40, 50, 60, 70, { type = "discovery" }),
+        pattern(33, "Other trainer", 40, 50, 60, 70, { type = "trainer", faction = "Nobody" }),
+        pattern(34, "Over", 60, 70, 80, 90, { type = "drop", itemId = 9034 }),
+    }
+    all[#all + 1] = pattern(35, "Specialist", 40, 50, 60, 70, { type = "drop", itemId = 9035 })
+    all[#all].specialization = { unknown = true }
+    for _, strategyName in ipairs(STRATEGIES) do
+        local _, meta = run(strategyName, 40, 60, all, { prices = prices })
+        local gap = meta.gaps[1] or {}
+        check(p .. strategyName .. ": one no recipe gap", #meta.gaps == 1 and gap.reason == "no recipe" and gap.to == 60)
+        check(p .. strategyName .. ": those of the whole stretch, once each", ids(gap.patterns) == "21 22 23 24 25 26 27",
+            ids(gap.patterns))
+        local sources = {}
+        for _, entry in ipairs(gap.patterns or {}) do sources[#sources + 1] = entry.source end
+        check(p .. strategyName .. ": where they come from",
+            table.concat(sources, " ") == "drop drop quest reputation unknown unknown drop", table.concat(sources, " "))
+        local first = gap.patterns and gap.patterns[1] or {}
+        check(p .. strategyName .. ": colour, chance and cost a point",
+            first.color == "orange" and first.expectedSkillups == 1 and first.costPerPoint == 100)
+        check(p .. strategyName .. ": nothing left out, no greens, no items",
+            gap.leftOut and #gap.leftOut == 0 and gap.greens == nil and gap.items == nil)
+    end
+    local _, meta = run("cheapest", 40, 60, { all[8] }, { prices = {}, ctx = { madePrices = { [128] = 70 } } })
+    check(p .. "a made price counts", ids(meta.gaps[1].patterns) == "28", ids(meta.gaps[1].patterns))
+
+    -- An obtainable recipe without a price beside them.
+    local steps
+    steps, meta = run("cheapest", 1, 40, { U, pattern(21, "Drop", 1, 20, 30, 40, { type = "drop" }) }, { prices = prices })
+    local gap = meta.gaps[1] or {}
+    check(p .. "a no price gap has them too", gap.reason == "no price" and ids(gap.patterns) == "21" and #steps == 0)
+    check(p .. "and its old fields", ids(gap.candidates) == "11" and #gap.items == 1 and #gap.greens == 0)
+end)
+
+-- WoW Forever Tailoring on the bundled data. (Loads the addon anew: last.)
+local World = require("scripts.lib.cooldownworld")
+local MOON, ROBE, CUFFS, INFERNO, FELCLOTH_ROBE = World.MOONCLOTH_RECIPE, 22902, 1257487, 22868, 18451
+local FELCLOTH_ROBE_PATTERN = 14506
+local function world(o)
+    o.prof, o.to, o.learned = "tailoring", 300, o.learned or "moon"
+    if o.felcloth == nil then o.felcloth = 4700 end
+    if o.mooncloth == nil then o.mooncloth = 210000 end
+    o.felcloth, o.mooncloth = o.felcloth or nil, o.mooncloth or nil
+    return World.run(o)
+end
+local function takes(r, itemId)
+    for _, reagent in ipairs(r.reagents) do if reagent.itemId == itemId then return true end end
+    return false
+end
+local function hasItem(gap, itemId)
+    for _, item in ipairs(gap.items) do if item.itemId == itemId then return true end end
+    return false
+end
+local function once(list)
+    local seen = {}
+    for _, entry in ipairs(list) do
+        if seen[entry.recipe.id] then return false end
+        seen[entry.recipe.id] = true
+    end
+    return true
+end
+
+for _, strategyName in ipairs(STRATEGIES) do
+    section("cooldown gap " .. strategyName, function()
+        local p = "cooldown gap " .. strategyName .. ": "
+        local path, LP = world({ from = 280, profile = { strategy = strategyName } })
+        local gap = path.gaps[1] or {}
+        check(p .. "280-300, cooldown", #path.gaps == 1 and gap.reason == "cooldown" and gap.from == 280 and gap.to == 300)
+        check(p .. "its material is Mooncloth only", gap.items and #gap.items == 1 and gap.items[1].itemId == World.MOONCLOTH
+            and gap.items[1].name == "Mooncloth" and gap.items[1].seconds == 342000)
+        local robe, moon = find(gap.leftOut, ROBE), find(gap.leftOut, MOON)
+        check(p .. "the Robe is left out for it", robe and robe.itemId == World.MOONCLOTH and robe.name == "Mooncloth"
+            and robe.seconds == 342000 and robe.color == "orange" and robe.expectedSkillups == 1)
+        check(p .. "Mooncloth for its own cooldown", moon and moon.itemId == nil and moon.seconds == 342000)
+        local obtainable = true
+        for _, entry in ipairs(gap.leftOut or {}) do obtainable = obtainable and not entry.recipe._isUnavailable end
+        check(p .. "only obtainable ones", obtainable and gap.leftOut and #gap.leftOut > 0)
+        local inferno = find(gap.patterns, INFERNO)
+        check(p .. "Inferno Gloves would help (drop)", inferno and inferno.source == "drop" and inferno.costPerPoint > 0)
+        local later = find(gap.patterns, 1297120)
+        check(p .. "one learnable only at 285 too", later and later.source == "reputation")
+        local plain = true
+        for _, entry in ipairs(gap.patterns or {}) do
+            plain = plain and not LP.Cooldowns:Of(entry.recipe) and not takes(entry.recipe, World.MOONCLOTH)
+                and #LP.StrategyCore.UnpricedReagents(entry.recipe, {}, path.prices, path.madePrices) == 0
+        end
+        check(p .. "no pattern takes Mooncloth or lacks a price", plain)
+        local cuffs = find(gap.greens, CUFFS)
+        check(p .. "Runecloth Cuffs among the greens", cuffs and cuffs.color == "green" and cuffs.costPerPoint > 0)
+        check(p .. "each recipe once", once(gap.leftOut) and once(gap.patterns) and once(gap.greens))
+
+        local stage = LP.Stages.Build(path, { prices = path.prices })[1]
+        local order = {}
+        for _, alt in ipairs(stage.alternatives) do
+            if order[#order] ~= alt.kind then order[#order + 1] = alt.kind end
+        end
+        check(p .. "the stage: patterns, greens, left out", table.concat(order, " ") == "pattern green leftOut",
+            table.concat(order, " "))
+        check(p .. "the stage has all of them", #stage.alternatives == #gap.patterns + #gap.greens + #gap.leftOut
+            and #stage.patterns == #gap.patterns and #stage.leftOut == #gap.leftOut)
+    end)
+end
+
+section("cooldown gap, few chances left", function()
+    -- From 293 the Cuffs (grey at 295) are under the bridge's floor.
+    local path = world({ from = 293 })
+    local cuffs = find(path.gaps[1] and path.gaps[1].greens, CUFFS)
+    check("cooldown gap at 293: the Cuffs whatever their chance",
+        cuffs and cuffs.expectedSkillups < LazyProf.Constants.BRIDGE_MIN_CHANCE, cuffs and cuffs.expectedSkillups)
+    path = world({ from = 280, felcloth = false })
+    check("Felcloth unpriced: no pattern that takes it", find(path.gaps[1].patterns, FELCLOTH_ROBE) == nil
+        and find(path.gaps[1].patterns, INFERNO) ~= nil)
+end)
+
+section("no price where the bridge is held back", function()
+    local p = "no price, bridge held: "
+    local path = world({ from = 280, felcloth = false, patterns = { [FELCLOTH_ROBE_PATTERN] = 50000 } })
+    local gap = path.gaps[1] or {}
+    check(p .. "no price from 280", gap.reason == "no price" and gap.from == 280, gap.reason)
+    check(p .. "Felcloth Robe lacks it", find(gap.candidates, FELCLOTH_ROBE) and hasItem(gap, World.FELCLOTH))
+    check(p .. "Runecloth Cuffs among the greens", find(gap.greens, CUFFS) ~= nil, ids(gap.greens))
+    check(p .. "the Robe is left out", find(gap.leftOut, ROBE) ~= nil)
+    check(p .. "Mooncloth is not among the reagents without a price", not hasItem(gap, World.MOONCLOTH))
+end)
+
+
 print(string.format("\n%d/%d checks passed", total - failures, total))
 os.exit(failures == 0 and 0 or 1)

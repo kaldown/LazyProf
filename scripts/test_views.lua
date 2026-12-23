@@ -3026,6 +3026,16 @@ T.section("no-price gap", function()
     end
     local gap = gapOf()
     T.eq("gap text", Text.GapText(gap), "No priced recipe for 245-250: no auction price for Raw Summer Bass.")
+    -- What the plan cannot get or leaves out is known, but not offered here
+    -- like a recipe to use.
+    local more = LazyProf.Stages.Build({ targetSkill = 250, steps = {}, prices = {}, gaps = { gapOf({
+        patterns = { { recipe = GREENR, color = "yellow", expectedSkillups = 1, costPerPoint = 5, source = "drop" } },
+        leftOut = { { recipe = GREENR, color = "yellow", expectedSkillups = 1, seconds = 3600, name = "Chili" } },
+    }) } }, {})
+    local shownRows = Views.OtherRecipes({ path = { prices = {} }, stages = more }, more[1], {})
+    local picks = 0
+    for _, row in ipairs(shownRows) do if row.kind == "pick" then picks = picks + 1 end end
+    T.eq("gap panel: patterns and left-out recipes get no Use row", #more[1].alternatives .. " " .. picks, "3 1")
     T.eq("item list: one", Text.ItemList({ "A" }), "A")
     T.eq("item list: two", Text.ItemList({ "A", "B" }), "A and B")
     T.eq("item list: five", Text.ItemList({ "A", "B", "C", "D", "E" }), "A, B and 3 more")

@@ -118,7 +118,7 @@ T.section("tailoring 280-300: only Mooncloth recipes are left", function()
         T.eq(case[1] .. ": one gap 280 to 300, no green slipped in", gapText(path) .. " / " .. #path.steps, "280-300 cooldown / 0")
         local stages = LazyProf.Stages.Build(path, { prices = path.prices })
         T.check(case[1] .. ": its stage and text are there", stages[1].kind == "gap" and stages[1].reason == "cooldown"
-            and #stages[1].alternatives == 0 and LazyProf.GuideText.GapText(stages[1]):find("280-300", 1, true) ~= nil)
+            and #stages[1].alternatives > 0 and LazyProf.GuideText.GapText(stages[1]):find("280-300", 1, true) ~= nil)
     end
 end)
 

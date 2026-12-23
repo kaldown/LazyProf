@@ -9,7 +9,8 @@
 --          the character does not know (opts.includeLearn)
 --   rank   "train the next rank", before the first fragment that ends above a
 --          cap the character has not trained past yet (opts.liveCap)
---   gap    a skill range no recipe covers
+--   gap    a skill range no recipe covers, with what could cover it
+--          (GapAlternatives: alternatives, patterns, leftOut)
 --
 -- Fragments are never re-cut: the planner's output (and its snapshots) stay
 -- as they are, so the craft stage after a rank step may start a few points
@@ -43,37 +44,65 @@ function Stages.RecipeFee(recipe)
     return 0
 end
 
--- The recipes a "no price" gap could use, for the Other recipes panel:
--- those left out for a reagent without a price first ("unpriced", with the
--- names of those reagents), then the priced green recipes too slow for the
--- bridge ("green", with their cost a point, the fee not in it); within a
--- kind the better chance first, then the recipe id. Empty for any other gap.
-local function GapAlternatives(gap)
-    local list = {}
-    if gap.reason ~= "no price" then return list end
+-- What could cover a gap, for the Other recipes panel, each with its `kind`:
+--   "unpriced"  (a "no price" gap) left out for a reagent without a price,
+--               with the names of those reagents
+--   "pattern"   not obtainable for the plan (unavailable = true): its source,
+--               its cost a point, and `points`, how much of the stretch it is
+--               orange or yellow for
+--   "green"     a priced green recipe the plan did not use, with its cost a
+--               point (the fee not in it)
+--   "leftOut"   left out for a long cooldown: seconds, itemId, name
+-- in this order; the patterns by points, then the cheaper point, any other
+-- kind by the better chance, then the recipe id. Returns the list, its
+-- patterns and its left-out ones. (A gap without these lists: empty.)
+local function GapAlternatives(gap, racialBonus)
     local noPrice = {}
     for _, item in ipairs(gap.items or {}) do noPrice[item.itemId] = true end
     local function byChance(a, b)
         if a.expectedSkillups ~= b.expectedSkillups then return a.expectedSkillups > b.expectedSkillups end
         return a.recipe.id < b.recipe.id
     end
-    local unpriced, greens = {}, {}
-    for _, c in ipairs(gap.candidates or {}) do
-        local names = {}
-        for _, reagent in ipairs(c.recipe.reagents or {}) do
-            if noPrice[reagent.itemId] then names[#names + 1] = reagent.name or "?" end
+    local function byPoints(a, b)
+        if a.points ~= b.points then return a.points > b.points end
+        if a.costPerPoint ~= b.costPerPoint then return a.costPerPoint < b.costPerPoint end
+        return a.recipe.id < b.recipe.id
+    end
+    local function entries(list, kind, order, add)
+        local out = {}
+        for i, c in ipairs(list or {}) do
+            local entry = { recipe = c.recipe, color = c.color, expectedSkillups = c.expectedSkillups,
+                fee = Stages.RecipeFee(c.recipe), kind = kind, costPerPoint = c.costPerPoint, unavailable = false }
+            if add then add(entry, c) end
+            out[i] = entry
         end
-        unpriced[#unpriced + 1] = { recipe = c.recipe, color = c.color, expectedSkillups = c.expectedSkillups,
-            fee = Stages.RecipeFee(c.recipe), kind = "unpriced", unpricedNames = names, unavailable = false }
+        table.sort(out, order)
+        return out
     end
-    for _, g in ipairs(gap.greens or {}) do
-        greens[#greens + 1] = { recipe = g.recipe, color = g.color, expectedSkillups = g.expectedSkillups,
-            fee = Stages.RecipeFee(g.recipe), kind = "green", costPerPoint = g.costPerPoint, unavailable = false }
+
+    local unpriced = entries(gap.candidates, "unpriced", byChance, function(entry, c)
+        entry.unpricedNames = {}
+        for _, reagent in ipairs(c.recipe.reagents or {}) do
+            if noPrice[reagent.itemId] then
+                entry.unpricedNames[#entry.unpricedNames + 1] = reagent.name or "?"
+            end
+        end
+    end)
+    local patterns = entries(gap.patterns, "pattern", byPoints, function(entry, c)
+        entry.source, entry.unavailable = c.source, true
+        entry.points = math.min(gap.to, c.recipe.skillRange.green + racialBonus)
+            - math.max(gap.from, c.recipe.skillRequired)
+    end)
+    local greens = entries(gap.greens, "green", byChance)
+    local leftOut = entries(gap.leftOut, "leftOut", byChance, function(entry, c)
+        entry.seconds, entry.itemId, entry.name = c.seconds, c.itemId, c.name
+    end)
+
+    local all = {}
+    for _, list in ipairs({ unpriced, patterns, greens, leftOut }) do
+        for _, entry in ipairs(list) do all[#all + 1] = entry end
     end
-    table.sort(unpriced, byChance)
-    table.sort(greens, byChance)
-    for _, alt in ipairs(greens) do unpriced[#unpriced + 1] = alt end
-    return unpriced
+    return all, patterns, leftOut
 end
 
 -- The cap a character works under: the real one, or the first cap for a
@@ -444,8 +473,10 @@ function Stages.Build(path, opts)
         if entry.gap then
             close()
             local gap = entry.gap
+            local alternatives, patterns, leftOut = GapAlternatives(gap, racialBonus)
             stages[#stages + 1] = { kind = "gap", from = gap.from, to = gap.to, reason = gap.reason,
-                                    items = gap.items, alternatives = GapAlternatives(gap),
+                                    items = gap.items, alternatives = alternatives,
+                                    patterns = patterns, leftOut = leftOut,
                                     fromDisplay = math.floor(gap.from), toDisplay = math.floor(gap.to) }
         else
             local step = entry.step
