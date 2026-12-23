@@ -1095,11 +1095,11 @@ end
 -- A craft run as a framed step: its header row, the "Learn first" strip
 -- while its recipe is still to learn, then - closed - its reagents as chips
 -- (with the line of a long cooldown (CooldownLine), the hint when the
--- profession window hides the recipe, and the close alternative), or - opened - what AddOpenedRun shows. Every row carries the
--- card "step:<number>". `number` is the run's number in the list; `index` is
--- Views.CraftIndex of the stages and `crafted` the shopping list's crafted
--- items (ReagentChips); `place` the run's place among its recipe's runs
--- (Views.RunPlaces).
+-- profession window hides the recipe, and the close alternative), or - opened -
+-- what AddOpenedRun shows. Every row carries the card "step:<number>".
+-- `number` is the run's number in the list; `index` is Views.CraftIndex of the
+-- stages and `crafted` the shopping list's crafted items (ReagentChips);
+-- `place` the run's place among its recipe's runs (Views.RunPlaces).
 local function AddRun(rows, stage, learn, isCurrent, number, place, index, crafted, view, ctx)
     local recipe = stage.recipe
     local card = "step:" .. number
@@ -1206,8 +1206,9 @@ end
 -- that is, and the two answers), or - once taken - that they are in the plan,
 -- or allowed and not needed, with the way back. Nothing after a no or with
 -- the option on.
+Views.GREEN_CARD = "green"   -- its frame's key in the list
 local function AddGreen(rows, view, ctx)
-    local card = "green"
+    local card = Views.GREEN_CARD
     if view.greenTaken then
         rows[#rows + 1] = {
             kind = "line", card = card, cardStyle = "ready", wrap = true, color = GREY,
@@ -1261,7 +1262,8 @@ end
 -- badge, "NOW") - with rank steps and gaps as frames of their own without a
 -- number. Above them, in a frame of its own, the offer of green recipes or
 -- that they are in the plan or allowed (AddGreen). A last dim line says what
--- Details shows. (The title above the list, "2 recipes, 8 crafts", is Views.ListTitle.)
+-- Details shows. (The title above the list, "2 recipes, 8 crafts", is
+-- Views.ListTitle.)
 -- Rows carry `stage` for the caller (and `alt` on the close alternative); a
 -- step's row also `open` (true | false): whether it is shown opened.
 -- State is kept under Views.RowKey(stage), which does not change when the
@@ -1441,11 +1443,12 @@ end
 --     in its difficulty colour, whether it is known or to learn, and at the
 --     right what it changes for the player - the cost over the run over the
 --     crafts (CostDifference, CraftsDifference; the crafts only when the
---     run's own cost leaves out a reagent without a price), or how far it gets when it
---     cannot cover the run; one without a price says under its name which
---     reagents have none ("no auction price for ..."), one LazyProf never picks
---     by itself what is on a long cooldown (Text.LeftOutNote);
---     half strength when it cannot be obtained; a click shows its recipe details, Use puts it into the plan
+--     run's own cost leaves out a reagent without a price), or how far it gets
+--     when it cannot cover the run; one without a price says under its name
+--     which reagents have none ("no auction price for ..."), one LazyProf never
+--     picks by itself what is on a long cooldown (Text.LeftOutNote); half
+--     strength when it cannot be obtained; a click shows its recipe details,
+--     Use puts it into the plan
 --   a last line saying what Use does
 -- Rows carry `stage`, and `alt` on an alternative's row.
 -- ctx: onShowRecipe(recipe, skill), onUseAlternative(stage, alt), onResetPin(stage).

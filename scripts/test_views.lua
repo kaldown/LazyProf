@@ -3391,6 +3391,7 @@ end
 T.section("a gap left by long cooldowns", function()
     local GREENR = recipe(61, "Spiced Chili", 200, 215, 230, 252)
     local MOON = recipe(62, "Mooncloth", 200, 215, 230, 252)
+    MOON.itemId = 14342
     local ROBE = recipe(63, "Robe", 200, 215, 230, 252)
     local GLOVE = recipe(64, "Inferno Gloves", 240, 250, 262, 275, { unlearned = true })
     local item = { itemId = 14342, name = "Mooncloth", seconds = 342000 }
@@ -3426,6 +3427,19 @@ T.section("a gap left by long cooldowns", function()
         .. "They are made once every few days, so LazyProf never picks them itself.\n[Other recipes (3)]")
     T.eq("cooldowns of their own only", (drawn(gap({ items = {}, patterns = {}, greens = {} }))),
         "No recipe without a long cooldown for 245-250. | NOW\nLazyProf never picks those by itself.\n[Other recipes (2)]")
+    -- Both kinds in one stretch: a transmute that takes no Arcanite Bar, beside
+    -- a recipe that does.
+    local transmute = recipe(65, "Transmute: Iron to Gold", 200, 215, 230, 252)
+    transmute.itemId = 3577
+    local both = gap({ items = { arcanite }, patterns = {}, greens = {}, leftOut = {
+        { recipe = ROBE, color = "orange", expectedSkillups = 1, seconds = 172800, itemId = 12360, name = "Arcanite Bar" },
+        { recipe = transmute, color = "orange", expectedSkillups = 1, seconds = 82800, name = "Transmute: Iron to Gold" } } })
+    T.eq("a cooldown of its own that makes none of the materials", (drawn(both)),
+        "No recipe without a long cooldown for 245-250. | NOW\nLazyProf never picks those by itself.\n[Other recipes (2)]")
+    transmute.itemId = 12360
+    T.check("one that makes the material", (drawn(both)):find("No recipe without Arcanite Bar for 245-250.", 1, true))
+    transmute.itemId = nil
+    T.check("one that makes no item", (drawn(both)):find("No recipe without a long cooldown", 1, true))
     T.eq("no recipe, but a pattern", (drawn({ from = 245, to = 250, reason = "no recipe", patterns = gap().patterns })),
         "No recipe for 245-250: train elsewhere or missing data | NOW\n"
         .. "A pattern would help: Inferno Gloves (drop).\n[Other recipes (1)]")

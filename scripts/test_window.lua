@@ -3012,4 +3012,118 @@ T.section("green recipes", function()
     end
 end)
 
+-- The plan's rows stay where they are when the frame about green recipes comes,
+-- changes its height or goes while the list is scrolled.
+T.section("green recipes: a scrolled list", function()
+    for _, family in ipairs({ "forever", "classic" }) do
+        local p = family .. ": "
+        local env = W.load(family)
+        local window = env.window
+        local offers = {}
+        env.addon.Pathfinder.greenOffers = offers
+        window:Update(W.path())
+        local frame = window.list.frame
+        frame.height = 60   -- (the rows do not fit)
+        local store = env.addon.CharStore:Profession("tailoring")
+        local function place()   -- of the Shirt's step in the frame
+            for _, row in ipairs(window.list.rows) do
+                if row.desc.kind == "step" and row.desc.text:find("Shirt", 1, true) then
+                    return -row.points[1][5] - frame:GetVerticalScroll()
+                end
+            end
+        end
+        local function offer(on)
+            offers.tailoring = on and { offer = { kind = "further", reaches = 295, points = 15, crafts = 110, copper = 4341820 } } or nil
+            window:Refresh()
+        end
+        frame:SetVerticalScroll(0)
+        local top = place()
+        offer(true)
+        T.check(p .. "at the top: the offer is seen", frame:GetVerticalScroll() == 0 and place() > top)
+        offer(false)
+        frame:SetVerticalScroll(30)
+        local before = place()
+        offer(true)
+        T.eq(p .. "it comes: the step stays", place(), before)
+        T.check(p .. "scrolled further", frame:GetVerticalScroll() > 30)
+        store.green, offers.tailoring = "yes", nil
+        window:Refresh()
+        T.eq(p .. "one line in place of the offer: the step stays", place(), before)
+        window:Refresh()
+        T.eq(p .. "nothing changed: the step stays", place(), before)
+        store.green = "no"
+        window:Refresh()
+        T.eq(p .. "it goes: the step stays", place(), before)
+        T.eq(p .. "at the old place", frame:GetVerticalScroll(), 30)
+        offer(true)
+        frame:SetVerticalScroll(5)
+        offer(false)
+        T.eq(p .. "gone while its frame was on screen: the top", frame:GetVerticalScroll(), 0)
+        offer(true)
+        frame:SetVerticalScroll(40)
+        window:SelectTab("shopping")
+        T.eq(p .. "another tab starts at its top", frame:GetVerticalScroll(), 0)
+        window:SelectTab("path")
+        T.eq(p .. "and so does this one again", frame:GetVerticalScroll(), 0)
+    end
+end)
+
+-- The three buttons with the planner's own SetGreen: what is stored, and the
+-- plan made again under the answer.
+T.section("green recipes: the answers", function()
+    local LEAF = W.recipe(8, "Leaf", 100, 110, 120, 170)
+    local function open(answer)
+        local env = W.load("forever")
+        local addon = env.addon
+        local stub = addon.Pathfinder
+        assert(loadfile("Modules/Pathfinder/Pathfinder.lua"))("LazyProf", addon)
+        local real = addon.Pathfinder
+        addon.Pathfinder = stub
+        for _, name in ipairs({ "SetGreen", "GreensAllowed", "ForgetRoute" }) do stub[name] = real[name] end
+        stub.greenOffers = {}
+        env.store = addon.CharStore:Profession("tailoring")
+        env.store.green = answer
+        env.store.route = { { from = 143, to = 300, recipeId = 1 }, at = 143 }
+        if not answer then
+            stub.greenOffers.tailoring = { offer = { kind = "cheaper", points = 0, crafts = 170, copper = 230000 } }
+        end
+        env.plans = 0
+        local function plan()
+            env.plans = env.plans + 1
+            env.window:Update(W.path(stub:GreensAllowed("tailoring") and { steps = { W.step(LEAF, 143, 170, 60, 700) } } or nil))
+        end
+        addon.Recalculate = plan
+        plan()
+        return env
+    end
+    local function press(env, text)
+        local _, button = W.findButton(env.window, text)
+        assert(button, "no button " .. text)
+        env.ui.fire(button, "OnClick", "LeftButton")
+    end
+    local env = open()
+    press(env, "Use green recipes")
+    T.eq("yes: stored", env.store.green, "yes")
+    T.eq("yes: the route remembered without them is forgotten", env.store.route, nil)
+    T.eq("yes: planned again", env.plans, 2)
+    T.eq("yes: they are in the plan", W.rowTexts(env.window)[1], "Green recipes are in this plan.")
+    T.check("yes: the plan's step", W.findRow(env.window, "60x Leaf") ~= nil)
+
+    env = open()
+    press(env, "No thanks")
+    T.eq("no: stored", env.store.green, "no")
+    T.check("no: the route stays", env.store.route ~= nil)
+    T.eq("no: planned again", env.plans, 2)
+    T.check("no: the frame is gone", W.findRow(env.window, "Green recipes") == nil)
+    T.check("no: the plan as before", W.findRow(env.window, "Leaf") == nil and W.findRow(env.window, "19x Gloves") ~= nil)
+
+    env = open("yes")
+    press(env, "Leave them out")
+    T.eq("leave them out: stored", env.store.green, "no")
+    T.eq("leave them out: the route made with them is forgotten", env.store.route, nil)
+    T.eq("leave them out: planned again", env.plans, 2)
+    T.check("leave them out: gone from the plan", W.findRow(env.window, "Green recipes") == nil
+        and W.findRow(env.window, "Leaf") == nil)
+end)
+
 T.finish()

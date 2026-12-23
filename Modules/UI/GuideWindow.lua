@@ -1551,10 +1551,21 @@ end
 -- Draw the list. Before it the order's list keeps what is being typed in it,
 -- after it goes on; the Profit tab's titles go over the columns drawn, its
 -- list gets the height of its rows and the chosen recipe its place under it.
+-- The frame about green recipes comes and goes above the plan by itself: in a
+-- scrolled list the plan's rows stay where they are on screen. At the top the
+-- list stays at its top, so an offer is seen.
 function GuideWindow:RenderList(rows, toTop)
     local OrderTab = LazyProf.OrderTab
     if OrderTab then OrderTab:BeforeRender(self) end
-    self.list:Render(rows, toTop)
+    local list, card = self.list, LazyProf.GuideViews.GREEN_CARD
+    local scroll, green = list.frame:GetVerticalScroll() or 0, list:CardRoom(card)
+    -- (Only between two drawings of the same profession's plan.)
+    local drawn = self.tab == "path" and self.path and (tostring(self.mode) .. " " .. self.path.professionKey) or nil
+    local same = drawn ~= nil and drawn == self.planDrawn
+    self.planDrawn = drawn
+    list:Render(rows, toTop)
+    local moved = list:CardRoom(card) - green
+    if same and not toTop and scroll > 0 and moved ~= 0 then list:ScrollTo(scroll + moved) end
     if OrderTab then OrderTab:AfterRender(self) end
     if self.tab == "profit" and self.profitHeadShown and LazyProf.ProfitTab then
         LazyProf.ProfitTab:PlaceUnder(self)

@@ -41,13 +41,27 @@ local function Names(list)
     return names
 end
 
+-- The materials a "cooldown" gap is about: its items, or none when a recipe
+-- left out has a cooldown of its own and makes none of them (a transmute
+-- beside a recipe that takes Arcanite Bar): "without <material>" would be
+-- untrue of it.
+local function CooldownItems(gap)
+    local items = gap.items or {}
+    local named = {}
+    for _, item in ipairs(items) do named[item.itemId] = true end
+    for _, entry in ipairs(gap.leftOut or {}) do
+        if not entry.itemId and not named[entry.recipe.itemId or 0] then return {} end
+    end
+    return items
+end
+
 -- Row text for a skill range the path could not cover (a gap, or a gap
 -- stage): with reason "no price" it names the reagents without a price, with
--- reason "cooldown" the materials only a long cooldown makes (none named when
--- the recipes left out have a cooldown of their own).
+-- reason "cooldown" the materials only a long cooldown makes (CooldownItems;
+-- without any: "a long cooldown").
 function Text.GapText(gap)
     if gap.reason == "cooldown" then
-        local names = Names(gap.items)
+        local names = Names(CooldownItems(gap))
         return string.format("No recipe without %s for %d-%d.",
             #names > 0 and Text.ItemList(names) or "a long cooldown", math.floor(gap.from), math.floor(gap.to))
     end
@@ -68,7 +82,7 @@ end
 function Text.GapHint(gap)
     if gap.reason == "no price" then return Text.GAP_NO_PRICE_HINT end
     if gap.reason ~= "cooldown" then return nil end
-    local items = gap.items or {}
+    local items = CooldownItems(gap)
     if #items == 0 then return "LazyProf never picks those by itself." end
     if #items == 1 then
         return "It is made " .. Text.Every(items[1].seconds) .. ", so LazyProf never picks it itself."

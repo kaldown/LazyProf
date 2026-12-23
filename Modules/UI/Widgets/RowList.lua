@@ -14,6 +14,8 @@
 --   list:HoldScroll(scroll)     after Render (and SetHeight): scrolled to `scroll` again, where
 --                               fewer rows would have pulled the rest down; the missing room
 --                               is empty, under the last row. Nothing when all rows fit
+--   list:CardRoom(card)         the height a card takes with the gap under it (0: not drawn)
+--   list:ScrollTo(scroll)       after Render: scrolled to `scroll`, no further than the rows go
 --
 -- Descriptor fields shared by the row kinds:
 --   kind      "line" | "cols" | "step" | "chips" | "actions" | "group" |
@@ -1917,6 +1919,21 @@ function RowList:HoldScroll(scroll)
         if self.barHides then ScrollFrame_OnScrollRangeChanged(self.frame, 0, math.ceil(scroll)) end
     end
     self.frame:SetVerticalScroll(scroll)
+end
+
+function RowList:CardRoom(card)
+    for _, drawn in ipairs(self.cards) do
+        if drawn.key == card then return drawn.height + CARD_GAP end
+    end
+    return 0
+end
+
+-- (The stock handler gets the range that holds now first: the bar would hold
+-- the scroll back at the one before.)
+function RowList:ScrollTo(scroll)
+    local range = math.max(0, self.content:GetHeight() - (self.frame:GetHeight() or 0))
+    if self.barHides then ScrollFrame_OnScrollRangeChanged(self.frame, 0, range) end
+    self.frame:SetVerticalScroll(math.max(0, math.min(range, scroll)))
 end
 
 -- Tooltips of the rows go right of `frame` (see the header).
