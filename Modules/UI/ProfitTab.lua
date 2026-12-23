@@ -297,6 +297,18 @@ local function ShowPanelTip(window, owner)
     GameTooltip:Show()
 end
 
+-- What the panel's button is for, right of the window; nothing for one that says it itself.
+local function ShowButtonTip(window, button)
+    local data = window.profitPanel.data
+    local lines = data and data.button.tooltip
+    if not lines then return end
+    GameTooltip:SetOwner(button, "ANCHOR_NONE")
+    GameTooltip:SetPoint("TOP", button, "TOP", 0, 0)
+    GameTooltip:SetPoint("LEFT", window.frame, "RIGHT", 2, 0)
+    for _, line in ipairs(lines) do GameTooltip:AddLine(line[1], line[2] or 1, line[3] or 1, line[4] or 1, true) end
+    GameTooltip:Show()
+end
+
 local function BuildHead(self, window)
     local Widgets = LazyProf.Widgets
     local head = CreateFrame("Frame", nil, window.body)
@@ -345,7 +357,13 @@ local function BuildPanel(self, window)
     panel.titles = Widgets.CreateColumnTitles(panel, function() end)
     panel.list = Widgets.CreateRowList(panel, "LazyProfProfitReagents")
     panel.list:SetTooltipAnchor(window.frame)
-    panel.button = Widgets.CreateButton(panel, "", function() self:OnButton(window) end)
+    panel.button = Widgets.CreateButton(panel, "", function()
+        GameTooltip:Hide()   -- (the button may stand for something else now)
+        self:OnButton(window)
+    end)
+    panel.button:SetMotionScriptsWhileDisabled(true)
+    panel.button:SetScript("OnEnter", function(button) ShowButtonTip(window, button) end)
+    panel.button:SetScript("OnLeave", function() GameTooltip:Hide() end)
     return panel
 end
 

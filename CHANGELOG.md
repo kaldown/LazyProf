@@ -14,7 +14,7 @@ All notable changes to LazyProf will be documented in this file.
 - Thin lines and more room between the columns of the recipe list and the reagent tables, so amounts no longer run into each other. In the shopping order every second row is shaded.
 - Min profit filters the list: only the recipes that leave it at today's prices are shown, so a max price is never under today's price. When none does, the list says so and names the recipe that comes closest. Recipes without a price are in a fold of their own.
 - A reagent you can buy or make has a Buy / Make switch. Under its price stands what making one costs, green when that is cheaper than buying it. On Make its materials are listed under it, each with its own max price.
-- A shopping order: "Add N to Shopping" puts a recipe on the Shopping tab with the totals for the whole order. Its max prices are fixed when the recipe is added and do not move with new prices. At a vendor, the merchant panel offers the order's vendor reagents.
+- A shopping order: "Add N to Shopping" puts a recipe on the Shopping tab with the totals for the whole order. Its max prices are fixed when the recipe is added and do not move with new prices; "Update max prices" on the Profit tab fits them to a changed Min profit. At a vendor, the merchant panel offers the order's vendor reagents.
 - The time of the last price update stands under the Price column's title.
 - A price of your own for a reagent: every price you can type stands in a box; click it and type an amount. It is kept per auction house and counts only for buying.
 - The LazyProf window opens a little wider. A size you set yourself is kept.

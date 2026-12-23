@@ -123,7 +123,8 @@
 --       "at max prices" is every needed unit at the max price the table shows.
 --       panel = { id, itemId, icon, name, tooltip, note (first of the notes | nil), n, step,
 --       mode, inOrder, cost, titles, titlesSorted, rows, sum,
---       button = { text, enabled, action = "add" | "count" | "update" | nil },
+--       button = { text, enabled, action = "add" | "count" | "update" | nil,
+--                  tooltip = lines | nil },
 --       plan = the plan of now, to add or update with, ways = the ways shown, to add with }
 --       A recipe in the order shows the order's plan and ways. One whose saved plan no
 --       longer fits the game's recipes is shown as if it were not there.
@@ -690,6 +691,8 @@ end
 
 local MAX_TIP = "The most to pay for one, so that a craft still leaves your Min profit."
 local ORDER_MAX_TIP = "The most to pay for one, so that a craft still leaves the Min profit it was added with."
+local UPDATE_TIP = "Changed your Min profit after adding this recipe? Press it, and its max prices fit the new amount."
+local UPDATE_TIP_PRICES = "It does not fetch new prices."
 local SWITCH_TIP = "Buy it ready, or make it from the reagents listed under it."
 local TOO_DEAR_TIP = "Above its max price: too dear now."
 
@@ -1327,6 +1330,9 @@ function V.Panel(state, row, ui)
         button = { text = "In Shopping", enabled = false }
     else
         button = { text = "Add " .. n .. " to Shopping", enabled = addable, action = "add" }
+    end
+    if button.text == "Update max prices" then
+        button.tooltip = { { UPDATE_TIP }, { UPDATE_TIP_PRICES, GREY[1], GREY[2], GREY[3] } }
     end
 
     local notes = CollectNotes(row, sum, plan, n, ctx)

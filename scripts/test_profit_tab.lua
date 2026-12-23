@@ -772,10 +772,18 @@ T.section("the shopping order", function()
     env.addon.Profit:Invalidate()
     window:Render()
     T.eq("prices moved", button(window), "Update max prices")
+    local tip = env.ui.tooltip
+    tip.lines = {}
+    env.ui.fire(panel.button, "OnEnter")
+    T.check("a hint says what it is for", tip:Text():find("Changed your Min profit", 1, true)
+        and tip:Text():find("does not fetch new prices", 1, true) and tip.shown ~= false, tip:Text())
     local old = order(env).picks[1].plan
     press(env)
     T.check("a new plan", not env.addon.ProfitPlan.Same(old, order(env).picks[1].plan))
     T.eq("done", button(window), "In Shopping (off)")
+    tip.lines = {}
+    env.ui.fire(panel.button, "OnEnter")
+    T.eq("no hint on another button", #tip.lines, 0)
     T.eq("the number stays", order(env).picks[1].n, 30)
 
     -- the number changed on the other tab
