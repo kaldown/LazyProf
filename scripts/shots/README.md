@@ -70,6 +70,7 @@ In this order; a view with nothing to show is skipped, and the report says so
 | `profit-folds` | The fold "without a price" open (skipped when no recipe is in it). |
 | `profit-cost` | A click on the column title "Cost": the list sorted by it (the sort is put back). |
 | `profit-auction` | "Sell to" set to auction (put back afterwards; the list is judged again each way). For a player who already sells at auction the scene sets vendor and is named `profit-vendor`. |
+| `profit-search` | The first word of the chosen recipe's name typed into the search box; the report says how many recipes it finds and whether the box kept the keyboard (`search: "wild" finds 4 recipes, keyboard kept: yes`). The search text is put back. |
 | `profit-50` | 50 crafts of the chosen recipe: the number of the session alone, no button pressed. |
 | `profit-switch` | The Buy / Make switch of a reagent, its other part clicked once the view has settled: the first recipe that has one and is not in the shopping order (the chosen one, then the list from the top, at most 15). The report says what was clicked and whether the switch or the panel moved by it, in screen pixels (`switch: <reagent> Buy -> Make`, `switch moved: no` or `<n> px sideways, <m> px down`, `panel top moved: no` or `<n> px`; a minus is left or up; `not measured` when the client gives no places; `(NOT switched)` after a click that changed nothing): neither should. The choice is the session's alone and is put back. Skipped when no recipe has a switch. |
 | `profit-dear` | The first such recipe that also has another reagent of 1g or more: how much room the wide figures leave the name. The report says `switch below the name: yes` or `no`. Skipped when there is none. |
@@ -80,6 +81,7 @@ In this order; a view with nothing to show is skipped, and the report says so
 | `order` | The Shopping tab with the shopping order (at the cap that tab is the order anyway; the `shopping*` scenes above show the leveling list below the cap). No line in the report while the order is empty. |
 | `order-50` | An order the walk fills itself with the button "Add 50 to Shopping", for the chosen recipe (the next one that can be added when it cannot). The player's own order is set aside and put back. Skipped while a merchant is open. |
 | `order-two`, `order-two-bottom` | The same with 50 crafts of one recipe and 20 of another, at no Min profit; skipped when fewer than two recipes earn. The end of the list when it scrolls. |
+| `order-switch` | The order of two again, and one click on the last recipe's first Buy / Make switch, on the part not in use. The report says what the total listed before and after (`total before:`, `total after:`, with `(WRONG: the same)` when nothing changed) and whether the switch moved. Skipped when no material has a switch. |
 | `probe-panel` | The probe's own panel, after the walk. |
 
 After the last view the text of `/lp diag profit`, at the player's own settings, goes into the
@@ -158,7 +160,7 @@ opened planning itself. It never presses Use, Reset, a craft / buy choice, Buy o
 size, nor on the Profit tab a price of the player's own, nor anything in the player's own shopping
 order. For the `profit-min-*` and `profit-reached` views it types into the Min profit boxes, for
 `profit-switch` it clicks one Buy / Make switch of a recipe that is not in the order,
-and for `order-50` and `order-two` it sets the player's order aside and fills one of its own;
+and for `order-50`, `order-two` and `order-switch` it sets the player's order aside and fills one of its own;
 the amount, the way and the order are put back right after, also when the walk is cut short. On the Profit tab it does change, and put back, the chosen recipe, folds, sort, "Sell to"
 (through the tab's own controls), the number of crafts of the session and it opens a price box
 that cannot save; a price half typed before the walk is lost (its box is closed). It also

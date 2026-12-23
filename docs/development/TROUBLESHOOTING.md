@@ -386,6 +386,12 @@ reason.
 | `N items are still loading; their recipes follow.` | The game has not sent the data of some items yet. |
 | `No recipe can be judged.` | Every recipe is in `without a price`. Open the fold and hover a recipe for its reason; a scan of the auction house mends missing and old auction prices, not the other reasons. |
 
+**Find a recipe:** the box over the names shows, as you type, only recipes with that text in their
+name; upper and lower case are the same. It finds every recipe you know: those that do not leave
+your `Min profit` stand under a line that says so. You can look at one of them, but not add it, and
+it shows no max prices, for they would be under today's prices; its note says what it leaves. The
+`x` or Escape brings the whole list back.
+
 The list is as tall as its rows, up to what the chosen recipe under it needs, and scrolls beyond
 that. So the chosen recipe moves when the fold opens or `Min profit` changes, not when you choose
 another recipe, change the number or switch between `Buy` and `Make`.
@@ -443,18 +449,26 @@ auction house, click into that addon's search box first. Nothing happens when ne
 for the first click on an item whose data the game has not loaded yet. An enchant has no item.
 
 **The order (Shopping tab):** the recipes you added, each with its number, `-`, `+` and `Remove`,
-the three boxes for all of them together, and one reagent table for the whole order, with the same
-boxes and switches; a switch there counts for every recipe of the order. The tab's label counts
-them: `Shopping (2)`.
+the three boxes for all of them together, under each recipe the table of its own materials, and at
+the end `Buy in total`, one table for the whole order. The tab's label counts the recipes:
+`Shopping (2)`. A click on a recipe's name folds its materials away until you log out; the total
+counts them all the same.
+
+- **A recipe's materials:** `for 1` and `for 50` say what one craft and all of its crafts take.
+  What you own is not taken off here. `Buy` / `Make` stands after the name of what you can get
+  either way; on `Make` its own materials are listed under it. One switch counts for every recipe
+  of the order. A recipe that cannot get it the chosen way keeps its own and has no switch.
+- **Buy in total:** every material once, added up over all recipes, and it follows each switch and
+  number at once. `Need` is the full number, also when you own enough (hover it for how many each
+  recipe takes); `Have` is what you own; `Buy` is the rest, a tick when nothing is left. What you
+  make yourself is not listed, its materials are. Own some of it already, and those stand there
+  with a tick while its materials are counted for the rest only, so they can be fewer than in the
+  recipes' tables. What a vendor sells comes last. Prices of your own are typed here.
 
 - Under a recipe's name stands what one item of it costs to make at today's prices, the way the
   order makes it, and what it sells for: `Each: cost 73s 50c, AH price 1g 44s 50c` (before the cut),
   or `vendor pays` for a recipe added with `Sell to` on `Vendor`. Where a vendor pays more than the
   auction house it says both; the boxes then count the vendor.
-- Under each reagent a line for every recipe it is for: `Wild Leather Leggings: 16 per craft (800
-  total)`. The totals count what you own as well; together they are what the order needs. Under a
-  material of something you make they count what is still to be made, so with some of it ready the
-  total is lower than crafts times `per craft`.
 - The max prices of a recipe are fixed when you add it. New prices move `Price`, the reagents'
   cost and the profit, never a max price or `at max prices`.
 - A reagent two recipes share shows the lower of their max prices; hover it for the recipe that
