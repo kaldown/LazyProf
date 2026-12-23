@@ -66,6 +66,8 @@
 --     "item"     the same with three columns: for 1 / for N / Price (the
 --                materials of one item of an order)
 --     "total"    the same with five: Need / Have / Buy / Price / Max price
+--                (in these two a name without the room for one line wraps and
+--                the row grows with it, but for a row with a switch or a tag)
 --   Per cell i: colFonts[i] (font object name of the value), colSubs[i]
 --   (small grey text under the value, may carry colour codes; the row is 30
 --   high when any cell has one, row.colSubs[i]), colChecks[i] (a green tick
@@ -356,6 +358,7 @@ local LAYOUTS = {
     item = Fitted("item", ITEM_FLOORS),
     total = Fitted("total", TOTAL_FLOORS),
 }
+LAYOUTS.item.wrapName, LAYOUTS.total.wrapName = true, true
 
 local function Font(name)
     return _G[name] or name
@@ -1009,7 +1012,6 @@ KINDS.cols = {
         local firstLine = -height / 2   -- the middle of what hangs from the top
         local subDrop = hasBox and BOX_SUB_DROP or COL_SUB_DROP
         if hasSub then height = math.max(height, hasBox and BOX_SUB_HEIGHT or COL_SUB_HEIGHT) end
-        local cellHeight = height
 
         -- The room the name has before the columns, less what stands after it.
         row.text:SetFontObject(Font(header and "GameFontNormalSmall" or "GameFontHighlightSmall"))
@@ -1017,6 +1019,14 @@ KINDS.cols = {
         SetColor(row.text, desc.color, header and { 1, 0.82, 0 } or { 1, 1, 1 })
         local fullName = (desc.tag or switch) and math.ceil(Widgets.OneLineWidth(row.text))
         local nameRoom = width - x - textEnd - 2
+        local wraps = layout.wrapName and not header and not switch and not desc.tag
+            and Widgets.OneLineWidth(row.text) > nameRoom
+        row.text:SetWordWrap(wraps and true or false)
+        if wraps then
+            row.text:SetWidth(math.max(1, nameRoom))   -- (measured at the width it is drawn at)
+            height = math.max(height, (row.text:GetStringHeight() or 0) + 6)
+        end
+        local cellHeight = height
         local tagWidth = 0
         if desc.tag then
             if not row.tag then row.tag = MakeTag(row, "well") end

@@ -2095,6 +2095,32 @@ T.section("item and total: two tables in one list", function()
     T.eq("a floor of its own", list.columnWidths.total[1] .. " " .. (list.columnWidths.item[1] < 90 and "less" or "?"), "90 less")
 end)
 
+T.section("item and total: a name without the room for one line", function()
+    local _, _, list = loadRows()
+    local function rows(name)
+        return {
+            { kind = "cols", layout = "total", goldCol = 5, text = name, cols = { "279972", "100", "279872", "10g 25s 50c", "" },
+              colBoxes = { [4] = true }, colButtons = { [4] = { onClick = function() end } } },
+            { kind = "cols", layout = "item", text = "Salt", cols = { "2", "100", "2s 79c" } },
+        }
+    end
+    list:Render(rows("Enchanted Heavy Scorpid Scale of the Long Name"))
+    local row = list.rows[1]
+    T.check("it wraps", row.text.wordWrap and row.height == 22)
+    row.text.stringHeight = 26
+    list:Render(rows("Enchanted Heavy Scorpid Scale of the Long Name"))
+    T.eq("two lines: the row grows", row.height, 32)
+    T.check("... the figures in its middle", row.cols[4].points[1][5] == 0 and row.cols[1].points[1][5] == 0)
+    T.eq("... a click counts over all of it", row.colButtons[4].height, 32)
+    T.check("a name with room does not", not list.rows[2].text.wordWrap and list.rows[2].height == 22)
+    list:Render(rows("Salt"))
+    T.check("a reused row wraps no more", not row.text.wordWrap and row.height == 22)
+    local order = { kind = "cols", layout = "order", text = "Enchanted Heavy Scorpid Scale of the Long Name",
+        cols = { "279972", "279872", "10g 25s 50c", "10g 25s 50c" } }
+    list:Render({ order })
+    T.check("the chosen recipe's table stays one line", not list.rows[1].text.wordWrap and list.rows[1].height == 22)
+end)
+
 T.section("lines one pixel wide at every scale", function()
     local _, W = loadRows()
     local region = CreateFrame("Frame", nil, UIParent)
