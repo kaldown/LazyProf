@@ -3029,7 +3029,7 @@ T.section("no-price gap", function()
     -- What the plan cannot get or leaves out is known, but not offered here
     -- like a recipe to use.
     local more = LazyProf.Stages.Build({ targetSkill = 250, steps = {}, prices = {}, gaps = { gapOf({
-        patterns = { { recipe = GREENR, color = "yellow", expectedSkillups = 1, costPerPoint = 5, source = "drop" } },
+        patterns = { { recipe = BASS, color = "orange", expectedSkillups = 1, costPerPoint = 5, source = "drop" } },
         leftOut = { { recipe = GREENR, color = "yellow", expectedSkillups = 1, seconds = 3600, name = "Chili" } },
     }) } }, {})
     local shownRows = Views.OtherRecipes({ path = { prices = {} }, stages = more }, more[1], {})

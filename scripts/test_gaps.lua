@@ -643,6 +643,27 @@ section("patterns", function()
     local _, meta = run("cheapest", 40, 60, { all[8] }, { prices = {}, ctx = { madePrices = { [128] = 70 } } })
     check(p .. "a made price counts", ids(meta.gaps[1].patterns) == "28", ids(meta.gaps[1].patterns))
 
+    -- Every reagent needs a price, whatever the bags hold: a run the stock
+    -- covers in part, and the last piece of a stretch it covers whole.
+    local cloth = pattern(36, "Cloth", 40, 50, 60, 70, { type = "drop" })
+    cloth.reagents[2] = { itemId = 137, count = 1, name = "Thread" }
+    for _, owned in ipairs({ 1, 2, 3, 500 }) do
+        _, meta = run("cheapest", 40, 45, { cloth, pattern(37, "Unlock", 43, 50, 60, 70, { type = "trainer", faction = "Nobody" }) },
+            { prices = { [137] = 100 }, inventory = { [136] = owned } })
+        check(p .. owned .. " owned of a reagent without a price: not listed", ids(meta.gaps[1].patterns) == "",
+            ids(meta.gaps[1].patterns))
+    end
+    _, meta = run("cheapest", 40, 45, { cloth }, { prices = { [136] = 50, [137] = 100 }, inventory = { [136] = 1 } })
+    check(p .. "one owned of a priced reagent: listed", ids(meta.gaps[1].patterns) == "36", ids(meta.gaps[1].patterns))
+
+    LazyProf.db.profile.suggestUnlearnedRecipes = false
+    for _, strategyName in ipairs(STRATEGIES) do
+        _, meta = run(strategyName, 40, 60, all, { prices = prices })
+        check(p .. strategyName .. ": none with unlearned recipes switched off",
+            meta.gaps[1] and meta.gaps[1].patterns and #meta.gaps[1].patterns == 0, ids(meta.gaps[1].patterns))
+    end
+    LazyProf.db.profile.suggestUnlearnedRecipes = true
+
     -- An obtainable recipe without a price beside them.
     local steps
     steps, meta = run("cheapest", 1, 40, { U, pattern(21, "Drop", 1, 20, 30, 40, { type = "drop" }) }, { prices = prices })
@@ -719,6 +740,12 @@ for _, strategyName in ipairs(STRATEGIES) do
             and #stage.patterns == #gap.patterns and #stage.leftOut == #gap.leftOut)
     end)
 end
+
+section("cooldown gap, unlearned recipes switched off", function()
+    local path = world({ from = 280, learned = "trainer", patterns = 400000, profile = { suggestUnlearnedRecipes = false } })
+    local listed = path.gaps[1] and path.gaps[1].patterns
+    check("unlearned recipes switched off: no pattern that is for sale would help", listed and #listed == 0, ids(listed))
+end)
 
 section("cooldown gap, few chances left", function()
     -- From 293 the Cuffs (grey at 295) are under the bridge's floor.

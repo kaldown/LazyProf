@@ -166,6 +166,20 @@ T.section("bridge and gaps", function()
     T.eq("a racial bonus keeps them yellow for longer",
         Stages.Build(gapPath(gap), { prices = PRICES, racialBonus = 15 })[1].patterns[5].points, 15)
 
+    -- Under a point of the stretch is no help, unless there is no more of it.
+    local function short(from, to)
+        local path = gapPath({ reason = "no recipe", patterns = {
+            entry(25, "Sliver", 30, 40, 49, 60, { costPerPoint = 1, source = "drop" }),
+            entry(26, "Whole", 30, 40, 70, 80, { costPerPoint = 2, source = "drop" }) } })
+        path.gaps[1].from, path.gaps[1].to = from, to
+        local s = Stages.Build(path, { prices = PRICES })[1]
+        return names(s.patterns) .. " / " .. #s.alternatives
+    end
+    T.eq("a pattern for under a point: dropped", short(48.25, 60), "pattern:Whole / 1")
+    T.eq("for a whole point: kept", short(48, 60), "pattern:Whole pattern:Sliver / 2")
+    T.eq("a stretch under a point: what covers it all", short(48.4, 48.9), "pattern:Sliver pattern:Whole / 2")
+    T.eq("a stretch under a point: not a part of it", short(48.4, 49.1), "pattern:Whole / 1")
+
     gap = lists()
     gap.reason, gap.items = "no price", { { itemId = 150, name = "MatBass" } }
     gap.candidates = { entry(50, "Bass", 30, 60, 70, 80) }

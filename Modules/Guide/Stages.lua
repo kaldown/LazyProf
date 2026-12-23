@@ -49,7 +49,8 @@ end
 --               with the names of those reagents
 --   "pattern"   not obtainable for the plan (unavailable = true): its source,
 --               its cost a point, and `points`, how much of the stretch it is
---               orange or yellow for
+--               orange or yellow for (at least one point, or all of a
+--               shorter stretch: others are dropped)
 --   "green"     a priced green recipe the plan did not use, with its cost a
 --               point (the fee not in it)
 --   "leftOut"   left out for a long cooldown: seconds, itemId, name
@@ -70,11 +71,10 @@ local function GapAlternatives(gap, racialBonus)
     end
     local function entries(list, kind, order, add)
         local out = {}
-        for i, c in ipairs(list or {}) do
+        for _, c in ipairs(list or {}) do
             local entry = { recipe = c.recipe, color = c.color, expectedSkillups = c.expectedSkillups,
                 fee = Stages.RecipeFee(c.recipe), kind = kind, costPerPoint = c.costPerPoint, unavailable = false }
-            if add then add(entry, c) end
-            out[i] = entry
+            if not add or add(entry, c) ~= false then out[#out + 1] = entry end
         end
         table.sort(out, order)
         return out
@@ -92,6 +92,7 @@ local function GapAlternatives(gap, racialBonus)
         entry.source, entry.unavailable = c.source, true
         entry.points = math.min(gap.to, c.recipe.skillRange.green + racialBonus)
             - math.max(gap.from, c.recipe.skillRequired)
+        return entry.points >= math.min(1, gap.to - gap.from) - 1e-6
     end)
     local greens = entries(gap.greens, "green", byChance)
     local leftOut = entries(gap.leftOut, "leftOut", byChance, function(entry, c)

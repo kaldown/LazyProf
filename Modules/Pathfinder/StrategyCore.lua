@@ -15,8 +15,9 @@
 -- first has the recipe; costPerPoint is without the fee):
 --   patterns    every gap: { {recipe, color, expectedSkillups, costPerPoint,
 --               source}, ... } - recipes that would cover some of it, orange
---               or yellow and priced, if the character could get them (source:
---               "drop", "quest", "reputation", "unknown")
+--               or yellow and every reagent priced, if the character could
+--               get them (source: "drop", "quest", "reputation", "unknown");
+--               none with the option "Suggest unlearned recipes" off
 --   leftOut     every gap: { {recipe, color, expectedSkillups, seconds,
 --               itemId, name}, ... } - obtainable recipes left out for a long
 --               cooldown (the last three as Cooldowns:Of gives them)
@@ -513,9 +514,6 @@ local function WithCost(list, source)
     end
     return out
 end
-local function AsPattern(alt)
-    return alt.recipe._isUnavailable and alt.color ~= "green" and PatternSource(alt.recipe)
-end
 local function AsGreen(alt)
     return not alt.recipe._isUnavailable and alt.color == "green"
 end
@@ -526,6 +524,15 @@ end
 -- back? Asked at every skill of a stretch where a recipe becomes learnable;
 -- colours only fall in between, so the joined lists cover the whole stretch.
 local function GapInfo(main, wide, held, effectiveSkill, inventory, prices, madePrices)
+    -- With unlearned recipes switched off every one counts as unavailable,
+    -- on sale or not, and the player asked for no such suggestion: none.
+    -- Else every reagent needs a price, owned or not: the stock would hide
+    -- what the rest of the run costs.
+    local suggest = LazyProf.db.profile.suggestUnlearnedRecipes
+    local function AsPattern(alt)
+        return suggest and alt.recipe._isUnavailable and alt.color ~= "green"
+            and #UnpricedReagents(alt.recipe, {}, prices, madePrices) == 0 and PatternSource(alt.recipe)
+    end
     local leftOut, materials = LeftOut(main, wide, effectiveSkill)
     local info = { leftOut = leftOut, patterns = WithCost(main, AsPattern) }
     local candidates, items = Unpriced(main, not held and wide or nil, effectiveSkill, inventory, prices, madePrices)
