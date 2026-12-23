@@ -225,12 +225,21 @@ end)
 
 -- Core/Init.lua over the planner, a clock, and a window that shows what it is
 -- given and asks at every redraw, as the real one does.
-local function live(o)
-    local path, LazyProf = tailoring(o or { from = 280 })
+-- Every item's data has come (o.waits: until env.arrived is set, that item's has not).
+local function live(o, world)
+    o = o or { from = 280 }
+    local path, LazyProf = (world or tailoring)(o)
     local clock, timers = 0, {}
     _G.GetTime = function() return clock end
     _G.C_Timer = { After = function(delay, fn) timers[#timers + 1] = { due = clock + delay, fn = fn } end }
     local env = { path = path, LazyProf = LazyProf, offers = 0, plans = 0, redraws = 0, skill = path.actualSkill }
+    local GetItemInfo = LazyProf.Client.GetItemInfo
+    LazyProf.Client.GetItemInfo = function(self, id)
+        if id == o.waits and not env.arrived then return nil end
+        if not GetItemInfo(self, id) then return "item " .. id, nil, 1, 1, 1, "", "", 1, "", 1, 0 end
+        return GetItemInfo(self, id)
+    end
+    LazyProf.SaleValue.waiting = {}
     function env.advance(seconds)
         local stop = clock + seconds
         while true do
@@ -259,12 +268,12 @@ local function live(o)
         end,
         Update = function(self, newPath) self.path = newPath; LazyProf:ScheduleGreenOffer(newPath) end,
         HideLive = function(self) self.path = nil end,
-        PlanningPath = function() end,
+        PlanningPath = function(self) return self.planned end,
         RefreshPlanning = function() end,
     }
     env.window = LazyProf.GuideWindow
     LazyProf.Client.IsOpen = function() return true end
-    LazyProf.Client.GetLine = function() return "tailoring", env.skill, 300 end
+    LazyProf.Client.GetLine = function() return path.professionKey, env.skill, 300 end
     LazyProf.Pathfinder.Calculate = function(self)
         self.currentPath = replan(LazyProf, path, env.skill)
         return self.currentPath
@@ -272,7 +281,7 @@ local function live(o)
     local PlanRoutes, GreenOffer = LazyProf.Pathfinder.PlanRoutes, LazyProf.Pathfinder.GreenOffer
     LazyProf.Pathfinder.PlanRoutes = function(...) env.plans = env.plans + 1 return PlanRoutes(...) end
     LazyProf.Pathfinder.GreenOffer = function(...) env.offers = env.offers + 1 return GreenOffer(...) end
-    function env.kept() return LazyProf.Pathfinder.greenOffers.tailoring end
+    function env.kept() return LazyProf.Pathfinder.greenOffers[path.professionKey] end
     return env
 end
 
@@ -398,6 +407,160 @@ T.section("how long an offer stays", function()
         env.advance(5)
         T.eq(answer .. ": and it does not come back", env.kept(), nil)
     end
+end)
+
+-- The whole shopping list of `path` bought: what a scan gives then.
+local function buyAll(LazyProf, path)
+    local list = LazyProf.Pathfinder:Account(path.steps, path.inventory, path.sourceBreakdown, path.prices, path.sale.values).missing
+    local owned, breakdown = {}, {}
+    for id, count in pairs(path.inventory) do owned[id] = count end
+    for _, row in ipairs(list.rows) do owned[row.itemId] = (owned[row.itemId] or 0) + row.toBuy end
+    for id, count in pairs(owned) do breakdown[id] = { bags = count } end
+    LazyProf.Inventory.ScanAll = function()
+        local copy = {}
+        for id, count in pairs(owned) do copy[id] = count end
+        return copy, breakdown
+    end
+    return owned
+end
+
+T.section("the stock changes under the plan shown", function()
+    for _, view in ipairs({ "live", "planning" }) do
+        local p = view .. ": "
+        local env = live({}, blacksmithing)
+        local LazyProf, path = env.LazyProf, env.path
+        if view == "planning" then
+            env.window.planned = path
+            LazyProf.Client.IsOpen = function() return false end
+        else
+            LazyProf.Pathfinder.currentPath = path
+        end
+        env.window:Update(path)
+        env.advance(3)
+        local old = env.kept().offer
+        T.eq(p .. "offered", env.offers, 1)
+
+        -- (A scan of the same stock is a new table with the same counts.)
+        LazyProf.Inventory.ScanAll = function() return {}, {} end
+        LazyProf:RefreshShoppingList()
+        env.advance(10)
+        T.eq(p .. "the same stock: nothing is asked", env.offers, 1)
+
+        buyAll(LazyProf, path)
+        LazyProf:RefreshShoppingList()
+        env.advance(1.9)
+        T.check(p .. "bought: the old one stays for the quiet wait", env.offers == 1 and env.kept().offer == old)
+        env.advance(1.1)
+        T.eq(p .. "then it is worked out again, once", env.offers, 2)
+        local fresh = LazyProf.Pathfinder:GreenOffer(path)
+        T.eq(p .. "as a new one says", dump(env.kept() and env.kept().offer), dump(fresh))
+        T.check(p .. "and less than before", fresh == nil or fresh.copper < old.copper, fresh and fresh.copper)
+        local offers = env.offers
+        LazyProf:RefreshShoppingList()
+        env.advance(60)
+        T.eq(p .. "the same stock again: nothing", env.offers, offers)
+    end
+
+    -- The merchant panel puts a scan of its own into the path first.
+    local env = live({}, blacksmithing)
+    local LazyProf, path = env.LazyProf, env.path
+    LazyProf.Pathfinder.currentPath = path
+    env.window:Update(path)
+    env.advance(3)
+    buyAll(LazyProf, path)
+    path.inventory, path.sourceBreakdown = LazyProf.Inventory:ScanAll()
+    LazyProf:RefreshShoppingList()
+    env.advance(3)
+    T.eq("counted by the merchant panel before: asked all the same", env.offers, 2)
+
+    -- Purchase after purchase: the wait starts again with each.
+    local count = 0
+    LazyProf.Inventory.ScanAll = function() count = count + 1 return { [2840] = count }, {} end
+    for _ = 1, 5 do
+        LazyProf:RefreshShoppingList()
+        env.advance(1.5)
+    end
+    T.eq("while buying nothing is worked out", env.offers, 2)
+    env.advance(1)
+    T.eq("after it once", env.offers, 3)
+
+    -- Nothing left to offer: it goes.
+    LazyProf.Pathfinder.GreenOffer = function() return nil end
+    LazyProf:RefreshShoppingList()
+    env.advance(3)
+    T.eq("no offer any more: gone", env.kept(), nil)
+end)
+
+T.section("craft or buy is chosen", function()
+    local env = live({}, blacksmithing)
+    local LazyProf, path = env.LazyProf, env.path
+    LazyProf.Pathfinder.currentPath = path
+    env.window:Update(path)
+    env.advance(3)
+    env.window.planned = replan(LazyProf, path, 1)
+    env.window.planned.greenOfferAsked = true
+    LazyProf:ReconsiderGreenOffers()
+    T.check("the live and the planning path may ask again", not path.greenOfferAsked and not env.window.planned.greenOfferAsked)
+    env.window:Refresh()
+    env.advance(3)
+    T.eq("worked out again", env.offers, 2)
+end)
+
+T.section("a plan from skill 1 beside it", function()
+    local env = live()
+    local LazyProf, Pathfinder = env.LazyProf, env.LazyProf.Pathfinder
+    LazyProf:Recalculate("test")
+    env.advance(3)
+    local kept = env.kept()
+    T.check("fixture: an offer", kept ~= nil)
+    local whatIf = replan(LazyProf, env.path, 1, { planFromOne = true, actualSkill = 280 })
+    T.check("fixture: a what-if", whatIf.planFromOne)
+    T.check("planned: the live offer stays", env.kept() == kept)
+    T.check("nothing kept for it", not Pathfinder:KeepGreenOffer(whatIf, nil) and env.kept() == kept)
+    local offers = env.offers
+    env.window:Update(whatIf)
+    env.advance(5)
+    T.check("shown: nothing is worked out", env.offers == offers and env.kept() == kept)
+end)
+
+T.section("sale values still loading", function()
+    local waits = 14342   -- Mooncloth: every plan here has its value
+    local env = live({ from = 280, waits = waits })
+    local LazyProf = env.LazyProf
+    LazyProf:Recalculate("test")
+    local path = env.window.path
+    T.check("fixture: waiting", LazyProf.SaleValue:LoadingCount(path.sale) > 0)
+    env.advance(19)
+    T.check("not while it waits", env.offers == 0 and env.kept() == nil)
+    T.check("without a loop", env.redraws <= 1, env.redraws)
+    env.advance(6)
+    T.check("after the timeout it is worked out", env.offers == 1 and env.kept() ~= nil, env.offers)
+    env.advance(120)
+    T.eq("once", env.offers, 1)
+
+    -- A redraw meanwhile asks again and waits again.
+    env = live({ from = 280, waits = waits })
+    LazyProf = env.LazyProf
+    LazyProf:Recalculate("test")
+    env.advance(5)
+    env.window:Refresh()
+    env.advance(5)
+    T.eq("a redraw does not get it through", env.offers, 0)
+    env.arrived = true
+    LazyProf:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", waits, true)
+    env.advance(4)
+    T.check("the data comes: its new plan gets it", env.offers == 1 and env.kept() ~= nil, env.offers)
+
+    -- Nobody else has a redraw coming: it is asked for.
+    env = live({ from = 280, waits = waits })
+    LazyProf = env.LazyProf
+    path = replan(LazyProf, env.path, 280)
+    env.advance(1)
+    path.sale.loadingItems = { waits }
+    LazyProf.SaleValue.waiting[waits] = 0
+    env.window:Update(path)
+    env.advance(30)
+    T.eq("it comes to an end by itself", env.offers, 1)
 end)
 
 T.section("a reset", function()

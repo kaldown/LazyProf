@@ -38,11 +38,12 @@
 -- When no recipe can be chosen at the simulated skill the loop never stops
 -- silently: (1) with green recipes not allowed (ctx.allowGreen, else the
 -- setting) it retries with green allowed, keeping only recipes whose
--- skill-up chance is at least Constants.BRIDGE_MIN_CHANCE, and marks that step `bridge = true` - but not
--- where a left-out recipe stands that lacks nothing else (BridgeHeld): green
--- recipes are not slipped in for it, only a pinned one is used; (2) else it
--- records a gap up to the next skill where a recipe becomes learnable and
--- continues there; (3) with no such skill it records a gap up to the target.
+-- skill-up chance is at least Constants.BRIDGE_MIN_CHANCE, and marks that
+-- step `bridge = true` - but not where a left-out recipe stands that lacks
+-- nothing else (BridgeHeld): green recipes are not slipped in for it, only a
+-- pinned one is used; (2) else it records a gap up to the next skill where a
+-- recipe becomes learnable and continues there; (3) with no such skill it
+-- records a gap up to the target.
 local ADDON_NAME, LazyProf = ...
 local Utils = LazyProf.Utils
 

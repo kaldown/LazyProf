@@ -380,7 +380,10 @@ end
 -- plans the routes once more, so it waits until the window has shown nothing
 -- new for GREEN_OFFER_QUIET seconds: never in a calculation, never while
 -- skill-ups follow each other. The window asks at every redraw; a path is
--- worked out once, so the redraw the result asks for does not ask again.
+-- worked out once, so the redraw the result asks for does not ask again -
+-- until its stock or a craft-or-buy choice changes (ReconsiderGreenOffer).
+-- While crafted items' sale values are loading it waits for them: their data
+-- plans again, and the redraw after the timeout asks anew.
 -- Dropped when the window has gone on to another path, or a recalculation is
 -- coming (its path asks for itself); with the window hidden (combat, or the
 -- player closed it) the redraw when it shows again asks anew.
@@ -401,19 +404,60 @@ local greenOfferWork = TrailingDebounce(GREEN_OFFER_QUIET, math.huge, function()
         end
         return
     end
+    if LazyProf.SaleValue:LoadingCount(path.sale) > 0 then
+        path.greenOfferAsked = nil
+        LazyProf:ScheduleSaleLoadingRefresh()
+        return
+    end
     local Pathfinder = LazyProf.Pathfinder
+    path.greenOfferStock = path.inventory
     if Pathfinder:KeepGreenOffer(path, Pathfinder:GreenOffer(path)) then
         window:Refresh()
     end
 end)
 function LazyProf:ScheduleGreenOffer(path)
-    if not path or not path.planArgs or path.greenOfferAsked then return end
+    if not path or not path.planArgs or path.planFromOne or path.greenOfferAsked then return end
     if greenOfferPath then
         greenOfferPath.greenOfferAsked = nil
     end
     path.greenOfferAsked = true
+    path.greenOfferStock = path.inventory
     greenOfferPath = path
     greenOfferWork()
+end
+
+-- What the costs of `path` rest on has changed without a new plan: its next
+-- redraw asks again (and the quiet wait starts again). The offer kept stays
+-- until then.
+local function ReconsiderGreenOffer(path)
+    if path then path.greenOfferAsked = nil end
+end
+
+-- A craft-or-buy choice counts for every plan there is.
+function LazyProf:ReconsiderGreenOffers()
+    ReconsiderGreenOffer(self.Pathfinder.currentPath)
+    ReconsiderGreenOffer(self.GuideWindow and self.GuideWindow:PlanningPath())
+end
+
+-- Do two scans count the same?
+local function SameStock(a, b)
+    if a == b then return true end
+    for itemId, count in pairs(a) do
+        if b[itemId] ~= count then return false end
+    end
+    for itemId in pairs(b) do
+        if a[itemId] == nil then return false end
+    end
+    return true
+end
+
+-- New stock for a path already planned. Held against the stock its offer
+-- counted: the merchant panel puts scans of its own into the path.
+local function TakeStock(path, inventory, sourceBreakdown, stockMeta)
+    if not SameStock(path.greenOfferStock or path.inventory or {}, inventory) then
+        ReconsiderGreenOffer(path)
+    end
+    path.inventory, path.sourceBreakdown, path.stockMeta = inventory, sourceBreakdown, stockMeta
 end
 
 -- The Profit tab (WoW Forever) ---------------------------------------------------
@@ -540,10 +584,10 @@ function LazyProf:RefreshShoppingList()
     -- (stockMeta: what the scan says of the stock it could count)
     local inventory, sourceBreakdown, stockMeta = self.Inventory:ScanAll()
     if live then
-        live.inventory, live.sourceBreakdown, live.stockMeta = inventory, sourceBreakdown, stockMeta
+        TakeStock(live, inventory, sourceBreakdown, stockMeta)
     end
     if planning then
-        planning.inventory, planning.sourceBreakdown, planning.stockMeta = inventory, sourceBreakdown, stockMeta
+        TakeStock(planning, inventory, sourceBreakdown, stockMeta)
     end
 
     if window then

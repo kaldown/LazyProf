@@ -1458,7 +1458,9 @@ end
 
 -- Keep what GreenOffer gave for `path` (nil: no offer). Returns true when
 -- that is not what was kept before, so the window has something new to draw.
+-- A "Plan from skill 1" what-if has no say: the entry is the real plan's.
 function Pathfinder:KeepGreenOffer(path, offer)
+    if path.planFromOne then return false end
     local profKey = path.professionKey
     local before = self.greenOffers[profKey]
     self.greenOffers[profKey] = offer and { offer = offer, target = path.targetSkill, settings = SettingsKey() } or nil
@@ -1474,13 +1476,14 @@ end
 -- A new path was planned: the profession's kept offer goes when it was made
 -- for another target or other settings, when green recipes are allowed now,
 -- when the skill has come as far as it promised, or when the path is
--- finished or a what-if. Else it stays until the next one is worked out.
+-- finished. Else it stays until the next one is worked out. A "Plan from
+-- skill 1" what-if leaves it alone: the window shows no offer on one.
 function Pathfinder:DropStaleGreenOffer(path)
     local kept = self.greenOffers[path.professionKey]
-    if not kept then return end
+    if not kept or path.planFromOne then return end
     local reaches = kept.offer.reaches
     if kept.target ~= path.targetSkill or kept.settings ~= SettingsKey()
-            or path.planArgs.allowGreen or path.planFromOne or path.nothingLeft
+            or path.planArgs.allowGreen or path.nothingLeft
             or (reaches and path.actualSkill >= reaches) then
         self.greenOffers[path.professionKey] = nil
     end

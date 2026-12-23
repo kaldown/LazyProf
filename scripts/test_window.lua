@@ -1569,7 +1569,10 @@ T.section("shopping tab", function()
     T.eq("bought by choice: the button says so", W.findRow(window, "Bar").button.text, "I buy it")
     T.check("no button on a reagent the character cannot make", not hasButton("Thread"))
 
-    -- Craft / buy choice: stored per character, redrawn at once, no new path.
+    -- Craft / buy choice: stored per character, redrawn at once, no new path;
+    -- the offer of green recipes is worked out again.
+    local reconsidered = 0
+    addon.ReconsiderGreenOffers = function() reconsidered = reconsidered + 1 end
     local recalcs, accounts = #env.recalcs, #env.accountCalls
     ui.fire(W.findRow(window, "Bolt").button, "OnClick", "LeftButton")
     T.eq("click on a crafted reagent chooses buy", addon.CharStore:Get().craftChoices[102], "buy")
@@ -1577,6 +1580,7 @@ T.section("shopping tab", function()
     T.eq("click on a bought reagent chooses craft", addon.CharStore:Get().craftChoices[105], "craft")
     ui.fire(W.findRow(window, "Bar").button, "OnClick", "RightButton")
     T.check("right-click goes back to automatic", addon.CharStore:Get().craftChoices[105] == nil)
+    T.eq("each lets the offer be worked out again", reconsidered, 3)
     T.eq("the path is not planned again", #env.recalcs, recalcs)
     T.eq("the list and the cost are worked out again each time", #env.accountCalls, accounts + 3)
 

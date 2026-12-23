@@ -1542,7 +1542,7 @@ function GuideWindow:Render()
     self:SetListTitle(title)
     self:Layout()
     self:RenderList(rows)
-    -- (Once a path, after a quiet moment; the Profit tab shows none of it.)
+    -- (Once a path and its stock, after a quiet moment; the Profit tab shows none of it.)
     if self.tab ~= "profit" and LazyProf.ScheduleGreenOffer then
         LazyProf:ScheduleGreenOffer(self.path)
     end
@@ -1627,6 +1627,7 @@ function GuideWindow:Context()
         -- changes the shopping list (and with it the cost), never the path.
         onCraftChoice = function(row, choice)
             LazyProf.CharStore:Get().craftChoices[row.itemId] = choice
+            LazyProf:ReconsiderGreenOffers()
             self:Render()
         end,
         -- The offer of green recipes taken ("yes"), or turned down or taken
