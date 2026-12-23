@@ -76,7 +76,7 @@
 -- P.Batch: the fewest crafts for which every maker's crafts are used up.
 --
 -- sum = { sale, unsold, cost, profit, unsoldProfit, stillToBuy, atMax, missing, leftover,
---         items, makes, short, order, uses }
+--         items, makes, short, order, uses, lack }
 --   priceOf(itemId) -> copper, kind = "fixed" | "market" | "bound" (then the vendor value),
 --                nil without a usable price; further values are not read.
 --   listed       the picks whose max prices count for `atMax`, the summed ones among them:
@@ -89,7 +89,7 @@
 --   missing      items without a price; then, and when a pick has no sale, every money
 --                field is nil.
 --   leftover     { [itemId] = units } made and not used, counted in `cost`.
---   items, makes, short, order, uses   P.Walk over the stock.
+--   items, makes, short, order, uses, lack   P.Walk over the stock.
 --
 -- P.Same: everything but the `way` of the recipe's own reagents (a scan can turn which one
 -- is cheaper and leave every figure as it was). P.Fits: the recipe still takes the reagents
@@ -394,7 +394,7 @@ end
 function P.Sum(picks, ways, stock, priceOf, listed)
     local all, rest = P.Walk(picks, ways, nil), P.Walk(picks, ways, stock)
     local sum = { missing = {}, leftover = {}, items = rest.items, makes = rest.makes, short = rest.short,
-                  order = rest.order, uses = rest.uses }
+                  order = rest.order, uses = rest.uses, lack = rest.lack }
     for itemId, make in pairs(all.makes) do
         if make.leftover > 0 then sum.leftover[itemId] = make.leftover end
     end

@@ -59,6 +59,7 @@ local ADDON_NAME, LazyProf = ...
 local OV = {}
 LazyProf.ProfitOrderView = OV
 
+local GOLD = { 1, 0.82, 0 }
 local EMPTY = "Nothing here yet. Add a recipe on the Profit tab."
 
 local function RowsById(state)
@@ -224,7 +225,7 @@ function OV.Build(order, state, ctx)
     for i, pick in ipairs(order.picks) do
         local id, output = pick.id, type(pick.plan.out) == "number" and pick.plan.out or nil
         picks[i] = {
-            kind = "picked", recipeId = id, itemId = output, text = ctx.recipeName(id),
+            kind = "picked", recipeId = id, itemId = output, text = ctx.recipeName(id), color = GOLD,
             icon = output and ctx.icon and ctx.icon(output) or nil,
             tag = pick.mode == "auction" and "Auction" or nil,
             info = EachText(pick, byId[id], summed[i].sale, ways, ctx),
@@ -236,8 +237,15 @@ function OV.Build(order, state, ctx)
         before[i], ids[i] = summed[i], id
     end
 
+    local materials = {}
+    for i, pick in ipairs(summed) do
+        materials[i] = { titles = V.MaterialTitles(pick.n), rows = V.Materials(pick, ways, ctx) }
+    end
+    local totalTitles, totalSorted = V.TotalTitles(ctx.scan)
     local titles, sorted = V.ReagentColumns(ctx.scan, true)
     return {
+        materials = materials,
+        total = { titles = totalTitles, titlesSorted = totalSorted, rows = V.Totals(summed, ways, sum, ctx) },
         count = count, picks = picks, titles = titles, titlesSorted = sorted, sum = sum,
         cost = V.Boxes(sum, auction and "auction" or "vendor", auction and "Sells for" or nil,
             crafts * (state.head and state.head.minLeave or 0), true),

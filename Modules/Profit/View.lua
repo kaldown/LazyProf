@@ -64,8 +64,8 @@
 --       listing: V.Listing's price, a note under the sale. The notes "to buy", "at max prices" and "unsold" carry a tooltip.
 --   V.ReagentColumns(scan, inOrder) -> columns, sortedKey     titles of the reagent table;
 --       inOrder: of the order's, whose max prices are those each recipe was added with
---   V.Reagents(picks, ways, sum, ctx) -> rows        the reagent table of one recipe or an
---       order; sum = P.Sum(picks, ways, ctx.stock, ctx.priceOf).
+--   V.Reagents(picks, ways, sum, ctx) -> rows        the reagent table of the chosen recipe
+--       (or of several); sum = P.Sum(picks, ways, ctx.stock, ctx.priceOf).
 --       ctx = { plans = picks that count for the max prices (default picks), priceOf, stock,
 --       breakdown, scan, houseKey, nameOf(itemId), recipeName(recipeId), icon(itemId),
 --       loading(itemId) -> bool (optional), onWay(itemId, way), onPrice(itemId, desc) }
@@ -90,6 +90,22 @@
 --       Max price: the lowest over ctx.plans for what is bought; for what is only made, what
 --       it would be bought ready, in a dimmer gold beside a grey price ("-" when buying is
 --       not offered, or costs more than that now); "vendor" when bought there.
+--   V.Materials(pick, ways, ctx) -> rows      what one item of an order is made of, for one
+--       craft and for its pick.n; ctx as V.Reagents takes it. `cols` rows of layout "item"
+--       in the recipe's own order, what a made one takes indented under it: cells for 1,
+--       for n, Price, and as numbers forOne, forAll, price; recipeId, place, priceCol = 3,
+--       `switch` as in V.Reagents (its click: ctx.onWay(itemId, way, recipeId)). Units
+--       owned are NOT taken off, so nothing is said of what to buy: no box, no red.
+--   V.MaterialTitles(n) -> columns
+--   V.Totals(picks, ways, sum, ctx) -> rows   the one total of an order; sum as for
+--       V.Reagents. `cols` rows of layout "total", one for each item that is got: bought,
+--       or taken from the stock. What is only made has none, its materials have. Cells
+--       Need, Have, Buy, Price, Max price; numbers need, have, toBuy, price, max;
+--       priceCol = 4, place. need = units taken from the stock + to buy + lacking, so of a
+--       made item the owned ones only. The Need cell's tooltip says for which recipes.
+--       First what the auction house has, then a vendor's, then what cannot be bought.
+--       Buy, Price and Max price as in V.Reagents, without the "make" line.
+--   V.TotalTitles(scan) -> columns, sortedKey
 --   V.Panel(state, row, ui) -> panel                 the chosen recipe
 --       ui = { n, ways = { [itemId] = way }, order, priceOf, houseKey, icon, names, onWay,
 --       onPrice, recipeOf (optional: V.RecipeReader's; without it a changed recipe of a made
@@ -832,9 +848,10 @@ local function MakeCost(place, ways, ctx)
 end
 
 -- The Price cell: what one costs now. made: none of it is bought. Of a reagent he can make,
--- under the price what making one costs, whichever way is in use: the two figures to compare.
+-- under the price what making one costs, whichever way is in use: the two figures to compare
+-- (not with desc.noMake). desc.priceCol: the cell, 3 when it names none.
 local function PutPrice(desc, place, ways, ctx, toBuy, max, made)
-    local itemId, P = place.item, Plans()
+    local itemId, P, col = place.item, Plans(), desc.priceCol or 3
     local price, kind, now = ctx.priceOf(itemId)
     local info, scan = now and now.info, ctx.scan
     local text, color, sub = "no price", GREY, nil
@@ -867,7 +884,7 @@ local function PutPrice(desc, place, ways, ctx, toBuy, max, made)
     if #lines == 0 and info and info.source and info.source ~= "none" then lines[1] = { info.source } end
 
     local cost, costLines
-    if desc.switch or AnyNode(place, function(node) return P.Way(node, ways) == "make" end) then
+    if not desc.noMake and (desc.switch or AnyNode(place, function(node) return P.Way(node, ways) == "make" end)) then
         cost, costLines = MakeCost(place, ways, ctx)
     end
     if cost then
@@ -879,7 +896,7 @@ local function PutPrice(desc, place, ways, ctx, toBuy, max, made)
         sub = "make " .. Money(cost)
         if desc.price and cost < desc.price then sub = GREEN_CODE .. sub .. "|r" end
     end
-    desc.cols[3], desc.colColors[3], desc.colSubs[3] = text, color, sub
+    desc.cols[col], desc.colColors[col], desc.colSubs[col] = text, color, sub
 
     if color == RED then lines[#lines + 1] = { TOO_DEAR_TIP } end
     for _, line in ipairs(costLines or {}) do lines[#lines + 1] = line end
@@ -887,9 +904,9 @@ local function PutPrice(desc, place, ways, ctx, toBuy, max, made)
     if typed and ctx.houseKey and ctx.onPrice then
         lines[#lines + 1] = { "Click to type your own price" }
         onClick = function() ctx.onPrice(itemId, desc) end
-        desc.colBoxes[3] = info and info.yours and "yours" or true
+        desc.colBoxes[col] = info and info.yours and "yours" or true
     end
-    if #lines > 0 then desc.colButtons[3] = { tooltip = lines, onClick = onClick } end
+    if #lines > 0 then desc.colButtons[col] = { tooltip = lines, onClick = onClick } end
 end
 
 -- The Buy cell of the one place that has the counts of an item, and the switch after its name.
@@ -989,6 +1006,158 @@ function V.Reagents(picks, ways, sum, ctx)
             if needs and not desc.tooltip then desc.tooltip = { { "needs " .. table.concat(needs, ", ") } } end
         end
     end
+    return rows
+end
+
+-- The order's tables ----------------------------------------------------------------
+
+function V.MaterialTitles(n)
+    return {
+        { key = "name", text = "Material" },
+        { key = "one", text = "for 1", tooltip = { "For one craft." } },
+        { key = "all", text = "for " .. n },
+        { key = "price", text = "Price", tooltip = { "Today's price of one." } },
+    }
+end
+
+-- visit(node, depth, key, one, all) for what a recipe is made of with these ways, a made
+-- reagent before its materials. one: units for one craft (a maker of several leaves a
+-- share); all: for its n crafts, whole crafts of every maker. Nothing owned is taken off.
+local function EachMaterial(pick, ways, visit)
+    local P = Plans()
+    local function Go(node, depth, above, one, all)
+        local key = above .. node.item
+        visit(node, depth, key, one, all)
+        if P.Way(node, ways) ~= "make" then return end
+        local crafts = math.ceil(all / node.make.q)
+        for _, part in ipairs(node.make.parts) do
+            Go(part, depth + 1, key .. "/", one * part.n / node.make.q, crafts * part.n)
+        end
+    end
+    for _, node in ipairs(pick.plan.nodes) do Go(node, 0, "", node.n, node.n * pick.n) end
+end
+
+-- At most two decimals, none for a whole number.
+local function Amount(units)
+    local whole = math.floor(units + 0.5)
+    if math.abs(units - whole) < 0.005 then return tostring(whole) end
+    return (("%.2f"):format(units):gsub("0$", ""))
+end
+
+local function TableRow(layout, itemId, ctx, over)
+    local desc = { kind = "cols", layout = layout, itemId = itemId, text = ctx.nameOf(itemId),
+        icon = ctx.icon and ctx.icon(itemId) or nil, cols = {}, colColors = {}, colSubs = {}, colChecks = {},
+        colButtons = {}, colBoxes = {} }
+    for key, value in pairs(over) do desc[key] = value end
+    return desc
+end
+
+function V.Materials(pick, ways, ctx)
+    ways = ways or {}
+    local P, rows, id = Plans(), {}, pick.plan.id
+    -- (Prices are typed in the total, and judged there.)
+    ctx = setmetatable({ houseKey = false }, { __index = ctx })
+    EachMaterial(pick, ways, function(node, depth, key, one, all)
+        local made = P.Way(node, ways) == "make"
+        local desc = TableRow("item", node.item, ctx, { recipeId = id, indent = depth, place = key, priceCol = 3,
+            forOne = one, forAll = all })
+        desc.cols[1], desc.cols[2] = Amount(one), tostring(all)
+        if node.offer and node.offer.buy and node.offer.make then
+            desc.switch = { way = made and "make" or "buy", tooltip = { { SWITCH_TIP } },
+                onWay = function(way) if ctx.onWay then ctx.onWay(node.item, way, id) end end }
+        end
+        PutPrice(desc, { item = node.item, nodes = { node }, depth = depth, parts = {} }, ways, ctx, 0, nil, made)
+        local needs = made and node.make.needs
+        if needs then desc.tooltip = { { "needs " .. table.concat(needs, ", ") } } end
+        rows[#rows + 1] = desc
+    end)
+    return rows
+end
+
+function V.TotalTitles(scan)
+    local order = V.ReagentColumns(scan, true)
+    return {
+        { key = "name", text = "Material" },
+        { key = "need", text = "Need", tooltip = { "For all items together.", "What you have is counted in." } },
+        { key = "have", text = "Have" }, { key = "buy", text = "Buy" }, order[4], order[5],
+    }, "max"
+end
+
+-- Of each item the nodes that are got (bought, or from the stock), and those that are made.
+local function GotAndMade(picks, ways)
+    local got, made = {}, {}
+    for _, pick in ipairs(picks) do
+        EachMaterial(pick, ways, function(node)
+            local list = Plans().Way(node, ways) == "make" and made or got
+            list[node.item] = list[node.item] or {}
+            table.insert(list[node.item], node)
+        end)
+    end
+    return got, made
+end
+
+-- Whose the units needed are, as tooltip lines. listed: what the items' tables say.
+local function NeedLines(itemId, need, listed, picks, sum, ctx)
+    local lines, all = {}, 0
+    for i, pick in ipairs(picks) do
+        local units = sum.uses[itemId] and sum.uses[itemId][i] or 0
+        if units > 0 then lines[#lines + 1] = { ctx.recipeName(pick.plan.id) .. ": " .. units } end
+        all = all + units
+    end
+    if all > need then lines[#lines + 1] = { (all - need) .. " of them you make.", GREY[1], GREY[2], GREY[3] } end
+    if listed > all then
+        lines[#lines + 1] = { "Fewer than listed above: some of what it makes is there already.", GREY[1], GREY[2], GREY[3] }
+    end
+    return lines
+end
+
+function V.Totals(picks, ways, sum, ctx)
+    ways = ways or {}
+    local got, made = GotAndMade(picks, ways)
+    local maxes, listed = Plans().Maxes(ctx.plans or picks, ways), {}
+    for _, pick in ipairs(picks) do
+        EachMaterial(pick, ways, function(node, _, _, _, all) listed[node.item] = (listed[node.item] or 0) + all end)
+    end
+
+    local classes = { {}, {}, {} }   -- the auction house's, a vendor's, what cannot be bought
+    for _, itemId in ipairs(sum.order) do
+        local item, lack = sum.items[itemId], sum.lack[itemId] or 0
+        local need = item.have + item.buy + lack
+        if need > 0 then
+            local place = { item = itemId, nodes = got[itemId] or made[itemId] or {}, depth = 0, parts = {} }
+            local bound, vendor = AnyNode(place, IsBound), AnyNode(place, function(node) return node.vendor end)
+            local have = ctx.stock and ctx.stock[itemId] or 0
+            local desc = TableRow("total", itemId, ctx, { place = tostring(itemId), priceCol = 4, goldCol = 5, noMake = true,
+                need = need, have = have, toBuy = item.buy })
+            desc.cols[1], desc.cols[2], desc.cols[3] = tostring(need), tostring(have), ""
+            desc.colButtons[1] = { tooltip = NeedLines(itemId, need, listed[itemId] or 0, picks, sum, ctx) }
+            local where = have > 0 and WhereLines(ctx.breakdown and ctx.breakdown[itemId])
+            if where then desc.colButtons[2] = { tooltip = where } end
+            if lack > 0 then
+                desc.cols[3], desc.colColors[3] = "-", ORANGE
+            elseif item.buy > 0 then
+                desc.cols[3] = tostring(item.buy)
+            else
+                desc.colChecks[3] = true
+            end
+
+            local entry, _, kind = not bound and maxes[itemId] or nil, ctx.priceOf(itemId)
+            local max = entry and entry.max
+            desc.max = max
+            if max then
+                desc.cols[5], desc.colColors[5] = Money(max), GOLD
+                if #picks > 1 then desc.colButtons[5] = { tooltip = { { "Set by " .. ctx.recipeName(entry.by) } } } end
+            else
+                desc.cols[5] = not entry and got[itemId] and vendor and kind == "fixed" and "vendor" or "-"
+                desc.colColors[5] = GREY
+            end
+            PutPrice(desc, place, ways, ctx, item.buy, max, false)
+            local class = classes[bound and 3 or vendor and got[itemId] and 2 or 1]
+            class[#class + 1] = desc
+        end
+    end
+    local rows = {}
+    for _, class in ipairs(classes) do for _, desc in ipairs(class) do rows[#rows + 1] = desc end end
     return rows
 end
 

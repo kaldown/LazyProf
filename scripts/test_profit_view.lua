@@ -1037,14 +1037,23 @@ T.section("an order's table", function()
     T.eq("order table: still adds up", Bought(list), sum.stillToBuy)
 end)
 
+-- Does this node, or one under it, come from a maker of several?
+local function Yields(node)
+    if not node.make then return false end
+    if node.make.q > 1 then return true end
+    for _, part in ipairs(node.make.parts) do if Yields(part) then return true end end
+    return false
+end
+
 T.section("random worlds: the table is the sum", function()
     local seed = 7
     local function Random(from, to)
         seed = seed * 16807 % 2147483647
         return from + seed % (to - from + 1)
     end
-    local bad, seen = { sum = 0, text = 0, twice = 0, switch = 0, unused = 0, max = 0, red = 0, vendor = 0, atMax = 0 },
-        { tables = 0, several = 0, orders = 0, behind = 0, lower = 0, none = 0 }
+    local bad, seen = { sum = 0, text = 0, twice = 0, switch = 0, unused = 0, max = 0, red = 0, vendor = 0, atMax = 0,
+            total = 0, totalSum = 0, listed = 0 },
+        { single = 0, tables = 0, several = 0, orders = 0, behind = 0, lower = 0, none = 0 }
     -- What is left with every needed unit at the max its row shows (a vendor's price, what an
     -- unbuyable one is counted at); nil when one shows none.
     local function LeftAtShown(panel, row, plan, priceOf)
@@ -1077,6 +1086,39 @@ T.section("random worlds: the table is the sum", function()
         if panel.sum.atMax ~= alone.sum.atMax then seen.lower = seen.lower + 1 end
         if not panel.sum.atMax then seen.none = seen.none + 1 end
         if (panel.sum.atMax or nil) ~= LeftAtShown(panel, row, panel.plan, priceOf) then bad.atMax = bad.atMax + 1 end
+    end
+    -- The one total of an order: its counts, its money, and with nothing owned and makers of
+    -- one what the items list.
+    local function CheckTotal(picks, ways, sum, priceOf, stock, names)
+        local ctx = { priceOf = priceOf, stock = stock, nameOf = names, recipeName = tostring }
+        local money, had = 0, {}
+        for _, row in ipairs(V.Totals(picks, ways, sum, ctx)) do
+            local item = sum.items[row.itemId]
+            local lack = sum.lack[row.itemId] or 0
+            if had[row.itemId] or row.need ~= item.have + item.buy + lack or row.need == 0 or row.toBuy ~= item.buy then
+                bad.total = bad.total + 1
+            end
+            had[row.itemId] = true
+            money = money + row.toBuy * (row.price or 0)
+        end
+        for itemId, item in pairs(sum.items) do
+            if item.buy > 0 and not had[itemId] then bad.total = bad.total + 1 end
+        end
+        if sum.stillToBuy and money ~= sum.stillToBuy then bad.totalSum = bad.totalSum + 1 end
+
+        local listed, single = {}, true
+        for _, pick in ipairs(picks) do
+            for _, row in ipairs(V.Materials(pick, ways, ctx)) do listed[row.itemId] = (listed[row.itemId] or 0) + row.forAll end
+            for _, node in ipairs(pick.plan.nodes) do if node.make and Yields(node) then single = false end end
+        end
+        if not single then return end
+        seen.single = seen.single + 1
+        ctx.stock = {}
+        for _, row in ipairs(V.Totals(picks, ways, P.Sum(picks, ways, {}, priceOf), ctx)) do
+            if P.Walk(picks, ways, {}).makes[row.itemId] == nil and row.need ~= listed[row.itemId] then
+                bad.listed = bad.listed + 1
+            end
+        end
     end
     for _ = 1, 1500 do
         local prices, facts, recipes, stock, id = {}, {}, {}, {}, 0
@@ -1148,6 +1190,7 @@ T.section("random worlds: the table is the sum", function()
             local sum = P.Sum(picks, ways, stock, priceOf)
             Check(V.Reagents(picks, ways, sum, { priceOf = priceOf, stock = stock, nameOf = state.head.names,
                 recipeName = tostring }), sum, P.Maxes(picks, ways))
+            CheckTotal(picks, ways, sum, priceOf, stock, state.head.names)
         end
     end
     T.eq("random: Buy x Price over the rows is still to buy", bad.sum, 0)
@@ -1159,6 +1202,10 @@ T.section("random worlds: the table is the sum", function()
     T.eq("random: nothing stands under what is bought", bad.unused, 0)
     T.eq("random: the word vendor only at a vendor's price", bad.vendor, 0)
     T.eq("random: at max prices is every needed unit at the max shown, an order behind the panel", bad.atMax, 0)
+    T.eq("random: the total's counts are the walk's, each item once", bad.total, 0)
+    T.eq("random: the total's money is still to buy", bad.totalSum, 0)
+    T.eq("random: with nothing owned the total is what the items list", bad.listed, 0)
+    T.check("random: enough of those", seen.single > 100, seen.single)
     T.check("random: enough was tried", seen.tables > 2500 and seen.several > 500 and seen.orders > 800
         and seen.behind > 1500 and seen.lower > 300 and seen.none > 20, seen.tables .. " " .. seen.several .. " "
         .. seen.orders .. " " .. seen.behind .. " " .. seen.lower .. " " .. seen.none)
