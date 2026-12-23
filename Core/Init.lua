@@ -393,7 +393,9 @@ end
 --   greenOfferStock   the stock when it was asked for or worked out last
 -- While crafted items' sale values are loading it waits for them: their data
 -- plans again, and the redraw after the timeout asks anew.
--- Dropped when the window has gone on to another path, or a recalculation is
+-- Dropped when the stock changed after the request and no redraw asked anew
+-- (the Profit tab's do not: the Crafts tab's next one does), when the window
+-- has gone on to another path, or a recalculation is
 -- coming (its path asks for itself); with the window hidden (combat, or the
 -- player closed it) the redraw when it shows again asks anew.
 local GREEN_OFFER_QUIET = 2.0
@@ -401,7 +403,7 @@ local GREEN_OFFER_STOCK_QUIET = 10.0
 local greenOfferRequest = nil   -- { path = path }, the one waiting: a new one replaces it
 local function WorkOutGreenOffer(path)
     local window = LazyProf.GuideWindow
-    if not window then return end
+    if not window or not path.greenOfferAsked then return end
     if window.path ~= path or recalcPending or itemInfoRecalcPending() then
         path.greenOfferAsked = nil
         return

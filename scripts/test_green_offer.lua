@@ -264,7 +264,7 @@ local function live(o, world)
         Refresh = function(self)
             if not self.shown then self.needsRender = true return end
             env.redraws = env.redraws + 1
-            LazyProf:ScheduleGreenOffer(self.path)
+            if self.tab ~= "profit" then LazyProf:ScheduleGreenOffer(self.path) end
         end,
         Update = function(self, newPath) self.path = newPath; LazyProf:ScheduleGreenOffer(newPath) end,
         HideLive = function(self) self.path = nil end,
@@ -545,6 +545,18 @@ T.section("crafting without a skill-up", function()
     T.eq("hidden meanwhile: the wait of the stock again", env.offers, 3)
     env.advance(0.2)
     T.eq("then worked out", env.offers, 4)
+
+    -- The Profit tab, whose redraws ask for nothing: a wait begun before it
+    -- must not end between two crafts there.
+    craft(env, 1)
+    env.window.tab = "profit"
+    env.advance(4)
+    craft(env, 5, 3)
+    T.eq("on the Profit tab: not between crafts", env.offers, 4)
+    env.window.tab = "path"
+    env.window:Refresh()
+    env.advance(10.1)
+    T.eq("back on Crafts: once", env.offers, 5)
 end)
 
 T.section("craft or buy is chosen", function()
