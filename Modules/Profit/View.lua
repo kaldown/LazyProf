@@ -108,7 +108,8 @@
 --       or taken from the stock. What is only made has none, its materials have. Cells
 --       Need, Have, Buy, Price, Max price; numbers need, have, toBuy, price, max;
 --       priceCol = 4, place. need = units taken from the stock + to buy + lacking, so of a
---       made item the owned ones only. The Need cell's tooltip says for which recipes.
+--       made item the owned ones only. The Need cell's tooltip says for which recipes, and
+--       why they are fewer than V.Materials lists.
 --       First what the auction house has, then a vendor's, then what cannot be bought.
 --       Buy, Price and Max price as in V.Reagents, without the "make" line.
 --   V.TotalTitles(scan) -> columns, sortedKey
@@ -1144,18 +1145,19 @@ local function GotAndMade(picks, ways)
     return got, made
 end
 
--- Whose the units needed are, as tooltip lines. listed: what the items' tables say.
--- made: a recipe of the order makes (some of) it.
+-- Whose the units needed are, as tooltip lines, and why they are fewer than the items'
+-- tables add up to (`listed`): `made` of them the order makes, and those of what is owned
+-- or left over already are not needed at all.
 local function NeedLines(itemId, need, listed, made, picks, sum, ctx)
     local lines = {}
     for i, pick in ipairs(picks) do
         local units = sum.uses[itemId] and sum.uses[itemId][i] or 0
         if units > 0 then lines[#lines + 1] = { ctx.recipeName(pick.plan.id) .. ": " .. units } end
     end
-    if listed > need then
-        lines[#lines + 1] = { made and "The rest you make." or
-            "Fewer than listed above: some of what it makes is there already.", GREY[1], GREY[2], GREY[3] }
-    end
+    local function Add(text) lines[#lines + 1] = { text, GREY[1], GREY[2], GREY[3] } end
+    local fewer = listed > need + made
+    if made > 0 then Add(fewer and "You make " .. made .. " more." or "The rest you make.") end
+    if fewer then Add("Fewer than listed above: some of what it makes is there already.") end
     return lines
 end
 
@@ -1178,7 +1180,7 @@ function V.Totals(picks, ways, sum, ctx)
             local desc = TableRow("total", itemId, ctx, { place = tostring(itemId), priceCol = 4, goldCol = 5, noMake = true,
                 need = need, have = have, toBuy = item.buy })
             desc.cols[1], desc.cols[2], desc.cols[3] = tostring(need), tostring(have), ""
-            desc.colButtons[1] = { tooltip = NeedLines(itemId, need, listed[itemId] or 0, made[itemId] ~= nil, picks, sum, ctx) }
+            desc.colButtons[1] = { tooltip = NeedLines(itemId, need, listed[itemId] or 0, item.need - need, picks, sum, ctx) }
             local where = have > 0 and WhereLines(ctx.breakdown and ctx.breakdown[itemId])
             if where then desc.colButtons[2] = { tooltip = where } end
             if lack > 0 then

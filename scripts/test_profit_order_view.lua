@@ -223,6 +223,23 @@ T.section("one total to buy", function()
     end
 end)
 
+T.section("why the total needs fewer than the items list", function()
+    -- a case takes a frame, a frame two hides: both can be made, some of each is owned
+    local frame = World.recipe(904, 950, 1, { { HIDE, 2 } }, { name = "Frame" })
+    local case = World.recipe(905, 8301, 1, { { 950, 1 } }, { name = "Case" })
+    local world = { recipes = { frame, case }, judge = { LEGGINGS, 905 }, facts = { [8301] = { sell = 9000, bind = 0 } },
+        names = { [950] = "Frame" } }
+    local _, rows = World.state(world)
+    local order = OrderOf(rows, { [HIDE] = "make" }, { LEGGINGS, 10 }, { 905, 20 })
+    local function hides(frames, owned)
+        world.stock = { [950] = frames, [HIDE] = owned }
+        return Tip(RowOf(Drawn(order, world).total.rows, "Cured Thick Hide"), 1)
+    end
+    T.eq("the rest is made", hides(0, 30), "Wild Leather Leggings: 20; Case: 10; The rest you make.")
+    T.eq("none is made: half the frames are there", hides(10, 100), "Wild Leather Leggings: 20; Case: 20; " .. FEWER)
+    T.eq("both", hides(10, 30), "Wild Leather Leggings: 20; Case: 10; You make 10 more.; " .. FEWER)
+end)
+
 T.section("one item, used itself and as a material", function()
     local direct = World.recipe(903, 8300, 1, { { 8171, 3 } }, { name = "Hide Cloak" })
     local world = { recipes = { direct }, judge = { LEGGINGS, 903 }, facts = { [8300] = { sell = 2900, bind = 0 } } }
