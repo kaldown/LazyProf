@@ -4,6 +4,8 @@ All notable changes to LazyProf will be documented in this file.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-23
+
 **No more hundreds of Mooncloth.** LazyProf no longer plans a leveling path around recipes on a long cooldown, and it asks before it uses green recipes where they would help.
 
 ### Changed
