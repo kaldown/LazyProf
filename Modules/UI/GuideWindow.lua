@@ -422,7 +422,8 @@ end
 
 -- The character's skill in a profession, as the window reads it; nil when not known.
 function GuideWindow:SkillIn(profKey)
-    return (SkillAndCap(self.mode, profKey))
+    local skill = SkillAndCap(self.mode, profKey)
+    return skill ~= 0 and skill or nil   -- (0: the client lists no such line)
 end
 
 local function ProfitOn()

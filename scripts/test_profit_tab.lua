@@ -272,6 +272,7 @@ T.section("what the view is told of the character", function()
     env.addon.ProfitTab:Rows(env.window, "tailoring")
     T.eq("the list: skill, profession, an item's name", told.List, "300 Tailoring Thick Leather")
     T.eq("the panel: the same", told.Panel, told.List)
+    T.eq("no rank in a profession is no skill of 0", env.window:SkillIn("alchemy"), nil)
 end)
 
 T.section("as it opens", function()

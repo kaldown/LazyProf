@@ -473,7 +473,7 @@ end
 local function Hover(self, pick)
     for _, row in ipairs(Rows(self.window)) do
         local d = row.desc or {}
-        local hasTip = d.itemId ~= nil or (type(d.tooltip) == "table" and #d.tooltip > 0)
+        local hasTip = d.itemId ~= nil or type(d.tooltip) == "function" or (type(d.tooltip) == "table" and #d.tooltip > 0)
         if hasTip and (not pick or pick(row)) and RunScript(row, "OnEnter") then
             self.hovered = row
             return true

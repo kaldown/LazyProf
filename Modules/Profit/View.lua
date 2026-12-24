@@ -17,8 +17,9 @@
 --   V.LearnLines(recipe, ui, leaves) -> { { text, itemId = pattern | nil, loading = true | nil },
 --       ... } | nil   how to get a recipe with `toLearn`, as ProfitUnlearned.Lines words it;
 --       nil for any other and when it cannot be told (a price addon that raised an error).
---       leaves: what a craft leaves, for "Paid back after ..."; loading: the pattern's name is
---       still to come. Reads stock, prices and trainers the first time it is asked of a recipe.
+--       leaves: what a craft leaves, for "Paid back after ..."; loading: its text lacks the
+--       pattern's name, which is still to come. Reads stock, prices and trainers the first
+--       time it is asked of a recipe.
 --       ui = { profession = the shown one's name, skill = the character's in it | nil,
 --       profKey = its key, patternName(itemId) -> name | nil while it loads (else names) }
 --   V.Unsold(row) -> vendorS - C: what a craft leaves when it does not sell at auction
@@ -435,8 +436,11 @@ function V.LearnLines(recipe, ui, leaves)
     -- A maker can be of another profession than the one shown.
     local info = LazyProf.Constants.PROFESSIONS[toLearn.profKey or ""]
     local foreign = toLearn.profKey and ui.profKey and toLearn.profKey ~= ui.profKey
+    local owned
     local ok, lines = pcall(function()
-        return LazyProf.ProfitUnlearned.Lines(toLearn.Facts(), {
+        local facts = toLearn.Facts()
+        owned = facts.ways[1].kind == "stock"
+        return LazyProf.ProfitUnlearned.Lines(facts, {
             nameOf = NameOf, profession = info and info.name or ui.profession or "profession",
             skill = not foreign and ui.skill or nil, leaves = leaves,
         })
@@ -445,8 +449,9 @@ function V.LearnLines(recipe, ui, leaves)
         LazyProf:Debug("pricing", "profit: how to get " .. RecipeName(recipe) .. " could not be told: " .. tostring(lines))
         return nil
     end
-    for _, line in ipairs(lines) do
-        if line.itemId and not NameOf(line.itemId) then line.loading = true end
+    for i, line in ipairs(lines) do
+        -- (The first line on a pattern he owns does not name it.)
+        if line.itemId and not (owned and i == 1) and not NameOf(line.itemId) then line.loading = true end
     end
     return lines
 end
@@ -488,6 +493,14 @@ local function JudgedPrices(row)
     end
 end
 
+-- What whole batches of a judged row's recipe leave with this plan and these ways, and how
+-- many crafts those are: the panel's own sum. nil without one (a price is missing).
+local function BatchLeaves(row, plan, ways, priceOf)
+    local P = Plans()
+    local n = P.Batch(plan, ways)
+    return P.Sum({ { plan = plan, n = n, sale = { S = row.S, vendorS = row.vendorS } } }, ways, nil, priceOf).profit, n
+end
+
 -- Whether a craft still leaves Min profit with the made item bought ready instead, all else
 -- as it is: the sum the panel shows after that switch, over whole batches. nil when buying it
 -- is not offered (a material of what is made has no switch) or there is no such sum.
@@ -499,9 +512,8 @@ local function WorthReady(row, plan, itemId, makerId, ways, priceOf, ctx)
     for _, maker in ipairs(P.ToLearn(plan, switched, ctx.recipeOf)) do
         if maker.id == makerId then return nil end   -- still made, here or for another reagent
     end
-    local n = P.Batch(plan, switched)
-    local sum = P.Sum({ { plan = plan, n = n, sale = { S = row.S, vendorS = row.vendorS } } }, switched, nil, priceOf)
-    return sum.profit and sum.profit >= n * (ctx.minLeave or 0)
+    local profit, n = BatchLeaves(row, plan, switched, priceOf)
+    return profit and profit >= n * (ctx.minLeave or 0)
 end
 
 -- What to learn first, one text for each maker not learned. plan: the panel's, with ctx.ways;
@@ -1576,10 +1588,16 @@ function V.LoadingReader(state, rows, priceOf)
 end
 
 -- The panel's block on how to get what he has not learned: the recipe, and the makers its
--- ways use.
-local function LearnBlock(state, row, plan, ways, recipeOf, ui)
-    local learnUi, out = LearnUi(state, ui), {}
-    for _, line in ipairs(V.LearnLines(row.recipe, learnUi, row.group ~= "unjudged" and row.leaves or nil) or {}) do
+-- ways use. Paid back by what one craft leaves with the ways shown, whatever number is asked
+-- for; nothing is said of that where the panel has no sum (ctx.unread too).
+local function LearnBlock(state, row, plan, ctx, ui)
+    local learnUi, ways, recipeOf, out = LearnUi(state, ui), ctx.ways, ctx.recipeOf, {}
+    local leaves
+    if row.recipe.toLearn and plan and row.group ~= "unjudged" and not ctx.unread then
+        local profit, crafts = BatchLeaves(row, plan, ways, ctx.priceOf)
+        leaves = profit and profit / crafts
+    end
+    for _, line in ipairs(V.LearnLines(row.recipe, learnUi, leaves) or {}) do
         out[#out + 1] = line
     end
     for _, maker in ipairs(plan and Plans().ToLearn(plan, ways, recipeOf) or {}) do
@@ -1675,7 +1693,7 @@ function V.Panel(state, row, ui)
     return {
         id = id, itemId = output, icon = output and ui.icon and ui.icon(output) or nil, name = recipeNames[id],
         nameColor = row.recipe.toLearn and V.UNLEARNED or nil,
-        learn = LearnBlock(state, row, plan, ways, recipeOf, ui),
+        learn = LearnBlock(state, row, plan, ctx, ui),
         tooltip = NoteLines(notes, { { recipeNames[id] } }), note = notes[1] and notes[1].text or nil,
         n = n, step = step, mode = mode, inOrder = inOrder,
         cost = V.Boxes(sum, toVendor and "vendor" or "auction", nil, n * (head.minLeave or 0), true,

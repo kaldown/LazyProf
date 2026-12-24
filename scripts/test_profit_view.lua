@@ -672,10 +672,15 @@ T.section("not learned: the chosen recipe", function()
     local panel = V.Panel(state, rows[LEGGINGS], ui)
     T.eq("chosen: grey", Color(panel.nameColor), UNLEARNED)
     T.eq("chosen: how to get it", LearnText(panel), "Pattern: Leggings, 1g 20s at the auction house (Auctionator, today). Paid "
-        .. "back after 3 crafts. <7449> | Or: Pattern: Leggings is a drop. <7449> | Needs Leatherworking 290 (you have 275).")
+        .. "back after 4 crafts. <7449> | Or: Pattern: Leggings is a drop. <7449> | Needs Leatherworking 290 (you have 275).")
     ui.patternName = function() end
     T.eq("chosen: the pattern's name still to come", LearnText(V.Panel(state, rows[LEGGINGS], ui)):match("^[^|]+"),
-        "The pattern, 1g 20s at the auction house (Auctionator, today). Paid back after 3 crafts. <7449> loading ")
+        "The pattern, 1g 20s at the auction house (Auctionator, today). Paid back after 4 crafts. <7449> loading ")
+    local owned = GreyLeggings({ location = function() return { type = "bags" } end })
+    local state2, rows2, ctx2 = World.state({ recipes = { owned } })
+    T.eq("chosen: a line without the name waits for none", (LearnText(V.Panel(state2, rows2[LEGGINGS], PanelUi(ctx2,
+        LearnUi({ patternName = function() end })))):match("^[^|]+")),
+        "The pattern is in your bags: use it to learn the recipe. <7449> ")
 
     -- He learns it with the tab open: only what says so goes.
     state, rows, ctx = World.state()
@@ -688,6 +693,24 @@ T.section("not learned: the chosen recipe", function()
     state, rows, ctx = World.state({ recipes = { grey }, prices = { [8153] = false } })
     T.check("chosen: no figures, no payback", not LearnText(V.Panel(state, rows[LEGGINGS],
         PanelUi(ctx, LearnUi()))):find("Paid back", 1, true))
+end)
+
+T.section("not learned: paid back by the profit the panel shows", function()
+    local grey = GreyLeggings()
+    local function Panel(prices, over)
+        local state, rows, ctx = World.state({ recipes = { grey }, prices = prices, minLeave = 0 })
+        if over and over.order then over.order = OrderOf(over.order, { rows[LEGGINGS], 50 }) end
+        return V.Panel(state, rows[LEGGINGS], PanelUi(ctx, LearnUi(over)))
+    end
+    local function Payback(panel) return (LearnText(panel):match("Paid back after (%d+)")) end
+    local dear = { [8172] = World.market(1300) }
+    for _, n in ipairs({ 1, 7, 50 }) do
+        T.eq("payback: the hide made, " .. n, Payback(Panel(dear, { n = n, ways = { [8172] = "make" } })), "3")   -- 42s 35c
+        T.eq("payback: the hide bought, " .. n, Payback(Panel(dear, { n = n, ways = { [8172] = "buy" } })), "4")   -- 33s 29c
+    end
+    T.eq("payback: the order's ways", Payback(Panel(dear, { order = { [8172] = "buy" } })), "4")
+    local loses = Panel({ [8172] = World.market(4000) }, { n = 1, order = { [8172] = "buy" } })
+    T.check("payback: none where the ways shown lose money", loses.sum.profit < 0 and Payback(loses) == nil, loses.sum.profit)
 end)
 
 T.section("not learned: the note on a maker is what buying it ready shows, in random worlds", function()
@@ -744,7 +767,6 @@ T.section("not learned: a maker learned since the row was judged", function()
     state.result.recipes = recipes
     T.eq("learned since: no note", V.List(state, {}, LearnUi())[1].tooltip, nil)
 end)
-
 
 T.section("scan time", function()
     local now = os.time({ year = 2026, month = 12, day = 22, hour = 1, min = 30 })
