@@ -85,11 +85,13 @@
 --       none for a state that is not "ok"
 --   V.LoadingReader(state, rows, priceOf) -> function(itemId) -> bool   whether an item's data
 --       is still on its way, as far as these judged rows wait for it
---   V.Boxes(sum, mode, saleCaption, wanted, plain, listing) -> cost  for CreateSumBoxes; keys sale,
+--   V.Boxes(sum, mode, saleCaption, wanted, plain, listing, learning) -> cost  for CreateSumBoxes; keys sale,
 --       cost, profit. `wanted`: copper all crafts together are to leave (under it the profit is
 --       pale). "-" in all three without a sum, or when something that cannot be bought is
 --       short. saleCaption nil: "Vendor pays" / "If sold". plain: no gold frame for the profit.
---       listing: V.Listing's price, a note under the sale. The notes "to buy", "at max prices" and "unsold" carry a tooltip.
+--       listing: V.Listing's price, a note under the sale. learning = { gold = copper | nil when
+--       not known }: a note under the cost, "plus learning 3g 20s", which is in no sum; none
+--       without a sum. The notes under the cost and the profit carry a tooltip, and that of the listing.
 --   V.ReagentColumns(scan, inOrder) -> columns, sortedKey     titles of the reagent table;
 --       inOrder: of the order's, whose max prices are those each recipe was added with
 --   V.Reagents(picks, ways, sum, ctx) -> rows        the reagent table of the chosen recipe
@@ -856,9 +858,12 @@ end
 local TO_BUY_TIP = "What the reagents you do not have yet cost at the prices shown."
 local AT_MAX_TIP = "The profit if every reagent costs its max price. "
     .. "Pay at most the max prices and you keep at least this."
+local LEARNING_TIP = "What it costs to learn the recipes to learn first. It is not part of these sums."
+local LEARNING_UNKNOWN_TIP = "There are recipes to learn first. What that costs is not known in gold for all of them; "
+    .. "it is not part of these sums."
 local UNSOLD_TIP = "What the vendor's price leaves if it does not sell."
 
-function V.Boxes(sum, mode, saleCaption, wanted, plain, listing)
+function V.Boxes(sum, mode, saleCaption, wanted, plain, listing, learning)
     local auction = mode == "auction"
     local sale = { key = "sale", caption = saleCaption or (auction and "If sold" or "Vendor pays"), notes = {} }
     if listing then sale.notes[1] = { label = "AH price each", amount = Money(listing), tooltip = ListingTip() } end
@@ -870,6 +875,11 @@ function V.Boxes(sum, mode, saleCaption, wanted, plain, listing)
         sale.amount, sale.amountColor = Money(sum.sale), auction and BLUE or GREEN
         cost.amount, cost.amountColor = Money(sum.cost), WHITE
         cost.notes[1] = { label = "to buy", amount = Money(sum.stillToBuy), tooltip = TO_BUY_TIP }
+        if learning and learning.gold then
+            cost.notes[2] = { label = "plus learning", amount = Money(learning.gold), tooltip = LEARNING_TIP }
+        elseif learning then
+            cost.notes[2] = { text = "plus learning", tooltip = LEARNING_UNKNOWN_TIP }
+        end
         profit.amount = Money(sum.profit)
         if auction then
             profit.amountColor = sum.profit < 0 and RED or BLUE

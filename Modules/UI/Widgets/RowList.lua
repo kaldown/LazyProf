@@ -155,7 +155,8 @@
 --   names it, and nothing is added).
 -- "picked" (a recipe of an order): 26 high: icon, text (the name), tag (a
 --   small grey plate after it), info (a grey line under them, may carry colour
---   codes; it has the row's whole width and the row grows with it), sub (an orange second line; the row grows
+--   codes; it has the row's whole width and the row grows with it), learn = { { text }, ... }
+--   (white lines under that, each wrapping; row.learn[i]), sub (an orange line, the last; the row grows
 --   with it), stepper = { value, step, onChange } (row.stepper, a
 --   Widgets.CreateStepper), action = { text, onClick } (a text button at the
 --   right end, row.action), recipeId (whose number it is: a row reused for
@@ -1688,6 +1689,14 @@ local function RowStepper(row)
     return row.stepper
 end
 
+-- A line under the name of an order's recipe.
+local function PickedLine(line)
+    line:SetJustifyH("LEFT")
+    line:SetJustifyV("TOP")
+    line:SetWordWrap(true)
+    return line
+end
+
 KINDS.picked = {
     build = function(content)
         local row = CreateFrame("Button", nil, content)
@@ -1702,11 +1711,9 @@ KINDS.picked = {
         row.tag = MakeTag(row, "well")
         row.info = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
         row.sub = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
-        for _, line in ipairs({ row.info, row.sub }) do
-            line:SetJustifyH("LEFT")
-            line:SetJustifyV("TOP")
-            line:SetWordWrap(true)
-        end
+        PickedLine(row.info)
+        PickedLine(row.sub)
+        row.learn = {}   -- made as they are needed
         return row
     end,
     apply = function(row, desc, width, height)
@@ -1789,8 +1796,15 @@ KINDS.picked = {
             top = top + math.max(PICKED_SUB_LINE, line:GetStringHeight() or 0)
         end
         Under(row.info, desc.info, INFO_GREY, width - x - 4)
-        -- (Straight under the name it stops at the number.)
-        Under(row.sub, desc.sub, ORANGE, width - x - (desc.info and 4 or right))
+        -- (Straight under the name a line stops at the number.)
+        local function Room() return width - x - (top == PICKED_SUB_TOP and right or 4) end
+        local learn = desc.learn or {}
+        for i = 1, math.max(#learn, #row.learn) do
+            row.learn[i] = row.learn[i]
+                or PickedLine(row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body))
+            Under(row.learn[i], learn[i] and learn[i].text, { 1, 1, 1 }, Room())
+        end
+        Under(row.sub, desc.sub, ORANGE, Room())
         if top == PICKED_SUB_TOP then return height end
         return math.max(height, top + PICKED_BOTTOM)
     end,

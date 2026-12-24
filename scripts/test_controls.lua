@@ -1977,6 +1977,27 @@ T.section("picked rows", function()
     T.check("picked: the row grows with it", row.height > 26 and second.height > row.height, second.height)
     T.check("picked: what is wrong stands under it", second.sub.points[1][5] < second.info.points[1][5])
 
+    -- What to learn first: lines of their own between the two.
+    local info = told[1].info
+    local learn = { { text = "Learn first: Pattern: Vest, 1g 20s at a vendor." }, { text = "Learn first: Hide, 18s." } }
+    list:Render({ { kind = "picked", text = "Vest", info = info, learn = learn, sub = "No price" },
+        { kind = "picked", text = "Vest", learn = { learn[1] }, sub = "No price",
+          stepper = { value = 20, step = 2, onChange = function() end } } })
+    local first, bare = list.rows[1], list.rows[2]
+    local function top(region) return -region.points[1][5] end
+    T.check("picked: under the info, over what is wrong", top(first.info) < top(first.learn[1])
+        and top(first.learn[1]) < top(first.learn[2]) and top(first.learn[2]) < top(first.sub))
+    T.check("picked: with coins, wrapping", first.learn[1].shown and first.learn[1].text:find("|T", 1, true)
+        and first.learn[1].wordWrap ~= false)
+    T.check("picked: the row holds them", first.height >= top(first.sub) + 12, first.height)
+    T.check("picked: straight under the name it stops at the number", bare.learn[1].width < first.learn[1].width
+        and bare.sub.width == first.sub.width, bare.learn[1].width)
+    list:Render({ { kind = "picked", text = "Vest", learn = { learn[2] } }, { kind = "picked", text = "Bare" } })
+    T.check("picked reuse: no line left over", list.rows[1].learn[1].shown and not list.rows[1].learn[2].shown
+        and not list.rows[2].learn[1].shown and list.rows[2].height == 26)
+    list:Render(told)
+    row, second = list.rows[1], list.rows[2]
+
     -- A fold head: the chevron first, a click on it is the row's.
     local folds, plainLeft = 0, left(row.text)
     local folding = order()

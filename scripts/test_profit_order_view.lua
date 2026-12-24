@@ -12,8 +12,8 @@ local World = require("scripts.lib.profitworld")
 
 local LazyProf = {}
 for _, file in ipairs({ "Core/Constants.lua", "Modules/Guide/Text.lua", "Modules/Profit/Report.lua",
-    "Modules/Profit/Engine.lua", "Modules/Profit/Plan.lua", "Modules/Profit/View.lua",
-    "Modules/Profit/OrderView.lua" }) do
+    "Modules/Profit/Engine.lua", "Modules/Profit/Plan.lua", "Modules/Profit/Unlearned.lua",
+    "Modules/Profit/View.lua", "Modules/Profit/OrderView.lua" }) do
     assert(loadfile(file))("LazyProf", LazyProf)
 end
 local OV, P = LazyProf.ProfitOrderView, LazyProf.ProfitPlan
@@ -752,6 +752,154 @@ T.section("at the merchant", function()
     local rows = OV.MerchantRows(Both(), { stock = {},
         priceOf = function(itemId) return 5, itemId == 8150 and "fixed" or "market" end })
     T.check("needs no judgement", #rows == 1 and rows[1].toBuy == 120 and rows[1].name == "item 8150")
+end)
+
+-- Recipes not learned --------------------------------------------------------------------
+
+local PATTERN, SOLD = 7449, { type = "vendor", itemId = 7449, cost = 12000 }
+local TAUGHT = { type = "trainer", trainingCost = 1800 }
+-- A recipe of the world as one he has not learned: its data's source, World.toLearn's answers.
+local function Grey(recipe, source, answers)
+    local copy = {}
+    for key, value in pairs(recipe) do copy[key] = value end
+    copy.toLearn = World.toLearn(source, answers)
+    return copy
+end
+local function Learn(data)
+    local out = {}
+    for i, row in ipairs(data.picks) do
+        local lines = {}
+        for l, line in ipairs(row.learn or {}) do lines[l] = line.text end
+        out[i] = table.concat(lines, " + ")
+    end
+    return table.concat(out, "; ")
+end
+local function CostNotes(data)
+    local out = {}
+    for i, note in ipairs(data.cost.boxes[2].notes) do
+        out[i] = note.text or note.label .. " " .. note.amount
+    end
+    return table.concat(out, "; ")
+end
+local NAMED = { profession = "Leatherworking", profKey = "leatherworking", skill = 275,
+    patternName = function(itemId) return itemId == PATTERN and "Pattern: Vest" or nil end }
+
+T.section("what to learn first", function()
+    local known = Drawn(Both(), nil, NAMED)
+    T.eq("all known: nothing", Learn(known) .. CostNotes(known), "; to buy 42g 84s 88c")
+    local function Now(vest, hide, order)
+        local recipes = {}
+        if vest then recipes[#recipes + 1] = vest end
+        if hide then recipes[#recipes + 1] = hide end
+        return (Drawn(order or Both(), { recipes = recipes }, NAMED))
+    end
+    local VEST_TEXT = "Learn first: Pattern: Vest, 1g 20s at a vendor."
+    local HIDE_TEXT = "Learn first: Cured Thick Hide, Taught by any Leatherworking trainer, 18s."
+
+    local data = Now(Grey(World.VEST, SOLD, { skill = 290 }))
+    T.eq("a recipe: under its row alone", Learn(data), "; " .. VEST_TEXT)
+    T.eq("its name in grey, the other as ever", Color(data.picks[1].color) .. "; " .. Color(data.picks[2].color),
+        "1 0.82 0; 0.55 0.55 0.55")
+    T.eq("its pattern", data.picks[2].learn[1].itemId, PATTERN)
+    T.eq("the cost beside the sums", CostNotes(data), "to buy 42g 84s 88c; plus learning 1g 20s")
+    T.eq("which stay", BoxText(known.cost), (BoxText(data.cost):gsub(" %(plus learning 1g 20s%)", "")))
+    T.eq("and all else", PickText(data.picks) .. Each(data) .. Lines(data.total.rows) .. BoxColors(data.cost),
+        PickText(known.picks) .. Each(known) .. Lines(known.total.rows) .. BoxColors(known.cost))
+
+    data = Now(nil, Grey(World.HIDE, TAUGHT))
+    T.eq("a maker: under both that use it, known ones", Learn(data), HIDE_TEXT .. "; " .. HIDE_TEXT)
+    T.eq("their names as ever", Color(data.picks[1].color) .. "; " .. Color(data.picks[2].color), "1 0.82 0; 1 0.82 0")
+    T.eq("counted once", CostNotes(data), "to buy 42g 84s 88c; plus learning 18s")
+
+    data = Now(Grey(World.VEST, SOLD), Grey(World.HIDE, TAUGHT))
+    T.eq("both", Learn(data), HIDE_TEXT .. "; " .. VEST_TEXT .. " + " .. HIDE_TEXT)
+    T.eq("both: together", CostNotes(data), "to buy 42g 84s 88c; plus learning 1g 38s")
+
+    -- each by its own ways
+    local order = Both()
+    order.picks[1].ways = { [HIDE] = "buy" }
+    T.eq("bought ready there: nothing to learn for it", Learn(Now(nil, Grey(World.HIDE, TAUGHT), order)), "; " .. HIDE_TEXT)
+    order.picks[2].ways = { [HIDE] = "buy" }
+    data = Now(nil, Grey(World.HIDE, TAUGHT), order)
+    T.check("bought everywhere: nothing at all", Learn(data) == "; " and not CostNotes(data):find("learning"))
+
+    -- a recipe of the order that also makes a reagent of another one
+    local bag = World.recipe(903, 905, 1, { { HIDE, 1 }, { 4304, 1 } }, { name = "Bag" })
+    local hide = Grey(World.HIDE, TAUGHT)
+    local world = { recipes = { bag, hide }, judge = { 903, 10482 }, facts = { [905] = { sell = 9000, bind = 0 },
+        [HIDE] = { sell = 5000, bind = 0 } } }
+    local _, rows = World.state(world)
+    data = Drawn(OrderOf(rows, { [HIDE] = "make" }, { 903, 2 }, { 10482, 1 }), world, NAMED)
+    T.eq("itself and as a maker", Learn(data), HIDE_TEXT .. "; Learn first: Taught by any Leatherworking trainer, 18s.")
+    T.check("itself and as a maker: once", CostNotes(data):find("plus learning 18s", 1, true), CostNotes(data))
+end)
+
+T.section("what learning costs", function()
+    local OWNED = { location = function() return { type = "bags" } end }
+    local FAVOR = { type = "vendor", itemId = PATTERN, currency = { name = "Merchant's Favor", amount = 30 } }
+    local function Note(vest, hide)
+        local data = Drawn(Both(), { recipes = { vest, hide } }, NAMED)
+        return (CostNotes(data):gsub("^to buy 42g 84s 88c;? ?", "")), data
+    end
+    local function Vest(source, answers) return Grey(World.VEST, source, answers) end
+    T.eq("the pattern owned: nothing", Note(Vest(SOLD, OWNED), World.HIDE), "")
+    T.eq("owned, the other for gold", Note(Vest(SOLD, OWNED), Grey(World.HIDE, TAUGHT)), "plus learning 18s")
+    T.eq("a currency is no gold", Note(Vest(FAVOR), World.HIDE), "plus learning")
+    T.eq("one not known: no amount for the other either", Note(Vest(FAVOR), Grey(World.HIDE, TAUGHT)), "plus learning")
+    T.eq("owned, the other not known", Note(Vest(SOLD, OWNED), Grey(World.HIDE, { type = "trainer" })), "plus learning")
+    T.eq("a drop", Note(Vest({ type = "drop", itemId = PATTERN }), World.HIDE), "plus learning")
+    T.eq("the cheapest way", Note(Vest(SOLD, { auction = function() return 5000, "Auctionator", 0 end }), World.HIDE),
+        "plus learning 50s")
+
+    -- it cannot be told (a price addon raised an error)
+    local broken = Vest(SOLD)
+    broken.toLearn.Facts = function() error("no answer") end
+    LazyProf.Debug = function() end
+    local text, data = Note(broken, World.HIDE)
+    T.check("cannot be told: no line, no amount, the rest stands", text == "plus learning" and Learn(data) == "; "
+        and data.cost.boxes[3].amount == "26g 97s 30c", text .. Learn(data))
+    T.eq("still grey", Color(data.picks[2].color), "0.55 0.55 0.55")
+
+    -- no sum: nothing to add to
+    data = Drawn(Both(), { recipes = { Vest(SOLD) }, prices = { [8153] = false } }, NAMED)
+    T.eq("without a sum", BoxText(data.cost), NO_SUM)
+    T.eq("... the row still says it", Learn(data), "; Learn first: Pattern: Vest, 1g 20s at a vendor.")
+end)
+
+T.section("to learn: names on their way, another profession, no judgement", function()
+    local vest = Grey(World.VEST, SOLD)
+    local data = Drawn(Both(), { recipes = { vest } }, { profession = "Leatherworking", patternName = function() end })
+    local line = data.picks[2].learn[1]
+    T.eq("the pattern's name still to come", line.text .. " " .. line.itemId .. " " .. tostring(line.loading),
+        "Learn first: The pattern, 1g 20s at a vendor. 7449 true")
+    local tailors = Grey(World.HIDE, TAUGHT, { profKey = "tailoring" })
+    data = Drawn(Both(), { recipes = { tailors } }, NAMED)
+    T.eq("a maker of another profession", data.picks[1].learn[1].text,
+        "Learn first: Cured Thick Hide, Taught by any Tailoring trainer, 18s.")
+    data = Drawn(Both(), { recipes = { vest, Grey(World.HIDE, TAUGHT) } }, NAMED, { kind = "notice", key = "noAddon" })
+    T.eq("no judgement: said all the same", Learn(data),
+        "Learn first: Cured Thick Hide, Taught by any Leatherworking trainer, 18s.; Learn first: Pattern: Vest, "
+        .. "1g 20s at a vendor. + Learn first: Cured Thick Hide, Taught by any Leatherworking trainer, 18s.")
+    T.eq("... grey", Color(data.picks[2].color), "0.55 0.55 0.55")
+    data = Drawn(Both(), { recipes = { Grey(World.HIDE, TAUGHT) } }, { recipeOf = function(id)
+        if id ~= VEST then return World.ctx({ recipes = { Grey(World.HIDE, TAUGHT) } }).recipes[id] end
+    end, profession = "Leatherworking" })
+    T.eq("a recipe that is gone needs no maker", Learn(data),
+        "Learn first: Cured Thick Hide, Taught by any Leatherworking trainer, 18s.; ")
+end)
+
+T.section("at the merchant: recipes and makers to learn", function()
+    local function Rows(recipes)
+        local overrides = { recipes = recipes, prices = { [8150] = World.fixed(279), [8153] = World.fixed(30) } }
+        local _, _, ctx = Drawn(Both(), overrides)
+        local out = {}
+        for i, row in ipairs(OV.MerchantRows(Both(), ctx)) do out[i] = row.itemId .. " " .. row.toBuy end
+        return table.concat(out, "; ")
+    end
+    local all = Rows({})
+    T.eq("fixture", all, "8153 140; 8150 102")
+    T.eq("a recipe to learn", Rows({ Grey(World.VEST, SOLD) }), all)
+    T.eq("a maker to learn", Rows({ Grey(World.HIDE, TAUGHT) }), all)
 end)
 
 T.section("nothing handed in is changed", function()

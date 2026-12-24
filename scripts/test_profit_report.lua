@@ -13,6 +13,10 @@ local T = require("scripts.lib.check").new()
 local LazyProf = {}
 loadfile("Modules/Profit/Engine.lua")("LazyProf", LazyProf)
 loadfile("Modules/Profit/Report.lua")("LazyProf", LazyProf)
+for _, file in ipairs({ "Core/Constants.lua", "Modules/Profit/Unlearned.lua", "Modules/Profit/View.lua" }) do
+    assert(loadfile(file))("LazyProf", LazyProf)   -- how to get a recipe
+end
+local World = require("scripts.lib.profitworld")
 local E, R = LazyProf.ProfitEngine, LazyProf.ProfitReport
 
 local NAMES = {
@@ -342,6 +346,58 @@ T.section("never", function()
     local lines = R.Lines(Result({ never = { { recipe = { id = 2, name = "Dear Thing" }, group = "never", items = {}, made = {}, tags = {} } } }), Head())
     T.check("never: one line per recipe name", Has(lines, "== Never leaves 20s (1) ==") and Has(lines, "Dear Thing"))
     T.eq("never: nothing after the name but the facts", lines[Index(lines, "Dear Thing") + 1], "== Book facts (to confirm in game) ==")
+end)
+
+T.section("not learned", function()
+    local counts = { listed = 490, taken = 251, specialization = 25, currency = 0, unproven = 77, notInData = 137 }
+    local on = { profession = "leatherworking", unlearned = counts, skill = 275 }
+    local line = "not learned: listed 490, needs a specialization 25, currency setting off 0, not confirmed 77, "
+        .. "not in the recipe data 137"
+    T.eq("head: after the book", R.Lines(Result(), Head(on))[3], line)
+    T.check("head: switched off", not Contains(R.Lines(Result(), Head()), "not learned"))
+
+    NAMES[7449] = "Pattern: Leggings"
+    local function Recipe(name, proof, source, answers)
+        local toLearn = World.toLearn(source, answers)
+        toLearn.proof = proof
+        return { id = 1, name = name, learned = true, toLearn = toLearn }
+    end
+    local SOLD = { type = "vendor", itemId = 7449, cost = 10000 }
+    local grey = LeggingsRow({ recipe = Recipe("Wild Leather Leggings", "data", SOLD, { skill = 290 }) })
+    local lines = R.Lines(Result({ earns = { grey } }), Head(on))
+    local at = Index(lines, "Wild Leather Leggings (not learned, data): costs 82s sells for 1g 15s 85c leaves 20s 3c to 33s 85c room +16%")
+    T.check("a judged row", at, table.concat(lines, "\n"))
+    T.eq("how to get it", lines[at + 1], "  Pattern: Leggings, 1g at a vendor. Paid back after 3 crafts.")
+    T.eq("the skill it takes", lines[at + 2], "  Needs Leatherworking 290 (you have 275).")
+    T.check("then its reagents", lines[at + 3]:find("^  16 x Thick Leather"))
+
+    lines = R.Lines(Result({
+        unjudged = { { recipe = Recipe("Hood", "trainer", { type = "trainer" }), reason = { kind = "noVendor" }, group = "unjudged" } },
+        never = { { recipe = Recipe("Gloves", "auction", { type = "drop", itemId = 7449 }), group = "never", leaves = -5 } },
+    }), Head(on))
+    at = Index(lines, "Hood (not learned, trainer): cannot be judged - sells to no vendor")
+    T.check("one that cannot be judged", at and lines[at + 1] == "  Taught by any Leatherworking trainer, fee not known.",
+        table.concat(lines, "\n"))
+    at = Index(lines, "Gloves (not learned, auction)")
+    T.check("one that never leaves it", at and lines[at + 1] == "  Pattern: Leggings is a drop.", table.concat(lines, "\n"))
+
+    local broken = Recipe("Hood", "data", SOLD)
+    broken.toLearn.Facts = function() error("no answer") end
+    LazyProf.Debug = function() end
+    T.check("cannot be told: the row all the same", Has(R.Lines(Result({ never = { { recipe = broken, group = "never" } } }),
+        Head(on)), "Hood (not learned, data)"))
+
+    -- made with one: no profit rests on it unsaid
+    local made = LeggingsRow({ made = { { itemId = 8172, units = E.Frac(2, 1), maker = Recipe("Cured Thick Hide", "data", { type = "trainer" }) } } })
+    T.check("a maker", Has(R.Lines(Result({ earns = { made } }), Head()), "  makes 2 x Cured Thick Hide with Cured Thick Hide (not learned)"))
+
+    -- there for the shopping order alone
+    local mine = LeggingsRow()
+    grey.orderOnly = true
+    local hidden = { recipe = Recipe("Hood", "order", SOLD), group = "never", orderOnly = true }
+    T.eq("for the order alone: as if it were not there",
+        table.concat(R.Lines(Result({ earns = { grey, mine }, never = { hidden } }), Head()), "\n"),
+        table.concat(R.Lines(Result({ earns = { mine } }), Head()), "\n"))
 end)
 
 T.section("auction mode", function()

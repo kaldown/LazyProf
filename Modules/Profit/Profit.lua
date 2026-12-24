@@ -638,6 +638,10 @@ end
 -- The report as lines of text.
 local function Report(profKey, book, how, opts)
     local result, head = Profit.Judgement(profKey, book, how, opts)
+    if head.unlearned then
+        local skill = LazyProf.Client:ProfessionRank(profKey)
+        head.skill = skill ~= 0 and skill or nil   -- (0: the client lists no such line)
+    end
     local lines = LazyProf.ProfitReport.Lines(result, head)
     if #head.nameless > 0 then
         -- Only the written lines tell which names were missing; the count stands above them.

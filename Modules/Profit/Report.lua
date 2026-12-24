@@ -1,7 +1,7 @@
 -- Modules/Profit/Report.lua
 -- Turns the rows of ProfitEngine.Judge into the text lines of /lp diag profit.
--- Pure: it reads no game function and nothing of the addon; item names come in
--- through head.names.
+-- Pure: it reads no game function; item names come in through head.names. Of the addon
+-- it asks LazyProf.ProfitView.LearnLines how to get a recipe that is not learned.
 --
 --   ProfitReport.Money(copper) -> "1g 15s 85c" (zero parts left out)
 --   ProfitReport.Lines(result, head) -> { line, ... }
@@ -13,10 +13,16 @@
 --          prices not among them), marketCount (reagents with an auction-side
 --          price, own prices included), yoursCount (own prices, 0 or nil: none),
 --          yours = { itemId, ... } (theirs; for the Profit tab), bagsOnly,
+--          unlearned = ProfitUnlearned.Resolve's counts | nil when switched off, skill = the
+--          character's in the profession | nil (for a recipe not learned),
 --          loading, cooldownCalls = { recipe, spell }, names(itemId) -> s,
 --          facts = { withOutput, several, range, cooldown,
 --                    cooldowns = { { name, by }, ... }, notItem, has10482,
 --                    row10572, boundMet = { { itemId, bind } } } }
+--
+-- A recipe with `toLearn` says "(not learned, <what proves it>)" after its name, with how to
+-- get it under it; a maker of a reagent says "(not learned)". A row that is there for the
+-- shopping order alone (row.orderOnly) is neither written nor counted.
 --
 -- A line never suggests a profit the figures do not hold: an unjudged recipe
 -- prints no figure at all, a pay-at-most figure at or below 0 prints "-", and a
@@ -157,6 +163,12 @@ local function HeadLines(result, head, out)
         out[#out + 1] = "  not used, read by another game or addon version: " .. table.concat(head.oldBooks, ", ") ..
             " - open their windows and run the command again"
     end
+    local left = head.unlearned
+    if left then
+        out[#out + 1] = "not learned: listed " .. left.listed .. ", needs a specialization " .. left.specialization ..
+            ", currency setting off " .. left.currency .. ", not confirmed " .. left.unproven ..
+            ", not in the recipe data " .. left.notInData
+    end
     if book.learned == 0 then
         out[#out + 1] = "no learned recipe known: open the profession window and run the command again"
     end
@@ -224,8 +236,20 @@ local function UnsoldText(row)
         ", and the auction deposit is lost)"
 end
 
+local function RowName(row)
+    local toLearn = row.recipe.toLearn
+    return row.recipe.name .. (toLearn and " (not learned, " .. toLearn.proof .. ")" or "")
+end
+
+-- How to get a recipe that is not learned.
+local function LearnLines(row, head, out)
+    local lines = row.recipe.toLearn and LazyProf.ProfitView.LearnLines(row.recipe,
+        { profKey = head.profession, skill = head.skill, names = head.names }, row.leaves)
+    for _, line in ipairs(lines or {}) do out[#out + 1] = "  " .. line.text end
+end
+
 local function RowLine(row, head)
-    local name = row.recipe.name
+    local name = RowName(row)
     local line = name .. ": costs " .. Money(row.C) .. " sells for " .. Money(row.S)
     if row.saleInfo then line = line .. " (" .. row.saleInfo.source .. ")" end
     if row.M_b == 0 then
@@ -338,10 +362,11 @@ end
 
 local function JudgedRow(row, head, out)
     out[#out + 1] = RowLine(row, head)
+    LearnLines(row, head, out)
     for _, item in ipairs(row.items) do out[#out + 1] = ItemLine(item, head) end
     for _, made in ipairs(row.made) do
         local line = "  makes " .. Units(made.units) .. " x " .. head.names(made.itemId) ..
-            " with " .. made.maker.name
+            " with " .. made.maker.name .. (made.maker.toLearn and " (not learned)" or "")
         if made.orBuy and made.orBuy > 0 then
             line = line .. "; or buy it for at most " .. Money(made.orBuy)
         end
@@ -418,13 +443,18 @@ function R.Lines(result, head)
     -- Without a learned recipe there is nothing to group; the head says so.
     local groups = head.book.learned == 0 and {} or { "earns", "falls", "unjudged", "never" }
     for _, group in ipairs(groups) do
-        local rows = result.groups[group]
+        local rows = {}
+        for _, row in ipairs(result.groups[group]) do
+            if not row.orderOnly then rows[#rows + 1] = row end
+        end
         out[#out + 1] = Title(group, #rows, head)
         for _, row in ipairs(rows) do
             if group == "unjudged" then
-                out[#out + 1] = row.recipe.name .. ": cannot be judged - " .. ReasonText(row.reason, head)
+                out[#out + 1] = RowName(row) .. ": cannot be judged - " .. ReasonText(row.reason, head)
+                LearnLines(row, head, out)
             elseif group == "never" then
-                out[#out + 1] = row.recipe.name
+                out[#out + 1] = RowName(row)
+                LearnLines(row, head, out)
             else
                 JudgedRow(row, head, out)
             end

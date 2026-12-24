@@ -2,7 +2,8 @@
 --
 -- Recipes not learned, judged in slices over the frames after the learned ones: the same
 -- result as in one go, what stands in the list meanwhile, what ends a run, what follows a
--- click on one of them, and item data arriving while it goes on. The real judgement, item
+-- click on one of them, the shopping order with some of them, and item data arriving
+-- while it goes on. The real judgement, item
 -- facts, prices, Core/Init.lua and window on the fake UI; the clock, the timers, the client
 -- and the auction addon are the suite's.
 --
@@ -867,6 +868,131 @@ T.section("the tab: a chosen recipe is learned", function()
     env.pass(2)
     T.eq("still chosen, nine", window.profitPanel.data.id .. " " .. window.profitPanel.stepper:Get(), "2003 9")
     T.check("nothing says how to get it", not window.profitPanel.learn.frame.shown and window.profitPanel.data.nameColor == nil)
+end)
+
+-- The shopping order with a recipe not learned (2101) and one of his own (1050), both made
+-- with what a maker he has not learned (2100) gives; seven of the first.
+local MAKER, GREY, OWN = 2100, 2101, 1050
+-- nameless: an item whose data is not there yet.
+local function WithOrder(source, nameless)
+    local env = load(3, 5, { window = true })
+    if nameless then env.unknown[nameless] = true end
+    env.put(Recipe(MAKER, false, { { 101, 2 } }), "INGAME")
+    env.put(Recipe(GREY, false, { { 10000 + MAKER, 1 }, { 102, 1 } }), "INGAME")
+    env.put(Recipe(OWN, true, { { 10000 + MAKER, 2 } }))
+    env.price[10000 + MAKER], env.sell[10000 + GREY], env.sell[10000 + OWN] = 3000, 8000, 9000
+    local get = env.addon.Professions.Get
+    env.addon.Professions.Get = function(...)
+        local prof = get(...)
+        for _, recipe in ipairs(prof.recipes) do
+            if recipe.id == MAKER then recipe.source = { type = "trainer", trainingCost = 1800, certainty = "INGAME" } end
+            if recipe.id == GREY and source then recipe.source = source end
+        end
+        return prof
+    end
+    env.addon.db.profile.includeCurrencyRecipes = true
+    local window = env.window
+    function env.changed()
+        env.addon:ProfitInputChanged("test")
+        env.pass(2)
+    end
+    env.changed()
+    for _, id in ipairs({ GREY, OWN }) do
+        Click(env, id)
+        env.addon.ProfitTab:OnCount(window, id == GREY and 7 or 2)
+        env.ui.fire(window.profitPanel.button, "OnClick")
+    end
+    env.ui.fire(window.tabs.buttons[2], "OnClick")
+    assert(window.orderShown, "the order is not shown")
+    -- The sums, and what stands under each recipe's row.
+    function env.sums()
+        local out = {}
+        for i, box in ipairs(window.orderHead.sums.boxes) do out[i] = W.plain(box.amount.text) end
+        return table.concat(out, " ")
+    end
+    function env.learning()
+        local notes = window.orderHead.sums.boxes[2].notes
+        if not (notes[2] and notes[2].label.shown) then return "none" end
+        return W.plain(notes[2].label.text .. (notes[2].amount.shown and " " .. notes[2].amount.text or ""))
+    end
+    function env.picks()
+        local out = {}
+        for _, row in ipairs(window.list.rows) do
+            local desc = row.desc
+            if desc.kind == "picked" then
+                local lines = {}
+                for i, line in ipairs(desc.learn or {}) do lines[i] = line.text end
+                out[#out + 1] = desc.recipeId .. " x" .. row.stepper:Get()
+                    .. (desc.color == env.addon.ProfitView.UNLEARNED and " grey" or "")
+                    .. (desc.sub and " !" .. desc.sub or "") .. " " .. table.concat(lines, " + ")
+            end
+        end
+        return table.concat(out, "\n")
+    end
+    return env
+end
+local MAKER_TEXT = "Learn first: Recipe 2100, Taught by any Tailoring trainer, 18s."
+
+T.section("the order: the button, the data and the currency setting change no sum", function()
+    local env = WithOrder({ type = "vendor", itemId = 7449, certainty = "INGAME",
+        currency = { name = "Merchant's Favor", amount = 30 } })
+    local profile = env.addon.db.profile
+    local sums = env.sums()
+    local texts = "2101 x7 grey Learn first: Item 7449, 30 Merchant's Favor at a vendor. + " .. MAKER_TEXT
+        .. "\n1050 x2 " .. MAKER_TEXT
+    T.check("fixture: there are sums", not sums:find("-", 1, true) and #sums > 5, sums)
+    T.eq("what to learn", env.picks(), texts)
+    T.eq("a currency has no sum", env.learning(), "plus learning")
+
+    env.addon.ProfitTab:OnUnlearned(env.window)
+    env.changed()
+    T.check("fixture: off", profile.profit.unlearned == false)
+    T.eq("off: the sums", env.sums(), sums)
+    T.eq("off: the same is said", env.picks() .. env.learning(), texts .. "plus learning")
+    profile.includeCurrencyRecipes = false
+    env.changed()
+    T.eq("off, no currency", env.sums() .. env.picks(), sums .. texts)
+    env.addon.ProfitTab:OnUnlearned(env.window)
+    env.changed()
+    T.eq("on, no currency", env.sums() .. env.picks(), sums .. texts)
+
+    for _, how in ipairs({ "on", "off" }) do
+        env.data[MAKER], env.data[GREY] = nil, nil
+        env.changed()
+        T.eq(how .. ", not in the data any more: the sums", env.sums(), sums)
+        T.eq(how .. ", not in the data any more: what is known", env.picks(),
+            "2101 x7 grey Learn first: Where it comes from is not known yet. + "
+            .. "Learn first: Recipe 2100, Where it comes from is not known yet.\n"
+            .. "1050 x2 Learn first: Recipe 2100, Where it comes from is not known yet.")
+        env.addon.ProfitTab:OnUnlearned(env.window)
+    end
+end)
+
+T.section("the order: recipes are learned while it is shown", function()
+    local env = WithOrder({ type = "vendor", itemId = 7449, cost = 12000, certainty = "INGAME" })
+    env.addon.OrderTab:OnWay(env.window, 10000 + MAKER, "buy", OWN)
+    local sums = env.sums()
+    T.eq("fixture", env.picks(), "2101 x7 grey Learn first: Item 7449, 1g 20s at a vendor. + " .. MAKER_TEXT .. "\n1050 x2 ")
+    T.eq("fixture: the cost", env.learning(), "plus learning 1g 38s")
+    env.list[GREY].learned = true
+    env.changed()
+    T.eq("the recipe: its grey and its line go", env.picks(), "2101 x7 " .. MAKER_TEXT .. "\n1050 x2 ")
+    T.eq("... the note with it", env.learning(), "plus learning 18s")
+    env.list[MAKER].learned = true
+    env.changed()
+    T.eq("the maker too: nothing left", env.picks() .. env.learning(), "2101 x7 \n1050 x2 none")
+    T.eq("numbers, ways and sums as they were", env.sums(), sums)
+end)
+
+T.section("the order: a pattern's name on its way", function()
+    local env = WithOrder({ type = "vendor", itemId = 7449, cost = 12000, certainty = "INGAME" }, 7449)
+    T.check("without it", env.picks():find("Learn first: The pattern, 1g 20s", 1, true), env.picks())
+    env.unknown[7449] = nil
+    env.forget()
+    env.addon:OnItemInfoReceived("GET_ITEM_INFO_RECEIVED", 7449, true)
+    env.pass(1)
+    T.check("its arrival draws the order again, judging nothing", env.picks():find("Item 7449, 1g 20s", 1, true)
+        and #env.judged == 0, env.picks() .. " " .. #env.judged)
 end)
 
 T.section("item data arrives while the slices run", function()

@@ -173,8 +173,9 @@ local function Icon(itemId)
     return icon
 end
 
--- What the view is told of the profession and of the items that teach its recipes.
-local function LearnInputs(window, profKey, ui)
+-- What the views are told of the profession and of the items that teach its recipes (`ui` as
+-- V.LearnLines takes it; the shopping order's context too).
+function ProfitTab.LearnInputs(window, profKey, ui)
     local info = LazyProf.Constants.PROFESSIONS[profKey or ""]
     ui.skill, ui.profession = window:SkillIn(profKey), info and info.name
     ui.patternName = function(itemId) return (LazyProf.Utils.GetItemInfo(itemId)) end
@@ -472,7 +473,7 @@ local function FillPanel(self, window, order)
     if ordered and ordered ~= ui.ordered then ui.n = ordered end
     ui.ordered = ordered
 
-    local data = View().Panel(state, row, LearnInputs(window, window.profitUiKey, {
+    local data = View().Panel(state, row, ProfitTab.LearnInputs(window, window.profitUiKey, {
         -- (A recipe the order has goes by its ways there alone.)
         n = ui.n, ways = not ordered and ui.ways[ui.sel] or {}, order = order, priceOf = ProfitTab.PriceReader(),
         found = not View().Listed(row),
@@ -533,7 +534,7 @@ function ProfitTab:Rows(window, profKey, again)
     window.list:SetColumnFloor("entry", floor)
 
     local order = LazyProf.ProfitOrder:Get(profKey)
-    local drawn, firstId = V.List(state, prefs, LearnInputs(window, profKey, {
+    local drawn, firstId = V.List(state, prefs, ProfitTab.LearnInputs(window, profKey, {
         sel = ui.sel, folds = ui.folds, search = ui.search, order = order, icon = Icon,
         onRow = function(id) self:OnRow(window, id) end,
         onFold = function(name) self:OnFold(window, name) end,

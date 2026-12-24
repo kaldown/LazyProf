@@ -12,7 +12,8 @@
 --   OrderTab:BeforeRender(window), :AfterRender(window)   around every drawing of the
 --                                      window's list: what is being typed in the order's
 --                                      rows goes on in the row of the same recipe or item
---   OrderTab:WaitsFor(window, itemId)  -> bool   is a price drawn as "loading" for it?
+--   OrderTab:WaitsFor(window, itemId)  -> bool   is a price drawn as "loading" for it, or
+--                                      a line without the name of this pattern?
 --   OrderTab:MerchantRows(profKey)     -> rows, name   what the merchant panel buys of the
 --                                      order: from the saved order, the bags as they are
 --                                      now and the prices. Works with the window closed
@@ -129,6 +130,8 @@ local function Context(self, window, profKey, state)
         onWay = function(itemId, way, id) self:OnWay(window, itemId, way, id) end,
         onPrice = function(itemId, desc) self:OnPrice(window, itemId, desc) end,
     }
+    ctx.profKey = profKey
+    LazyProf.ProfitTab.LearnInputs(window, profKey, ctx)
     if state.kind == "ok" then
         ctx.recipeOf = V.RecipeReader(state)
         return ctx
@@ -250,6 +253,9 @@ end
 function OrderTab:WaitsFor(window, itemId)
     for _, row in ipairs(window.list.rows) do
         local desc = row.desc
+        for _, line in ipairs(desc.kind == "picked" and desc.learn or {}) do
+            if line.loading and line.itemId == itemId then return true end
+        end
         if desc.itemId == itemId and desc.kind == "cols" and desc.cols[desc.priceCol] == "loading" then return true end
     end
     return false

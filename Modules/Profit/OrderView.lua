@@ -15,6 +15,7 @@
 --                               and the profession's name for one whose book cannot be read
 --                               now (for an "ok" state V.RecipeReader's). nil instead of a function: no
 --                               book could be read, so nothing is said about any recipe
+--                 skill, profession, profKey, patternName   as V.LearnLines takes them
 --                 onCount(id, n), onRemove(id), onWay(itemId, way, recipe id)
 --               stock, breakdown, scan, nameOf default to the state's. A state that is not
 --               "ok" has none of them, so there the caller hands them over; without
@@ -27,11 +28,19 @@
 --         count
 --         cost          for CreateSumBoxes (V.Boxes). With a recipe added in auction mode the
 --                       first box reads "Sells for", in blue, with "unsold" under the profit.
---                       "-" in all three when one recipe has no cost or no sale.
---         picks         a `picked` row for each recipe: { recipeId, itemId, text, icon, tag =
+--                       "-" in all three when one recipe has no cost or no sale. Under the
+--                       cost what it takes to learn what `picks` says is to be learned first,
+--                       each recipe once: "plus learning 3g 20s", without an amount when one of
+--                       them has no known gold cost; none when all their patterns are owned.
+--                       It is in no sum.
+--         picks         a `picked` row for each recipe: { recipeId, itemId, text, color (V.UNLEARNED
+--                       for a recipe he has not learned), icon, tag =
 --                       "Auction" | nil, info = "Each: cost 73s 50c, AH price 1g 44s", for one
 --                       item (added for a vendor: "vendor pays ..."; both when it was added at
---                       auction and a vendor pays more) | nil without a sale, sub = why it has
+--                       auction and a vendor pays more) | nil without a sale, learn = {
+--                       { text = "Learn first: ...", itemId, loading as in V.LearnLines }, ... }
+--                       | nil: how to get the recipe, and each maker its ways use, that he
+--                       has not learned (also under a recipe he knows), sub = why it has
 --                       no cost | nil, stepper = { value,
 --                       step (its whole batch), onChange(n) }, action = Remove }
 --         materials     of the i-th pick { titles, rows }: what it is made of, for one
@@ -147,6 +156,47 @@ local function EachText(pick, row, sale, ways, ctx)
     return "Each: " .. table.concat(parts, ", ")
 end
 
+-- The recipes this one of the order needs that he has not learned: itself, then the makers
+-- its ways use. One the game does not have any more needs nothing.
+local function ToLearn(pick, ways, recipeOf)
+    local recipe = recipeOf and recipeOf(pick.id)
+    if recipe == nil then return {} end
+    local list = LazyProf.ProfitPlan.ToLearn(pick.plan, ways, recipeOf)
+    if recipe and recipe.toLearn then table.insert(list, 1, recipe) end
+    return list
+end
+
+-- "Learn first: ..." for each of them; nil without any. (One nothing can be told of has none.)
+local function LearnTexts(pick, list, ctx)
+    local out = {}
+    for _, recipe in ipairs(list) do
+        local lines = LazyProf.ProfitView.LearnLines(recipe, ctx)
+        if lines then
+            local maker = recipe.id ~= pick.id and (recipe.name or "recipe " .. recipe.id) .. ", " or ""
+            lines[1].text = "Learn first: " .. maker .. lines[1].text
+            out[#out + 1] = lines[1]
+        end
+    end
+    return #out > 0 and out or nil
+end
+
+-- What learning all of `lists` costs, each recipe once, as V.Boxes takes it.
+local function LearnCost(lists)
+    local gold, known, seen = 0, true, {}
+    for _, list in ipairs(lists) do
+        for _, recipe in ipairs(list) do
+            if not seen[recipe.id] then
+                seen[recipe.id] = true
+                -- (Asked of stock and price addons: an error is an answer not known.)
+                local ok, cost = pcall(function() return LazyProf.ProfitUnlearned.Gold(recipe.toLearn.Facts()) end)
+                if ok and cost then gold = gold + cost else known = false end
+            end
+        end
+    end
+    if not known then return {} end
+    return gold > 0 and { gold = gold } or nil
+end
+
 local function NameReader(ctx, head)
     return ctx.nameOf or head and head.names or function(itemId) return "item " .. itemId end
 end
@@ -160,6 +210,7 @@ local function Filled(ctx, order, state, byId)
         rows[#rows + 1] = byId[pick.id]
     end
     return setmetatable({
+        profKey = ctx.profKey or state.profKey,
         stock = ctx.stock or state.stock, breakdown = ctx.breakdown or state.breakdown,
         scan = ctx.scan or head.scan, nameOf = NameReader(ctx, head),
         loading = ctx.loading or LazyProf.ProfitView.LoadingReader(state, rows, ctx.priceOf),
@@ -183,15 +234,19 @@ function OV.Build(order, state, ctx)
     end
     local sum = P.Sum(summed, nil, ctx.stock, ctx.priceOf)
 
-    local picks, before = {}, {}
+    local picks, before, toLearn = {}, {}, {}
     for i, pick in ipairs(order.picks) do
         local ways = summed[i].ways
         local id, output = pick.id, type(pick.plan.out) == "number" and pick.plan.out or nil
+        toLearn[i] = ToLearn(pick, ways, ctx.recipeOf)
+        local first = toLearn[i][1]
         picks[i] = {
-            kind = "picked", recipeId = id, itemId = output, text = ctx.recipeName(id), color = GOLD,
+            kind = "picked", recipeId = id, itemId = output, text = ctx.recipeName(id),
+            color = first and first.id == id and V.UNLEARNED or GOLD,
             icon = output and ctx.icon and ctx.icon(output) or nil,
             tag = pick.mode == "auction" and "Auction" or nil,
             info = EachText(pick, byId[id], summed[i].sale, ways, ctx),
+            learn = LearnTexts(pick, toLearn[i], ctx),
             sub = Trouble(pick, noSale[i], before, sum, ways, ctx),
             stepper = { value = pick.n, step = P.Batch(pick.plan, ways),
                 onChange = function(n) if ctx.onCount then ctx.onCount(id, n) end end },
@@ -210,7 +265,7 @@ function OV.Build(order, state, ctx)
         total = { titles = totalTitles, titlesSorted = totalSorted, rows = V.Totals(summed, nil, sum, ctx) },
         count = count, picks = picks, sum = sum,
         cost = V.Boxes(sum, auction and "auction" or "vendor", auction and "Sells for" or nil,
-            crafts * (state.head and state.head.minLeave or 0), true),
+            crafts * (state.head and state.head.minLeave or 0), true, nil, LearnCost(toLearn)),
     }
 end
 

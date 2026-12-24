@@ -54,7 +54,7 @@ local function Setup()
         "Modules/Recipes/Cooldowns.lua", "Modules/Guide/TrainerMemory.lua",
         "Modules/Profit/Book.lua", "Modules/Profit/Prices.lua", "Modules/Profit/Items.lua",
         "Modules/Profit/Engine.lua", "Modules/Profit/Plan.lua", "Modules/Profit/Unlearned.lua",
-        "Modules/Profit/Order.lua", "Modules/Profit/Report.lua", "Modules/Profit/Profit.lua",
+        "Modules/Profit/Order.lua", "Modules/Profit/View.lua", "Modules/Profit/Report.lua", "Modules/Profit/Profit.lua",
     })
     addon.ClientFamily = "forever"
     addon.db.global = { characters = {}, vendorPrices = {} }
@@ -193,6 +193,7 @@ T.section("run, window open", function()
         "diag profit: leatherworking sell to=vendor a craft must leave at least 20s",
         "book: build 1.60.1.71139 recipes=2 learned=1 read in 12 ms",
         "books saved: leatherworking - reagents are made only through learned recipes of these; open a profession and run the command to add its book",
+        "not learned: listed 1, needs a specialization 0, currency setting off 0, not confirmed 0, not in the recipe data 1",
         "prices: Auctionator=yes TSM=no; auction prices of today from Auctionator: 3 of the 3 reagents of these recipes that have an auction price",
         "pay at most: from the prices shown here; the figures of one recipe belong together",
         "  buying all: holds when every auction reagent is bought at or under its figure; if only this one is missing: the rest at the prices shown; never above, buying all: past it the craft loses money",
@@ -1305,6 +1306,32 @@ T.section("not learned, button off: nothing is asked and nothing changes", funct
     env.state()
     T.check("on: they are asked about (the count works)", About(SILK) ~= "" and About(HOOD) ~= "" and env.requests[SILK] ~= nil)
     T.eq("on: nor is anything of one left out", About(DUST), "")
+end)
+
+T.section("not learned: the report", function()
+    local env = Unlearned()
+    env.run("vendor 20s")
+    T.check("the head counts them", env.has("not learned: listed 3, needs a specialization 0, currency setting off 0, "
+        .. "not confirmed 1, not in the recipe data 0"), env.text)
+    local at
+    for i, line in ipairs(env.lines) do if line:find("^Boots %(not learned, data%): costs ") then at = i end end
+    T.check("a row says so", at, env.text)
+    T.check("and how to get it, its name on its way", at and env.lines[at + 1]:find("^  The pattern, 5s 50c at a vendor%. Paid back after 1 craft%.$"),
+        at and env.lines[at + 1])
+    T.check("the missing name is waited for", env.text:find("items or names loading: ", 1, true), env.text)
+    T.check("the maker of the leggings' hide", env.text:find("\n  makes 2 x Cured Thick Hide with Cured Thick Hide (not learned); or buy it", 1, true), env.text)
+    env.data[1].skillRequired = 260
+    env.run("vendor 20s")
+    T.check("the skill it takes", env.has("  Needs Leatherworking 260 (you have 250)."), env.text)
+
+    -- Off, with some in the order: those have no row.
+    env.state()
+    env.order(BOOTS)
+    env.button(false)
+    env.run("auction x2 20s")
+    T.check("off: not a word of the order's", not env.text:find("Boots", 1, true)
+        and not env.text:find("not learned:", 1, true), env.text)
+    T.check("off: nor in its numbers", env.text:find("at the prices shown: 0c 2, 5s 2, 10s 2, 20s 2, ", 1, true), env.text)
 end)
 
 T.section("not learned: in the shopping order", function()
