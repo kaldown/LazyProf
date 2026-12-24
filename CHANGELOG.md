@@ -4,6 +4,8 @@ All notable changes to LazyProf will be documented in this file.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-24
+
 **Recipes you have not learned, on the Profit tab (WoW Forever).** See what a recipe would earn before you get it, and how to get it.
 
 ### Added
