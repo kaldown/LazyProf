@@ -1113,4 +1113,263 @@ T.section("item data arrives while the slices run", function()
     T.eq("one never served: the run goes through, one redraw", env.window.profitState.grey .. " " .. env.redraws, "now 1")
 end)
 
+-- Hidden recipes ------------------------------------------------------------------
+
+-- Every item a price or a fact is asked of, from now on: [itemId] = true.
+local function WatchItems(env)
+    local seen = {}
+    local Prices, Items = env.addon.ProfitPrices, env.addon.ProfitItems
+    for owner, names in pairs({ [Prices] = { "Lookup", "Market", "BuyMarket" }, [Items] = { "Facts" } }) do
+        for _, name in ipairs(names) do
+            local real = owner[name]
+            owner[name] = function(self, id, ...)
+                seen[id] = true
+                return real(self, id, ...)
+            end
+        end
+    end
+    return seen
+end
+local function Judged(env)
+    table.sort(env.judged)
+    local text = table.concat(env.judged, ",")
+    env.judged = {}
+    return text
+end
+local function Hide(env, ...)
+    for _, id in ipairs({ ... }) do env.addon.ProfitHidden:Set("tailoring", id, true) end
+end
+local function RowText(row) return row and Dump(row) or "none" end
+
+T.section("a hidden recipe costs nothing until it is shown", function()
+    local plain = load(4, 3)
+    plain.state()
+    plain.finish()
+    local whole = RowsById(plain.state().result)
+
+    local env = load(4, 3)
+    local Hidden = env.addon.ProfitHidden
+    Hide(env, 1002, 2003)
+    local seen = WatchItems(env)
+    local state = env.state()
+    env.finish()
+    T.eq("the others are judged", Judged(env), "1001,1003,1004,2001,2002")
+    T.eq("nothing asked of its reagent or what it makes", tostring(seen[102]) .. tostring(seen[11002])
+        .. tostring(seen[133]) .. tostring(seen[12003]), "nilnilnilnil")
+    T.check("fixture: those of another are asked", seen[101] and seen[11001] and seen[131])
+    state = env.state()
+    T.eq("no row", Ids(state.result), "1001,1003,1004,2001,2002")
+    T.eq("the state tells of them", state.hidden.count .. " " .. state.hidden.away .. " " .. tostring(state.hidden.shown),
+        "2 2 false")
+
+    Hidden:Show("tailoring", true)
+    T.eq("fixture: nothing judged so far", Judged(env), "")
+    T.eq("shown: the same state", env.state() == state, true)
+    T.eq("only the hidden ones are judged", Judged(env), "1002,2003")
+    T.eq("all are there", Ids(state.result), "1001,1002,1003,1004,2001,2002,2003")
+    T.eq("none away", state.hidden.away .. " " .. tostring(state.hidden.shown), "0 true")
+    local rows = RowsById(state.result)
+    for id, row in pairs(whole) do T.eq("the figures of one never hidden: " .. id, RowText(rows[id]), RowText(row)) end
+
+    Hidden:Show("tailoring", false)
+    env.state()
+    T.eq("away again: nothing judged", Judged(env) .. state.hidden.away, "2")
+    Hidden:Show("tailoring", true)
+    env.state()
+    T.eq("shown again with the same prices: nothing judged", Judged(env), "")
+    Hidden:Set("tailoring", 1003, true)
+    env.state()
+    Hidden:Set("tailoring", 1002, false)
+    env.state()
+    T.eq("Hide and Unhide judge nothing", Judged(env) .. state.hidden.count, "2")
+
+    env.addon.Profit:Invalidate()
+    env.state()
+    env.finish()
+    T.eq("new prices while shown: all are judged", Judged(env), "1001,1002,1003,1004,2001,2002,2003")
+    Hidden:Show("tailoring", false)
+    env.addon.Profit:Invalidate()
+    env.state()
+    env.finish()
+    T.eq("new prices while away: without them", Judged(env), "1001,1002,1004,2001,2002")
+end)
+
+T.section("hidden ones and a run going on", function()
+    local env = load(2, 6)
+    local Hidden = env.addon.ProfitHidden
+    env.cost = 5
+    Hidden:Show("tailoring", true)
+    Hide(env, 2005, 2006)
+    local state = env.state()
+    env.addon.Profit:Continue(1)
+    T.eq("fixture: the run goes on", tostring(state.pending) .. " " .. Judged(env), "true 1001,1002,2001")
+    Hidden:Show("tailoring", false)
+    env.state()
+    env.finish(1)
+    T.eq("switched off in the middle: they are not judged", Judged(env), "2002,2003,2004")
+    T.eq("the run ends", tostring(state.pending) .. " " .. state.grey, "false now")
+    T.eq("no rows of them", Ids(state.result), "1001,1002,2001,2002,2003,2004")
+
+    env.addon.Profit:Invalidate()
+    state = env.state()
+    env.addon.Profit:Continue(1)
+    Judged(env)
+    Hidden:Show("tailoring", true)
+    env.state()
+    T.eq("switched on in the middle: judged at once", Judged(env) .. " " .. tostring(state.pending), "2005,2006 true")
+    T.check("and there", Ids(state.result, 2005) == "2005,2006", Ids(state.result))
+    env.finish(1)
+    T.eq("the rest follows", Judged(env), "2002,2003,2004")
+    T.eq("each once", Ids(state.result), "1001,1002,2001,2002,2003,2004,2005,2006")
+
+    env.addon.Profit:Invalidate()
+    state = env.state()
+    T.eq("new prices: their old rows stand like the others'", Ids(state.result), "1001,1002,2001,2002,2003,2004,2005,2006")
+
+    local last = load(1, 1)
+    last.state()
+    Hide(last, 2001)
+    state = last.state()
+    T.eq("the only one left is hidden: the run is over", tostring(state.pending) .. " " .. Ids(state.result), "false 1001")
+    T.eq("nothing more to do", tostring(last.addon.Profit:Continue(100)), "true")
+end)
+
+T.section("hiding one changes no figure of another", function()
+    local env = load(2, 0)
+    -- 1001 can be made with what 1002 makes.
+    env.put(Recipe(1001, true, { { 11002, 1 }, { 101, 1 } }), "INGAME")
+    env.price[11002] = 3000
+    env.addon.db.global.profitBooks = {}
+    env.state()
+    local before = RowText(RowsById(env.state().result)[1001])
+    T.check("fixture: its maker counts", RowsById(env.state().result)[1001].C < 3000, before)
+    Hide(env, 1002)
+    env.addon.Profit:Invalidate()
+    env.forget()
+    local state = env.state()
+    T.eq("a hidden maker still counts", RowText(RowsById(state.result)[1001]), before)
+    T.eq("and has no row of its own", Judged(env), "1001")
+end)
+
+T.section("a hidden recipe of the shopping order", function()
+    local env = load(3, 2)
+    local order = { picks = {} }
+    env.addon.ProfitOrder.Get = function() return order end
+    Hide(env, 1002, 2001)
+    order.picks = { { id = 1002, n = 1, plan = { nodes = {} } }, { id = 2001, n = 1, plan = { nodes = {} } } }
+    local state = env.state()
+    env.finish()
+    T.eq("judged, for its sums there", Judged(env), "1001,1002,1003,2001,2002")
+    T.eq("away from the list all the same", state.hidden.away, 2)
+    env.addon.Profit:Invalidate()
+    order.picks = {}
+    state = env.state()
+    env.finish()
+    T.eq("out of the order: not judged", Judged(env), "1001,1003,2002")
+    order.picks = { { id = 1002, n = 1, plan = { nodes = {} } } }
+    env.state()
+    T.eq("into it: judged alone", Judged(env), "1002")
+end)
+
+T.section("own prices and loading items of hidden recipes", function()
+    local env = load(3, 1)
+    local Hidden = env.addon.ProfitHidden
+    env.addon.ProfitPrices:SetYours(102, 400)
+    env.unknown[103], env.addon.db.global.profitItems = true, nil
+    local state = env.state()
+    env.finish()
+    T.eq("fixture: both count", state.head.yoursCount .. " " .. state.head.loading, "1 1")
+    Hide(env, 1002, 1003)
+    env.state()
+    T.eq("hidden: neither counts", state.head.yoursCount .. " " .. state.head.loading, "0 0")
+    Hidden:Show("tailoring", true)
+    env.state()
+    T.eq("shown: both again", state.head.yoursCount .. " " .. state.head.loading .. " " .. state.head.yours[1], "1 1 102")
+end)
+
+T.section("hidden ones not learned while Unlearned is off", function()
+    local env = load(2, 3)
+    Hide(env, 1002, 2001, 2002)
+    env.addon.ProfitHidden:Show("tailoring", true)
+    env.addon.db.profile.profit.unlearned = false
+    local state = env.state()
+    T.eq("they stay away", Judged(env), "1001,1002")
+    T.eq("and are counted", state.hidden.count .. " " .. state.hidden.toLearn .. " " .. state.hidden.away, "3 2 0")
+    env.addon.db.profile.profit.unlearned = true
+    state = env.state()
+    T.eq("with it on there is nothing to say", state.hidden.toLearn, 0)
+end)
+
+T.section("the report follows the tab", function()
+    local env = load(3, 2)
+    local function Head()
+        local book, how = env.addon.ProfitBook:Capture("tailoring")
+        local result, head = env.addon.Profit.Judgement("tailoring", book, how, { mode = "vendor", minLeave = 1000 })
+        return result, head
+    end
+    local _, head = Head()
+    T.eq("none hidden: nothing said", head.hidden, nil)
+    Hide(env, 1002, 2001)
+    local result
+    result, head = Head()
+    T.eq("left out", Ids(result) .. " " .. head.hidden, "1001,1003,2002 2")
+    T.eq("he still knows three", head.book.learned, 3)
+    env.addon.ProfitHidden:Show("tailoring", true)
+    result, head = Head()
+    T.eq("shown: all of them", Ids(result) .. " " .. tostring(head.hidden), "1001,1002,1003,2001,2002 nil")
+end)
+
+T.section("any order of hiding and showing gives the figures of a list without it", function()
+    local env = load()
+    local addon, Hidden = env.addon, env.addon.ProfitHidden
+    math.randomseed(20261225)
+    local R = math.random
+    local wrong, strays, shows, first = 0, 0, 0, nil
+    for world = 1, 400 do
+        env.list, env.data = {}, {}
+        for i = 1, R(4, 10) do
+            local reagents = {}
+            for r = 1, R(1, 3) do reagents[r] = { R(4) == 1 and 12000 + R(10) or 100 + R(8), R(1, 5) } end
+            env.put(Recipe(2000 + i, i == 1 or R(3) == 1, reagents), "INGAME")
+        end
+        for id = 100, 108 do env.price[id], env.unknown[id] = R(6) > 1 and R(20, 900) or nil, R(25) == 1 or nil end
+        for id = 12001, 12010 do env.price[id], env.sell[id] = R(3) == 1 and R(100, 5000) or nil, R(0, 4000) end
+        addon.db.global.profitBooks, addon.db.global.profitItems = {}, nil
+        for id in pairs(Hidden:Ids("tailoring")) do Hidden:Set("tailoring", id, false) end
+        Hidden:Show("tailoring", false)
+        addon.Profit:Invalidate()
+        env.cost = R(1, 4)
+        for _ = 1, 12 do
+            local what = R(5)
+            if what <= 2 then
+                Hidden:Set("tailoring", 2000 + R(10), R(3) > 1)
+            elseif what == 3 then
+                Hidden:Show("tailoring", not Hidden:Shown("tailoring"))
+                shows = shows + 1
+            elseif what == 4 then
+                addon.Profit:Continue(R(0, 6))
+            else
+                addon.Profit:Invalidate()
+            end
+            local away = Hidden:Shown("tailoring") and {} or Hidden:Ids("tailoring")
+            env.judged = {}
+            env.state()
+            for _, id in ipairs(env.judged) do if away[id] then strays = strays + 1 end end
+        end
+        env.cost = 0
+        env.finish()
+        Hidden:Show("tailoring", true)
+        local state = env.state()
+        env.finish()
+        local want = OneGo(env)
+        if Whole(state.result, state.head):gsub("\n[^\n]*$", "") ~= want:gsub("\n[^\n]*$", "") or state.pending then
+            wrong = wrong + 1
+            first = first or ("world " .. world .. "\n" .. Whole(state.result, state.head) .. "\n" .. want)
+        end
+    end
+    T.check("400 random worlds", wrong == 0, wrong .. " differ; the first: " .. tostring(first))
+    T.eq("no hidden one was judged while away", strays, 0)
+    T.check("fixture: shown and put away", shows > 500, shows)
+end)
+
 T.finish()

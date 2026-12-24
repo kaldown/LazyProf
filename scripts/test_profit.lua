@@ -54,7 +54,7 @@ local function Setup()
         "Modules/Recipes/Cooldowns.lua", "Modules/Guide/TrainerMemory.lua",
         "Modules/Profit/Book.lua", "Modules/Profit/Prices.lua", "Modules/Profit/Items.lua",
         "Modules/Profit/Engine.lua", "Modules/Profit/Plan.lua", "Modules/Profit/Unlearned.lua",
-        "Modules/Profit/Order.lua", "Modules/Profit/View.lua", "Modules/Profit/Report.lua", "Modules/Profit/Profit.lua",
+        "Modules/Profit/Order.lua", "Modules/Profit/Hidden.lua", "Modules/Profit/View.lua", "Modules/Profit/Report.lua", "Modules/Profit/Profit.lua",
     })
     addon.ClientFamily = "forever"
     addon.db.global = { characters = {}, vendorPrices = {} }

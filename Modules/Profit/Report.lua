@@ -17,6 +17,7 @@
 --          yours = { itemId, ... } (theirs; for the Profit tab), bagsOnly,
 --          unlearned = ProfitUnlearned.Resolve's counts | nil when switched off, skill = the
 --          character's in the profession | nil (for a recipe not learned),
+--          hidden = how many the player's hiding leaves out | nil for none,
 --          loading, cooldownCalls = { recipe, spell }, names(itemId) -> s,
 --          facts = { withOutput, several, range, cooldown,
 --                    cooldowns = { { name, by }, ... }, notItem, has10482,
@@ -164,6 +165,9 @@ local function HeadLines(result, head, out)
     if head.oldBooks and #head.oldBooks > 0 then
         out[#out + 1] = "  not used, read by another game or addon version: " .. table.concat(head.oldBooks, ", ") ..
             " - open their windows and run the command again"
+    end
+    if head.hidden then
+        out[#out + 1] = "hidden: " .. head.hidden .. " (left out here as on the Profit tab; Show hidden brings them back)"
     end
     local left = head.unlearned
     if left then

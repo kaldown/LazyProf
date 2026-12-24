@@ -348,6 +348,12 @@ T.section("never", function()
     T.eq("never: nothing after the name but the facts", lines[Index(lines, "Dear Thing") + 1], "== Book facts (to confirm in game) ==")
 end)
 
+T.section("hidden recipes", function()
+    T.eq("head: after the book", R.Lines(Result(), Head({ hidden = 3 }))[3],
+        "hidden: 3 (left out here as on the Profit tab; Show hidden brings them back)")
+    T.check("none: no word", not Contains(R.Lines(Result(), Head()), "hidden"))
+end)
+
 T.section("not learned", function()
     local counts = { listed = 490, taken = 251, specialization = 25, currency = 0, unproven = 77, notInData = 137 }
     local on = { profession = "leatherworking", unlearned = counts, skill = 275 }

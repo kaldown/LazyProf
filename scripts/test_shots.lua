@@ -24,7 +24,7 @@ local function setup(opts)
     if opts.profit then
         for _, f in ipairs({ "Modules/Profit/Report.lua", "Modules/Profit/Engine.lua", "Modules/Profit/Plan.lua",
             "Modules/Profit/Unlearned.lua",
-            "Modules/Profit/Items.lua", "Modules/Profit/Order.lua", "Modules/Profit/Profit.lua" }) do
+            "Modules/Profit/Items.lua", "Modules/Profit/Order.lua", "Modules/Profit/Hidden.lua", "Modules/Profit/Profit.lua" }) do
             files[#files + 1] = f
         end
     end
