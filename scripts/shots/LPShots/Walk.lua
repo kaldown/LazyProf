@@ -1461,13 +1461,59 @@ local function ProfitReport(self)
     Add(self, "")
 end
 
+local ROUNDS, SLICE_MS, MOST_SLICES = 3, 8, 1000
+
+-- How long the Profit tab takes to judge, a few rounds with the button "Unlearned" off and
+-- on: his own recipes in one go, then the others in slices as the window has them. Nothing
+-- is drawn meanwhile; the button is put back.
+local function JudgingTimes(self)
+    local addon, window = self.addon, self.window
+    local profit, settings = addon.Profit, addon.db.profile.profit
+    local clock, profKey = _G.debugprofilestop, window.ProfitProfession and window:ProfitProfession()
+    if not (clock and profKey and window.profitHead and type(settings) == "table") then return end
+    if not (profit and profit.TabState and profit.Continue and profit.Invalidate) then return end
+    local before = settings.unlearned
+    Add(self, "")
+    Add(self, "== judging times ==")
+    for _, on in ipairs({ false, true }) do
+        local first, rest, slices, longest = {}, {}, 0, 0
+        local ok, err = pcall(function()
+            settings.unlearned = on
+            for i = 1, ROUNDS do
+                profit:Invalidate()
+                local started = clock()
+                profit:TabState(profKey)
+                local judged = clock()
+                first[i], slices = string.format("%.0f", judged - started), 0
+                local from, done = judged, not on
+                while not done and slices < MOST_SLICES do
+                    done = profit:Continue(SLICE_MS)
+                    local now = clock()
+                    slices, longest, from = slices + 1, math.max(longest, now - from), now
+                end
+                rest[i] = string.format("%.0f", from - judged)
+            end
+        end)
+        if ok then
+            Add(self, "button " .. (on and "on" or "off") .. ": at once " .. table.concat(first, " ") .. " ms"
+                .. (on and string.format("; the others %s ms in %d slices, longest %.0f ms", table.concat(rest, " "),
+                    slices, longest) or ""))
+        else
+            Add(self, "failed: " .. tostring(err))
+        end
+    end
+    settings.unlearned = before
+    profit:Invalidate()
+    window:Refresh()
+end
+
 local function Finish(self, why)
     if not self.running then return end
     self.running = false
     self.waiting, self.shot = nil, nil
     local ok, err = pcall(Restore, self)
     if not ok then Add(self, "restore failed:", tostring(err)) end
-    if why then Add(self, "stopped: " .. why) else ProfitReport(self) end
+    if why then Add(self, "stopped: " .. why) else pcall(JudgingTimes, self) ProfitReport(self) end
     local taken, bad = 0, 0
     for _, shot in ipairs(self.run.shots) do
         taken = taken + 1

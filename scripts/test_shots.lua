@@ -1702,6 +1702,43 @@ T.section("the profit report is part of the walk's report", function()
     T.check("both functions are back after it", addon.ShowDiagnosticOutput == show and addon.Print == say)
 end)
 
+T.section("the time a judgement takes, with the button off and on", function()
+    local env = profitEnv(true)
+    local profit, settings = env.addon.Profit, env.addon.db.profile.profit
+    settings.unlearned = true
+    local clock, left = 0, 0
+    _G.debugprofilestop = function() return clock end
+    local tab = profit.TabState
+    profit.TabState = function(self, ...)
+        local state = tab(self, ...)
+        clock = clock + (settings.unlearned and 60 or 50)
+        left = settings.unlearned and 2 or 0
+        return state
+    end
+    profit.Continue = function()
+        if left == 0 then return true, false end
+        clock, left = clock + 9, left - 1
+        return left == 0, left == 0
+    end
+    env.window:Render()
+    local before = kept(env)
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local text = report(_G.LPShotsDB.run)
+    T.check("off", text:find("\n== judging times ==\nbutton off: at once 50 50 50 ms\n", 1, true) ~= nil, text)
+    T.check("on, with the slices", text:find("\nbutton on: at once 60 60 60 ms; the others 18 18 18 ms in 2 slices, longest 9 ms\n", 1, true) ~= nil, text)
+    T.eq("the button as it was", settings.unlearned, true)
+    T.eq("everything as before", kept(env), before)
+
+    profit.Continue = function() error("boom") end
+    env.walk:Start({})
+    T.check("an error: the walk ends", drive(env))
+    T.check("and says it", report(_G.LPShotsDB.run):find("== judging times ==\n", 1, true) ~= nil
+        and report(_G.LPShotsDB.run):find("\nfailed: ", 1, true) ~= nil)
+    T.eq("the button as it was after it", settings.unlearned, true)
+    _G.debugprofilestop = nil
+end)
+
 T.section("the reagents' scroll offset is put back", function()
     local env = profitEnv(true)
     local frame = env.window.profitPanel.list.frame

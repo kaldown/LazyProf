@@ -86,6 +86,10 @@ In this order; a view with nothing to show is skipped, and the report says so
 | `order-switch` | The order of two again, and one click on the last recipe's first Buy / Make switch, on the part not in use. The report says what the total listed before and after (`total before:`, `total after:`, with `(WRONG: the same)` when nothing changed) and whether the switch moved. Skipped when no material has a switch. |
 | `probe-panel` | The probe's own panel, after the walk. |
 
+After the last view the walk judges the Profit tab three times with the button "Unlearned" off and
+three times on (the game stands still for about a second) and writes the times under
+`== judging times ==`; the button is put back.
+
 After the last view the text of `/lp diag profit`, at the player's own settings, goes into the
 report under `== diag profit ==`: there is nothing to type or to paste.
 
