@@ -403,9 +403,30 @@ T.section("a slice ends with its time", function()
     env.cost, env.debugs = 3, {}
     env.state()
     T.eq("said at once", env.debugs[#env.debugs], "profit tab: judged 2 recipes in 6 ms")
+    local group = env.addon.ProfitEngine.Group
+    env.addon.ProfitEngine.Group = function(...)   -- (4 ms from here on)
+        env.clock = env.clock + 4
+        return group(...)
+    end
     env.finish(8)
     T.eq("and when all are done", env.debugs[#env.debugs],
-        "profit tab: judged 2 recipes in 6 ms, 30 more in 10 slices, longest 9 ms")
+        "profit tab: judged 2 recipes in 6 ms, 30 more in 10 slices, longest 9 ms, put together in 4 ms")
+    env.addon.ProfitEngine.Group = group
+end)
+
+T.section("a click that judges the last one says so too", function()
+    local env = load(2, 7)
+    env.cost = 3
+    local state = env.state()
+    env.addon.Profit:Continue(8)
+    env.addon.Profit:Continue(8)
+    T.eq("fixture: one is left", #env.judged .. " " .. tostring(state.pending), "8 true")
+    env.debugs = {}
+    env.state({ sel = 2007 })
+    T.check("all are judged", not state.pending)
+    T.eq("one line", table.concat(env.debugs, " / "),
+        "profit tab: judged 2 recipes in 6 ms, 7 more in 2 slices, longest 9 ms, put together in 0 ms")
+    T.eq("nothing goes on", tostring(env.addon.Profit:Continue(8)) .. " " .. #env.judged .. " " .. #env.debugs, "true 9 1")
 end)
 
 T.section("what ends a run", function()
@@ -413,6 +434,16 @@ T.section("what ends a run", function()
         { "something changed", function(env) env.addon.Profit:Invalidate() end },
         { "the button switched off", function(env) env.addon.db.profile.profit.unlearned = false end },
         { "another profession", function(env) env.line = "alchemy"; env.state(); env.judged = {}; env.state() end },
+        { "a profession without a book", function(env) env.addon.Profit:TabState("cooking") end, "noBook" },
+        { "a profession with an old book", function(env)
+            env.addon.db.global.profitBooks.cooking = { version = 0, build = "1", recipes = {} }
+            env.addon.Profit:TabState("cooking")
+        end, "oldBook" },
+        { "a notice", function(env)
+            env.addon.Pathfinder.Requirement = function() return "noAddon" end
+            env.state()
+            env.addon.Pathfinder.Requirement = function() return nil end
+        end },
         { "an item it waited for", function(env) env.addon.Profit:ItemArrived(131, true) end },
     }) do
         local env = load(2, 30)
@@ -427,6 +458,9 @@ T.section("what ends a run", function()
         local done, finished = env.addon.Profit:Continue(8)
         T.check(case[1] .. ": done, and nothing to draw", done == true and not finished)
         T.eq(case[1] .. ": nothing judged", #env.judged, 0)
+        if case[3] then
+            T.eq(case[1] .. ": fixture", env.addon.Profit:TabState("cooking").kind, case[3])
+        end
         env.line, env.cost = "tailoring", 0
         env.addon.Profit:Invalidate()
         local state = env.state()
@@ -437,6 +471,17 @@ T.section("what ends a run", function()
             return true
         end)())
     end
+end)
+
+T.section("back after a profession without a book: the run starts anew", function()
+    local env = load(2, 30)
+    env.state()
+    env.addon.Profit:Continue(0)
+    env.addon.Profit:TabState("cooking")
+    local state = env.state()
+    T.check("fixture: still to be judged", state.pending)
+    env.finish()
+    T.check("all of them, once it is done", not state.pending and Whole(state.result, state.head) == OneGo(env))
 end)
 
 T.section("switched off", function()

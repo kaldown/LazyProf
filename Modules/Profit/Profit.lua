@@ -687,8 +687,10 @@ end
 -- it arrives together and not one slice after the other. What the slices find is held back
 -- until the last one: the rows appear in one redraw. done: nothing is left to do here,
 -- because all are judged (then `finished`: the state is another one now, draw it) or because
--- an input changed (Invalidate, the button; whoever changed it draws again). An error ends
--- the run and is the state until an input changes.
+-- an input changed (Invalidate, the button; whoever changed it draws again), or because the
+-- state asked for last is no "ok" one (another profession without a usable book, a notice):
+-- the run is dropped then, and the way back judges anew. An error ends the run and is the
+-- state until an input changes.
 --   Until then the rows of the last whole result stand, if it was of the same profession and
 -- way of selling: with the figures they had, put where a new Min profit has them
 -- (ProfitEngine.Regroup), and the head goes on counting the own prices and loading items they
@@ -858,6 +860,19 @@ local function TakeOld(state, run)
     PutAsked(state.head, yours, loading)
 end
 
+-- Only with a clock: how long something took, as text.
+local function Ms(ms) return ms and string.format("%.0f", ms) or "?" end
+
+-- The run is over: the whole result, and what all of it took.
+local function EndRun(state, run)
+    local started = Clock()
+    PutWhole(state, run)
+    local stopped = Clock()
+    LazyProf:Debug("ui", string.format("profit tab: judged %d recipes in %s ms, %d more in %d slices, "
+        .. "longest %s ms, put together in %s ms", run.judged, Ms(state.ms), run.count, run.slices,
+        Ms(run.longest), Ms(started and stopped and stopped - started or nil)))
+end
+
 local function JudgeLater(run, id)
     run.left[id], run.leftCount = nil, run.leftCount - 1
     run.rows[#run.rows + 1] = LazyProf.ProfitEngine.JudgeOne(id, run.ctx)
@@ -873,7 +888,7 @@ local function BringUpToDate(state, run, ids)
         end
     end
     if not changed then return end
-    if run.leftCount == 0 then PutWhole(state, run) else PutPending(state, run) end
+    if run.leftCount == 0 then EndRun(state, run) else PutPending(state, run) end
 end
 
 local function StartRun(state, run)
@@ -892,17 +907,20 @@ local function StartRun(state, run)
     end
 end
 
--- Only with a clock: how long something took, as text.
-local function Ms(ms) return ms and string.format("%.0f", ms) or "?" end
+-- A state without figures: a run still going on is for nobody.
+local function NoFigures(state)
+    if kept and kept.run then kept = nil end
+    return state
+end
 
 local function State(profKey, opts)
     local notice = LazyProf.Pathfinder:Requirement({}, 0, 0)
     if notice == "selfFound" or notice == "noAddon" then
-        return { kind = "notice", key = notice }
+        return NoFigures({ kind = "notice", key = notice })
     end
     local book, how = TabBook(profKey)
-    if not book then return { kind = "noBook", profKey = profKey } end
-    if not LazyProf.ProfitBook:Current(book) then return { kind = "oldBook", profKey = profKey } end
+    if not book then return NoFigures({ kind = "noBook", profKey = profKey }) end
+    if not LazyProf.ProfitBook:Current(book) then return NoFigures({ kind = "oldBook", profKey = profKey }) end
 
     local key, needed = InputsKey(profKey, opts, book, how)
     if kept and kept.key == key and kept.order == OrderKey(needed, kept.recipes)
@@ -982,13 +1000,10 @@ function Profit:Continue(ms)
     local ok, done = pcall(Slice, run, ms)
     if ok and not done then return false, false end
     kept.run = nil
-    if ok then ok, done = pcall(PutWhole, state, run) end
+    if ok then ok, done = pcall(EndRun, state, run) end
     if not ok then
         kept.state = { kind = "error", message = tostring(done) }
-        return true, true
     end
-    LazyProf:Debug("ui", string.format("profit tab: judged %d recipes in %s ms, %d more in %d slices, longest %s ms",
-        run.judged, Ms(state.ms), run.count, run.slices, Ms(run.longest)))
     return true, true
 end
 
