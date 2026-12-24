@@ -609,6 +609,92 @@ T.section("not learned: there for the order alone", function()
     rows[LEGGINGS].orderOnly = nil   -- (the check of every world at the end reads it too)
 end)
 
+-- A state whose leggings and vest the player may have hidden, as Profit:TabState gives it.
+local function Hiding(ids, shown, toLearn, overrides)
+    local state, rows, ctx = World.state(overrides)
+    local hidden = { ids = {}, shown = shown == true, toLearn = toLearn or 0, list = {} }
+    for _, id in ipairs(ids) do
+        hidden.ids[id] = true
+        if not shown then hidden.list[#hidden.list + 1] = id end
+    end
+    hidden.count, hidden.away = #ids + hidden.toLearn, #hidden.list
+    state.hidden = hidden
+    return state, rows, ctx
+end
+
+T.section("hidden: the list", function()
+    local state, rows = Hiding({ LEGGINGS })
+    local list, first = V.List(state, {}, {})
+    T.eq("away: not there", Outline(list) .. " " .. first, "Wild Leather Vest " .. VEST)
+    T.check("away: the list has no place for it", not V.Listed(rows[LEGGINGS], state) and V.Listed(rows[VEST], state))
+    state = Hiding({ LEGGINGS }, true)
+    list = V.List(state, {}, {})
+    T.eq("shown: the figures and the place it always had", ListText(list), ListText(V.List(World.state(), {}, {})))
+    T.check("shown: the whole row is faded, only its own", list[1].alpha and list[1].alpha < 1 and not list[2].alpha,
+        tostring(list[1].alpha) .. " " .. tostring(list[2].alpha))
+    T.check("shown: a place in the list", V.Listed(rows[LEGGINGS], state))
+    T.eq("none hidden: no field more", tostring(V.List(Hiding({}), {}, {})[1].alpha), "nil")
+
+    T.eq("away: it does not leave the most either",
+        Outline(V.List(Hiding({ LEGGINGS }, false, 0, HisPrices(10000)), {}, {})):find("Leggings", 1, true), nil)
+    T.eq("away: nor is it without a price",
+        Outline(V.List(Hiding({ LEGGINGS }, false, 0, { prices = { [8153] = false } }), {}, {})),
+        "[1 without a price] closed")
+end)
+
+T.section("hidden: every recipe", function()
+    local state = Hiding({ LEGGINGS, VEST })
+    local list, first = V.List(state, {}, {})
+    T.eq("no row", #list .. " " .. tostring(first), "0 nil")
+    T.eq("what is said instead", V.StateRows(state, "Leatherworking")[1].text, "Every recipe here is hidden.")
+    state.pending = true
+    T.eq("not while some are to come", V.StateRows(state, "Leatherworking"), nil)
+    state = Hiding({ LEGGINGS }, false, 0, { prices = { [8153] = false } })
+    T.eq("one is left that cannot be judged", V.StateRows(state, "Leatherworking")[1].text, "No recipe can be judged.")
+end)
+
+T.section("hidden: a search", function()
+    local function Found(text, ids, shown) return Outline(V.List(Hiding(ids, shown), {}, { search = text })) end
+    T.eq("says there is one", Found("leggings", { LEGGINGS }), "[1 hidden recipe has this in its name.]")
+    T.eq("beside what it found", Found("wild", { LEGGINGS }), "Wild Leather Vest\n[1 hidden recipe has this in its name.]")
+    T.eq("two", Found("wild", { LEGGINGS, VEST }), "[2 hidden recipes have this in their name.]")
+    T.eq("none of them", Found("xyz", { LEGGINGS }), "[No recipe you know has this in its name.]")
+    T.eq("not without a search", Found(" ", { LEGGINGS }), "Wild Leather Vest")
+    T.eq("shown: found like any other", Found("leggings", { LEGGINGS }, true), "Wild Leather Leggings")
+end)
+
+T.section("hidden: not learned while those are switched off", function()
+    local BOTH = "Wild Leather Leggings\nWild Leather Vest"
+    T.eq("two", Outline(V.List(Hiding({}, true, 2), {}, {})),
+        BOTH .. "\n[2 hidden recipes are not learned: switch on Unlearned to see them.]")
+    T.eq("one", Outline(V.List(Hiding({}, true, 1), {}, {})),
+        BOTH .. "\n[1 hidden recipe is not learned: switch on Unlearned to see it.]")
+    T.eq("not while they are away", Outline(V.List(Hiding({}, false, 2), {}, {})), BOTH)
+    T.eq("not in a search", Outline(V.List(Hiding({}, true, 2), {}, { search = "vest" })), "Wild Leather Vest")
+end)
+
+T.section("hidden: the buttons", function()
+    local function Hide(ids, shown)
+        local state, rows, ctx = Hiding(ids, shown)
+        return V.Panel(state, rows[LEGGINGS], PanelUi(ctx)).hide
+    end
+    local hide = Hide({})
+    T.eq("Hide", hide.text .. " " .. tostring(hide.hidden) .. ": " .. TipText(hide.tooltip),
+        "Hide false: Take this recipe off the list. It is not worked out again until you press Show hidden.")
+    hide = Hide({ LEGGINGS }, true)
+    T.eq("Unhide", hide.text .. " " .. tostring(hide.hidden) .. ": " .. TipText(hide.tooltip),
+        "Unhide true: Put this recipe back into the list for good.")
+
+    T.eq("Show hidden: none, no button", V.HiddenButton(Hiding({})), nil)
+    T.eq("Show hidden: no state, no button", V.HiddenButton({ kind = "noBook" }), nil)
+    local function Button(...)
+        local b = V.HiddenButton(Hiding(...))
+        return tostring(b.on) .. " " .. b.tooltip
+    end
+    T.eq("Show hidden: one", Button({ VEST }), "false 1 recipe hidden.")
+    T.eq("Show hidden: more, on", Button({ LEGGINGS, VEST }, true, 1), "true 3 recipes hidden.")
+end)
+
 T.section("not learned: a maker", function()
     local function Notes(panel) return TipText({ unpack(panel.tooltip, 2) }) end
     local function Both(overrides, over)
@@ -1653,7 +1739,8 @@ T.section("list: no recipe asks for a price under today's, in every world above"
         end
         for id, row in pairs(byId) do
             local reaches = row.group ~= "unjudged" and row.leaves >= state.head.minLeave
-            if (listed[id] or false) ~= (reaches or row.group == "unjudged") then bad.hidden = bad.hidden + 1 end
+            local away = state.hidden and state.hidden.ids[id] and not state.hidden.shown
+            if (listed[id] or false) ~= (not away and (reaches or row.group == "unjudged")) then bad.hidden = bad.hidden + 1 end
             local panel = V.Panel(state, row, PanelUi(world.ctx, { n = 1 }))
             if panel.button.enabled and not reaches then bad.add = bad.add + 1 end
             if reaches then

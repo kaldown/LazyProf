@@ -1200,12 +1200,13 @@ local function CheckLayout(name, window)
     end
     local blocks = { { "sell", head.sell.frame }, { "min label", head.minLabel }, { "min box", head.minBox },
         { "unlearned", head.unlearned }, { "titles", head.titles }, { "list box", window.listBox }, { "panel", panel } }
+    if head.hidden.shown then blocks[#blocks + 1] = { "show hidden", head.hidden } end
     if head.sellLabel.shown then blocks[#blocks + 1] = { "sell label", head.sellLabel } end
     if head.perCraft.shown then blocks[#blocks + 1] = { "per craft", head.perCraft } end
     Apart(blocks, 0, 24, frame.width, frame.height)
     local parts = { { "icon", panel.icon }, { "name", panel.name }, { "craft", panel.craftLabel },
         { "stepper", panel.stepper }, { "reagent titles", panel.titles }, { "reagents", panel.list.frame },
-        { "button", panel.button } }
+        { "button", panel.button }, { "hide", panel.hide } }
     if panel.note.shown then parts[#parts + 1] = { "note", panel.note } end
     if panel.learn.frame.shown then parts[#parts + 1] = { "how to get it", panel.learn.frame } end
     for i, box in ipairs(panel.sums.boxes) do parts[#parts + 1] = { "box " .. i, box.frame } end
@@ -2412,6 +2413,152 @@ T.section("a craft that gains a skill point below the cap: one judgement", funct
     env.addon:ScheduleItemInfoRecalc()
     settle(env)
     T.eq("with the item-data recalculation on its way: one judgement", env.judges, 1)
+end)
+
+-- Hidden recipes ------------------------------------------------------------------------
+
+local function hiddenIds(env)
+    local ids = {}
+    for id in pairs(env.addon.ProfitHidden:Ids("tailoring")) do ids[#ids + 1] = id end
+    table.sort(ids)
+    return table.concat(ids, ",")
+end
+local function pressHide(env) env.ui.fire(env.window.profitPanel.hide, "OnClick", "LeftButton") end
+local function pressShowHidden(env) env.ui.fire(env.window.profitHead.hidden, "OnClick", "LeftButton") end
+local function hideText(window)
+    return window.profitPanel.hide.text .. " " .. tostring(window.profitHead.hidden.shown)
+end
+
+T.section("Hide takes the chosen recipe off the list", function()
+    local env, window = small({ LEGGINGS, VEST, COAT }, 0)
+    env.prices[9102] = Today(1)
+    env.addon.Profit:Invalidate()
+    window:Render()
+    local names = {}
+    for i, row in ipairs(window.list.rows) do names[i] = row.desc.text end
+    T.eq("fixture: three rows", #names, 3)
+    T.eq("nothing hidden: no button for them", hideText(window), "Hide false")
+    CheckLayout("with Hide", window)
+    env.ui.fire(window.profitPanel.hide, "OnEnter")
+    T.check("what it does", env.ui.tooltip:Text():find("Take this recipe off the list.", 1, true), env.ui.tooltip:Text())
+    env.ui.fire(window.profitPanel.hide, "OnLeave")
+
+    choose(env, names[2])
+    local judges = env.judges
+    pressHide(env)
+    T.eq("its row is gone", recipeNames(window), names[1] .. ", " .. names[3])
+    T.eq("the next one is chosen", selected(window) .. "=" .. window.profitPanel.name.text, names[3] .. "=" .. names[3])
+    T.check("the button for them is there, off", window.profitHead.hidden.shown and not window.profitHead.hidden.selected)
+    pressHide(env)
+    T.eq("the last row: the one before is chosen", selected(window) .. "/" .. recipeNames(window), names[1] .. "/" .. names[1])
+    pressHide(env)
+    T.eq("the only one: no recipe, no panel", recipeNames(window) .. " " .. tostring(window.profitPanel.shown),
+        "Every recipe here is hidden. false")
+    T.check("the way back stays", window.profitHead.hidden:IsVisible())
+    T.eq("nothing was judged for it", env.judges, judges)
+
+    pressShowHidden(env)
+    T.eq("shown: all as they stood", recipeNames(window), table.concat(names, ", "))
+    T.check("the button looks selected", window.profitHead.hidden.selected)
+    T.check("all rows faded", window.list.rows[1].alpha < 1 and window.list.rows[3].alpha < 1)
+    T.eq("one of them is chosen", selected(window), names[1])
+    T.eq("which can be put back", hideText(window), "Unhide true")
+    pressHide(env)
+    T.eq("put back: chosen still, no longer faded", selected(window) .. " " .. hideText(window) .. " " .. window.list.rows[1].alpha,
+        names[1] .. " Hide true 1")
+    pressShowHidden(env)
+    T.eq("away again", recipeNames(window), names[1])
+    env.addon.ProfitHidden:Show("tailoring", true)
+    window:Render()
+    choose(env, names[2])
+    pressHide(env)
+    choose(env, names[3])
+    pressHide(env)
+    T.eq("the last one put back: the button goes", hideText(window) .. " " .. hiddenIds(env), "Hide false ")
+    T.eq("and is off for the next one", env.addon.ProfitHidden:Shown("tailoring"), false)
+    T.eq("still nothing judged", env.judges, judges)
+end)
+
+T.section("Hide while hidden ones are shown", function()
+    local env, window = small({ LEGGINGS, VEST }, 0)
+    pressHide(env)
+    pressShowHidden(env)
+    choose(env, "Wild Leather Vest")
+    pressHide(env)
+    T.eq("the row stays, chosen", selected(window) .. " " .. hideText(window), "Wild Leather Vest Unhide true")
+    pressShowHidden(env)
+    T.eq("until they are switched off", recipeNames(window), "Every recipe here is hidden.")
+end)
+
+T.section("Show hidden switched off with a hidden one chosen", function()
+    local env, window = small({ LEGGINGS, VEST }, 0)
+    choose(env, "Wild Leather Leggings")
+    pressHide(env)
+    pressShowHidden(env)
+    choose(env, "Wild Leather Leggings")
+    env.addon.ProfitTab:OnPrice(window, 4304)
+    T.check("fixture: a price is being typed", window.profitPanel.list:EditingCell())
+    pressShowHidden(env)
+    T.eq("the first of the list is chosen", selected(window) .. " " .. window.profitPanel.name.text,
+        "Wild Leather Vest Wild Leather Vest")
+    T.check("the typing is dropped, no price taken", window.profitUi.editing == nil and #env.yours == 0)
+end)
+
+T.section("a hidden recipe and the shopping order", function()
+    local env, window = small({ LEGGINGS, VEST }, 0)
+    choose(env, "Wild Leather Leggings")
+    press(env)
+    T.eq("fixture: in the order", #order(env).picks, 1)
+    local n = order(env).picks[1].n
+    pressHide(env)
+    T.eq("off the list, another chosen", recipeNames(window) .. " " .. selected(window), "Wild Leather Vest Wild Leather Vest")
+    T.eq("the order has it as before", order(env).picks[1].id .. " " .. order(env).picks[1].n, LEGGINGS .. " " .. n)
+end)
+
+T.section("hiding right after Min profit was typed", function()
+    local env, window = small({ LEGGINGS, VEST }, 0)
+    choose(env, "Wild Leather Vest")
+    env.addon.ProfitTab:OnMinLeave(window, 4000)   -- the vest leaves less
+    pressHide(env)
+    T.eq("the recipe of the panel is the one hidden", hiddenIds(env), tostring(VEST))
+end)
+
+T.section("a hidden recipe not learned", function()
+    local env, window = withGrey(600)
+    choose(env, "Wild Leather Vest")
+    pressHide(env)
+    T.eq("off the list", recipeNames(window), "Wild Leather Leggings")
+    env.ui.fire(window.profitHead.unlearned, "OnClick", "LeftButton")
+    pressShowHidden(env)
+    T.eq("Unlearned off: a line says where it is", recipeNames(window),
+        "Wild Leather Leggings, 1 hidden recipe is not learned: switch on Unlearned to see it.")
+    env.ui.fire(window.profitHead.unlearned, "OnClick", "LeftButton")
+    T.check("on: there", recipeRow(window, "Wild Leather Vest"))
+    Learned()
+end)
+
+T.section("the room for Show hidden", function()
+    local env, window = small({ LEGGINGS, VEST }, 0)
+    local head = window.profitHead
+    pressHide(env)
+    local function At(width)
+        window.frame:SetSize(width, 660)
+        window:Render()
+        CheckLayout(width .. " wide", window)
+        return table.concat({ head.sellLabel.shown and "Sell to" or "-", head.minLabel.text,
+            head.perCraft.shown and "per craft" or "-", head.hidden.text }, ", ")
+    end
+    T.eq("wide: per craft alone gives way", At(640), "Sell to, Min profit, -, Show hidden")
+    T.eq("the smallest window: short words", At(460), "-, Min, -, Hidden")
+    T.check("both buttons show", head.hidden:IsVisible() and head.unlearned:IsVisible())
+    for width = 460, 640, 5 do At(width) end
+    env.ui.fire(head.hidden, "OnEnter")
+    T.check("how many", env.ui.tooltip:Text():find("1 recipe hidden.", 1, true), env.ui.tooltip:Text())
+    env.ui.fire(head.hidden, "OnLeave")
+    pressShowHidden(env)
+    choose(env, "Wild Leather Leggings")
+    pressHide(env)
+    T.eq("none hidden: the words as before", At(500) .. " " .. tostring(head.hidden.shown), "Sell to, Min profit, -, Show hidden false")
 end)
 
 T.finish()

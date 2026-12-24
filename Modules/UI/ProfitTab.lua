@@ -23,12 +23,13 @@
 --   ProfitTab:Hide(window)
 --   ProfitTab:WaitsFor(window, itemId) -> bool   does the panel lack this item's data?
 --
--- window.profitHead   .sell, .minBox, .unlearned (controls), .titles (the list's column
+-- window.profitHead   .sell, .minBox, .unlearned, .hidden (controls; the last one only while the
+--                     profession has a recipe he has hidden), .titles (the list's column
 --                     titles), .find (the search box, in the place of the names' title). In a
---                     narrow window .perCraft goes first, then .sellLabel: the button always fits
+--                     narrow window words go or get shorter (PlaceControls): the buttons always fit
 -- window.profitPanel  .icon, .name, .stepper, .learn (a row list: how to get what he has not
 --                     learned, between the name and the note), .note, .sums, .titles, .list,
---                     .button, and
+--                     .hide, .button, and
 --                     .data = what V.Panel gave for the last redraw (nil: no recipe)
 -- window.profitState, window.profitPrefs   the state and the choices last drawn
 -- window.profitPlace  .titlesTop, .listTop, .cap (the most the list may have), .height (what
@@ -88,6 +89,10 @@
 --   OnRow(window, id)            the list scrolls as far as the recipe needs to show
 --   OnUnlearned(window)          profile.profit.unlearned, the other way; off, a chosen recipe
 --                                he has not learned gives way to the first of the list
+--   OnHide(window)               ProfitHidden: hides the chosen recipe, or puts it back. A row
+--                                that goes leaves the choice to the next one
+--   OnShowHidden(window)         hidden recipes in the list or not, for the session. Only the
+--                                first showing judges, and only them
 --   OnFind(window, text)         at every key; the list goes to its top
 --   OnFold(window, name)         the opposite of what the fold shows, for the session
 --   OnPrice(window, itemId, desc)
@@ -127,6 +132,9 @@ local BOX_GAP = 12             -- between a label and a number box (its art reac
 local GROUP_GAP = 12           -- between "Sell to" with its buttons and "Min profit"
 local MODE_WIDTH = 58          -- a "Sell to" button
 local UNLEARNED_WIDTH = 74
+local HIDDEN_WIDTH, HIDDEN_WIDTH_SHORT = 86, 56   -- "Show hidden", "Hidden"
+local HIDE_WIDTH = 64
+local TIGHT_GAP = 6            -- between two toggles; in a narrow window between all groups
 local LIST_LEFT = 10           -- the window's list: its left, and its scroll bar's room
 local LIST_RIGHT = 34
 local LIST_BOX_INSET = 4       -- the window's list: its box reaches this far beyond it on every side
@@ -165,6 +173,7 @@ local TEXT = {
     find = "Find a recipe",
     unlearned = "Unlearned",
     unlearnedTip = "Show recipes you have not learned, in grey, with how to get them.",
+    hidden = "Show hidden", hiddenShort = "Hidden", minShort = "Min",
     zeroPrice = "a price must be more than 0c",
 }
 
@@ -334,9 +343,9 @@ local function ShowPanelTip(window, owner)
 end
 
 -- What the panel's button is for, right of the window; nothing for one that says it itself.
-local function ShowButtonTip(window, button)
+local function ShowButtonTip(window, button, key)
     local data = window.profitPanel.data
-    local lines = data and data.button.tooltip
+    local lines = data and data[key].tooltip
     if not lines then return end
     GameTooltip:SetOwner(button, "ANCHOR_NONE")
     GameTooltip:SetPoint("TOP", button, "TOP", 0, 0)
@@ -363,6 +372,8 @@ local function BuildHead(self, window)
     head.perCraft = Text(head, "body", TEXT.perCraft)
     head.unlearned = Widgets.CreateToggleButton(head, TEXT.unlearned, UNLEARNED_WIDTH, TEXT.unlearnedTip,
         function() self:OnUnlearned(window) end)
+    head.hidden = Widgets.CreateToggleButton(head, TEXT.hidden, HIDDEN_WIDTH, function() return head.hiddenTip end,
+        function() self:OnShowHidden(window) end)
     head.titles = Widgets.CreateColumnTitles(head, function(key) self:OnSort(window, key) end)
     head.find = Widgets.CreateSearchBox(head, "LazyProfProfitFind", TEXT.find, function(text) self:OnFind(window, text) end)
     head.find.frame:SetFrameLevel((head.titles:GetFrameLevel() or 1) + 5)   -- (it stands on a title's button)
@@ -406,8 +417,15 @@ local function BuildPanel(self, window)
         self:OnButton(window)
     end)
     panel.button:SetMotionScriptsWhileDisabled(true)
-    panel.button:SetScript("OnEnter", function(button) ShowButtonTip(window, button) end)
+    panel.button:SetScript("OnEnter", function(button) ShowButtonTip(window, button, "button") end)
     panel.button:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    panel.hide = Widgets.CreateQuietButton(panel, "", HIDE_WIDTH, 20)
+    panel.hide:SetScript("OnClick", function()
+        GameTooltip:Hide()
+        self:OnHide(window)
+    end)
+    panel.hide:SetScript("OnEnter", function(button) ShowButtonTip(window, button, "hide") end)
+    panel.hide:SetScript("OnLeave", function() GameTooltip:Hide() end)
     return panel
 end
 
@@ -446,14 +464,16 @@ end
 
 local function Searching(ui) return Trim(ui.search) ~= "" end
 
--- The chosen recipe's row, unless Min profit keeps it off the list. One in the order is
+-- The chosen recipe's row, unless he has hidden it or Min profit keeps it off the list. One in the order is
 -- shown all the same: its max prices are those it was added with (but for one judged for the
 -- order alone, which this tab does not list). So is one found by name,
 -- and one not learned while the others are still judged: clicked with an old figure in the
 -- list, it does not vanish under the mouse.
 local function Shown(state, ui, order)
     local row = RowById(state, ui.sel)
-    return row and not row.orderOnly and (View().Listed(row) or OrderedNumber(order, row.recipe.id) or Searching(ui)
+    local hidden = state.hidden
+    if row and hidden.ids[row.recipe.id] and not hidden.shown then return nil end
+    return row and not row.orderOnly and (View().Listed(row, state) or OrderedNumber(order, row.recipe.id) or Searching(ui)
         or state.pending and row.recipe.toLearn) and row or nil
 end
 
@@ -504,7 +524,7 @@ local function FillPanel(self, window, order)
     local data = View().Panel(state, row, ProfitTab.LearnInputs(window, window.profitUiKey, {
         -- (A recipe the order has goes by its ways there alone.)
         n = ui.n, ways = not ordered and ui.ways[ui.sel] or {}, order = order, priceOf = ProfitTab.PriceReader(),
-        found = not View().Listed(row),
+        found = not View().Listed(row, state),
         houseKey = LazyProf.ProfitPrices:HouseKey(), icon = Icon, recipeOf = View().RecipeReader(state),
         onWay = function(itemId, way) self:OnWay(window, itemId, way) end,
         onPrice = function(itemId, desc) self:OnPrice(window, itemId, desc) end,
@@ -529,6 +549,7 @@ local function FillPanel(self, window, order)
     panel.titles:Set(data.titles, data.titlesSorted)
     LazyProf.Widgets.SetButton(panel.button, data.button.text)
     panel.button:SetEnabled(data.button.enabled and true or false)
+    panel.hide:SetText(data.hide.text)
 end
 
 function ProfitTab:Rows(window, profKey, again)
@@ -553,6 +574,14 @@ function ProfitTab:Rows(window, profKey, again)
     head.sell:SetSelected(prefs.mode)
     head.minBox:SetCopper(settings.minLeave or 0)
     LazyProf.Widgets.SetQuietSelected(head.unlearned, settings.unlearned)
+    local hidden = V.HiddenButton(state)
+    head.hidden:SetShown(hidden ~= nil)
+    if hidden then
+        head.hiddenTip = hidden.tooltip
+        LazyProf.Widgets.SetQuietSelected(head.hidden, hidden.on)
+    else
+        LazyProf.ProfitHidden:Show(profKey, false)   -- (else the next one he hides would stay in the list)
+    end
     local columns, sorted, direction = V.Columns(state.head.mode or prefs.mode, prefs.sort, prefs.reversed)
     if head.find:GetText() ~= (ui.search or "") then head.find:SetText(ui.search) end   -- (another profession's)
     columns[1].text, columns[1].sub = "", nil   -- (the search box stands there)
@@ -729,6 +758,7 @@ local function LayoutPanel(self, window, panelTop, most)
 
     panel.button:ClearAllPoints()
     panel.button:SetPoint("RIGHT", panel, "TOPRIGHT", -PAD, -(top + BUTTON_ROW / 2))
+    PlaceAt(panel.hide, panel, PAD, top + BUTTON_ROW / 2, 0)
     top = top + BUTTON_ROW + PART_GAP
 
     panel:ClearAllPoints()
@@ -748,21 +778,47 @@ local function PlacePanel(self, window)
     LayoutPanel(self, window, top, window.frame:GetHeight() - PANEL_BOTTOM - top)
 end
 
-function ProfitTab:Layout(window, top, centre)
-    local head = window.profitHead
-    local function Wide(fs) return math.ceil(LazyProf.Widgets.OneLineWidth(fs)) + LABEL_GAP end
-    local spare = window.frame:GetWidth() - 2 * MARGIN - Wide(head.sellLabel) - 2 * MODE_WIDTH - GROUP_GAP
-        - math.ceil(LazyProf.Widgets.OneLineWidth(head.minLabel)) - BOX_GAP - head.minBox:GetWidth() - GROUP_GAP
-        - UNLEARNED_WIDTH
-    head.sellLabel:SetShown(spare >= 0)
-    head.perCraft:SetShown(spare >= Wide(head.perCraft))
+-- The line of controls. What does not fit goes in this order: "per craft", "Sell to", the long
+-- word on the button for hidden recipes (only there with one), "profit" of "Min profit", and
+-- last the wide gaps.
+local function PlaceControls(window, centre)
+    local head, Widgets = window.profitHead, LazyProf.Widgets
+    local function Wide(fs) return math.ceil(Widgets.OneLineWidth(fs)) end
+    local hidden = head.hidden:IsShown()
+    local function Words(short)
+        head.minLabel:SetText(short and TEXT.minShort or TEXT.minProfit)
+        return Wide(head.minLabel)
+    end
+    local gap, minWide, hiddenWide = GROUP_GAP, Words(false), hidden and HIDDEN_WIDTH + TIGHT_GAP or 0
+    local function Spare()
+        return window.frame:GetWidth() - 2 * MARGIN - 2 * MODE_WIDTH - gap - minWide - BOX_GAP
+            - head.minBox:GetWidth() - gap - UNLEARNED_WIDTH - hiddenWide
+    end
+    local sellTo = Wide(head.sellLabel) + LABEL_GAP
+    head.sellLabel:SetShown(Spare() >= sellTo)
+    head.perCraft:SetShown(Spare() >= sellTo + Wide(head.perCraft) + LABEL_GAP)
+    local shortHidden = hidden and Spare() < 0
+    if shortHidden then hiddenWide = HIDDEN_WIDTH_SHORT + TIGHT_GAP end
+    if hidden and Spare() < 0 then minWide = Words(true) end
+    if hidden and Spare() < 0 then gap = TIGHT_GAP end
+
     local x = MARGIN
     if head.sellLabel:IsShown() then x = PlaceText(head.sellLabel, head, x, centre) + LABEL_GAP end
-    x = PlaceAt(head.sell.frame, head, x, centre, 2 * MODE_WIDTH) + GROUP_GAP
+    x = PlaceAt(head.sell.frame, head, x, centre, 2 * MODE_WIDTH) + gap
     x = PlaceText(head.minLabel, head, x, centre) + BOX_GAP
     x = PlaceAt(head.minBox, head, x, centre, head.minBox:GetWidth())
     if head.perCraft:IsShown() then x = PlaceText(head.perCraft, head, x + LABEL_GAP, centre) end
-    PlaceAt(head.unlearned, head, x + GROUP_GAP, centre, UNLEARNED_WIDTH)
+    x = PlaceAt(head.unlearned, head, x + gap, centre, UNLEARNED_WIDTH)
+    if hidden then
+        head.hidden:SetText(shortHidden and TEXT.hiddenShort or TEXT.hidden)
+        head.hidden:SetWidth(shortHidden and HIDDEN_WIDTH_SHORT or HIDDEN_WIDTH)
+        PlaceAt(head.hidden, head, x + TIGHT_GAP, centre, 0)
+    end
+end
+
+function ProfitTab:Layout(window, top, centre)
+    local head = window.profitHead
+    PlaceControls(window, centre)
     head:Show()
 
     local place = window.profitPlace or {}
@@ -859,6 +915,40 @@ function ProfitTab:OnUnlearned(window)
     settings.unlearned = not settings.unlearned
     local row = not settings.unlearned and state and RowById(state, ui.sel)
     if row and row.recipe.toLearn then ui.sel = nil end
+    Redraw(window)
+end
+
+-- The recipe that takes the place of `id` when its row goes: the next one drawn, else the one
+-- before; nil when the list has no other or does not draw it.
+local function Beside(window, id)
+    local before, found
+    for _, row in ipairs(window.list.rows) do
+        local other = row.desc.recipeId
+        if found and other then return other end
+        if other == id then found = true elseif other then before = other end
+    end
+    return found and before or nil
+end
+
+function ProfitTab:OnHide(window)
+    local ui, profKey, Hidden = self:Ui(window), window.profitUiKey, LazyProf.ProfitHidden
+    local data = window.profitPanel.data
+    if not data then return end
+    DropPriceError(window)
+    local hide = not data.hide.hidden
+    Hidden:Set(profKey, data.id, hide)
+    if hide and not Hidden:Shown(profKey) then
+        Choose(ui, Beside(window, data.id), LazyProf.ProfitOrder:Get(profKey))
+    end
+    Redraw(window)
+    ShowChosen(window)
+end
+
+function ProfitTab:OnShowHidden(window)
+    local profKey, Hidden = window.profitUiKey, LazyProf.ProfitHidden
+    DropEditing(self:Ui(window))
+    DropPriceError(window)
+    Hidden:Show(profKey, not Hidden:Shown(profKey))
     Redraw(window)
 end
 

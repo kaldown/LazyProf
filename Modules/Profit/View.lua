@@ -55,6 +55,10 @@
 --       recipes not learned are still to be judged and none is drawn yet, note = "pending";
 --       afterwards, and not in a search, note = "leftOut", how many nothing confirms. While
 --       state.pending neither "none" nor "notFound" is said, for either could be untrue.
+--       A recipe the player has hidden (state.hidden) is not drawn, whatever its row says;
+--       while hidden ones are shown it stands where its figures put it, the row faded (alpha),
+--       and a line (note = "hiddenToLearn") says how many more there would be with recipes not
+--       learned switched on. A search only says how many it finds (note = "hiddenFound").
 --       firstId: the first recipe drawn, nil when none is.
 --       With a search of more than spaces: of all recipes only those whose name has it: what
 --       leaves Min profit, then under a line (note = "under") what does not, in the same
@@ -62,7 +66,8 @@
 --       word on what leaves most. None at all: one line (note = "notFound").
 --   V.Matches(row, text) -> bool    is the text in the recipe's name? Upper and lower case are
 --       the same, spaces at its ends do not count, no text is in every name
---   V.Listed(row) -> bool     whether the list has a place for a judged row (above)
+--   V.Listed(row, state) -> bool     whether the list has a place for a judged row (above)
+--   V.HiddenButton(state) -> { on, tooltip } | nil   the button that shows the hidden ones
 --   V.ScanText(scan) -> "21 Dec 23:50" | "21 Dec" | "TSM" | "no scan"   (head.scan)
 --   V.DayText(now, ageDays) -> "21 Dec"              local time
 --   V.Notes(row, sum, plan, n, ctx) -> { text, ... } what to know, the most pressing first
@@ -234,6 +239,14 @@ local function Line(text, color)
     return { kind = "line", height = 26, text = text, color = color or GREY, wrap = true }
 end
 
+-- The player's hiding (state.hidden, Profit:TabState's): is this recipe hidden, and is it
+-- away for that, because hidden ones are not shown?
+local function IsHidden(state, row)
+    local hidden = state and state.hidden
+    return hidden ~= nil and hidden.ids[row.recipe.id] == true
+end
+local function IsAway(state, row) return IsHidden(state, row) and not state.hidden.shown end
+
 function V.StateRows(state, profName)
     local kind = state.kind
     if kind == "noBook" or kind == "oldBook" then
@@ -255,11 +268,17 @@ function V.StateRows(state, profName)
         rows[#rows + 1] = Line(loading == 1 and "1 item is still loading; its recipes follow." or
             (loading .. " items are still loading; their recipes follow."), GREY)
     end
-    local judged = false
+    local judged, any = false, false
     for _, row in ipairs(state.result and state.result.rows or {}) do
-        if row.group ~= "unjudged" and not row.orderOnly then judged = true; break end
+        if not row.orderOnly and not IsAway(state, row) then
+            any = true
+            if row.group ~= "unjudged" then judged = true; break end
+        end
     end
-    if not judged and loading == 0 and not state.pending then rows[#rows + 1] = Line("No recipe can be judged.") end
+    if not judged and loading == 0 and not state.pending then
+        local allHidden = not any and state.hidden and state.hidden.away > 0
+        rows[#rows + 1] = Line(allHidden and "Every recipe here is hidden." or "No recipe can be judged.")
+    end
     if #rows == 0 then return nil, true end
     return rows, true
 end
@@ -267,6 +286,7 @@ end
 local GOLD = { 1, 0.82, 0 }
 local DIM_GOLD = { 0.62, 0.52, 0.14 }   -- the max of what is made, not bought (a guess until a screenshot)
 local MOST_CRAFTS = 9999
+local HIDDEN_ALPHA = 0.5       -- a hidden recipe's row while hidden ones are shown (a guess until a screenshot)
 local MONTHS = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
 
 local function Plans() return LazyProf.ProfitPlan end
@@ -709,8 +729,8 @@ function V.Matches(row, text)
     return text == "" or RecipeName(row.recipe):lower():find(text:lower(), 1, true) ~= nil
 end
 
-function V.Listed(row)
-    return not row.orderOnly and (row.group == "earns" or row.group == "unjudged")
+function V.Listed(row, state)
+    return not row.orderOnly and not IsAway(state, row) and (row.group == "earns" or row.group == "unjudged")
 end
 
 -- The rows drawn, each part in its order, and the one that leaves most of those that leave
@@ -719,8 +739,8 @@ local function Sections(state, sort, direction, mode, search)
     local top, unjudged, under, best = {}, {}, {}, nil
     local more = InOrderOf("profit", "down")
     for _, row in ipairs(state.result and state.result.rows or {}) do
-        if row.orderOnly or not V.Matches(row, search) then
-            -- (there for the order, or not asked for)
+        if row.orderOnly or IsAway(state, row) or not V.Matches(row, search) then
+            -- (there for the order, hidden, or not asked for)
         elseif row.group == "earns" then
             top[#top + 1] = row
         elseif row.group == "unjudged" then
@@ -734,6 +754,22 @@ local function Sections(state, sort, direction, mode, search)
     table.sort(under, InOrderOf(sort, direction, mode))
     table.sort(unjudged, ByName)
     return top, unjudged, best, under
+end
+
+-- How many of the hidden recipes that are away have the search text in their name.
+local function HiddenMatches(state, search)
+    local recipes, n = state.result and state.result.recipes or {}, 0
+    for _, id in ipairs(state.hidden and state.hidden.list or {}) do
+        if recipes[id] and V.Matches({ recipe = recipes[id] }, search) then n = n + 1 end
+    end
+    return n
+end
+
+-- "Show hidden": nil while the profession has no hidden recipe.
+function V.HiddenButton(state)
+    local hidden = state.hidden
+    if not hidden or hidden.count == 0 then return nil end
+    return { on = hidden.shown, tooltip = Plural(hidden.count, "recipe", "recipes") .. " hidden." }
 end
 
 local function SureColor(copper, wanted)
@@ -803,7 +839,7 @@ function V.List(state, prefs, ui)
         if toLearn then tooltip = function() return UnlearnedLines(row.recipe, notes, learnUi) end end
         out[#out + 1] = {
             kind = "entry", recipeId = id, itemId = output, text = RecipeName(row.recipe),
-            color = toLearn and V.UNLEARNED or nil,
+            color = toLearn and V.UNLEARNED or nil, alpha = IsHidden(state, row) and HIDDEN_ALPHA or nil,
             icon = output and ui.icon and ui.icon(output) or nil,
             mark = mark, suffix = ordered[id] and "x" .. ordered[id] or nil,
             cells = MoneyCells(row, mode, Z), selected = ui.sel == id,
@@ -819,8 +855,9 @@ function V.List(state, prefs, ui)
         out[#out + 1] = line
         return line
     end
+    local hiddenMatches = searching and HiddenMatches(state, ui.search) or 0
     if searching and #top + #unjudged + #under == 0 then
-        if not state.pending then
+        if not state.pending and hiddenMatches == 0 then
             Note("notFound", "No recipe" .. (head.unlearned and "" or " you know") .. " has this in its name.")
         end
     elseif #top == 0 and not searching and best and (head.loading or 0) == 0 and not state.pending then
@@ -848,11 +885,20 @@ function V.List(state, prefs, ui)
             onClick = function() if ui.onFold then ui.onFold("unjudged") end end }
         if open then for _, row in ipairs(unjudged) do Recipe(row) end end
     end
+    if hiddenMatches > 0 then
+        Note("hiddenFound", hiddenMatches == 1 and "1 hidden recipe has this in its name."
+            or hiddenMatches .. " hidden recipes have this in their name.")
+    end
     local yours = head.yoursCount or 0
     if yours > 0 then
         out[#out + 1] = { kind = "line", height = 22, note = "yours", color = GREY,
             text = Plural(yours, "price of your own counts", "prices of your own count"),
             action = { text = "Clear", onClick = function() if ui.onClearPrices then ui.onClearPrices(head.yours) end end } }
+    end
+    local toLearn = not searching and state.hidden and state.hidden.shown and state.hidden.toLearn or 0
+    if toLearn > 0 then
+        Note("hiddenToLearn", toLearn == 1 and "1 hidden recipe is not learned: switch on Unlearned to see it."
+            or toLearn .. " hidden recipes are not learned: switch on Unlearned to see them.")
     end
     local unproven = head.unlearned and head.unlearned.unproven or 0
     if state.pending then
@@ -923,6 +969,8 @@ local RESELL = {   -- by the way the tab sells: the button and its hover
         .. "Press to count it as sold at auction, with new max prices." },
 }
 local SWITCH_TIP = "Buy it ready, or make it from the reagents listed under it."
+local HIDE_TIP = "Take this recipe off the list. It is not worked out again until you press Show hidden."
+local UNHIDE_TIP = "Put this recipe back into the list for good."
 local TOO_DEAR_TIP = "Above its max price: too dear now."
 
 function V.ReagentColumns(scan, inOrder)
@@ -1704,6 +1752,9 @@ function V.Panel(state, row, ui)
     end
 
     local notes = CollectNotes(row, sum, plan, n, ctx)
+    local isHidden = IsHidden(state, row)
+    local hide = { text = isHidden and "Unhide" or "Hide", hidden = isHidden,
+        tooltip = { { isHidden and UNHIDE_TIP or HIDE_TIP } } }
     local titles, sorted = V.ReagentColumns(head.scan)
     if ctx.noMax and sum then sum.atMax = nil end
     local output = row.recipe.output
@@ -1715,6 +1766,7 @@ function V.Panel(state, row, ui)
         n = n, step = step, mode = mode, inOrder = inOrder,
         cost = V.Boxes(sum, toVendor and "vendor" or "auction", nil, n * (head.minLeave or 0), true,
             mode == "auction" and V.Listing(row) or nil),
-        titles = titles, titlesSorted = sorted, rows = rows, button = button, plan = live, ways = ways, sum = sum,
+        titles = titles, titlesSorted = sorted, rows = rows, button = button, hide = hide, plan = live, ways = ways,
+        sum = sum,
     }
 end

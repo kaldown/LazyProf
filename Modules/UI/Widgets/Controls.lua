@@ -12,7 +12,8 @@
 --   Widgets.CreateResizeGrip(frame, onDone)
 --   Widgets.CreateButtonGroup(parent, options, onSelect)   options: { text, value, width, tooltip }
 --   Widgets.CreateToggleButton(parent, text, width, tooltip, onClick)   a quiet button; the
---                             caller says whether it is on (Widgets.SetQuietSelected)
+--                             caller says whether it is on (Widgets.SetQuietSelected).
+--                             tooltip: text, or a function that gives it at the hover
 --   Widgets.CreateNumericInput(parent, name, width, maxLetters, onCommit)
 --   Widgets.CreateAmountInput(parent, name, width, onCommit)   any text, e.g. "1g 50s"
 --   Widgets.CreateMoneyInput(parent, onChange)   gold, silver and copper in a box each
@@ -180,7 +181,7 @@ function Widgets.CreateToggleButton(parent, text, width, tooltip, onClick)
         Sound(button.selected and "IG_MAINMENU_OPTION_CHECKBOX_OFF" or "IG_MAINMENU_OPTION_CHECKBOX_ON")
         onClick()
     end)
-    button:SetScript("OnEnter", function(self) ShowTextTooltip(self, text, tooltip) end)
+    button:SetScript("OnEnter", function(self) ShowTextTooltip(self, text, type(tooltip) == "function" and tooltip() or tooltip) end)
     button:SetScript("OnLeave", function() GameTooltip:Hide() end)
     return button
 end
