@@ -40,9 +40,9 @@
 -- the window has, its reagents scroll. The cap goes by the window alone, and the panel keeps
 -- the room of the note and of the tallest sums whether it has them or not. So the panel's top
 -- moves only when the list's rows change, and a reagent's row stays under the mouse: neither
--- another recipe nor OnCount nor OnWay (which leave the list alone) moves the panel. (One
--- exception: the first switch to Make of a reagent whose maker he has not learned puts a line
--- into the block on how to get it, and what stands under that moves down, once.)
+-- another recipe nor OnCount nor OnWay (which leave the list alone) moves the panel.
+-- (Except: a switch that makes the block on how to get it longer, by a maker to learn or by
+-- the payback, moves what stands under it down, once.)
 -- While recipes not learned are still to be judged (state.pending) the list keeps the height
 -- it had, at a profession's first drawing the cap; the redraw with all of them goes by the
 -- rows again.

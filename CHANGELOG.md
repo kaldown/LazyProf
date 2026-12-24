@@ -8,13 +8,14 @@ All notable changes to LazyProf will be documented in this file.
 
 ### Added
 
-- The Profit tab also lists the recipes you have not learned that are confirmed to exist on WoW Forever, with grey names, judged as if you knew them: they are sorted and filtered like your own. Choose one to see how to get it (a trainer and fee, a vendor, the auction house, a drop or quest) and after how many crafts it is paid back.
+- The Profit tab also lists the recipes you have not learned that are confirmed to exist on WoW Forever, with grey names, judged as if you knew them: they are sorted and filtered like your own. Choose one to see how to get it (a trainer and fee, a vendor, a reputation, the auction house, a drop or quest) and after how many crafts it is paid back.
 - A button "Unlearned" on the Profit tab turns them off. It is on at first and the choice is kept. With it off, nothing is worked out for them.
 - Where a reagent is made with a recipe you have not learned, the recipe says so. In the shopping order it says "Learn first: ..." with how to get it, and the cost to learn is noted under the cost ("plus learning"), not added to the sums.
 - `/lp diag profit` names such recipes, says what confirms them and how to get them, and counts those left out.
 
 ### Changed
 
+- WoW Forever recipe data brought up to game build 1.60.1.71542 (CraftLib v0.15.0): reagent counts that changed in the game are corrected, new recipes are added, and every recipe says how well its source is confirmed.
 - "Suggest unlearned recipes" in the options is for the leveling plan only; the Profit tab has its own button. "Include recipes bought with currency" counts for both.
 
 ## [0.16.0] - 2026-12-23
