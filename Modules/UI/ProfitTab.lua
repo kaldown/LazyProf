@@ -40,7 +40,9 @@
 -- the window has, its reagents scroll. The cap goes by the window alone, and the panel keeps
 -- the room of the note and of the tallest sums whether it has them or not. So the panel's top
 -- moves only when the list's rows change, and a reagent's row stays under the mouse: neither
--- another recipe nor OnCount nor OnWay (which leave the list alone) moves the panel.
+-- another recipe nor OnCount nor OnWay (which leave the list alone) moves the panel. (One
+-- exception: the first switch to Make of a reagent whose maker he has not learned puts a line
+-- into the block on how to get it, and what stands under that moves down, once.)
 -- While recipes not learned are still to be judged (state.pending) the list keeps the height
 -- it had, at a profession's first drawing the cap; the redraw with all of them goes by the
 -- rows again.
@@ -51,7 +53,8 @@
 -- own place goes by them where a name is cut) and how far they are scrolled, both until
 -- another recipe is chosen (panel.held). Only a table that fits once it is shorter goes to
 -- its top. The room of the block is held with them, for a switch can take the line on a maker
--- to learn away and bring it back; learning the recipe itself ends that.
+-- to learn away and bring it back. All of it ends when the recipe, or a maker its plan can
+-- use, is learned (or no longer shown: "Unlearned" switched off).
 --
 -- window.profitUis[profKey] is the session's state of a profession, never saved;
 -- window.profitUi is the one shown (its key: window.profitUiKey):
@@ -73,8 +76,9 @@
 --   priceError   { itemId, text } of a refused price: a red line under the item until the
 --            next click or edit in the tab
 --
--- What a click does. Only the first three and OnUnlearned have the recipes judged again (Profit:TabState
--- sees that its inputs changed), nothing here plans a leveling path:
+-- What a click does. OnMode, OnMinLeave, CommitPrice, OnClearPrices and OnUnlearned have the
+-- recipes judged again (Profit:TabState sees that its inputs changed), OnRow at most the one
+-- chosen; nothing here plans a leveling path:
 --   OnMode(window, mode)         profile.profit.mode
 --   OnMinLeave(window, copper)   profile.profit.minLeave (0 allowed), saved at every key; the
 --                                recipes are judged when the typing rests (TYPING_REST), or
@@ -460,6 +464,30 @@ local function Choose(ui, id, order)
     ui.priceError = nil
 end
 
+-- The recipes he has not learned among the chosen one and all the makers its plans can use,
+-- whatever the ways: [id] = true.
+local function ToLearn(window)
+    local data = window.profitPanel.data
+    local ids = {}
+    if not data then return ids end
+    local recipes = window.profitState.result.recipes
+    local function Note(id) if recipes[id] and recipes[id].toLearn then ids[id] = true end end
+    local pick = LazyProf.ProfitOrder:Find(window.profitUiKey, data.id)
+    Note(data.id)
+    for _, plan in pairs({ now = data.plan, saved = pick and pick.plan }) do
+        for id in pairs(LazyProf.ProfitPlan.MakerIds(plan)) do Note(id) end
+    end
+    return ids
+end
+
+-- Whether one of what the panel holds the room for has been learned.
+local function Learned(held, recipes)
+    for id in pairs(held.toLearn) do
+        if not (recipes[id] and recipes[id].toLearn) then return true end
+    end
+    return false
+end
+
 -- Put the chosen recipe into the panel: its number, its way or the order changed. Judges
 -- nothing. PlacePanel places it and draws its reagents.
 local function FillPanel(self, window, order)
@@ -488,7 +516,7 @@ local function FillPanel(self, window, order)
     local another = panel.shownFor ~= shownFor
     panel.shownFor, panel.data = shownFor, data
     panel.toTop = panel.toTop or another
-    if another or panel.held and panel.held.color ~= data.nameColor then panel.held = nil end
+    if another or panel.held and Learned(panel.held, state.result.recipes) then panel.held = nil end
 
     panel.icon:SetTexture(data.icon or QUESTION_ICON)
     panel.name:SetText(data.name)
@@ -912,7 +940,7 @@ function ProfitTab:OnWay(window, itemId, way)
     local panel = window.profitPanel
     DropPriceError(window)
     panel.held = { widths = panel.list.columnWidths.order, most = panel.most,
-        learn = panel.learnRoom or 0, color = panel.data and panel.data.nameColor }
+        learn = panel.learnRoom or 0, toLearn = ToLearn(window) }
     if O:Find(profKey, ui.sel) then
         O:SetWay(profKey, ui.sel, itemId, way)
         ui.ways[ui.sel] = nil     -- the choice made last holds
