@@ -992,7 +992,8 @@ SCENES[#SCENES + 1] = { name = "profit-unlearned", setup = UnlearnedBase, late =
     return false, NO_GREY
 end }
 -- The hidden recipes shown, the first of them chosen. A player who has none hidden gets the
--- chosen one hidden for this view.
+-- chosen one hidden for this view. Those he has not learned need his button "Unlearned" on,
+-- those under his Min profit a list without one (Base and Restore put both back).
 SCENES[#SCENES + 1] = { name = "profit-hidden", setup = function(self)
     if not ProfitBase(self) then return false end
     local window, addon = self.window, self.addon
@@ -1002,11 +1003,25 @@ SCENES[#SCENES + 1] = { name = "profit-hidden", setup = function(self)
     self.hiddenAside = { key = key, recipes = addon.CharStore:Profession(key).hiddenRecipes, shown = Hidden:Shown(key) }
     if not head.hidden:IsShown() then RunScript(panel.hide, "OnClick", "LeftButton") end
     if not Hidden:Shown(key) then RunScript(head.hidden, "OnClick", "LeftButton") end
+    local hidden, profit = window.profitState and window.profitState.hidden, addon.db.profile.profit
+    if hidden and hidden.count > 0 and hidden.toLearn == hidden.count and not profit.unlearned
+            and addon.ProfitTab.OnUnlearned then
+        addon.ProfitTab:OnUnlearned(window)
+    end
     return true
 end, late = function(self)
-    for _, row in ipairs(EntryRows(self.window)) do
-        if IsFaded(row) then return RunScript(row, "OnClick", "LeftButton") end
+    local window, profit = self.window, self.addon.db.profile.profit
+    local function Choose()
+        for _, row in ipairs(EntryRows(window)) do
+            if IsFaded(row) then return RunScript(row, "OnClick", "LeftButton") end
+        end
     end
+    if Choose() then return true end
+    if type(profit) == "table" then
+        profit.minLeave = 0
+        window:RenderTab()
+    end
+    if Choose() then return true end
     return false, "no hidden recipe in the list"
 end }
 -- Where the Profit tab does not exist (another client) these scenes leave no

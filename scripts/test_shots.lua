@@ -1236,6 +1236,20 @@ T.section("recipes not learned: a grey one on the Profit tab and in the walk's o
     T.eq("nothing else was written", others(writes), "")
 end) end)
 
+T.section("hidden recipes he has not learned, Unlearned off, Min profit above them", function() withGrey(function()
+    local env = greyEnv()
+    env.addon.ProfitHidden:Set("tailoring", 10544, true)
+    env.addon.db.profile.profit.minLeave = 9000000
+    env.window:Render()
+    local before = kept(env)
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local shown = scene(_G.LPShotsDB.run, "profit-hidden") or ""
+    T.check("the hidden one is there, faded", shown:find("Wild Leather Vest (grey) (hidden)", 1, true) ~= nil, shown)
+    T.check("and chosen", shown:find("\nhide button: Unhide", 1, true) ~= nil, shown)
+    T.eq("everything as before", kept(env), before)
+end) end)
+
 T.section("cut short in a scene of the recipes not learned", function() withGrey(function()
     for _, name in ipairs({ "profit-unlearned", "order-unlearned" }) do
         for _, event in ipairs({ "PLAYER_LOGOUT", "PLAYER_REGEN_DISABLED" }) do
