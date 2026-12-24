@@ -19,7 +19,9 @@
 --   E.Judge(ctx)   -> { rows, groups = { earns, falls, unjudged, never }, counts, recipes = ctx.recipes }
 --   E.JudgeOne(id, ctx)   -> the row of one recipe, nil when ctx.recipes has none of this id
 --   E.Group(rows, ctx)    -> what E.Judge gives, from rows judged before; their order is free
---   E.Regroup(row, minLeave) -> a copy of a row, standing where another ctx.minLeave puts it
+--   E.Regroup(row, minLeave) -> a row of its own that says what `row` does, standing where
+--       another ctx.minLeave puts it. Where it stands already its fields are read through to
+--       `row`: read them by name, never walk it as plain data
 --
 -- E.Judge is E.JudgeOne for every id of ctx.judge, then E.Group. Judged in parts, with one
 -- `ctx`, the result is the same.
@@ -854,9 +856,10 @@ end
 -- plan built from it (ProfitPlan). Not worked out again: the pay-at-most figures of its
 -- reagents and `above`.
 function E.Regroup(row, minLeave)
+    -- (Hundreds of rows at every change of a price, before anything can be drawn.)
+    if row.group == "unjudged" or row.Z_b == row.batch * minLeave then return setmetatable({}, { __index = row }) end
     local copy = {}
     for k, v in pairs(row) do copy[k] = v end
-    if row.group == "unjudged" or row.Z_b == row.batch * minLeave then return copy end
     copy.Z_b = row.batch * minLeave
     copy.group, copy.above = GroupOf(copy, minLeave), nil
     copy.room = row.M_b > 0 and copy.group ~= "never" and (row.S_b - copy.Z_b - row.F_b) / row.M_b or nil

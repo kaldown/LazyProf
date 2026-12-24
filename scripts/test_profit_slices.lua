@@ -342,6 +342,8 @@ T.section("a row put where another Min profit has it", function()
         end
         if Dump(P.Build(moved, {}) or {}) ~= Dump(P.Build(want, {}) or {}) then wrong = "another plan" end
         if moved == before or Dump(before) ~= was then wrong = "the row itself was changed" end
+        -- (Hundreds of them at every new price: copied only when they stand elsewhere.)
+        if before.Z_b == want.Z_b and next(moved) ~= nil then wrong = "copied for nothing" end
     end
     T.eq("group, room, figures and plan as judged", wrong, nil)
     T.check("fixture: every group", groups.earns and groups.falls and groups.never and groups.unjudged)
