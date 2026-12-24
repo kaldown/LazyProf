@@ -50,9 +50,10 @@ local function Setup()
         "Modules/Shopping/VendorMemory.lua",
         "Modules/Pricing/Providers/TSM.lua", "Modules/Pricing/Providers/Auctionator.lua",
         "Modules/Pricing/Providers/Vendor.lua", "Modules/Pricing/PriceManager.lua",
-        "Modules/Pathfinder/Pathfinder.lua",
+        "Modules/Pathfinder/Pathfinder.lua", "Modules/Recipes/Availability.lua", "Modules/Guide/TrainerMemory.lua",
         "Modules/Profit/Book.lua", "Modules/Profit/Prices.lua", "Modules/Profit/Items.lua",
-        "Modules/Profit/Engine.lua", "Modules/Profit/Report.lua", "Modules/Profit/Profit.lua",
+        "Modules/Profit/Engine.lua", "Modules/Profit/Plan.lua", "Modules/Profit/Unlearned.lua",
+        "Modules/Profit/Order.lua", "Modules/Profit/Report.lua", "Modules/Profit/Profit.lua",
     })
     addon.ClientFamily = "forever"
     addon.db.global = { characters = {}, vendorPrices = {} }
@@ -1060,6 +1061,398 @@ T.section("a price as of now", function()
     env.auction[LEATHER] = 600
     Profit:Invalidate()
     is("the price after a change", LEATHER, "market", 600, false)
+end)
+
+---------------------------------------------------------------------------
+-- Recipes not learned
+---------------------------------------------------------------------------
+local BOOTS, HOOD, GLOVES = 20001, 20002, 20003
+local SILK, DUST, BOOTS_ITEM, HOOD_ITEM, GLOVES_ITEM = 7001, 7002, 5001, 5002, 5003
+local BOOTS_PATTERN, HOOD_PATTERN = 7101, 7102
+
+-- Leatherworking with the leggings and the gloves learned. Not learned: the hide the
+-- leggings need (any trainer teaches it; making one costs 3s), the boots (made with the
+-- hide, their pattern is a vendor's) and the hood, which nothing proves. Silk goes into the
+-- boots only, dust into the hood only. env.button(on) sets the tab's button.
+local function Unlearned()
+    local env = Setup()
+    local addon = env.addon
+    env.auction[RAW_HIDE], env.auction[SALT], env.auction[SILK], env.auction[DUST] = 200, 100, 500, 600
+    env.facts[BOOTS_ITEM], env.facts[HOOD_ITEM] = { sell = 9000, bind = 0 }, { sell = 9000, bind = 0 }
+    env.facts[GLOVES_ITEM] = { sell = 4000, bind = 0 }
+    env.names[SILK], env.names[BOOTS_ITEM], env.names[GLOVES_ITEM] = "Silk", "Boots", "Gloves"
+    local book = env.window.leatherworking
+    book[BOOTS] = Recipe(BOOTS, "Boots", BOOTS_ITEM, { { LEATHER, 4 }, { HIDE, 1 }, { SILK, 1 } }, { learned = false })
+    book[HOOD] = Recipe(HOOD, "Hood", HOOD_ITEM, { { DUST, 1 } }, { learned = false })
+    book[GLOVES] = Recipe(GLOVES, "Gloves", GLOVES_ITEM, { { LEATHER, 5 }, { WILDVINE, 1 } })
+    env.data = {
+        { id = 10482, name = "Cured Thick Hide", source = { type = "trainer", certainty = "INGAME", npcName = "Any Trainer" } },
+        { id = BOOTS, name = "Boots", source = { type = "vendor", certainty = "GUIDE", itemId = BOOTS_PATTERN, cost = 550 } },
+        { id = HOOD, name = "Hood", source = { type = "drop", certainty = "CROSS", itemId = HOOD_PATTERN } },
+    }
+    addon.Professions = { registry = { leatherworking = { recipes = env.data } },
+        Get = function(self, key) return self.registry[key] end }
+    function env.button(on) addon.db.profile.profit.unlearned = on end
+    function env.state()
+        addon.Profit:Invalidate()
+        env.st = addon.Profit:TabState("leatherworking")
+        assert(env.st.kind == "ok", env.st.message or env.st.kind)
+        env.rows = {}
+        for _, row in ipairs(env.st.result.rows) do env.rows[row.recipe.id] = row end
+        return env.st
+    end
+    function env.plan(id) return addon.ProfitPlan.Build(env.rows[id], env.st.stock) end
+    function env.recipeOf(id)
+        local recipe = env.st.result.recipes[id]
+        return recipe and recipe.learned and recipe or nil
+    end
+    function env.order(id)
+        local added = addon.ProfitOrder:Add("leatherworking",
+            { id = id, name = "", n = 2, mode = "vendor", plan = env.plan(id) })
+        T.check("fixture: added to the order", added)
+    end
+    function env.sum()
+        local picks = addon.ProfitOrder:Get("leatherworking").picks
+        for _, pick in ipairs(picks) do
+            local row = env.rows[pick.id]
+            pick.sale = { S = row.S, vendorS = row.vendorS }
+        end
+        return Dump(addon.ProfitPlan.Sum(picks, nil, env.st.stock, function(itemId)
+            local now = addon.Profit.PriceNow(itemId)
+            return now.price, now.kind
+        end))
+    end
+    return env
+end
+
+local function Ids(set)
+    local ids = {}
+    for id in pairs(set) do ids[#ids + 1] = id end
+    table.sort(ids)
+    return table.concat(ids, ",")
+end
+
+-- Every figure of a row and of its plan as text (without the address of a function).
+local function Figures(env, id)
+    local row = env.rows[id]
+    if not row then return "no row" end
+    return (Dump({ S = row.S, C = row.C, leaves = row.leaves, group = row.group, items = row.items, S_b = row.S_b,
+        F_b = row.F_b, M_b = row.M_b, room = row.room, made = row.made, plan = env.plan(id) }):gsub("function: 0x%x+", "function"))
+end
+
+T.section("not learned: judged as if known", function()
+    T.eq("setting: on at first", Setup().addon.defaults.profile.profit.unlearned, true)
+
+    local env = Unlearned()
+    env.state()
+    T.eq("rows: the learned ones and those that take part", Ids(env.rows), "10482,10572,20001,20003")
+    local boots = Figures(env, BOOTS)
+    T.check("marked, with what proves it", env.rows[BOOTS].recipe.learned == true
+        and env.rows[BOOTS].recipe.toLearn.proof == "data")
+    T.check("a row of the list", env.rows[BOOTS].orderOnly == nil)
+    T.check("a learned one is not marked", env.rows[10572].recipe.toLearn == nil)
+    T.eq("counted", Dump(env.st.head.unlearned), Dump({ listed = 3, taken = 2, specialization = 0, currency = 0,
+        unproven = 1, notInData = 0 }))
+    T.eq("the head's learned are the learned", env.st.head.book.learned, 2)
+    T.eq("the head's prices are of what the learned need", env.st.head.marketCount, 3)
+
+    env.window.leatherworking[BOOTS].learned = true
+    env.state()
+    T.eq("learned: the same figures", Figures(env, BOOTS), boots)
+    T.check("learned meanwhile: no mark", env.rows[BOOTS].recipe.toLearn == nil)
+
+    -- The youngest price is one only the boots need.
+    env = Unlearned()
+    env.age = { [LEATHER] = 2, [HIDE] = 2, [WILDVINE] = 2, [SILK] = 0, [RAW_HIDE] = 0, [SALT] = 0 }
+    T.eq("the age of the scan is that of the learned recipes' prices", env.state().head.scan.age, 2)
+
+    env.addon.db.global.profitYourPrices = {}
+    env.addon.Client.AuctionHouseKey = function() return "eu-pvp Alliance" end
+    env.addon.ProfitPrices:SetYours(SILK, 900000)
+    T.eq("a price of his own that hides one is named", table.concat(env.state().head.yours, ","), tostring(SILK))
+
+    env = Unlearned()
+    env.state()
+    for id, recipe in pairs(env.addon.db.global.profitBooks.leatherworking.recipes) do
+        T.check("the saved book has no new field: " .. id, recipe.toLearn == nil and recipe.learned == nil)
+    end
+end)
+
+T.section("not learned: as a maker", function()
+    local env = Unlearned()
+    local P = env.addon.ProfitPlan
+    env.state()
+    for _, id in ipairs({ 10572, BOOTS }) do
+        local plan = env.plan(id)
+        T.eq(id .. ": the hide is made", P.Way(plan.nodes[2]), "make")
+        local list = P.ToLearn(plan, nil, env.recipeOf)
+        T.check(id .. ": the maker is to learn", #list == 1 and list[1].id == 10482)
+        T.eq(id .. ": buying is offered", P.Way(plan.nodes[2], { [HIDE] = "buy" }), "buy")
+        T.eq(id .. ": bought there is nothing to learn", #P.ToLearn(plan, { [HIDE] = "buy" }, env.recipeOf), 0)
+    end
+    local gloves, leggings = Figures(env, GLOVES), Figures(env, 10572)
+    env.button(false)
+    env.state()
+    T.eq("off: only the learned", Ids(env.rows), "10572,20003")
+    T.eq("off: a recipe without such a maker has the same row", Figures(env, GLOVES), gloves)
+    T.check("off: no such maker is used", env.plan(10572).nodes[2].make == nil and Figures(env, 10572) ~= leggings)
+    T.check("off: no counts", env.st.head.unlearned == nil)
+
+    -- Another profession of his: its recipes make reagents and get no row.
+    env = Unlearned()
+    env.state()
+    local addon = env.addon
+    local books = addon.db.global.profitBooks
+    books.tailoring = { version = 1, build = env.build, count = 1, savedAt = 1,
+        recipes = { [10482] = books.leatherworking.recipes[10482] } }
+    env.window.leatherworking[10482], books.leatherworking = nil, nil
+    addon.Professions.registry.tailoring = { recipes = { env.data[1] } }
+    table.remove(env.data, 1)
+    env.state()
+    T.check("other profession: nothing is said before its recipes were read on this character",
+        env.plan(10572).nodes[2].make == nil)
+    env.known("tailoring", { 1 })
+    env.state()
+    T.eq("other profession: used", env.plan(10572).nodes[2].make.id, 10482)
+    T.eq("other profession: no row", Ids(env.rows), "10572,20001,20003")
+    T.eq("other profession: not counted", env.st.head.unlearned.listed, 2)
+    env.ranks.tailoring = nil
+    env.state()
+    T.check("a dropped profession makes nothing", env.plan(10572).nodes[2].make == nil)
+end)
+
+-- The report of this world as it was before recipes not learned were read at all.
+local REPORT_OFF = [==[
+diag profit: leatherworking sell to=auction a craft must leave at least 20s crafts=2
+book: build 1.60.1.71139 recipes=5 learned=2 read in 12 ms
+books saved: leatherworking - reagents are made only through learned recipes of these; open a profession and run the command to add its book
+prices: Auctionator=yes TSM=no; auction prices of today from Auctionator: 3 of the 3 reagents of these recipes that have an auction price
+pay at most: from the prices shown here; the figures of one recipe belong together
+  buying all: holds when every auction reagent is bought at or under its figure; if only this one is missing: the rest at the prices shown; never above, buying all: past it the craft loses money
+  leaves A to B: A when every reagent costs its buying-all figure, B at the prices shown; room: how much all auction prices together may rise (or must fall, with a minus)
+  owned reagents count at the price shown, not as free
+recipes that leave at least, at the prices shown: 0c 2, 5s 2, 10s 2, 20s 2, 50s 0
+sell to auction: potential - counts the lowest listed price less the cut and says nothing about how many will sell; one stray listing looks the same as a market; a price two sources disagree on sorts last
+== Earns today, auction sales are potential (2) ==
+Wild Leather Leggings: costs 82s sells for 1g 15s 85c leaves 20s 3c to 33s 85c room +16% (sold to a vendor: no auction price)
+  16 x Thick Leather at 3s 50c (Auctionator, today) market | pay at most buying all 4s 9c | if only this one is missing 4s 36c | never above, buying all, 4s 94c | have 0
+  2 x Cured Thick Hide at 12s 50c (Auctionator, today) market | pay at most buying all 14s 61c | if only this one is missing 19s 42c | never above, buying all, 17s 66c | have 0
+  2 x Wildvine at 50c (Auctionator, today) market | pay at most buying all 58c | if only this one is missing 7s 42c | never above, buying all, 70c | have 0
+  for 2 crafts: Thick Leather need 32 have 0 to buy 32
+  for 2 crafts: Cured Thick Hide need 4 have 0 to buy 4
+  for 2 crafts: Wildvine need 4 have 0 to buy 4
+  You spend now: 1g 64s
+Gloves: costs 18s sells for 40s leaves 20s 5c to 22s room +11% (sold to a vendor: no auction price)
+  5 x Thick Leather at 3s 50c (Auctionator, today) market | pay at most buying all 3s 88c | if only this one is missing 3s 90c | never above, buying all, 7s 77c | have 0
+  1 x Wildvine at 50c (Auctionator, today) market | pay at most buying all 55c | if only this one is missing 2s 50c | never above, buying all, 1s 11c | have 0
+  for 2 crafts: Thick Leather need 10 have 0 to buy 10
+  for 2 crafts: Wildvine need 2 have 0 to buy 2
+  You spend now: 36s
+== Earns when prices fall, auction sales are potential (0) ==
+== Cannot be judged (0) ==
+== Never leaves 20s (0) ==
+== Book facts (to confirm in game) ==
+recipes with an output item: 5
+making several a craft: 0
+with a range: 0
+with a cooldown: 0 (calls: GetRecipeCooldown=yes GetSpellBaseCooldown=no)
+with a non-item reagent: 0
+Cured Thick Hide (10482) in the book: yes
+Wild Leather Leggings (10572): output=8212 count=1-1 reagents=16 x 4304, 2 x 8172, 2 x 8153 cooldown=no learned=yes
+bound reagents met: none
+]==]
+
+T.section("not learned, button off: nothing is asked and nothing changes", function()
+    local env = Unlearned()
+    env.button(false)
+    local addon, asked = env.addon, {}
+    local function Count(module, name, idAt)
+        local real = module[name]
+        module[name] = function(...)
+            local id = select(idAt, ...)
+            asked[#asked + 1] = name .. " " .. tostring(type(id) == "table" and id.id or id)
+            return real(...)
+        end
+    end
+    Count(addon.RecipeAvailability, "SpecializationBlocks", 2)
+    Count(addon.RecipeAvailability, "FindRecipeInInventory", 2)
+    Count(addon.TrainerMemory, "Offers", 3)
+    Count(addon.TrainerMemory, "Fee", 2)
+    Count(addon.ProfitPrices, "Market", 2)
+    Count(addon.ProfitPrices, "BuyMarket", 2)
+    Count(addon.ProfitPrices, "Lookup", 2)
+    local function About(...)
+        local found = {}
+        for _, line in ipairs(asked) do
+            for _, id in ipairs({ ... }) do
+                if line:find(" " .. id .. "$") then found[#found + 1] = line end
+            end
+        end
+        return table.concat(found, "; ")
+    end
+    local GREY = { 10482, BOOTS, HOOD, BOOTS_PATTERN, HOOD_PATTERN, SILK, DUST, RAW_HIDE, SALT, BOOTS_ITEM, HOOD_ITEM }
+
+    T.eq("off: the report as before, to the byte", env.run("auction x2 20s"), (REPORT_OFF:gsub("\n$", "")))
+    env.state()
+    T.eq("off: no question about them", About(unpack(GREY)), "")
+    local loaded = {}
+    for _, id in ipairs(GREY) do if env.requests[id] then loaded[#loaded + 1] = id end end
+    T.eq("off: no item data asked for", table.concat(loaded, ","), "")
+
+    env.button(true)
+    env.state()
+    T.check("on: they are asked about (the count works)", About(SILK) ~= "" and About(HOOD) ~= "" and env.requests[SILK] ~= nil)
+    T.eq("on: nor is anything of one left out", About(DUST), "")
+end)
+
+T.section("not learned: in the shopping order", function()
+    local env = Unlearned()
+    local addon = env.addon
+    local P = addon.ProfitPlan
+    env.state()
+    env.order(BOOTS)
+    env.order(10572)
+    local sum = env.sum()
+    T.check("fixture: there are sums", sum:find("profit=number", 1, true) ~= nil, sum)
+    T.check("on: a row of the list", env.state() and env.rows[BOOTS].orderOnly == nil)
+    env.button(false)
+    env.state()
+    T.eq("off: the order's rows, its makers' too", Ids(env.rows), "10482,10572,20001,20003")
+    T.check("off: they are there for the order only", env.rows[BOOTS].orderOnly == true and env.rows[10482].orderOnly == true
+        and env.rows[BOOTS].recipe.toLearn.proof == "order")
+    T.check("off: a learned one is not", env.rows[10572].orderOnly == nil)
+    T.eq("off: the sums stay", env.sum(), sum)
+    T.eq("off: the learned are counted as before", env.st.head.book.learned, 2)
+    for _, pick in ipairs(addon.ProfitOrder:Get("leatherworking").picks) do
+        T.eq("off: the saved plan fits: " .. pick.id, P.Fits(pick.plan, env.recipeOf(pick.id), env.recipeOf), true)
+        local saved = addon.Profit.SavedRecipes("leatherworking")
+        T.eq("off: ... and by the saved books", P.Fits(pick.plan, saved(pick.id), saved), true)
+    end
+
+    -- On, but nothing proves it any more.
+    env.button(true)
+    env.data[2].source.certainty = nil
+    env.state()
+    T.check("not proven any more: there for the order only", env.rows[BOOTS].orderOnly == true
+        and env.rows[10482].orderOnly == nil)
+
+    -- The order alone decides; taken out, the rows go without anything else having happened.
+    env.button(false)
+    env.state()
+    local calls = CountJudge(env)
+    addon.Profit:TabState("leatherworking")
+    T.eq("key: kept", calls.n, 0)
+    addon.ProfitOrder:Remove("leatherworking", BOOTS)
+    env.st = addon.Profit:TabState("leatherworking")
+    T.eq("key: one not learned removed judges again", calls.n, 1)
+    env.rows = {}
+    for _, row in ipairs(env.st.result.rows) do env.rows[row.recipe.id] = row end
+    T.eq("key: its row is gone, the maker of the other stays", Ids(env.rows), "10482,10572,20003")
+    env.order(GLOVES)
+    addon.Profit:TabState("leatherworking")
+    T.eq("key: a learned one added does not judge", calls.n, 1)
+    env.button(true)
+    addon.Profit:TabState("leatherworking")
+    T.eq("key: the button judges", calls.n, 2)
+    addon.db.profile.includeCurrencyRecipes = true
+    addon.Profit:TabState("leatherworking")
+    T.eq("key: the currency setting judges", calls.n, 3)
+end)
+
+T.section("not learned: what proves one, and how to get it", function()
+    local env = Unlearned()
+    local addon = env.addon
+    local breakdown = {}
+    addon.Inventory.ScanAll = function() return env.stock, breakdown, env.meta end
+    local function Hood()
+        env.state()
+        return env.rows[HOOD] and env.rows[HOOD].recipe.toLearn or nil
+    end
+    T.check("nothing proves the hood", Hood() == nil)
+
+    -- Its pattern on the auction house: a price is one to buy at while it is recent.
+    env.auction[HOOD_PATTERN], env.age[HOOD_PATTERN] = 32000, 2
+    local toLearn = Hood()
+    T.eq("auction: proof", toLearn.proof, "auction")
+    local facts = toLearn.Facts()
+    T.check("auction: price, source, age", facts.ways[1].kind == "auction" and facts.ways[1].cost == 32000
+        and facts.ways[1].source == "Auctionator" and facts.ways[1].ageDays == 2, Dump(facts))
+    T.check("facts are worked out once", toLearn.Facts() == facts)
+    env.age[HOOD_PATTERN] = 3
+    facts = Hood().Facts()
+    T.check("auction: an old record proves it and is no price", facts.ways[1].kind == "drop" and facts.lastSeenDays == 3,
+        Dump(facts))
+    _G.TSM_API = { GetCustomPriceValue = function(source, item)
+        if source == "DBMinBuyout" and item == "i:" .. HOOD_PATTERN then return 30000 end
+    end }
+    facts = Hood().Facts()
+    T.check("auction: TSM, age not told", facts.ways[1].cost == 30000 and facts.ways[1].source == "TSM"
+        and facts.ways[1].ageDays == nil, Dump(facts))
+    _G.TSM_API = nil
+    env.auction[HOOD_PATTERN] = nil
+
+    -- In his stock, wherever that is.
+    env.stock = { [HOOD_PATTERN] = 1 }
+    for _, place in ipairs({ "bags", "bank", "mail" }) do
+        breakdown[HOOD_PATTERN] = { [place] = 1 }
+        toLearn = Hood()
+        T.check("stock: " .. place, toLearn.proof == "stock" and toLearn.Facts().ways[1].location.type == place)
+    end
+    breakdown[HOOD_PATTERN] = { alts = { Bank = { bags = 1 } } }
+    T.eq("stock: an alt by name", Hood().Facts().ways[1].location.character, "Bank")
+    breakdown[HOOD_PATTERN] = { guildBank = 1 }
+    toLearn = Hood()
+    facts = toLearn.Facts()
+    T.check("stock: the guild bank has a way too", toLearn.proof == "stock" and facts.ways[1].kind == "stock"
+        and facts.ways[1].location.type == "other", Dump(facts))
+    env.stock = {}
+
+    -- A trainer who was visited.
+    addon.TrainerMemory:Record({ name = "Una", npcId = 1 }, { { name = "Hood", cost = 700 }, { name = "Cured Thick Hide", cost = 900 } })
+    toLearn = Hood()
+    T.check("trainer: proof and fee", toLearn.proof == "trainer" and toLearn.Facts().ways[1].kind == "trainer"
+        and toLearn.Facts().ways[1].cost == 700, Dump(toLearn.Facts()))
+    T.eq("trainer: the fee of one the data gives none for", env.rows[10482].recipe.toLearn.Facts().ways[1].cost, 900)
+
+    -- A specialization, a currency.
+    env.data[3].specialization = { spellId = 10656, name = "Dragonscale" }
+    T.check("specialization he lacks", Hood() == nil and env.st.head.unlearned.specialization == 1)
+    addon.Client.KnowsSpell = function(_, id) return id == 10656 end
+    T.check("specialization he has", Hood() ~= nil)
+    env.data[2].source.cost, env.data[2].source.currency = nil, { name = "Merchant's Favor", amount = 30 }
+    env.state()
+    T.check("currency: the setting is off", env.rows[BOOTS] == nil and env.st.head.unlearned.currency == 1)
+    addon.db.profile.includeCurrencyRecipes = true
+    env.state()
+    T.check("currency: the setting is on", env.rows[BOOTS] ~= nil)
+end)
+
+T.section("not learned: the saved books without a judgement", function()
+    local env = Unlearned()
+    local addon = env.addon
+    env.state()
+    env.known("leatherworking", { 10572, GLOVES })
+    env.open = false
+    local read = addon.Profit.SavedRecipes("leatherworking")
+    local boots = read(BOOTS)
+    T.check("one that takes part, marked", boots and boots.toLearn.proof == "data" and boots.toLearn.Facts().name == "Boots")
+    T.check("the same answer each time", read(BOOTS) == boots)
+    T.check("a copy", addon.db.global.profitBooks.leatherworking.recipes[BOOTS].toLearn == nil)
+    T.check("a learned one is the saved one", read(10572) == addon.db.global.profitBooks.leatherworking.recipes[10572])
+    T.eq("one that does not", read(HOOD), nil)
+    env.button(false)
+    T.eq("off: none", addon.Profit.SavedRecipes("leatherworking")(BOOTS), nil)
+
+    -- A price addon that raises errors does not reach the drawing window.
+    env.button(true)
+    env.st = nil
+    env.state()
+    env.order(BOOTS)
+    env.data[2].source.certainty = nil
+    addon.ProfitPrices.Market = function() error("broken") end
+    read = addon.Profit.SavedRecipes("leatherworking")
+    T.eq("an error: the order keeps its recipe", read(BOOTS).toLearn.proof, "order")
+    T.eq("an error: another one is not there", read(HOOD), nil)
 end)
 
 T.finish()

@@ -16,6 +16,11 @@
 --   P.Maxes(picks, ways) -> { [itemId] = { max = copper | nil, by = recipe id } }
 --   P.Batch(plan, ways) -> crafts
 --   P.Sum(picks, ways, stock, priceOf, listed) -> sum
+--   P.ToLearn(plan, ways, recipeOf) -> { recipe, ... }   the makers these ways use that he has
+--       not learned (their recipe has `toLearn`), each once, in the plan's order: a maker
+--       before those of its own materials
+--   P.MakerIds(plan) -> { [recipe id] = true }   every maker the plan names, at any depth and
+--       also of a way not taken
 --   P.Same(planA, planB) -> bool
 --   P.Fits(plan, recipe, recipeOf) -> true | false, "changed" | false, "unread", profession
 --       recipeOf(recipe id) -> recipe | nil | false, name of the profession whose saved book
@@ -446,6 +451,38 @@ function P.Sum(picks, ways, stock, priceOf, listed)
 end
 
 ---------------------------------------------------------------------------
+-- Makers
+---------------------------------------------------------------------------
+function P.ToLearn(plan, ways, recipeOf)
+    local list, seen = {}, {}
+    local function Go(node)
+        if P.Way(node, ways) ~= "make" then return end
+        local maker = recipeOf(node.make.id)
+        if maker and maker.toLearn and not seen[node.make.id] then
+            seen[node.make.id] = true
+            list[#list + 1] = maker
+        end
+        for _, part in ipairs(node.make.parts) do Go(part) end
+    end
+    for _, node in ipairs(plan.nodes) do Go(node) end
+    return list
+end
+
+function P.MakerIds(plan)
+    local ids = {}
+    local function Go(nodes)
+        for _, node in ipairs(nodes) do
+            if node.make then
+                ids[node.make.id] = true
+                Go(node.make.parts)
+            end
+        end
+    end
+    Go(plan.nodes)
+    return ids
+end
+
+---------------------------------------------------------------------------
 -- Comparing
 ---------------------------------------------------------------------------
 local function Alike(a, b, skip)
@@ -469,8 +506,8 @@ function P.Same(planA, planB)
 end
 
 -- The engine's CanMake (Engine.lua) for a maker recipeOf answers with: a change there
--- belongs here as well. An answer means that he knows the recipe; one from a saved book does
--- not carry `learned`.
+-- belongs here as well. An answer means that he knows the recipe, or that it counts as if he
+-- did (`toLearn`); one from a saved book does not carry `learned`.
 local function CanMake(R)
     return R.learned ~= false and not R.cooldown and not R.odd and type(R.qmin) == "number" and R.qmin >= 1
 end

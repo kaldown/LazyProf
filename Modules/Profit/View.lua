@@ -58,7 +58,8 @@
 --       <reagent> cannot be bought"; nil when nothing limits the crafts. `before`: picks that
 --       take from the same stock first. most < n: n crafts cannot be made.
 --   V.RecipeReader(state) -> function(recipeId) -> recipe | nil | false, profession   the
---       recipes this character knows, of every profession judged with; false for one in a
+--       recipes this character knows, or that count as if he did (they have `toLearn`), of
+--       every profession judged with; false for one in a
 --       saved book that cannot be read until that profession was opened (state.unread);
 --       none for a state that is not "ok"
 --   V.LoadingReader(state, rows, priceOf) -> function(itemId) -> bool   whether an item's data

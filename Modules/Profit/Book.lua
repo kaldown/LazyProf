@@ -10,6 +10,10 @@
 --   ProfitBook:Has(profKey)       whether this character has the profession now
 --   ProfitBook:Learned(profKey)   { [recipeId] = true }; empty for a profession
 --                                 this character does not have (any more)
+--   ProfitBook:KnowsLearned(profKey)
+--                                 whether that answer can be trusted: false for a
+--                                 profession this character lacks or whose learned
+--                                 recipes were never read on it (empty is then no news)
 --   ProfitBook:Current(saved)     whether a saved book is of the running game build
 --                                 and of this reader
 --   ProfitBook:Last()             the profession read last by this character
@@ -119,6 +123,12 @@ function ProfitBook:Learned(profKey)
     end
     local map = LazyProf.db and LazyProf.db.char and LazyProf.db.char.learnedRecipes
     return (map and map[profKey]) or {}
+end
+
+function ProfitBook:KnowsLearned(profKey)
+    if ShowsProfession(profKey) then return true end
+    local map = LazyProf.db and LazyProf.db.char and LazyProf.db.char.learnedRecipes
+    return map ~= nil and map[profKey] ~= nil and self:Has(profKey)
 end
 
 function ProfitBook:Last()

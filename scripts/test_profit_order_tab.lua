@@ -744,6 +744,10 @@ T.section("states without a judgement", function()
     drawn("a recipe unlearned meanwhile", function(env)
         env.requirement = "noAddon"
         env.learned[VEST] = nil
+    end, "Auctionator or TSM")   -- the order needs it: it counts as if he knew it
+    drawn("a recipe gone from the book", function(env)
+        env.requirement = "noAddon"
+        env.recipes[VEST] = nil
     end, "Auctionator or TSM", "Wild Leather Leggings x50; Wild Leather Vest x20 !recipe not known")
     local env = load()
     both(env)

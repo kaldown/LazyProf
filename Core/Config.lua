@@ -8,7 +8,8 @@ LazyProf.defaults = {
         -- Craft for profit: a craft must leave at least minLeave copper; sell to vendor | auction
         -- sort: the column the list is ordered by, cost | sale | profit | unsold;
         -- reversed (true | nil): the other way round than that column starts
-        profit = { minLeave = 1000, mode = "vendor", sort = "profit" },
+        -- unlearned: recipes not learned are judged and listed as well
+        profit = { minLeave = 1000, mode = "vendor", sort = "profit", unlearned = true },
         -- Pathfinding
         strategy = Constants.STRATEGY.CHEAPEST,
         materialResolution = Constants.MATERIAL_RESOLUTION.COST_COMPARE,
@@ -158,7 +159,8 @@ LazyProf.options = {
                 },
                 suggestUnlearnedRecipes = {
                     name = "Suggest unlearned recipes",
-                    desc = "Include recipes you haven't learned yet in path calculation",
+                    desc = "Include recipes you haven't learned yet in the leveling plan. " ..
+                           "The Profit tab has its own button for them.",
                     type = "toggle",
                     order = 3,
                     width = "full",
@@ -195,7 +197,8 @@ LazyProf.options = {
                     name = "Include recipes bought with currency (e.g. Merchant's Favor)",
                     desc = "When enabled, recipes sold only for a currency (not gold) are " ..
                            "included in path calculations. Their currency price is shown " ..
-                           "but not counted in the gold cost.",
+                           "but not counted in the gold cost. " ..
+                           "Counts for the leveling plan and for the Profit tab.",
                     type = "toggle",
                     order = 3.5,
                     width = "full",

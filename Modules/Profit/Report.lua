@@ -403,7 +403,7 @@ local function FactsLines(head, out)
         out[#out + 1] = "Wild Leather Leggings (10572): output=" .. tostring(r.output) ..
             " count=" .. tostring(r.qmin) .. "-" .. tostring(r.qmax) ..
             " reagents=" .. table.concat(reagents, ", ") ..
-            " cooldown=" .. YesNo(r.cooldown) .. " learned=" .. YesNo(r.learned)
+            " cooldown=" .. YesNo(r.cooldown) .. " learned=" .. YesNo(r.learned and not r.toLearn)
     else
         out[#out + 1] = "Wild Leather Leggings (10572): not in the book"
     end

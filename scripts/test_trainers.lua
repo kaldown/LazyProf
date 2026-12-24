@@ -152,4 +152,32 @@ T.section("fee use and text", function()
     T.check("counts for the diagnostic", counts.trainers >= 4 and counts.fees >= 4, counts.trainers .. "/" .. counts.fees)
 end)
 
+
+T.section("offers", function()
+    LazyProf.db.global = { characters = {} }
+    LazyProf.Professions = { registry = {
+        tailoring = { name = "Tailoring", recipes = { recipe(1, "Linen Cloak"), recipe(2, "Woolen Cape"), recipe(3, "Silk Robe"),
+            recipe(4, "Mageweave Bag"), recipe(5, "Mageweave Bag") } },
+        alchemy = { name = "Alchemy", recipes = { recipe(11, "Woolen Cape") } },
+    } }
+    T.check("nothing seen: no offer", not Memory:Offers("tailoring", 1))
+    Memory:Record(info(), { service("Linen Cloak", 50), service("Silk Robe", 0, "used"), service("Mageweave Bag", 900) })
+    T.eq("a fee and a trainer", Memory:Offers("tailoring", 1), true)
+    T.eq("listed without a fee", Memory:Offers("tailoring", 3), true)
+    T.eq("not listed", Memory:Offers("tailoring", 2), false)
+    T.check("two recipes of one name: neither", Memory:Offers("tailoring", 4) == false and Memory:Offers("tailoring", 5) == false)
+    Memory:Record({ name = nil }, { service("Linen Cloak", 50), service("Woolen Cape", 300) })
+    T.eq("a fee without a trainer; the name in another profession is no matter", Memory:Offers("tailoring", 2), true)
+    T.eq("a profession nobody knows", Memory:Offers("cooking", 99), false)
+
+    local told = {}
+    LazyProf.ProfitInputChanged = function(_, reason) told[#told + 1] = reason end
+    LazyProf.Client.TrainerInfo = function() return info({ name = "New", npcId = 9 }) end
+    LazyProf.Client.TrainerServices = function() return { service("Linen Cloak", 50) } end
+    Memory:Capture()
+    T.eq("a visit that adds something is told to the profit tab", table.concat(told, ","), "trainer visited")
+    Memory:Capture()
+    T.eq("the same again is not", #told, 1)
+end)
+
 T.finish()

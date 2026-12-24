@@ -38,19 +38,24 @@ local function Stores()
     return global.trainers[profile], global.trainerFees[profile]
 end
 
--- Recipe name -> recipe id, per profession (built once per registry).
-local nameIndex, indexedRegistry = nil, nil
+-- Recipe name -> recipe id, per profession (built once per registry). Where recipes of a
+-- profession share a name the last one has it; sharedNames[profKey] holds all of their ids.
+local nameIndex, sharedNames, indexedRegistry = nil, nil, nil
 local function NameIndex()
     local registry = LazyProf.Professions and LazyProf.Professions.registry
     if not registry then return {} end
     if nameIndex and indexedRegistry == registry then return nameIndex end
-    nameIndex, indexedRegistry = {}, registry
+    nameIndex, sharedNames, indexedRegistry = {}, {}, registry
     for profKey, prof in pairs(registry) do
-        local names = {}
+        local names, shared = {}, {}
         for _, recipe in ipairs(prof.recipes or {}) do
-            if recipe.name then names[recipe.name] = recipe.id end
+            local name = recipe.name
+            if name then
+                if names[name] then shared[names[name]], shared[recipe.id] = true, true end
+                names[name] = recipe.id
+            end
         end
-        nameIndex[profKey] = names
+        nameIndex[profKey], sharedNames[profKey] = names, shared
     end
     return nameIndex
 end
@@ -127,6 +132,20 @@ function TrainerMemory:Fee(recipeId)
     return fees and fees[recipeId] or nil
 end
 
+-- Whether a visited trainer offered this recipe: a fee or a trainer is remembered for it.
+-- A trainer's list gives names only, so where two recipes of the profession share one, an
+-- offer tells of neither.
+function TrainerMemory:Offers(profKey, recipeId)
+    NameIndex()
+    if sharedNames and sharedNames[profKey] and sharedNames[profKey][recipeId] then return false end
+    local trainers, fees = Stores()
+    if fees and fees[recipeId] then return true end
+    for _, entry in pairs(trainers and trainers[profKey] or {}) do
+        if entry.teaches and entry.teaches[recipeId] then return true end
+    end
+    return false
+end
+
 -- Visited trainers of a profession, by name. recipeId: only those that
 -- listed that recipe. faction: only those visited by a character of that
 -- faction.
@@ -178,6 +197,10 @@ function TrainerMemory:Capture()
         -- A window that is showing learn or rank steps can now name the trainer.
         if LazyProf.GuideWindow then
             LazyProf.GuideWindow:Refresh()
+        end
+        -- An offer proves that a recipe can be learned, and a fee is what that costs.
+        if LazyProf.ProfitInputChanged then
+            LazyProf:ProfitInputChanged("trainer visited")
         end
     end
 end

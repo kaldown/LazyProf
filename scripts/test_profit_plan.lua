@@ -994,4 +994,37 @@ T.section("very large prices", function()
     print(string.format("      %d max prices, %d of them a copper lower than the exact figure", seen.max, seen.low))
 end)
 
+
+T.section("makers", function()
+    -- 1 takes 11 (made by 21 with 12, itself made by 22) and 13 (made by 21's twin 23), and 12 again.
+    local function Made(item, id, parts, way, offer)
+        return { item = item, n = 1, way = way or "make", offer = offer, make = { id = id, q = 1, parts = parts } }
+    end
+    local both = { buy = true, make = true }
+    local plan = { id = 1, out = 2, can = true, nodes = {
+        Made(11, 21, { Made(12, 22, { { item = 31, n = 1, way = "buy" } }) }, "make", both),
+        Made(13, 23, { { item = 32, n = 1, way = "buy" }, Made(14, 24, {}, "buy") }, "buy", both),
+        Made(12, 22, {}, "make", both),
+        { item = 33, n = 1, way = "buy", offer = { buy = true, make = false } },
+    } }
+    local function Ids(list)
+        local ids = {}
+        for i, recipe in ipairs(list) do ids[i] = recipe.id end
+        return table.concat(ids, ",")
+    end
+    local grey = { [21] = true, [22] = true, [23] = true, [24] = true }
+    local function recipeOf(id) return { id = id, toLearn = grey[id] and {} or nil } end
+    T.eq("to learn: in the plan's order, each once", Ids(P.ToLearn(plan, nil, recipeOf)), "21,22")
+    T.eq("to learn: only of the ways chosen", Ids(P.ToLearn(plan, { [11] = "buy", [13] = "make" }, recipeOf)), "23,22")
+    T.eq("to learn: none when all is bought", Ids(P.ToLearn(plan, { [11] = "buy", [12] = "buy" }, recipeOf)), "")
+    grey[21] = nil
+    T.eq("to learn: a learned maker's own maker counts", Ids(P.ToLearn(plan, nil, recipeOf)), "22")
+    T.eq("to learn: a maker nobody can read is none", Ids(P.ToLearn(plan, nil, function(id)
+        if id == 21 then return false, "Tailoring" end
+    end)), "")
+    T.eq("maker ids: every depth, whatever the way", ByItem(P.MakerIds(plan), tostring),
+        "21=true 22=true 23=true 24=true")
+    T.eq("maker ids: none", next(P.MakerIds({ nodes = { plan.nodes[4] } })), nil)
+end)
+
 T.finish()
