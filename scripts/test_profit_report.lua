@@ -387,6 +387,9 @@ T.section("not learned", function()
     T.check("cannot be told: the row all the same", Has(R.Lines(Result({ never = { { recipe = broken, group = "never" } } }),
         Head(on)), "Hood (not learned, data)"))
 
+    T.check("no learned recipe: they are written all the same", Index(R.Lines(Result({ earns = { grey } }), Head({
+        unlearned = counts, book = { build = "71037", count = 434, learned = 0, ms = 12 } })), "== Earns today (1) =="))
+
     -- made with one: no profit rests on it unsaid
     local made = LeggingsRow({ made = { { itemId = 8172, units = E.Frac(2, 1), maker = Recipe("Cured Thick Hide", "data", { type = "trainer" }) } } })
     T.check("a maker", Has(R.Lines(Result({ earns = { made } }), Head()), "  makes 2 x Cured Thick Hide with Cured Thick Hide (not learned)"))

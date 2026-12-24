@@ -300,6 +300,17 @@ T.section("lines: several ways, skill, payback", function()
     _, lines = Lines(TRAINER)
     T.eq("a trainer's line carries none", lines[1].itemId, nil)
 
+    local function Cheapest(name, source, o, want)
+        T.eq("the cheapest way alone: " .. name, U.Short(Facts(source, o), { cheapest = true, nameOf = function() return NAME end,
+            profession = "Leatherworking" }), want)
+    end
+    Cheapest("the second", Vendor(550), { auction = AUCTION }, NAME .. ", 5s 50c at a vendor.")
+    Cheapest("the first", Vendor(55000), { auction = AUCTION }, NAME .. ", 3g 20s at the auction house (Auctionator, today).")
+    Cheapest("owned", Vendor(550), { auction = AUCTION, location = { type = "bags" } },
+        "The pattern is in your bags: use it to learn the recipe.")
+    Cheapest("a price before one that is not known", Vendor(550), { offered = true }, NAME .. ", 5s 50c at a vendor.")
+    Cheapest("none known: the first", Drop(), { offered = true }, "Taught by any Leatherworking trainer, fee not known.")
+
     local facts = Facts(Vendor(550), { auction = AUCTION })
     T.eq("Short is the first line", U.Short(facts, { nameOf = function() return NAME end, profession = "Leatherworking" }),
         NAME .. ", 3g 20s at the auction house (Auctionator, today).")

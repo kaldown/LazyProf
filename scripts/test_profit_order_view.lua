@@ -834,6 +834,57 @@ T.section("what to learn first", function()
     T.check("itself and as a maker: once", CostNotes(data):find("plus learning 18s", 1, true), CostNotes(data))
 end)
 
+T.section("a maker is to be learned only when something is left to make", function()
+    local HIDE_TEXT = "Learn first: Cured Thick Hide, Taught by any Leatherworking trainer, 18s."
+    local function Now(hides, order)
+        local data = Drawn(order or Both(), { recipes = { Grey(World.HIDE, TAUGHT) }, stock = { [HIDE] = hides } }, NAMED)
+        return Learn(data) .. " / " .. tostring(CostNotes(data):match("plus learning.*")), data
+    end
+    local text, data = Now(1000)
+    T.eq("all owned: no line, no cost", text, ";  / nil")
+    T.check("... as its row says", RowOf(data.total.rows, "Cured Thick Hide").toMake == nil
+        or RowOf(data.total.rows, "Cured Thick Hide").toMake == 0)
+    T.eq("one short: the recipe that is short", (Now(119)), "; " .. HIDE_TEXT .. " / plus learning 18s")
+    T.eq("the first uses the stock up", (Now(100)), "; " .. HIDE_TEXT .. " / plus learning 18s")
+    T.eq("not enough for the first", (Now(99)), HIDE_TEXT .. "; " .. HIDE_TEXT .. " / plus learning 18s")
+
+    -- the recipe itself is to be learned whatever is owned
+    data = Drawn(Both(), { recipes = { Grey(World.VEST, SOLD), Grey(World.HIDE, TAUGHT) }, stock = { [HIDE] = 1000 } }, NAMED)
+    T.eq("the recipe itself stays", Learn(data) .. " / " .. CostNotes(data):match("plus learning.*"),
+        "; Learn first: Pattern: Vest, 1g 20s at a vendor. / plus learning 1g 20s")
+
+    -- a material of what is made, with a maker of its own
+    local salt = Grey(World.recipe(904, 8150, 5, { { 4304, 1 } }, { name = "Salt Shaker" }), { type = "trainer", trainingCost = 500 })
+    local function Deep(stock)
+        local world = { recipes = { salt, Grey(World.HIDE, TAUGHT) } }
+        local _, rows = World.state(world)
+        local order = OrderOf(rows, { [HIDE] = "make" }, { LEGGINGS, 1 }, { VEST, 1 })
+        world.stock = stock
+        local deep = Drawn(order, world, NAMED)
+        return (Learn(deep):gsub("Learn first: ", ""):gsub(", Taught by any Leatherworking trainer", ""))
+            .. " / " .. tostring(CostNotes(deep):match("plus learning.*"))
+    end
+    T.eq("both makers; what the first left over serves the second", Deep({}),
+        "Cured Thick Hide, 18s. + Salt Shaker, 5s.; Cured Thick Hide, 18s. / plus learning 23s")
+    T.eq("the item owned: nor its materials' maker", Deep({ [HIDE] = 3 }), ";  / nil")
+    T.eq("the material owned", Deep({ [8150] = 3 }), "Cured Thick Hide, 18s.; Cured Thick Hide, 18s. / plus learning 18s")
+end)
+
+T.section("the line tells the way that is counted", function()
+    local function At(copper) return function() return copper, "Auctionator", 0 end end
+    local function Now(source, answers)
+        local data = Drawn(Both(), { recipes = { Grey(World.VEST, source, answers) } }, NAMED)
+        return Learn(data):gsub("^; Learn first: ", "") .. " / " .. tostring(CostNotes(data):match("plus learning.*"))
+    end
+    T.eq("the vendor under the auction house", Now(SOLD, { auction = At(50000) }),
+        "Pattern: Vest, 1g 20s at a vendor. / plus learning 1g 20s")
+    T.eq("the auction house under the vendor", Now(SOLD, { auction = At(5000) }),
+        "Pattern: Vest, 50s at the auction house (Auctionator, today). / plus learning 50s")
+    T.eq("owned", Now(SOLD, { auction = At(5000), location = function() return { type = "bags" } end }),
+        "The pattern is in your bags: use it to learn the recipe. / nil")
+    T.eq("no cost known", Now({ type = "drop", itemId = PATTERN }), "Pattern: Vest is a drop. / plus learning")
+end)
+
 T.section("what learning costs", function()
     local OWNED = { location = function() return { type = "bags" } end }
     local FAVOR = { type = "vendor", itemId = PATTERN, currency = { name = "Merchant's Favor", amount = 30 } }
@@ -923,7 +974,7 @@ T.section("random orders", function()
         seed = seed * 16807 % 2147483647
         return from + seed % (to - from + 1)
     end
-    local bad, seen = { unsaid = 0, needless = 0, moved = 0, sum = 0, merchant = 0, mode = 0 }, { orders = 0, sums = 0, short = 0, vendor = 0, dear = 0 }
+    local bad, seen = { unsaid = 0, needless = 0, moved = 0, sum = 0, merchant = 0, mode = 0, crafts = 0 }, { orders = 0, sums = 0, short = 0, vendor = 0, dear = 0 }
     for _ = 1, 1500 do
         local recipes, id = {}, 0
         local function Add(output, from, yield)
@@ -962,6 +1013,12 @@ T.section("random orders", function()
             for item = 1, 5 do pick.ways[item] = Random(1, 2) == 1 and "make" or "buy" end
         end
         local data, _, ctx = Drawn(order, second)
+        for itemId, make in pairs(data.sum.makes) do   -- (one maker an item)
+            for recipeId, recipe in pairs(recipes) do
+                local by = recipe.output == itemId and (data.sum.crafts[recipeId] or {})
+                if by and (by[1] or 0) + (by[2] or 0) ~= make.crafts then bad.crafts = bad.crafts + 1 end
+            end
+        end
         seen.orders = seen.orders + 1
         second.mode = "auction"
         local other = Drawn(order, second)
@@ -1002,6 +1059,7 @@ T.section("random orders", function()
     T.eq("random: no max moves", bad.moved, 0)
     T.eq("random: Buy x Price is still to buy", bad.sum, 0)
     T.eq("random: the merchant's rows are the table's, none above its max", bad.merchant, 0)
+    T.eq("random: the crafts of each recipe are all crafts", bad.crafts, 0)
     T.eq("random: the same whatever the Profit tab sells to", bad.mode, 0)
     T.check("random: enough was tried", seen.sums > 300 and seen.short > 100 and seen.vendor > 500 and seen.dear > 50,
         seen.orders .. " " .. seen.sums .. " " .. seen.short .. " " .. seen.vendor .. " " .. seen.dear)

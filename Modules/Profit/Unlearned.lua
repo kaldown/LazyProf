@@ -57,7 +57,8 @@
 -- source), the data's own source.
 --
 -- U.Lines, ctx = { nameOf(itemId) -> name | nil while it loads, profession = its name,
---   skill = the character's | nil, leaves = copper one craft leaves | nil }.
+--   skill = the character's | nil, leaves = copper one craft leaves | nil,
+--   cheapest = true: of the ways only the one U.Gold counts, when a gold cost is known }.
 -- At most two ways, the second led by "Or: "; a source that is not known is no second way.
 -- "Paid back after N crafts." stands with the way it is counted for, the cheapest one.
 -- Then the skill, when the character's is too low.
@@ -265,7 +266,7 @@ function U.Lines(facts, ctx)
     local lines = {}
     local best, gold = Cheapest(facts)
     local owned = facts.ways[1] and facts.ways[1].kind == "stock"
-    for _, way in ipairs(facts.ways) do
+    for _, way in ipairs(ctx.cheapest and best and { best } or facts.ways) do
         if #lines == MAX_WAYS then break end
         if #lines == 0 or way.kind ~= "unknown" then
             local text = (#lines > 0 and "Or: " or "") .. WayText(way, ctx)

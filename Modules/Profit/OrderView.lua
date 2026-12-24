@@ -39,8 +39,10 @@
 --                       item (added for a vendor: "vendor pays ..."; both when it was added at
 --                       auction and a vendor pays more) | nil without a sale, learn = {
 --                       { text = "Learn first: ...", itemId, loading as in V.LearnLines }, ... }
---                       | nil: how to get the recipe, and each maker its ways use, that he
---                       has not learned (also under a recipe he knows), sub = why it has
+--                       | nil: how to get the recipe, and each maker that has crafts left to
+--                       do for it, that he has not learned (also under a recipe he knows; not
+--                       where the stock or what an earlier recipe leaves over is enough). Of
+--                       several ways the one the note under the cost counts, sub = why it has
 --                       no cost | nil, stepper = { value,
 --                       step (its whole batch), onChange(n) }, action = Remove }
 --         materials     of the i-th pick { titles, rows }: what it is made of, for one
@@ -156,13 +158,16 @@ local function EachText(pick, row, sale, ways, ctx)
     return "Each: " .. table.concat(parts, ", ")
 end
 
--- The recipes this one of the order needs that he has not learned: itself, then the makers
--- its ways use. One the game does not have any more needs nothing.
-local function ToLearn(pick, ways, recipeOf)
+-- The recipes the i-th of the order needs that he has not learned: itself, then the makers
+-- its ways use, as far as it has crafts of them left to do (crafts: P.Sum's). One the game
+-- does not have any more needs nothing.
+local function ToLearn(i, pick, ways, crafts, recipeOf)
     local recipe = recipeOf and recipeOf(pick.id)
     if recipe == nil then return {} end
-    local list = LazyProf.ProfitPlan.ToLearn(pick.plan, ways, recipeOf)
-    if recipe and recipe.toLearn then table.insert(list, 1, recipe) end
+    local list = { recipe and recipe.toLearn and recipe or nil }
+    for _, maker in ipairs(LazyProf.ProfitPlan.ToLearn(pick.plan, ways, recipeOf)) do
+        if crafts[maker.id] and crafts[maker.id][i] then list[#list + 1] = maker end
+    end
     return list
 end
 
@@ -210,7 +215,7 @@ local function Filled(ctx, order, state, byId)
         rows[#rows + 1] = byId[pick.id]
     end
     return setmetatable({
-        profKey = ctx.profKey or state.profKey,
+        profKey = ctx.profKey or state.profKey, cheapest = true,
         stock = ctx.stock or state.stock, breakdown = ctx.breakdown or state.breakdown,
         scan = ctx.scan or head.scan, nameOf = NameReader(ctx, head),
         loading = ctx.loading or LazyProf.ProfitView.LoadingReader(state, rows, ctx.priceOf),
@@ -238,7 +243,7 @@ function OV.Build(order, state, ctx)
     for i, pick in ipairs(order.picks) do
         local ways = summed[i].ways
         local id, output = pick.id, type(pick.plan.out) == "number" and pick.plan.out or nil
-        toLearn[i] = ToLearn(pick, ways, ctx.recipeOf)
+        toLearn[i] = ToLearn(i, pick, ways, sum.crafts, ctx.recipeOf)
         local first = toLearn[i][1]
         picks[i] = {
             kind = "picked", recipeId = id, itemId = output, text = ctx.recipeName(id),

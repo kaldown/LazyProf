@@ -1,7 +1,9 @@
 -- Modules/Profit/Report.lua
 -- Turns the rows of ProfitEngine.Judge into the text lines of /lp diag profit.
--- Pure: it reads no game function; item names come in through head.names. Of the addon
--- it asks LazyProf.ProfitView.LearnLines how to get a recipe that is not learned.
+-- It calls no game function itself; item names come in through head.names. How to get a
+-- recipe that is not learned it asks LazyProf.ProfitView.LearnLines, which reads the stock,
+-- the price addons and the trainer memory (recipe.toLearn.Facts); without such a recipe
+-- the text follows from the arguments alone.
 --
 --   ProfitReport.Money(copper) -> "1g 15s 85c" (zero parts left out)
 --   ProfitReport.Lines(result, head) -> { line, ... }
@@ -441,7 +443,7 @@ function R.Lines(result, head)
     local out = {}
     HeadLines(result, head, out)
     -- Without a learned recipe there is nothing to group; the head says so.
-    local groups = head.book.learned == 0 and {} or { "earns", "falls", "unjudged", "never" }
+    local groups = head.book.learned == 0 and not head.unlearned and {} or { "earns", "falls", "unjudged", "never" }
     for _, group in ipairs(groups) do
         local rows = {}
         for _, row in ipairs(result.groups[group]) do

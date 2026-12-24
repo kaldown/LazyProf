@@ -12,13 +12,15 @@
 --   P.Walk(picks, ways, stock) -> { items = { [itemId] = { need, have, buy } },
 --                                   makes = { [itemId] = { crafts, units, leftover } },
 --                                   short = { itemId, ... }, lack = { [itemId] = units },
---                                   order = { itemId, ... } }      lack: units of each short item
+--                                   order = { itemId, ... },       lack: units of each short item
+--                                   crafts = { [maker's recipe id] = { [i] = crafts } } }
 --   P.Maxes(picks, ways) -> { [itemId] = { max = copper | nil, by = recipe id } }
 --   P.Batch(plan, ways) -> crafts
 --   P.Sum(picks, ways, stock, priceOf, listed) -> sum
 --   P.ToLearn(plan, ways, recipeOf) -> { recipe, ... }   the makers these ways use that he has
 --       not learned (their recipe has `toLearn`), each once, in the plan's order: a maker
---       before those of its own materials
+--       before those of its own materials. Whatever is owned: `crafts` of a walk over the
+--       stock tells which of them something is left to make with
 --   P.MakerIds(plan) -> { [recipe id] = true }   every maker the plan names, at any depth and
 --       also of a way not taken
 --   P.Same(planA, planB) -> bool
@@ -76,14 +78,15 @@
 -- then whole crafts of the maker. `makes`: crafts of the maker, the units they give and
 -- those nobody uses. `short`: items that cannot be bought and are not owned, `lack` how
 -- many of each. `order`: every item of `items`, as they come up. `uses[itemId][i]`: all
--- units the i-th pick needs of an item, those to make included.
+-- units the i-th pick needs of an item, those to make included. `crafts[id][i]`: the crafts
+-- of a maker the i-th pick adds to those the picks before it need; nil without any.
 -- P.Maxes: the lowest max among the places an item is bought at with these ways, and the
 -- recipe that sets it. A place without a max leaves the item without one. Places that buy
 -- from a vendor set nothing, and neither do the materials of a way that is not taken.
 -- P.Batch: the fewest crafts for which every maker's crafts are used up.
 --
 -- sum = { sale, unsold, cost, profit, unsoldProfit, stillToBuy, atMax, missing, leftover,
---         items, makes, short, order, uses, lack }
+--         items, makes, short, order, uses, lack, crafts }
 --   priceOf(itemId) -> copper, kind = "fixed" | "market" | "bound" (then the vendor value),
 --                nil without a usable price; further values are not read.
 --   listed       the picks whose max prices count for `atMax`, the summed ones among them:
@@ -96,7 +99,7 @@
 --   missing      items without a price; then, and when a pick has no sale, every money
 --                field is nil.
 --   leftover     { [itemId] = units } made and not used, counted in `cost`.
---   items, makes, short, order, uses, lack   P.Walk over the stock.
+--   items, makes, short, order, uses, lack, crafts   P.Walk over the stock.
 --
 -- P.Same: everything but the `way` of the recipe's own reagents (a scan can turn which one
 -- is cheaper and leave every figure as it was). P.Fits: the recipe still takes the reagents
@@ -292,12 +295,14 @@ local function Take(state, node, units)
         make.leftover = make.leftover + over
         state.spare[making.id] = spare + over
         if crafts == 0 then return end
+        local by = walk.crafts[making.id] or {}
+        walk.crafts[making.id], by[state.pick] = by, (by[state.pick] or 0) + crafts
         for _, part in ipairs(making.parts) do Take(state, part, part.n * crafts) end
     end
 end
 
 local function Walk(picks, wayOf, stock)
-    local walk = { items = {}, makes = {}, short = {}, lack = {}, order = {}, uses = {} }
+    local walk = { items = {}, makes = {}, short = {}, lack = {}, order = {}, uses = {}, crafts = {} }
     local state = { walk = walk, wayOf = wayOf, stock = stock or {}, spare = {} }
     for i, pick in ipairs(picks) do
         state.pick, state.wayOf = i, pick.ways and Chosen(pick.ways) or wayOf
@@ -406,7 +411,7 @@ end
 function P.Sum(picks, ways, stock, priceOf, listed)
     local all, rest = P.Walk(picks, ways, nil), P.Walk(picks, ways, stock)
     local sum = { missing = {}, leftover = {}, items = rest.items, makes = rest.makes, short = rest.short,
-                  order = rest.order, uses = rest.uses, lack = rest.lack }
+                  order = rest.order, uses = rest.uses, lack = rest.lack, crafts = rest.crafts }
     for itemId, make in pairs(all.makes) do
         if make.leftover > 0 then sum.leftover[itemId] = make.leftover end
     end

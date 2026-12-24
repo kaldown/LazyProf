@@ -21,7 +21,8 @@
 --       pattern's name, which is still to come. Reads stock, prices and trainers the first
 --       time it is asked of a recipe.
 --       ui = { profession = the shown one's name, skill = the character's in it | nil,
---       profKey = its key, patternName(itemId) -> name | nil while it loads (else names) }
+--       profKey = its key, patternName(itemId) -> name | nil while it loads (else names),
+--       cheapest = as in ProfitUnlearned.Lines }
 --   V.Unsold(row) -> vendorS - C: what a craft leaves when it does not sell at auction
 --   V.Listing(row) -> copper | nil, counts   the auction house's price of one crafted item,
 --       before the cut, in either mode; counts = false when a vendor pays more
@@ -444,7 +445,7 @@ function V.LearnLines(recipe, ui, leaves)
         owned = facts.ways[1].kind == "stock"
         return LazyProf.ProfitUnlearned.Lines(facts, {
             nameOf = NameOf, profession = info and info.name or ui.profession or "profession",
-            skill = not foreign and ui.skill or nil, leaves = leaves,
+            skill = not foreign and ui.skill or nil, leaves = leaves, cheapest = ui.cheapest,
         })
     end)
     if not ok then
@@ -858,9 +859,7 @@ end
 local TO_BUY_TIP = "What the reagents you do not have yet cost at the prices shown."
 local AT_MAX_TIP = "The profit if every reagent costs its max price. "
     .. "Pay at most the max prices and you keep at least this."
-local LEARNING_TIP = "What it costs to learn the recipes to learn first. It is not part of these sums."
-local LEARNING_UNKNOWN_TIP = "There are recipes to learn first. What that costs is not known in gold for all of them; "
-    .. "it is not part of these sums."
+local LEARNING_TIP = "What learning the recipes named below costs. It is not part of these sums."
 local UNSOLD_TIP = "What the vendor's price leaves if it does not sell."
 
 function V.Boxes(sum, mode, saleCaption, wanted, plain, listing, learning)
@@ -878,7 +877,7 @@ function V.Boxes(sum, mode, saleCaption, wanted, plain, listing, learning)
         if learning and learning.gold then
             cost.notes[2] = { label = "plus learning", amount = Money(learning.gold), tooltip = LEARNING_TIP }
         elseif learning then
-            cost.notes[2] = { text = "plus learning", tooltip = LEARNING_UNKNOWN_TIP }
+            cost.notes[2] = { text = "plus learning", tooltip = LEARNING_TIP }
         end
         profit.amount = Money(sum.profit)
         if auction then
