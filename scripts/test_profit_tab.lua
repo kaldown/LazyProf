@@ -66,6 +66,8 @@ local function ItemInfo(name, icon) return name, nil, nil, nil, nil, nil, nil, n
 --   env.prices   price infos laid over PRICES; env.own  the player's own (CommitPrice)
 --   env.unknown  [itemId] = true: PriceNow finds its data still loading
 --   env.judges, env.tabStates   counted
+-- With profile.profit.unlearned on, a recipe with `toLearn` (Unlearned) is judged like the
+-- others, without slices (scripts/test_profit_slices.lua has those); off, not at all.
 local function load(opts)
     opts = opts or {}
     local env = W.load(opts.family or "forever", PROFIT_FILES)
@@ -125,9 +127,13 @@ local function load(opts)
             end
             names, nameless, waiting = addon.Profit.NameReader(met)
         end
+        local shows, judge = addon.db.profile.profit.unlearned, {}
+        for _, id in ipairs(env.judge or JUDGE) do
+            if shows or not RECIPES[id].toLearn then judge[#judge + 1] = id end
+        end
         local result = E.Judge({
             mode = o.mode, minLeave = o.minLeave, cutPercent = 5, staleDays = 3,
-            recipes = RECIPES, judge = env.judge or JUDGE,
+            recipes = RECIPES, judge = judge,
             price = PriceOf,
             market = function(id) return (env.sales or {})[id] or { kind = "none", source = "none" } end,
             facts = function(id) return { sell = SELL[id] or 0, bind = 0 } end,
@@ -138,7 +144,7 @@ local function load(opts)
             nameless = nameless, namelessSet = waiting, scan = { time = NOW - 60, age = 0, now = NOW },
             sources = { auctionator = true }, todayCount = 4, marketCount = 4, yoursCount = 0 }
         for _, id in ipairs(env.loadingIds or {}) do waits[id] = true end
-        return result, head, env.owned or STOCK, {}, { waits = waits }
+        return result, head, env.owned or STOCK, {}, not shows and { waits = waits } or nil
     end
     local tabState = addon.Profit.TabState
     addon.Profit.TabState = function(self, ...)
@@ -1183,13 +1189,16 @@ local function CheckLayout(name, window)
             end
         end
     end
-    Apart({ { "sell label", head.sellLabel }, { "sell", head.sell.frame }, { "min label", head.minLabel },
-        { "min box", head.minBox }, { "per craft", head.perCraft }, { "titles", head.titles },
-        { "list box", window.listBox }, { "panel", panel } }, 0, 24, frame.width, frame.height)
+    local blocks = { { "sell", head.sell.frame }, { "min label", head.minLabel }, { "min box", head.minBox },
+        { "unlearned", head.unlearned }, { "titles", head.titles }, { "list box", window.listBox }, { "panel", panel } }
+    if head.sellLabel.shown then blocks[#blocks + 1] = { "sell label", head.sellLabel } end
+    if head.perCraft.shown then blocks[#blocks + 1] = { "per craft", head.perCraft } end
+    Apart(blocks, 0, 24, frame.width, frame.height)
     local parts = { { "icon", panel.icon }, { "name", panel.name }, { "craft", panel.craftLabel },
         { "stepper", panel.stepper }, { "reagent titles", panel.titles }, { "reagents", panel.list.frame },
         { "button", panel.button } }
     if panel.note.shown then parts[#parts + 1] = { "note", panel.note } end
+    if panel.learn.frame.shown then parts[#parts + 1] = { "how to get it", panel.learn.frame } end
     for i, box in ipairs(panel.sums.boxes) do parts[#parts + 1] = { "box " .. i, box.frame } end
     Apart(parts, Rect(panel, frame))
     -- the resize grip's corner
@@ -1698,6 +1707,197 @@ T.section("another window size", function()
     window.frame:SetSize(460, 480)
     window:Render()
     T.eq("five rows at least", listHeight(window), 5 * 22 + 8)
+end)
+
+-- Recipes not learned -------------------------------------------------------------------
+
+-- Not learned: the recipe can be had in these ways.
+local function Unlearned(id, ways, skill)
+    RECIPES[id].toLearn = { proof = "data", Facts = function()
+        return { id = id, name = RECIPES[id].name, skill = skill, ways = ways }
+    end }
+end
+local function Learned() for _, recipe in pairs(RECIPES) do recipe.toLearn = nil end end
+local PATTERN = 7449
+NAMES[PATTERN] = "Pattern: Wild Leather Vest"
+local function VestToLearn()
+    Unlearned(VEST, { { kind = "auction", itemId = PATTERN, cost = 12000, source = "Auctionator", ageDays = 0 },
+        { kind = "drop", itemId = PATTERN } }, 310)
+end
+
+-- The leggings known, the vest not; the button on.
+local function withGrey(width)
+    local env, window = small({ LEGGINGS, VEST }, 0)
+    VestToLearn()
+    env.addon.db.profile.profit.unlearned = true
+    window.frame:SetSize(width or 460, 660)
+    env.addon.Profit:Invalidate()
+    window:Render()
+    return env, window, window.profitPanel
+end
+local function learnTexts(panel)
+    local out = {}
+    for i, row in ipairs(panel.learn.rows) do out[i] = row.desc.text end
+    return table.concat(out, " | ")
+end
+
+T.section("the button for recipes not learned", function()
+    local env, window = withGrey(560)
+    local head, tip = window.profitHead, env.ui.tooltip
+    local b = head.unlearned
+    T.eq("its word", b.text, "Unlearned")
+    T.check("on: looks selected", b.selected)
+    T.check("both recipes listed", recipeRow(window, "Wild Leather Vest") and recipeRow(window, "Wild Leather Leggings"))
+    env.ui.fire(b, "OnEnter")
+    T.check("what it is for", tip:Text():find("Show recipes you have not learned, in grey, with how to get them.", 1, true),
+        tip:Text())
+    env.ui.fire(b, "OnLeave")
+
+    CheckLayout("560 wide", window)
+    T.check("per craft beside it", head.perCraft.shown and head.sellLabel.shown)
+    window.frame:SetSize(640, 660)
+    window:Render()
+    CheckLayout("640 wide", window)
+    window.frame:SetSize(500, 660)
+    window:Render()
+    CheckLayout("500 wide", window)
+    T.check("per craft gives way first", not head.perCraft.shown and head.sellLabel.shown)
+    window.frame:SetSize(460, 660)
+    window:Render()
+    CheckLayout("460 wide", window)
+    T.check("the button shows at the smallest width", b:IsVisible() and not head.perCraft.shown)
+    window.frame:SetSize(560, 660)
+    window:Render()
+    T.check("wide again: the words are back", head.perCraft.shown and head.sellLabel.shown)
+
+    choose(env, "Wild Leather Vest")
+    env.addon.ProfitTab:OnPrice(window, 4304)
+    T.check("fixture: a price is being typed", window.profitPanel.list:EditingCell())
+    env.ui.fire(b, "OnClick", "LeftButton")
+    T.eq("off is kept", env.addon.db.profile.profit.unlearned, false)
+    T.check("off: not selected", not b.selected)
+    T.check("its rows are gone", not recipeRow(window, "Wild Leather Vest"))
+    T.eq("the chosen one gives way to the first", selected(window) .. " " .. window.profitPanel.name.text,
+        "Wild Leather Leggings Wild Leather Leggings")
+    T.check("the typing is dropped", not window.profitPanel.list:EditingCell() and window.profitUi.editing == nil)
+    T.eq("no price was taken", #env.yours, 0)
+    env.ui.fire(b, "OnClick", "LeftButton")
+    T.eq("on again", tostring(env.addon.db.profile.profit.unlearned) .. " " .. tostring(b.selected), "true true")
+    T.check("they are back", recipeRow(window, "Wild Leather Vest"))
+    Learned()
+end)
+
+T.section("how to get the chosen recipe", function()
+    local env, window, panel = withGrey()
+    local V, Tab = env.addon.ProfitView, env.addon.ProfitTab
+    env.ui.wrapped = true
+    choose(env, "Wild Leather Leggings")
+    local top, height = panelTop(window), listHeight(window)
+    T.check("a known one: no block, a white name", not panel.learn.frame.shown and panel.name.color[1] == 1)
+    choose(env, "Wild Leather Vest")
+    T.eq("a grey name", table.concat(panel.name.color, " ", 1, 3), table.concat(V.UNLEARNED, " ", 1, 3))
+    T.check("the block", panel.learn.frame:IsVisible() and #panel.learn.rows == 3, learnTexts(panel))
+    T.check("the pattern first", learnTexts(panel):find("^Pattern: Wild Leather Vest, 1g 20s at the auction house"),
+        learnTexts(panel))
+    T.eq("in one frame of the look for learning", #panel.learn.cards .. " " .. panel.learn.cards[1].style, "1 learn")
+    T.eq("neither the list nor the panel's top moved", panelTop(window) .. " " .. listHeight(window), top .. " " .. height)
+    T.check("a long line wraps at 460", panel.learn.rows[1].height > 24, panel.learn.rows[1].height)
+    T.eq("the block shows whole", panel.learn.frame.height, panel.learn.content.height)
+    T.check("fixture: a note under it", panel.note.shown)
+    local _, blockBottom = Span(window, panel.learn.frame)
+    T.check("the note under the block", (Span(window, panel.note)) >= blockBottom)
+    CheckLayout("a block at 460", window)
+    CheckColumns("a block: the titles over the columns", window)
+
+    local linked
+    local link = env.addon.Widgets.LinkItem
+    env.addon.Widgets.LinkItem = function(itemId) linked = itemId end
+    _G.IsShiftKeyDown = function() return true end
+    env.ui.fire(panel.learn.rows[1], "OnClick", "LeftButton")
+    _G.IsShiftKeyDown = function() return false end
+    env.addon.Widgets.LinkItem = link
+    T.eq("a shift-click links the pattern", linked, PATTERN)
+    env.ui.fire(panel.learn.rows[1], "OnEnter")
+    T.eq("its tooltip", env.ui.tooltip.itemId, PATTERN)
+
+    Tab:OnCount(window, 50)
+    T.eq("fifty of it", button(window), "Add 50 to Shopping")
+    press(env)
+    local pick = env.addon.ProfitOrder:Find("tailoring", VEST)
+    T.eq("in the order", pick and pick.n, 50)
+
+    -- learned while it is shown
+    Tab:OnWay(window, 8172, "make")
+    local ways = panel.data.ways[8172]
+    Learned()
+    env.addon.Profit:Invalidate()
+    window:Refresh()
+    T.eq("learned: still chosen, fifty", panel.data.id .. " " .. panel.stepper:Get(), VEST .. " 50")
+    T.eq("the way too", panel.data.ways[8172], ways)
+    T.eq("and the order", env.addon.ProfitOrder:Find("tailoring", VEST).n, 50)
+    T.check("block and grey are gone", not panel.learn.frame.shown and panel.name.color[1] == 1)
+    T.eq("no room is kept for it", (Span(window, panel.note)), panelTop(window) + 4 + 24 + 7 - 6)
+end)
+
+T.section("a block with more lines than fit", function()
+    local env, window, panel = withGrey()
+    env.ui.wrapped = true
+    belts(env, 29, { LEGGINGS, VEST, COAT })
+    local long = string.rep("a very long name ", 24)
+    NAMES[PATTERN] = long
+    env.addon.ProfitTab:OnRow(window, VEST)
+    NAMES[PATTERN] = "Pattern: Wild Leather Vest"
+    T.eq("fixture: the longest list", listHeight(window), CAP)
+    T.check("it scrolls", panel.learn.frame.height < panel.learn.content.height and panel.learn.frame.ScrollBar.shown)
+    T.check("a reagent still shows", panel.list.frame.height >= 30, panel.list.frame.height)
+    T.eq("the panel ends at the window's end", select(2, Span(window, panel)), 640)
+    local _, _, right = Rect(panel.learn.frame, window.frame)
+    local _, _, panelRight = Rect(panel, window.frame)
+    T.check("room for the bar", panelRight - right >= 24, panelRight - right)
+    CheckLayout("a block that scrolls", window)
+    Learned()
+end)
+
+T.section("a maker to learn: its line comes and goes with the switch", function()
+    local env, window, panel = withGrey()
+    Learned()
+    Unlearned(10482, { { kind = "trainer", cost = 1800 } })
+    env.addon.Profit:Invalidate()
+    window:Render()
+    local Tab = env.addon.ProfitTab
+    Tab:OnRow(window, LEGGINGS)
+    Tab:OnWay(window, 8172, "make")
+    T.check("made: how to learn the maker", learnTexts(panel):find("^Cured Thick Hide: Taught by"), learnTexts(panel))
+    T.check("the recipe itself is known: a white name", panel.name.color[1] == 1)
+    local function hideTop() return (Span(window, (reagent(window, "Cured Thick Hide")))) end
+    local at = hideTop()
+    Tab:OnWay(window, 8172, "buy")
+    T.check("bought: nothing to learn", not panel.learn.frame.shown)
+    T.eq("the switch stays under the mouse", hideTop(), at)
+    window:Render()
+    T.eq("over a redraw", hideTop(), at)
+    Tab:OnWay(window, 8172, "make")
+    T.eq("and back", hideTop(), at)
+    Tab:OnWay(window, 8172, "buy")
+    Tab:OnRow(window, VEST)
+    Tab:OnRow(window, LEGGINGS)
+    T.check("another recipe ends it", hideTop() < at, hideTop() .. " " .. at)
+    Learned()
+end)
+
+T.section("the pattern's name arrives", function()
+    local env, window, panel = withGrey()
+    local name = NAMES[PATTERN]
+    local info = env.addon.Client.GetItemInfo
+    env.addon.Client.GetItemInfo = function(self, id) if id ~= PATTERN then return info(self, id) end end
+    env.addon.ProfitTab:OnRow(window, VEST)
+    T.check("fixture: without its name", not learnTexts(panel):find(name, 1, true), learnTexts(panel))
+    T.check("it is waited for", window:ProfitWaitsForIcon(PATTERN))
+    env.addon.Client.GetItemInfo = info
+    window:Refresh()
+    T.check("drawn with it", learnTexts(panel):find(name, 1, true), learnTexts(panel))
+    T.check("and waited for no more", not window:ProfitWaitsForIcon(PATTERN))
+    Learned()
 end)
 
 -- What judges again and what only redraws ---------------------------------------------

@@ -11,6 +11,8 @@
 --   Widgets.SetResizeBounds(frame, minW, minH, maxW, maxH)
 --   Widgets.CreateResizeGrip(frame, onDone)
 --   Widgets.CreateButtonGroup(parent, options, onSelect)   options: { text, value, width, tooltip }
+--   Widgets.CreateToggleButton(parent, text, width, tooltip, onClick)   a quiet button; the
+--                             caller says whether it is on (Widgets.SetQuietSelected)
 --   Widgets.CreateNumericInput(parent, name, width, maxLetters, onCommit)
 --   Widgets.CreateAmountInput(parent, name, width, onCommit)   any text, e.g. "1g 50s"
 --   Widgets.CreateMoneyInput(parent, onChange)   gold, silver and copper in a box each
@@ -169,6 +171,18 @@ function Widgets.CreateButtonGroup(parent, options, onSelect)
     end
     group.frame:SetSize(x, GROUP_HEIGHT)
     return group
+end
+
+-- One quiet button that is on or off, beside a group of them.
+function Widgets.CreateToggleButton(parent, text, width, tooltip, onClick)
+    local button = Widgets.CreateQuietButton(parent, text, width, GROUP_HEIGHT)
+    button:SetScript("OnClick", function()
+        Sound(button.selected and "IG_MAINMENU_OPTION_CHECKBOX_OFF" or "IG_MAINMENU_OPTION_CHECKBOX_ON")
+        onClick()
+    end)
+    button:SetScript("OnEnter", function(self) ShowTextTooltip(self, text, tooltip) end)
+    button:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    return button
 end
 
 -- A small number box. onCommit(number) runs on Enter with a changed number;

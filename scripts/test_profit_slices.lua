@@ -747,6 +747,128 @@ T.section("the tab: no recipe is chosen by an old figure", function()
         "2001 nil 5600")
 end)
 
+-- Top of the panel under the body's, as it is anchored.
+local function PanelTop(env) return -env.window.profitPanel.points[1][5] end
+
+T.section("the tab: the list held still while the slices run", function()
+    local env = load(3, 40, { window = true })
+    local window, list = env.window, env.window.list
+    local place = window.profitPlace
+    T.check("fixture: slices to come, few rows", window.profitState.pending and #list.rows < 6)
+    T.eq("the first opening: the most it may have", place.height .. " " .. list.frame.height, place.cap .. " " .. place.cap)
+    local top = PanelTop(env)
+    env.pass(1)
+    T.eq("all there: a long list, nothing moved", list.frame.height .. " " .. PanelTop(env), place.cap .. " " .. top)
+
+    -- New prices: the rows of before, a click on one of them, then all of now.
+    local Tab = env.addon.ProfitTab
+    Tab:OnRow(window, 2020)
+    Tab:OnCount(window, 7)
+    window.profitHead.minBox.silver:SetFocus()
+    window.profitHead.minBox.silver:SetText("4")
+    env.price[133] = 700
+    env.cost = 3
+    env.addon:ProfitInputChanged("test")
+    env.pass(0.32)
+    T.eq("fixture: the rows of before", window.profitState.grey, "old")
+    list.frame:SetVerticalScroll(110)
+    env.forget()
+    env.pass(1)
+    T.eq("one redraw", env.redraws .. " " .. window.profitState.grey, "1 now")
+    T.eq("the same recipe, seven of it", window.profitPanel.data.id .. " " .. window.profitPanel.stepper:Get(), "2020 7")
+    T.eq("scrolled as far", list.frame:GetVerticalScroll(), 110)
+    T.eq("what is being typed stays", window.profitHead.minBox.silver:GetText(), "4")
+    T.eq("the panel where it was", PanelTop(env), top)
+
+    -- A search, and a way chosen, over the same.
+    Tab:OnFind(window, "recipe 202")
+    window.profitUi.ways[2020] = { [150] = "buy" }
+    env.addon:ProfitInputChanged("test")
+    env.pass(0.32)
+    T.check("fixture: slices again", window.profitState.pending)
+    local height = list.frame.height
+    env.pass(1)
+    T.eq("the search stays, and finds", window.profitHead.find:GetText() .. " " .. Entries(env), "recipe 202 10")
+    T.eq("the way", window.profitUi.ways[2020][150], "buy")
+    T.eq("the height it had", list.frame.height, height)
+end)
+
+T.section("the tab: a short list grows only when all are there", function()
+    local env = load(1, 3, { window = true })
+    local window, list = env.window, env.window.list
+    env.pass(1)
+    T.eq("fixture: four recipes", Entries(env), 4)
+    T.eq("as tall as its rows", list.frame.height, list.content.height)
+    env.ui.fire(window.profitHead.unlearned, "OnClick", "LeftButton")
+    T.eq("off: his own at once, no slices", Entries(env) .. " " .. tostring(window.profitState.pending), "1 false")
+    local small, top = list.frame.height, PanelTop(env)
+    T.eq("as tall as that", small, list.content.height)
+    env.ui.fire(window.profitHead.unlearned, "OnClick", "LeftButton")
+    T.check("on: slices to come", window.profitState.pending)
+    T.eq("the height it had", list.frame.height .. " " .. PanelTop(env), small .. " " .. top)
+    env.pass(1)
+    T.eq("then all, and room for them", Entries(env) .. " " .. list.frame.height, "4 " .. list.content.height)
+end)
+
+T.section("the tab: no row to draw while the slices run", function()
+    local env = load(1, 3, { window = true })
+    local window, list = env.window, env.window.list
+    env.pass(1)
+    Click(env, 1001)
+    env.ui.fire(window.profitPanel.button, "OnClick")   -- (in the order: shown whatever it leaves)
+    env.addon.ProfitTab:OnMinLeave(window, 50000)
+    env.pass(2)
+    T.eq("fixture: a line alone", #list.rows .. " " .. tostring(list.rows[1].desc.note), "1 none")
+    local height, top = list.frame.height, PanelTop(env)
+    env.cost = 100
+    env.price[133] = 700
+    env.addon:ProfitInputChanged("test")
+    env.pass(0.32)
+    T.eq("fixture: nothing to draw", #list.rows .. " " .. window.profitState.grey, "0 old")
+    T.eq("the height it had, the panel in its place", list.frame.height .. " " .. PanelTop(env), height .. " " .. top)
+    env.pass(2)
+    T.eq("the line again, nothing moved", #list.rows .. " " .. list.frame.height .. " " .. PanelTop(env),
+        "1 " .. height .. " " .. top)
+end)
+
+T.section("the tab: switched off while the slices run", function()
+    local env = load(3, 40, { window = true })
+    local window = env.window
+    env.cost = 3
+    Click(env, 1001)
+    env.pass(4 * FRAME)
+    env.ui.fire(window.profitHead.unlearned, "OnClick", "LeftButton")
+    env.forget()
+    env.pass(1)
+    T.eq("nothing more is judged or drawn", #env.judged .. " " .. env.redraws, "0 0")
+    T.eq("his own only, the chosen one stays", Entries(env) .. " " .. window.profitPanel.data.id, "3 1001")
+
+    -- One in the order is judged for the order, but shown on the Shopping tab alone.
+    env.ui.fire(window.profitHead.unlearned, "OnClick", "LeftButton")
+    env.pass(2)
+    Click(env, 2003)
+    env.ui.fire(window.profitPanel.button, "OnClick")
+    T.check("fixture: in the order, chosen", env.addon.ProfitOrder:Find("tailoring", 2003)
+        and window.profitPanel.data.id == 2003)
+    env.ui.fire(window.profitHead.unlearned, "OnClick", "LeftButton")
+    T.check("fixture: it still has figures", RowsById(window.profitState.result)[2003])
+    T.eq("off: it gives way to the first", window.profitPanel.data.id .. " " .. Entries(env, 2000), "1003 0")
+end)
+
+T.section("the tab: a chosen recipe is learned", function()
+    local env = load(3, 40, { window = true })
+    local window = env.window
+    env.pass(1)
+    Click(env, 2003)
+    env.addon.ProfitTab:OnCount(window, 9)
+    T.check("fixture: how to get it", window.profitPanel.learn.frame.shown)
+    env.list[2003].learned = true
+    env.addon:ProfitInputChanged("test")
+    env.pass(2)
+    T.eq("still chosen, nine", window.profitPanel.data.id .. " " .. window.profitPanel.stepper:Get(), "2003 9")
+    T.check("nothing says how to get it", not window.profitPanel.learn.frame.shown and window.profitPanel.data.nameColor == nil)
+end)
+
 T.section("item data arrives while the slices run", function()
     local env = load(3, 300)
     for i = 1, 300 do

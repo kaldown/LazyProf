@@ -23,13 +23,16 @@
 --   ProfitTab:Hide(window)
 --   ProfitTab:WaitsFor(window, itemId) -> bool   does the panel lack this item's data?
 --
--- window.profitHead   .sell, .minBox (controls), .titles (the list's column titles), .find
---                     (the search box, in the place of the names' title)
--- window.profitPanel  .icon, .name, .stepper, .note, .sums, .titles, .list, .button, and
+-- window.profitHead   .sell, .minBox, .unlearned (controls), .titles (the list's column
+--                     titles), .find (the search box, in the place of the names' title). In a
+--                     narrow window .perCraft goes first, then .sellLabel: the button always fits
+-- window.profitPanel  .icon, .name, .stepper, .learn (a row list: how to get what he has not
+--                     learned, between the name and the note), .note, .sums, .titles, .list,
+--                     .button, and
 --                     .data = what V.Panel gave for the last redraw (nil: no recipe)
 -- window.profitState, window.profitPrefs   the state and the choices last drawn
 -- window.profitPlace  .titlesTop, .listTop, .cap (the most the list may have), .height (what
---                     it has)
+--                     it has), .profKey (whose list that is)
 --
 -- Who is how high. The list is as tall as its rows, at most the cap: what a panel of the
 -- usual size (STANDARD_PANEL) leaves of the window, never less than five rows (MIN_LIST).
@@ -38,10 +41,17 @@
 -- the room of the note and of the tallest sums whether it has them or not. So the panel's top
 -- moves only when the list's rows change, and a reagent's row stays under the mouse: neither
 -- another recipe nor OnCount nor OnWay (which leave the list alone) moves the panel.
+-- While recipes not learned are still to be judged (state.pending) the list keeps the height
+-- it had, at a profession's first drawing the cap; the redraw with all of them goes by the
+-- rows again.
+-- The block on how to get a recipe comes on top of the panel's usual size: what stands under
+-- it is lower for a recipe that has one, and the reagents scroll sooner. Where not even one
+-- reagent would be left, the block scrolls.
 -- From its first click on, a Buy / Make switch also holds the reagents' column widths (its
 -- own place goes by them where a name is cut) and how far they are scrolled, both until
 -- another recipe is chosen (panel.held). Only a table that fits once it is shorter goes to
--- its top.
+-- its top. The room of the block is held with them, for a switch can take the line on a maker
+-- to learn away and bring it back; learning the recipe itself ends that.
 --
 -- window.profitUis[profKey] is the session's state of a profession, never saved;
 -- window.profitUi is the one shown (its key: window.profitUiKey):
@@ -63,7 +73,7 @@
 --   priceError   { itemId, text } of a refused price: a red line under the item until the
 --            next click or edit in the tab
 --
--- What a click does. Only the first three have the recipes judged again (Profit:TabState
+-- What a click does. Only the first three and OnUnlearned have the recipes judged again (Profit:TabState
 -- sees that its inputs changed), nothing here plans a leveling path:
 --   OnMode(window, mode)         profile.profit.mode
 --   OnMinLeave(window, copper)   profile.profit.minLeave (0 allowed), saved at every key; the
@@ -72,6 +82,8 @@
 --   CommitPrice(window, itemId, text)   ProfitPrices:SetYours; empty clears it
 --   OnSort(window, key)          profile.profit.sort; the title it is sorted by again: .reversed
 --   OnRow(window, id)            the list scrolls as far as the recipe needs to show
+--   OnUnlearned(window)          profile.profit.unlearned, the other way; off, a chosen recipe
+--                                he has not learned gives way to the first of the list
 --   OnFind(window, text)         at every key; the list goes to its top
 --   OnFold(window, name)         the opposite of what the fold shows, for the session
 --   OnPrice(window, itemId, desc)
@@ -110,6 +122,7 @@ local LABEL_GAP = 8            -- between a label and what it names
 local BOX_GAP = 12             -- between a label and a number box (its art reaches left)
 local GROUP_GAP = 12           -- between "Sell to" with its buttons and "Min profit"
 local MODE_WIDTH = 58          -- a "Sell to" button
+local UNLEARNED_WIDTH = 74
 local LIST_LEFT = 10           -- the window's list: its left, and its scroll bar's room
 local LIST_RIGHT = 34
 local LIST_BOX_INSET = 4       -- the window's list: its box reaches this far beyond it on every side
@@ -124,6 +137,8 @@ local ICON_SIZE = 20
 local NOTE_HEIGHT = 14
 local PART_GAP = 4             -- between the panel's parts
 local SCROLL_ROOM = 24         -- right of the panel's list
+local LEARN_LINE = 16          -- a line of the block on how to get a recipe
+local LEARN_LEAST = 40         -- of that block one line always shows
 local MIN_REAGENTS = 22 + 8    -- the panel's list never goes under one row
 local BUTTON_ROW = 28
 local SUMS_HEIGHT = 74         -- the sums at their tallest: large amount, note on two lines (Widgets/SumBoxes.lua)
@@ -137,12 +152,15 @@ ProfitTab.SUMS_HEIGHT, ProfitTab.TITLES_HEIGHT = SUMS_HEIGHT, TITLES_HEIGHT
 local QUESTION_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 local RED = { 1, 0.3, 0.3 }
 local ORANGE = { 1, 0.5, 0 }
+local WHITE = { 1, 1, 1 }
 local PRICE_COL = 3
 
 local TEXT = {
     sellTo = "Sell to", vendor = "Vendor", auction = "Auction",
     minProfit = "Min profit", perCraft = "per craft", craft = "Craft",
     find = "Find a recipe",
+    unlearned = "Unlearned",
+    unlearnedTip = "Show recipes you have not learned, in grey, with how to get them.",
     zeroPrice = "a price must be more than 0c",
 }
 
@@ -338,6 +356,8 @@ local function BuildHead(self, window)
     head.minLabel = Text(head, "title", TEXT.minProfit)
     head.minBox = Widgets.CreateMoneyInput(head, function(copper) self:OnMinLeave(window, copper) end)
     head.perCraft = Text(head, "body", TEXT.perCraft)
+    head.unlearned = Widgets.CreateToggleButton(head, TEXT.unlearned, UNLEARNED_WIDTH, TEXT.unlearnedTip,
+        function() self:OnUnlearned(window) end)
     head.titles = Widgets.CreateColumnTitles(head, function(key) self:OnSort(window, key) end)
     head.find = Widgets.CreateSearchBox(head, "LazyProfProfitFind", TEXT.find, function(text) self:OnFind(window, text) end)
     head.find.frame:SetFrameLevel((head.titles:GetFrameLevel() or 1) + 5)   -- (it stands on a title's button)
@@ -353,16 +373,22 @@ local function BuildPanel(self, window)
     panel.name = Text(panel, "strong")
     panel.note = Text(panel, "body")
     panel.note:SetTextColor(ORANGE[1], ORANGE[2], ORANGE[3])
-    panel.hover = CreateFrame("Frame", nil, panel)
-    panel.hover:EnableMouse(true)
-    panel.hover:SetScript("OnEnter", function(owner) ShowPanelTip(window, owner) end)
-    panel.hover:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    panel.hover:SetScript("OnMouseUp", function(_, mouseButton)
-        local data = panel.data
-        if mouseButton == "LeftButton" and data and data.itemId and IsShiftKeyDown() then
-            Widgets.LinkItem(data.itemId)
-        end
-    end)
+    -- (Over the name and over the note: the block on how to get it can stand between them.)
+    for _, key in ipairs({ "hover", "noteHover" }) do
+        local hover = CreateFrame("Frame", nil, panel)
+        panel[key] = hover
+        hover:EnableMouse(true)
+        hover:SetScript("OnEnter", function(owner) ShowPanelTip(window, owner) end)
+        hover:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        hover:SetScript("OnMouseUp", function(_, mouseButton)
+            local data = panel.data
+            if mouseButton == "LeftButton" and data and data.itemId and IsShiftKeyDown() then
+                Widgets.LinkItem(data.itemId)
+            end
+        end)
+    end
+    panel.learn = Widgets.CreateRowList(panel, "LazyProfProfitLearn")
+    panel.learn:SetTooltipAnchor(window.frame)
     panel.craftLabel = Text(panel, "title", TEXT.craft)
     panel.stepper = Widgets.CreateStepper(panel, function(n) self:OnCount(window, n) end)
     panel.sums = Widgets.CreateSumBoxes(panel)
@@ -416,12 +442,13 @@ end
 local function Searching(ui) return Trim(ui.search) ~= "" end
 
 -- The chosen recipe's row, unless Min profit keeps it off the list. One in the order is
--- shown all the same: its max prices are those it was added with. So is one found by name,
+-- shown all the same: its max prices are those it was added with (but for one judged for the
+-- order alone, which this tab does not list). So is one found by name,
 -- and one not learned while the others are still judged: clicked with an old figure in the
 -- list, it does not vanish under the mouse.
 local function Shown(state, ui, order)
     local row = RowById(state, ui.sel)
-    return row and (View().Listed(row) or OrderedNumber(order, row.recipe.id) or Searching(ui)
+    return row and not row.orderOnly and (View().Listed(row) or OrderedNumber(order, row.recipe.id) or Searching(ui)
         or state.pending and row.recipe.toLearn) and row or nil
 end
 
@@ -460,10 +487,12 @@ local function FillPanel(self, window, order)
     local another = panel.shownFor ~= shownFor
     panel.shownFor, panel.data = shownFor, data
     panel.toTop = panel.toTop or another
-    if another then panel.held = nil end
+    if another or panel.held and panel.held.color ~= data.nameColor then panel.held = nil end
 
     panel.icon:SetTexture(data.icon or QUESTION_ICON)
     panel.name:SetText(data.name)
+    local color = data.nameColor or WHITE
+    panel.name:SetTextColor(color[1], color[2], color[3])
     panel.note:SetText(data.note or "")
     -- (What is being typed is the number of the recipe it was typed for.)
     if another then panel.stepper:Reset(data.n, data.step) else panel.stepper:Set(data.n, data.step) end
@@ -494,6 +523,7 @@ function ProfitTab:Rows(window, profKey, again)
 
     head.sell:SetSelected(prefs.mode)
     head.minBox:SetCopper(settings.minLeave or 0)
+    LazyProf.Widgets.SetQuietSelected(head.unlearned, settings.unlearned)
     local columns, sorted, direction = V.Columns(state.head.mode or prefs.mode, prefs.sort, prefs.reversed)
     if head.find:GetText() ~= (ui.search or "") then head.find:SetText(ui.search) end   -- (another profession's)
     columns[1].text, columns[1].sub = "", nil   -- (the search box stands there)
@@ -583,6 +613,38 @@ local function RenderReagents(self, window, width)
     PriceBox.Restore(ui, list, Commit(self, window))
 end
 
+-- Draw the block on how to get what he has not learned, at most `most` high; -> the room it
+-- takes. Its rows end with a gap (RowList), so none is added under it.
+local function LayoutLearn(panel, top, inner, most)
+    local block, lines, height = panel.learn, panel.data.learn, 0
+    block.frame:SetShown(lines ~= nil)
+    if lines then
+        local rows = {}
+        for i, line in ipairs(lines) do
+            rows[i] = { kind = "line", text = line.text, itemId = line.itemId, wrap = true, height = LEARN_LINE,
+                card = "learn", cardStyle = "learn" }
+        end
+        local function Draw(width)
+            block.frame:SetWidth(width)
+            block:SetWidth(width)
+            block:Render(rows, panel.toTop)
+            return block.content:GetHeight()
+        end
+        height = Draw(inner)
+        if height > most then   -- (its scroll bar needs room)
+            Draw(inner - SCROLL_ROOM)
+            height = most
+        end
+        block.frame:ClearAllPoints()
+        block.frame:SetPoint("TOPLEFT", panel, "TOPLEFT", PAD, -top)
+        block:SetHeight(height)
+    end
+    -- (Never more than fits now, in a window made smaller.)
+    if panel.held then height = math.max(height, math.min(panel.held.learn, most)) end
+    panel.learnRoom = height
+    return height
+end
+
 -- Lay the panel out with its top `panelTop` under the body's; at most `most` high.
 local function LayoutPanel(self, window, panelTop, most)
     local panel = window.profitPanel
@@ -600,14 +662,21 @@ local function LayoutPanel(self, window, panelTop, most)
     local nameLeft = PAD + ICON_SIZE + LABEL_GAP
     PlaceAt(panel.name, panel, nameLeft, centre, 0)
     panel.name:SetWidth(math.max(1, craftLeft - LABEL_GAP - nameLeft))
+    panel.hover:ClearAllPoints()
+    panel.hover:SetPoint("TOPLEFT", panel, "TOPLEFT", PAD, -top)
+    panel.hover:SetSize(math.max(1, craftLeft - LABEL_GAP - PAD), HEAD_HEIGHT)
     top = top + HEAD_HEIGHT
+
+    local below = NOTE_HEIGHT + PART_GAP + SUMS_HEIGHT + PART_GAP + TITLES_HEIGHT + MIN_REAGENTS + BUTTON_ROW + PART_GAP
+    top = top + LayoutLearn(panel, top, inner, math.max(LEARN_LEAST, most - top - below))
 
     panel.note:SetShown(data.note ~= nil)
     PlaceAt(panel.note, panel, PAD, top + NOTE_HEIGHT / 2, 0)
     panel.note:SetWidth(inner)
-    panel.hover:ClearAllPoints()
-    panel.hover:SetPoint("TOPLEFT", panel, "TOPLEFT", PAD, -PART_GAP)
-    panel.hover:SetSize(math.max(1, craftLeft - LABEL_GAP - PAD), HEAD_HEIGHT + (data.note and NOTE_HEIGHT or 0))
+    panel.noteHover:SetShown(data.note ~= nil)
+    panel.noteHover:ClearAllPoints()
+    panel.noteHover:SetPoint("TOPLEFT", panel, "TOPLEFT", PAD, -top)
+    panel.noteHover:SetSize(inner, NOTE_HEIGHT)
 
     -- (The room of the note and of the tallest sums is always kept: see the header.)
     top = top + NOTE_HEIGHT + PART_GAP
@@ -652,11 +721,19 @@ end
 
 function ProfitTab:Layout(window, top, centre)
     local head = window.profitHead
-    local x = PlaceText(head.sellLabel, head, MARGIN, centre) + LABEL_GAP
+    local function Wide(fs) return math.ceil(LazyProf.Widgets.OneLineWidth(fs)) + LABEL_GAP end
+    local spare = window.frame:GetWidth() - 2 * MARGIN - Wide(head.sellLabel) - 2 * MODE_WIDTH - GROUP_GAP
+        - math.ceil(LazyProf.Widgets.OneLineWidth(head.minLabel)) - BOX_GAP - head.minBox:GetWidth() - GROUP_GAP
+        - UNLEARNED_WIDTH
+    head.sellLabel:SetShown(spare >= 0)
+    head.perCraft:SetShown(spare >= Wide(head.perCraft))
+    local x = MARGIN
+    if head.sellLabel:IsShown() then x = PlaceText(head.sellLabel, head, x, centre) + LABEL_GAP end
     x = PlaceAt(head.sell.frame, head, x, centre, 2 * MODE_WIDTH) + GROUP_GAP
     x = PlaceText(head.minLabel, head, x, centre) + BOX_GAP
-    x = PlaceAt(head.minBox, head, x, centre, head.minBox:GetWidth()) + LABEL_GAP
-    PlaceText(head.perCraft, head, x, centre)
+    x = PlaceAt(head.minBox, head, x, centre, head.minBox:GetWidth())
+    if head.perCraft:IsShown() then x = PlaceText(head.perCraft, head, x + LABEL_GAP, centre) end
+    PlaceAt(head.unlearned, head, x + GROUP_GAP, centre, UNLEARNED_WIDTH)
     head:Show()
 
     local place = window.profitPlace or {}
@@ -664,6 +741,7 @@ function ProfitTab:Layout(window, top, centre)
     place.titlesTop, place.listTop = top, top + PlaceListTitles(window, top)
     place.cap = math.max(MIN_LIST, window.frame:GetHeight() - place.listTop - LIST_ROOM - LIST_BOX_INSET - PANEL_GAP
         - STANDARD_PANEL - PANEL_BOTTOM)
+    if place.profKey ~= window.profitUiKey then place.profKey, place.height = window.profitUiKey, nil end
     place.height = math.min(place.height or place.cap, place.cap)
     return place.listTop, place.height
 end
@@ -671,7 +749,7 @@ end
 function ProfitTab:PlaceUnder(window)
     local place, list = window.profitPlace, window.list
     PlaceListTitles(window, place.titlesTop)
-    place.height = math.min(list.content:GetHeight(), place.cap)
+    if not window.profitState.pending then place.height = math.min(list.content:GetHeight(), place.cap) end
     list:SetHeight(place.height)
     PlacePanel(self, window)
 end
@@ -693,13 +771,16 @@ function ProfitTab:Hide(window)
     window.profitHead:Hide()
 end
 
--- Rows the panel draws without an icon or a price wait for the item's data; no judgement
--- does, so its arrival is worth a redraw.
+-- Rows the panel draws without an icon or a price, and a line without its pattern's name,
+-- wait for the item's data; no judgement does, so its arrival is worth a redraw.
 function ProfitTab:WaitsFor(window, itemId)
     local panel = window.profitPanel
     local data = panel and panel:IsShown() and panel.data
     if not data then return false end
     if data.itemId == itemId and not data.icon then return true end
+    for _, line in ipairs(data.learn or {}) do
+        if line.loading and line.itemId == itemId then return true end
+    end
     for _, row in ipairs(data.rows) do
         if row.itemId == itemId and (not row.icon or row.cols[PRICE_COL] == "loading") then return true end
     end
@@ -739,6 +820,16 @@ local function DropPriceError(window) return PriceBox.DropError(ProfitTab:Ui(win
 function ProfitTab:OnMode(window, mode)
     DropPriceError(window)
     Settings().mode = mode
+    Redraw(window)
+end
+
+function ProfitTab:OnUnlearned(window)
+    local ui, settings, state = self:Ui(window), Settings(), window.profitState
+    DropEditing(ui)
+    DropPriceError(window)
+    settings.unlearned = not settings.unlearned
+    local row = not settings.unlearned and state and RowById(state, ui.sel)
+    if row and row.recipe.toLearn then ui.sel = nil end
     Redraw(window)
 end
 
@@ -819,7 +910,8 @@ function ProfitTab:OnWay(window, itemId, way)
     local ui, O, profKey = self:Ui(window), LazyProf.ProfitOrder, window.profitUiKey
     local panel = window.profitPanel
     DropPriceError(window)
-    panel.held = { widths = panel.list.columnWidths.order, most = panel.most }
+    panel.held = { widths = panel.list.columnWidths.order, most = panel.most,
+        learn = panel.learnRoom or 0, color = panel.data and panel.data.nameColor }
     if O:Find(profKey, ui.sel) then
         O:SetWay(profKey, ui.sel, itemId, way)
         ui.ways[ui.sel] = nil     -- the choice made last holds
