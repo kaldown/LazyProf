@@ -1174,6 +1174,31 @@ T.section("panel: the button", function()
         "no price for Wildvine; recipe changed: update it in Shopping")
 end)
 
+T.section("panel: a changed recipe that earns only one of the two ways", function()
+    -- the leggings listed at 2g, a dear leather: at auction they earn, for a vendor they do not
+    local world = { sales = { [8212] = World.market(20000) }, prices = { [4304] = World.market(700) } }
+    local function With(mode, saved, more)
+        local all = { sales = world.sales, prices = more or world.prices, mode = mode }
+        local _, rows = World.state(all)
+        local old = P.Build(select(2, World.state())[LEGGINGS], World.STOCK)
+        old.nodes[1].n = 18
+        return PanelOf(all, LEGGINGS, { order = OrderOf({ [HIDE] = "make" }, { rows[LEGGINGS], 50, saved, old }) })
+    end
+    local panel = With("auction", "vendor")
+    T.eq("in Shopping it counts as sold to a vendor, where it is under Min profit: the way out is here",
+        ButtonText(panel) .. ", " .. tostring(panel.note), "Sell at auction on update, recipe changed")
+    T.eq("... with the plan of now", panel.plan.nodes[1].n, 16)
+    panel = With("vendor", "auction")
+    T.eq("the other way round it is there", ButtonText(panel) .. ", " .. panel.tooltip[2][1],
+        "In Shopping off nil, recipe changed: update it in Shopping")
+    panel = With("auction", "vendor", { [4304] = World.market(400) })
+    T.eq("both earn: either", ButtonText(panel) .. ", " .. tostring(panel.note),
+        "Sell at auction on update, recipe changed: update it in Shopping")
+    panel = With("auction", "vendor", { [4304] = World.market(3000) })
+    T.eq("neither: no button that says it helps", ButtonText(panel) .. ", " .. tostring(panel.note),
+        "In Shopping off nil, recipe changed")
+end)
+
 T.section("panel: the recipe of a made reagent changed", function()
     local _, rows = World.state()
     local order = OrderOf({ [HIDE] = "make" }, { rows[LEGGINGS], 50 })

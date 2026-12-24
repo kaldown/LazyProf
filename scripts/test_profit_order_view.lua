@@ -1259,6 +1259,18 @@ T.section("new max prices of a recipe the game changed", function()
         "recipe changed; no price for Wildvine / nil")
 end)
 
+T.section("a changed recipe no vendor buys, sold at auction", function()
+    local world = { sales = { [8212] = World.market(20000) }, facts = { [8212] = { sell = 0, bind = 0 } }, mode = "auction" }
+    local _, rows = World.state(world)
+    local order = OrderOf(rows, { [HIDE] = "make" }, { LEGGINGS, 50, "auction" })
+    order.picks[1].plan.nodes[1].n = 18
+    T.eq("the tab at auction: the button", Drawn(order, world).picks[1].sub, "recipe changed: update max prices")
+    world.mode = "vendor"
+    local pick = Drawn(order, world).picks[1]
+    T.eq("the tab sells to a vendor: how to get it", pick.sub .. " / " .. tostring(pick.update),
+        "recipe changed: choose Sell to Auction on the Profit tab / nil")
+end)
+
 T.section("random worlds: new max prices", function()
     math.randomseed(20261224)
     local E, offered, other = World.engine, 0, 0

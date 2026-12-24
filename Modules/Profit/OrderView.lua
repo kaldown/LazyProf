@@ -292,9 +292,14 @@ local function UpdateOf(pick, row, changed, ways, state, ctx)
 end
 
 -- What a recipe the game changed says, with `why` there is nothing to take for it.
-local function ChangedText(update, why, row, ctx)
+-- (In a tab that sells to a vendor, one no vendor buys has no figures of its auction sale.)
+local function ChangedText(update, why, pick, row, ctx)
     if update then return CHANGED .. ": update max prices" end
     if why == "under" then return CHANGED .. ", and under your Min profit now" end
+    if pick.mode == "auction" and row and row.reason and row.reason.kind == "noVendor"
+            and row.auction and row.auction.S > 0 then
+        return CHANGED .. ": choose Sell to Auction on the Profit tab"
+    end
     local reason = row and LazyProf.ProfitView.WhyNoCost(row.reason, nil, ctx)[1]
     return CHANGED .. (reason and "; " .. reason.text or ": no new max prices now")
 end
@@ -403,7 +408,7 @@ function OV.Build(order, state, ctx)
         if summed[i].sale or changed then
             local why
             picks[i].update, why = UpdateOf(pick, byId[id], changed, ways, state, ctx)
-            if changed then picks[i].sub = ChangedText(picks[i].update, why, byId[id], ctx) end
+            if changed then picks[i].sub = ChangedText(picks[i].update, why, pick, byId[id], ctx) end
         end
         -- (Where something is wrong the orange line says so, and no figure is sure.)
         if summed[i].sale and not picks[i].sub then

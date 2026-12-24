@@ -614,8 +614,12 @@ local function CollectNotes(row, sum, plan, n, ctx)
     -- First what he can act on, for only the first note is drawn. (A changed recipe cannot
     -- be updated while a price is missing: then that comes first.)
     local why = V.WhyNoCost(reason, sum and sum.missing, ctx)
+    -- (There the button needs a recipe that leaves Min profit the way it is sold in the order.)
     local changed = ctx.changed and "recipe changed: update it in Shopping" or nil
-    if changed and (row.group == "falls" or row.group == "never") then changed = "recipe changed" end
+    if changed and row.group ~= "unjudged" then
+        local there = LazyProf.ProfitEngine.SoldAs(row, ctx.savedMode)
+        if not (there and there.group == "earns") then changed = "recipe changed" end
+    end
     if ctx.unread then
         Add("open " .. ctx.unread .. " once to check max prices")
     elseif changed and #why == 0 then
@@ -1705,7 +1709,7 @@ function V.Panel(state, row, ui)
         ways = {}
         for itemId, way in pairs(P.WaysOf(saved, order.ways) or {}) do ways[itemId] = way end
     else
-        ways = ShownWays(live, saved and P.WaysOf(saved, order.ways) or ui.ways)
+        ways = ShownWays(live, saved and live and P.KeptWays(saved.plan, live, P.WaysOf(saved, order.ways)) or ui.ways)
     end
 
     -- at auction, a row that sells better to a vendor has a sure sum
@@ -1716,6 +1720,7 @@ function V.Panel(state, row, ui)
         priceOf = ui.priceOf, stock = state.stock, breakdown = state.breakdown, scan = head.scan,
         houseKey = ui.houseKey, nameOf = ui.names or head.names, icon = ui.icon, onWay = ui.onWay,
         onPrice = ui.onPrice, loading = V.LoadingReader(state, { row }, ui.priceOf), changed = changed, unread = unread,
+        savedMode = saved and saved.mode,
         mode = mode, minLeave = head.minLeave,
         recipeName = function(recipeId) return recipeNames[recipeId] or "recipe " .. recipeId end,
     }
@@ -1737,12 +1742,14 @@ function V.Panel(state, row, ui)
     local short = sum ~= nil and #sum.short > 0
     local addable = row.group == "earns" and sum ~= nil and sum.profit ~= nil and not short and live ~= nil and live.can
     local button
-    if unread or changed then
+    local resell = saved and saved.mode ~= mode and live and live.can
+    if unread or changed and not (resell and row.group == "earns") then
         button = { text = "In Shopping", enabled = false }
     elseif inOrder and n ~= saved.n then
         button = { text = "Set to " .. n, enabled = not short, action = "count" }
-    elseif inOrder and saved.mode ~= mode and live and live.can then
-        -- (Under Min profit today its max prices would ask for prices nobody sells at.)
+    elseif resell then
+        -- (A changed recipe too: Shopping has no button for one that earns only this way.
+        -- Under Min profit today its max prices would ask for prices nobody sells at.)
         button = { text = RESELL[mode][1], enabled = row.group == "earns", action = "update",
             tooltip = { { RESELL[mode][2] } } }
     elseif inOrder then
