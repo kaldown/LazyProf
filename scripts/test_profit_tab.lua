@@ -259,6 +259,21 @@ local function Rect(region, frame)
     return left, top, right, bottom
 end
 
+T.section("what the view is told of the character", function()
+    local env = load()
+    local V, told = env.addon.ProfitView, {}
+    for _, name in ipairs({ "List", "Panel" }) do
+        local real = V[name]
+        V[name] = function(state, second, ui)
+            told[name] = tostring(ui.skill) .. " " .. tostring(ui.profession) .. " " .. tostring(ui.patternName(4304))
+            return real(state, second, ui)
+        end
+    end
+    env.addon.ProfitTab:Rows(env.window, "tailoring")
+    T.eq("the list: skill, profession, an item's name", told.List, "300 Tailoring Thick Leather")
+    T.eq("the panel: the same", told.Panel, told.List)
+end)
+
 T.section("as it opens", function()
     local env = load()
     local window, head, panel = env.window, env.window.profitHead, env.window.profitPanel

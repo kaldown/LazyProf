@@ -155,6 +155,14 @@ local function Icon(itemId)
     return icon
 end
 
+-- What the view is told of the profession and of the items that teach its recipes.
+local function LearnInputs(window, profKey, ui)
+    local info = LazyProf.Constants.PROFESSIONS[profKey or ""]
+    ui.skill, ui.profession = window:SkillIn(profKey), info and info.name
+    ui.patternName = function(itemId) return (LazyProf.Utils.GetItemInfo(itemId)) end
+    return ui
+end
+
 -- The session's state ------------------------------------------------------------------
 
 local function NewUi() return { sel = nil, n = 1, last = 1, ways = {}, folds = {} } end
@@ -437,14 +445,14 @@ local function FillPanel(self, window, order)
     if ordered and ordered ~= ui.ordered then ui.n = ordered end
     ui.ordered = ordered
 
-    local data = View().Panel(state, row, {
+    local data = View().Panel(state, row, LearnInputs(window, window.profitUiKey, {
         -- (A recipe the order has goes by its ways there alone.)
         n = ui.n, ways = not ordered and ui.ways[ui.sel] or {}, order = order, priceOf = ProfitTab.PriceReader(),
         found = not View().Listed(row),
         houseKey = LazyProf.ProfitPrices:HouseKey(), icon = Icon, recipeOf = View().RecipeReader(state),
         onWay = function(itemId, way) self:OnWay(window, itemId, way) end,
         onPrice = function(itemId, desc) self:OnPrice(window, itemId, desc) end,
-    })
+    }))
     ui.n = data.n
     PriceBox.AddError(ui, data.rows)
 
@@ -495,12 +503,12 @@ function ProfitTab:Rows(window, profKey, again)
     window.list:SetColumnFloor("entry", floor)
 
     local order = LazyProf.ProfitOrder:Get(profKey)
-    local drawn, firstId = V.List(state, prefs, {
+    local drawn, firstId = V.List(state, prefs, LearnInputs(window, profKey, {
         sel = ui.sel, folds = ui.folds, search = ui.search, order = order, icon = Icon,
         onRow = function(id) self:OnRow(window, id) end,
         onFold = function(name) self:OnFold(window, name) end,
         onClearPrices = function(itemIds) self:OnClearPrices(window, itemIds) end,
-    })
+    }))
     -- While he searches the chosen recipe is one of those found, if any is.
     local astray = Searching(ui) and firstId ~= nil
     for _, row in ipairs(drawn) do if row.recipeId and row.recipeId == ui.sel then astray = false end end

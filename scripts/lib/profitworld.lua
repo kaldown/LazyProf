@@ -14,6 +14,9 @@
 --                             `breakdown`, `names`
 --   World.engine           -> the engine the world is judged with
 --   World.recipe(id, output, yield, { { itemId, count }, ... }, extra), World.market(copper, ageDays),
+--   World.toLearn(source, answers) -> what the `toLearn` of a recipe is, for `extra`: its bundled
+--       data has this `source`, `answers` (location, auction, fee) are ProfitUnlearned.Facts' ask;
+--       answers.skill, .name, .profKey (default leatherworking). Its `asked` counts Facts() calls
 --   World.fixed(copper), World.LEGGINGS, World.VEST, World.HIDE, World.STOCK, World.NAMES
 --
 -- overrides (all optional): `recipes` = a list of recipes known besides the three;
@@ -24,7 +27,21 @@ local M = {}
 
 local addon = {}
 assert(loadfile("Modules/Profit/Engine.lua"))("LazyProf", addon)
+assert(loadfile("Modules/Profit/Unlearned.lua"))("LazyProf", addon)
 M.engine = addon.ProfitEngine
+
+function M.toLearn(source, answers)
+    answers = answers or {}
+    local function None() end
+    local toLearn = { proof = "data", profKey = answers.profKey or "leatherworking", asked = 0 }
+    local bundled = { id = 1, name = answers.name, skillRequired = answers.skill, source = source }
+    function toLearn.Facts()
+        toLearn.asked = toLearn.asked + 1
+        return addon.ProfitUnlearned.Facts(bundled, { location = answers.location or None,
+            auction = answers.auction or None, fee = answers.fee or None })
+    end
+    return toLearn
+end
 
 function M.market(price, ageDays)
     ageDays = ageDays or 0

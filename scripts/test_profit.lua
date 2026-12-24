@@ -1376,6 +1376,7 @@ T.section("not learned: what proves one, and how to get it", function()
     env.auction[HOOD_PATTERN], env.age[HOOD_PATTERN] = 32000, 2
     local toLearn = Hood()
     T.eq("auction: proof", toLearn.proof, "auction")
+    T.eq("the profession whose book has it", toLearn.profKey, "leatherworking")
     local facts = toLearn.Facts()
     T.check("auction: price, source, age", facts.ways[1].kind == "auction" and facts.ways[1].cost == 32000
         and facts.ways[1].source == "Auctionator" and facts.ways[1].ageDays == 2, Dump(facts))

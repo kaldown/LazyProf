@@ -1445,6 +1445,29 @@ T.section("entry rows", function()
     ui.tooltip.lines = {}
     ui.fire(list.rows[1], "OnEnter")
     T.eq("entry: a cut name is a tooltip of its own", ui.tooltip:Text(), "Wild Leather Leggings of the Very Long Name")
+
+    -- Tooltip lines that cost something to work out: a function, asked at the hover.
+    local asked = 0
+    local function costly()
+        asked = asked + 1
+        return asked < 4 and { { "Not learned" } } or nil
+    end
+    list:Render({ { kind = "entry", text = "Short", itemId = 8212, color = GREEN, cells = cells("1c", "2c", "3c"), tooltip = costly },
+        { kind = "entry", text = "Wild Leather Leggings of the Very Long Name", cells = cells(BIG, BIG, BIG), tooltip = costly } })
+    T.eq("lazy tooltip: not asked by drawing", asked, 0)
+    T.eq("entry: the name's colour", list.rows[1].text.color[1], 0.4)
+    ui.tooltip.lines = {}
+    ui.fire(list.rows[1], "OnEnter")
+    T.check("lazy tooltip: under the item", ui.tooltip.itemId == 8212 and ui.tooltip:Text():find("Not learned", 1, true) ~= nil,
+        ui.tooltip:Text())
+    ui.tooltip.lines = {}
+    ui.fire(list.rows[2], "OnEnter")
+    T.eq("lazy tooltip: after a cut name", ui.tooltip:Text(), "Wild Leather Leggings of the Very Long Name\nNot learned")
+    ui.fire(list.rows[1], "OnEnter")
+    T.eq("lazy tooltip: asked at every hover", asked, 3)
+    ui.tooltip.lines = {}
+    ui.fire(list.rows[1], "OnEnter")
+    T.check("lazy tooltip: none this time", not ui.tooltip:Text():find("Not learned", 1, true), ui.tooltip:Text())
 end)
 
 T.section("money input", function()

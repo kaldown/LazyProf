@@ -33,7 +33,9 @@
 --             (Widgets.LinkItem). link: its link, when the caller has it
 --   linkId    the item a shift-click links on a row whose tooltip is its own
 --             (a recipe's crafted item, a pattern to learn)
---   tooltip   { { text, r, g, b }, ... } lines (added under the item when both)
+--   tooltip   { { text, r, g, b }, ... } lines (added under the item when both), or a
+--             function() -> such lines | nil, asked at every hover: for lines that cost
+--             something to work out
 --   button    { text, width, onClick, tooltip = lines, enabled, rightClick }
 --             (onClick gets the mouse button; right-clicks reach it only with
 --             rightClick = true): a small button (small font, `width`, 20
@@ -143,7 +145,7 @@
 --   in the room left of the right texts and the button and the row grows
 --   with them. Height 40 at least.
 -- "entry" (a recipe of the Profit tab's list): 22 high: icon, text
---   (the name), mark (true: a small orange dot after the name), suffix (short
+--   (the name, white or in `color`), mark (true: a small orange dot after the name), suffix (short
 --   grey text after that), cells = 3 or 4 of { text, color }, right-aligned in
 --   fitted columns (see "Fitted columns"), the last one ENTRY_EDGE from the
 --   right edge (row.cells[i]; a text may be empty). selected = true puts a
@@ -416,9 +418,16 @@ local function LinkClick(desc)
     return true
 end
 
+-- The lines of a descriptor's tooltip, or of a button's, asked for when it is a function.
+local function TooltipLines(desc)
+    local lines = desc.tooltip
+    if type(lines) == "function" then lines = lines() end
+    return lines or {}
+end
+
 local function ShowTooltip(owner, desc)
     if not (desc.itemId or desc.tooltip) then return end
-    local anchor = TooltipAnchor(owner)
+    local lines, anchor = TooltipLines(desc), TooltipAnchor(owner)
     if anchor then
         GameTooltip:SetOwner(owner, "ANCHOR_NONE")
         GameTooltip:SetPoint("TOP", owner, "TOP", 0, 0)
@@ -428,11 +437,11 @@ local function ShowTooltip(owner, desc)
     end
     if desc.itemId then
         GameTooltip:SetItemByID(desc.itemId)
-        if desc.tooltip and #desc.tooltip > 0 then
+        if #lines > 0 then
             GameTooltip:AddLine(" ")
         end
     end
-    for _, line in ipairs(desc.tooltip or {}) do
+    for _, line in ipairs(lines) do
         GameTooltip:AddLine(Coins(line.text or line[1]), line.r or line[2] or 1, line.g or line[3] or 1,
             line.b or line[4] or 1, true)
     end
@@ -460,11 +469,14 @@ end
 -- item's own tooltip is there to name it.
 local function NameInTooltip(row, desc, name)
     if desc.itemId then return end
-    local lines = desc.tooltip or {}
-    if lines[1] and (lines[1].text or lines[1][1]) == name then return end
-    local all = { { text = name } }
-    for _, line in ipairs(lines) do all[#all + 1] = line end
-    SetRowScripts(row, setmetatable({ tooltip = all }, { __index = desc }))
+    local function WithName()
+        local lines = TooltipLines(desc)
+        if lines[1] and (lines[1].text or lines[1][1]) == name then return lines end
+        local all = { { text = name } }
+        for _, line in ipairs(lines) do all[#all + 1] = line end
+        return all
+    end
+    SetRowScripts(row, setmetatable({ tooltip = WithName }, { __index = desc }))
 end
 
 local function ClearRowScripts(row)

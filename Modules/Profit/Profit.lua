@@ -17,7 +17,8 @@
 --
 -- Recipes not learned: those ProfitUnlearned lets take part are judged as if they were
 -- known. Such a recipe is handed on with `learned` = true and
---   toLearn = { proof = why it counts (ProfitUnlearned), Facts = function() -> how to get it }
+--   toLearn = { proof = why it counts (ProfitUnlearned), Facts = function() -> how to get it,
+--               profKey = the profession whose book has it }
 -- Facts is worked out once, when first asked. Only this file sets `toLearn`; every reader
 -- that wants to know whether he has the recipe asks for that field, never for `learned`.
 -- The shown profession's get rows of their own; those of his other professions only make
@@ -195,6 +196,7 @@ local function Rule(profKey, saved, learned, order, stock)
     end
 
     local rule = {
+        profKey = profKey,
         recipes = saved,
         on = (profile.profit.unlearned and next(learned) ~= nil) and true or false,
         learned = learned,
@@ -246,7 +248,7 @@ local function UsableToLearn(id, saved, proof, rule, ask)
     if not recipe.cooldown and LazyProf.Cooldowns:Own(id) then
         recipe.cooldown, recipe.cooldownBy = true, "data"
     end
-    recipe.toLearn = { proof = proof, Facts = function()
+    recipe.toLearn = { proof = proof, profKey = rule.profKey, Facts = function()
         facts = facts or LazyProf.ProfitUnlearned.Facts(rule.data[id] or recipe, ask)
         return facts
     end }

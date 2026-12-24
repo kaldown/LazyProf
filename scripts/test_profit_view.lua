@@ -15,6 +15,9 @@ loadfile("Modules/Guide/Text.lua")("LazyProf", LazyProf)
 loadfile("Modules/Profit/Report.lua")("LazyProf", LazyProf)
 loadfile("Modules/Profit/Engine.lua")("LazyProf", LazyProf)
 loadfile("Modules/Profit/View.lua")("LazyProf", LazyProf)
+loadfile("Modules/Profit/Unlearned.lua")("LazyProf", LazyProf)
+local debugLines = {}
+function LazyProf:Debug(category, text) debugLines[#debugLines + 1] = category .. ": " .. text end
 local V = LazyProf.ProfitView
 
 -- The lines in the list's place -------------------------------------------------
@@ -472,6 +475,228 @@ T.section("list: no price, and prices of his own", function()
     state.head.yoursCount = 3
     T.eq("several", V.List(state, {}, {})[2].text, "3 prices of your own count")
 end)
+
+-- Recipes not learned ----------------------------------------------------------------
+
+local PATTERN = 7449
+local AT_AUCTION = { type = "drop", itemId = PATTERN }
+local function Auction() return 12000, "Auctionator", 0 end
+local function LearnNames(itemId) return itemId == PATTERN and "Pattern: Leggings" or nil end
+-- One of the world's recipes as it is while he has not learned it.
+local function NotLearned(recipe, toLearn)
+    local copy = {}
+    for key, value in pairs(recipe) do copy[key] = value end
+    copy.toLearn = toLearn
+    return copy
+end
+local function GreyLeggings(answers)
+    answers = answers or { auction = Auction }
+    return NotLearned(World.LEGGINGS, World.toLearn(AT_AUCTION, answers))
+end
+local function GreyHide(profKey)
+    return NotLearned(World.HIDE, World.toLearn({ type = "trainer", trainingCost = 18000 }, { profKey = profKey }))
+end
+local function LearnUi(over)
+    local ui = { profession = "Leatherworking", skill = 275, patternName = LearnNames }
+    for key, value in pairs(over or {}) do ui[key] = value end
+    return ui
+end
+local function HoverText(row)
+    return TipText(type(row.tooltip) == "function" and row.tooltip() or row.tooltip)
+end
+local function LearnText(panel)
+    local out = {}
+    for i, line in ipairs(panel.learn or {}) do
+        out[i] = line.text .. (line.itemId and " <" .. line.itemId .. ">" or "") .. (line.loading and " loading" or "")
+    end
+    return table.concat(out, " | ")
+end
+local UNLEARNED = "0.55 0.55 0.55"
+
+T.section("not learned: the list", function()
+    local grey = GreyLeggings()
+    local state = World.state({ recipes = { grey } })
+    local list = V.List(state, {}, LearnUi())
+    local known = V.List(World.state(), {}, LearnUi())
+    T.eq("grey: the same figures, in the same place", ListText(list), ListText(known))
+    T.eq("grey: the name, and only its own", Color(list[1].color) .. ", " .. Color(list[2].color), UNLEARNED .. ", none")
+    T.eq("grey: the figures keep their colour", Color(list[1].cells[3].color), GREEN)
+    T.check("grey: no dot for it", not list[1].mark)
+    T.eq("grey: how to get it is not worked out for a row drawn", grey.toLearn.asked, 0)
+    T.eq("grey: the tooltip", HoverText(list[1]),
+        "Not learned; Pattern: Leggings, 1g 20s at the auction house (Auctionator, today).")
+    T.eq("grey: asked at the hover", grey.toLearn.asked, 1)
+
+    -- A learned one's row has no field more than before.
+    local fields = {}
+    for key in pairs(known[1]) do fields[#fields + 1] = key end
+    table.sort(fields)
+    T.eq("learned: the fields of its row", table.concat(fields, " "), "cells itemId kind onClick recipeId selected text")
+    T.eq("learned: a table for a tooltip, when there is one",
+        type(V.List(World.state({ prices = { [8171] = World.market(568, 2) } }), {}, LearnUi())[1].tooltip), "table")
+
+    T.eq("grey: found by its name", Outline(V.List(state, {}, LearnUi({ search = "leggings" }))), "Wild Leather Leggings")
+    T.eq("grey: may be what leaves most", Outline(V.List(World.state(HisPrices(10000, { recipes = { grey } })), {}, LearnUi())),
+        "[Nothing leaves 1g at today's prices. The most is 11s 99c: Wild Leather Leggings.]")
+    local dear = World.state({ recipes = { grey }, prices = { [8153] = false } })
+    list = V.List(dear, {}, LearnUi({ folds = { unjudged = true } }))
+    T.eq("grey: in the fold too", Outline(list) .. " " .. Color(list[2].color),
+        "[2 without a price] open\nWild Leather Leggings\nWild Leather Vest " .. UNLEARNED)
+    T.eq("grey: what is missing after how to get it", HoverText(list[2]),
+        "Not learned; Pattern: Leggings, 1g 20s at the auction house (Auctionator, today).; "
+        .. "no price for Wildvine: scan the auction house, or open the merchant that sells it")
+end)
+
+T.section("not learned: a price addon that fails", function()
+    local broken = GreyLeggings({ auction = function() error("addon broke") end })
+    local state, rows, ctx = World.state({ recipes = { broken } })
+    local list = V.List(state, {}, LearnUi())
+    debugLines = {}
+    T.eq("fails: the row and its tooltip", HoverText(list[1]), "Not learned")
+    T.check("fails: a debug line", #debugLines == 1 and debugLines[1]:find("addon broke", 1, true), debugLines[1])
+    local panel = V.Panel(state, rows[LEGGINGS], PanelUi(ctx, LearnUi()))
+    T.eq("fails: the panel without the block", Color(panel.nameColor) .. " " .. tostring(panel.learn) .. " " .. ButtonText(panel),
+        UNLEARNED .. " nil Add 50 to Shopping on add")
+end)
+
+T.section("not learned: the lines of the list", function()
+    local function Lines(over, ui, world)
+        local state = World.state(world)
+        for key, value in pairs(over) do
+            if key == "unlearned" or key == "yoursCount" then state.head[key] = value else state[key] = value end
+        end
+        return Outline(V.List(state, {}, LearnUi(ui))), state
+    end
+    local LOOKING, BOTH = "[Looking at recipes you have not learned ...]", "Wild Leather Leggings\nWild Leather Vest"
+    local counts = { listed = 90, taken = 10, unproven = 77, notInData = 3, currency = 0, specialization = 0 }
+    T.eq("pending: said at the end", Lines({ pending = true, grey = "none", unlearned = counts, yoursCount = 1 }),
+        BOTH .. "\n[1 price of your own counts]\n" .. LOOKING)
+    T.eq("pending: old ones stand: nothing to say", Lines({ pending = true, grey = "old", unlearned = counts }), BOTH)
+    T.eq("pending: not yet that nothing leaves it", Lines({ pending = true, grey = "none" }, nil, HisPrices(10000)), LOOKING)
+    T.eq("pending: nor with old ones", Lines({ pending = true, grey = "old" }, nil, HisPrices(10000)), "")
+    T.eq("pending: nor that nothing is found", Lines({ pending = true, grey = "none" }, { search = "xyz" }), LOOKING)
+    T.eq("done: not found", Lines({ grey = "now", unlearned = counts }, { search = "xyz" }), "[No recipe has this in its name.]")
+    T.eq("switched off: not found", Lines({ grey = "none" }, { search = "xyz" }), "[No recipe you know has this in its name.]")
+    local text, state = Lines({ grey = "now", unlearned = counts })
+    T.eq("left out: at the very end", text, BOTH .. "\n[77 recipes left out: not confirmed on WoW Forever.]")
+    local list = V.List(state, {}, LearnUi())
+    T.eq("left out: its tooltip", HoverText(list[3]), "They appear once a trainer offers them, their pattern is seen at the "
+        .. "auction house, or the recipe data confirms them.")
+    T.eq("left out: the notes' names", list[3].note, "leftOut")
+    T.eq("left out: not in a search", Lines({ grey = "now", unlearned = counts }, { search = "vest" }), "Wild Leather Vest")
+    counts.unproven = 1
+    T.eq("left out: one", Lines({ grey = "now", unlearned = counts }), BOTH
+        .. "\n[1 recipe left out: not confirmed on WoW Forever.]")
+    counts.unproven = 0
+    T.eq("left out: none", Lines({ grey = "now", unlearned = counts }), BOTH)
+
+    local pending = OkState({ Unjudged("A") })
+    T.eq("no recipe can be judged", V.StateRows(pending, "Leatherworking")[1].text, "No recipe can be judged.")
+    pending.pending = true
+    T.eq("... not said while some are to come", V.StateRows(pending, "Leatherworking"), nil)
+end)
+
+T.section("not learned: there for the order alone", function()
+    local state, rows, ctx = World.state({ recipes = { GreyLeggings() } })
+    rows[LEGGINGS].orderOnly = true
+    T.eq("order only: not in the list", Outline(V.List(state, {}, LearnUi())), "Wild Leather Vest")
+    T.eq("order only: nor found", Outline(V.List(state, {}, LearnUi({ search = "leggings" }))),
+        "[No recipe you know has this in its name.]")
+    T.check("order only: the list has no place for it", not V.Listed(rows[LEGGINGS]) and V.Listed(rows[VEST]))
+    local panel = V.Panel(state, rows[LEGGINGS], PanelUi(ctx, LearnUi({ order = OrderOf({}, { rows[LEGGINGS], 50 }) })))
+    T.eq("order only: the panel has it", ButtonText(panel) .. ", " .. LearnText(panel), "In Shopping off nil, "
+        .. "Pattern: Leggings, 1g 20s at the auction house (Auctionator, today). Paid back after 3 crafts. <7449> | Or: Pattern: Leggings is a drop. <7449>")
+    rows[LEGGINGS].orderOnly = nil   -- (the check of every world at the end reads it too)
+end)
+
+T.section("not learned: a maker", function()
+    local function Notes(panel) return TipText({ unpack(panel.tooltip, 2) }) end
+    local function Both(overrides, over)
+        overrides.recipes = overrides.recipes or { GreyHide() }
+        local state, rows, ctx = World.state(overrides)
+        local list = V.List(state, {}, LearnUi({ folds = { unjudged = true } }))
+        local panel = V.Panel(state, rows[LEGGINGS], PanelUi(ctx, LearnUi(over)))
+        local row = RowOf(list, "Wild Leather Leggings")
+        return row and HoverText(row) .. (row.mark and " !" or ""), Notes(panel), panel
+    end
+    local READY = "Learn Cured Thick Hide first, or buy it ready."
+    local LESS = "Learn Cured Thick Hide first: bought ready it leaves less than your Min profit."
+    local list, notes, panel = Both({})
+    T.eq("maker: in the list, with the dot", list, READY .. " !")
+    T.eq("maker: in the panel", notes .. " / " .. panel.note, READY .. " / " .. READY)
+    T.eq("maker: the recipe's own name is as ever", panel.nameColor, nil)
+    T.eq("maker: how to get it", LearnText(panel), "Cured Thick Hide: Taught by any Leatherworking trainer, 1g 80s.")
+    local _, _, tailor = Both({ recipes = { GreyHide("tailoring") } })
+    T.eq("maker: of another profession", LearnText(tailor), "Cured Thick Hide: Taught by any Tailoring trainer, 1g 80s.")
+
+    list, notes, panel = Both({}, { ways = { [8172] = "buy" } })
+    T.eq("maker: the hide bought: no word of it", tostring(notes) .. "/" .. tostring(panel.learn), "/nil")
+    list, notes = Both(HisPrices(1000))
+    T.eq("maker: too dear ready-made", list .. " / " .. notes, LESS .. " ! / " .. LESS)
+    list, notes = Both({ prices = { [8172] = false } })
+    T.eq("maker: no price ready-made: nothing is claimed", list .. " / " .. notes, "Learn Cured Thick Hide first. ! / "
+        .. "Learn Cured Thick Hide first.")
+    list, notes = Both({ prices = { [8153] = false } })
+    T.eq("maker: after a missing price, no dot there", list, "no price for Wildvine: scan the auction house, or open the "
+        .. "merchant that sells it; Learn Cured Thick Hide first.")
+    T.eq("maker: ... in the panel", notes, "no price for Wildvine: scan the auction house, or open the merchant that sells it; "
+        .. "Learn Cured Thick Hide first.")
+    list = Both({ prices = { [8171] = World.market(568, 2) } })
+    T.check("maker: before the day of a price", list:find("^Learn Cured Thick Hide first, or buy it ready%.; price of"), list)
+    _, notes, panel = Both({ minLeave = 10000 }, { found = true, n = 1 })
+    T.eq("maker: found by name, under Min profit", panel.note, LESS)
+
+    -- (The recipe too: its own ways first.)
+    _, _, panel = Both({ recipes = { GreyHide(), GreyLeggings() } })
+    T.eq("maker and recipe", LearnText(panel), "Pattern: Leggings, 1g 20s at the auction house (Auctionator, today). Paid back "
+        .. "after 3 crafts. <7449> | Or: Pattern: Leggings is a drop. <7449> | Cured Thick Hide: Taught by any Leatherworking trainer, 1g 80s.")
+
+    -- A maker of a material: the glue goes into the hide.
+    local glued = World.recipe(10482, 8172, 1, { { 8171, 1 }, { 60, 1 } }, { name = "Cured Thick Hide" })
+    local function Glue(price)
+        return { recipes = { glued, World.recipe(61, 60, 1, { { 8150, 1 } }, { name = "Hide Glue",
+            toLearn = World.toLearn({ type = "trainer" }) }) }, prices = { [60] = World.market(price) } }
+    end
+    list, notes, panel = Both(Glue(300))
+    T.eq("maker of a material", list .. " / " .. notes, "Learn Hide Glue first, or buy it ready. ! / Learn Hide Glue first, or buy it ready.")
+    T.eq("maker of a material: how to get it", LearnText(panel), "Hide Glue: Taught by any Leatherworking trainer, fee not known.")
+end)
+
+T.section("not learned: the chosen recipe", function()
+    local grey = GreyLeggings({ auction = Auction, skill = 290 })
+    local state, rows, ctx = World.state({ recipes = { grey } })
+    local ui = PanelUi(ctx, LearnUi({ ways = { [8172] = "buy" }, n = 7 }))
+    local panel = V.Panel(state, rows[LEGGINGS], ui)
+    T.eq("chosen: grey", Color(panel.nameColor), UNLEARNED)
+    T.eq("chosen: how to get it", LearnText(panel), "Pattern: Leggings, 1g 20s at the auction house (Auctionator, today). Paid "
+        .. "back after 3 crafts. <7449> | Or: Pattern: Leggings is a drop. <7449> | Needs Leatherworking 290 (you have 275).")
+    ui.patternName = function() end
+    T.eq("chosen: the pattern's name still to come", LearnText(V.Panel(state, rows[LEGGINGS], ui)):match("^[^|]+"),
+        "The pattern, 1g 20s at the auction house (Auctionator, today). Paid back after 3 crafts. <7449> loading ")
+
+    -- He learns it with the tab open: only what says so goes.
+    state, rows, ctx = World.state()
+    local learned = V.Panel(state, rows[LEGGINGS], PanelUi(ctx, LearnUi({ ways = { [8172] = "buy" }, n = 7 })))
+    T.eq("learned: nothing left of it", tostring(learned.nameColor) .. " " .. tostring(learned.learn) .. " "
+        .. tostring(learned.note), "nil nil nil")
+    T.eq("learned: number, ways, table, sums and button stay", learned.n .. TableText(learned.rows) .. BoxText(learned.cost)
+        .. ButtonText(learned), panel.n .. TableText(panel.rows) .. BoxText(panel.cost) .. ButtonText(panel))
+
+    state, rows, ctx = World.state({ recipes = { grey }, prices = { [8153] = false } })
+    T.check("chosen: no figures, no payback", not LearnText(V.Panel(state, rows[LEGGINGS],
+        PanelUi(ctx, LearnUi()))):find("Paid back", 1, true))
+end)
+
+-- (Rows of the result before: their recipe is the one of now, their choices hold the old one.)
+T.section("not learned: a maker learned since the row was judged", function()
+    local state = World.state({ recipes = { GreyHide() } })
+    local recipes = {}
+    for id, recipe in pairs(state.result.recipes) do recipes[id] = recipe end
+    recipes[World.HIDE.id] = World.HIDE
+    state.result.recipes = recipes
+    T.eq("learned since: no note", V.List(state, {}, LearnUi())[1].tooltip, nil)
+end)
+
 
 T.section("scan time", function()
     local now = os.time({ year = 2026, month = 12, day = 22, hour = 1, min = 30 })

@@ -10,8 +10,17 @@
 --   V.StateRows(state, profName) -> rows | nil, listFollows
 --       RowList line rows for the list's place. noBook / oldBook, notice, error: one
 --       line, no list. ok: a grey loading line when head.loading > 0, else "No recipe
---       can be judged." when no row is judged; listFollows = true (V.List draws the
---       list); nil rows when nothing stands above the list.
+--       can be judged." when no row is judged and none is still to be (state.pending);
+--       listFollows = true (V.List draws the list); nil rows when nothing stands above it.
+--   V.UNLEARNED   the colour of a recipe's name while he has not learned it (recipe.toLearn).
+--       Everything said of that goes by the recipe of now: once it is learned nothing is left.
+--   V.LearnLines(recipe, ui, leaves) -> { { text, itemId = pattern | nil, loading = true | nil },
+--       ... } | nil   how to get a recipe with `toLearn`, as ProfitUnlearned.Lines words it;
+--       nil for any other and when it cannot be told (a price addon that raised an error).
+--       leaves: what a craft leaves, for "Paid back after ..."; loading: the pattern's name is
+--       still to come. Reads stock, prices and trainers the first time it is asked of a recipe.
+--       ui = { profession = the shown one's name, skill = the character's in it | nil,
+--       profKey = its key, patternName(itemId) -> name | nil while it loads (else names) }
 --   V.Unsold(row) -> vendorS - C: what a craft leaves when it does not sell at auction
 --   V.Listing(row) -> copper | nil, counts   the auction house's price of one crafted item,
 --       before the cut, in either mode; counts = false when a vendor pays more
@@ -24,7 +33,8 @@
 --   V.List(state, prefs, ui) -> rows, firstId        state as Profit:TabState gives it;
 --       prefs = { sort, reversed, mode } (mode only when head.mode says none)
 --       ui = { sel, folds = { unjudged }, search (text | nil), order, icon(itemId), names(itemId) (else
---       head.names), onRow(recipeId), onFold(name of a fold), onClearPrices(itemIds) }
+--       head.names), onRow(recipeId), onFold(name of a fold), onClearPrices(itemIds),
+--       skill, profession, patternName (as V.LearnLines takes them) }
 --       Min profit (head.minLeave) filters: only the recipes that leave it at the prices of
 --       now are drawn (row.group "earns"), as `entry` rows { recipeId, itemId, text, icon,
 --       mark, suffix "x50", cells, selected, tooltip, onClick }. So no max price asks for a
@@ -37,6 +47,12 @@
 --       recipe, and with it the box to clear the price in, off the list.
 --       Cost: lowest first; the others highest first (prefs.reversed: the other way round);
 --       then the higher `leaves`, name, id; a sale price two sources disagree on last.
+--       A recipe he has not learned stands among the others with color = V.UNLEARNED; its
+--       tooltip is a function (how to get it is worked out at the hover). A row that is there
+--       for the shopping order alone (row.orderOnly) is not drawn. At the end one line: while
+--       recipes not learned are still to be judged and none is drawn yet, note = "pending";
+--       afterwards, and not in a search, note = "leftOut", how many nothing confirms. While
+--       state.pending neither "none" nor "notFound" is said, for either could be untrue.
 --       firstId: the first recipe drawn, nil when none is.
 --       With a search of more than spaces: of all recipes only those whose name has it: what
 --       leaves Min profit, then under a line (note = "under") what does not, in the same
@@ -49,8 +65,12 @@
 --   V.DayText(now, ageDays) -> "21 Dec"              local time
 --   V.Notes(row, sum, plan, n, ctx) -> { text, ... } what to know, the most pressing first
 --       ctx = { nameOf, scan, stock (as judged with), ways, priceOf, loading, changed, unread,
---       mode }. A list row has neither sum nor plan (n = 1): then the judged row's own
---       figures speak.
+--       mode, recipeOf (V.RecipeReader's; without it no maker is named) }. A list row has
+--       neither sum nor plan (n = 1): then the judged row's own figures speak.
+--       After a missing price: "Learn <maker> first", for a maker he has not learned that the
+--       ways (of a list row: the figures) use. "or buy it ready" follows when that leaves Min
+--       profit, else that it does not; neither when that is not known (no price for it, a
+--       recipe that is not judged).
 --   V.WhyNoCost(reason, missing, ctx) -> { { text, long }, ... }   what a cost waits for:
 --       reason = a judged row's `reason` | nil, missing = P.Sum's list | nil, ctx = { nameOf,
 --       scan, priceOf (with `missing`), loading }. Nothing about crafts the stock limits.
@@ -124,10 +144,13 @@
 --       onPrice, found (a search shows it though Min profit hides it: unless it is in the
 --       order it has no max prices, which would ask for prices under today's, and the
 --       note says what it leaves), recipeOf (optional: V.RecipeReader's; without it a changed recipe of a made
---       reagent is not noticed) }; order as ProfitOrder:Get gives it. n: 1 to 9999; anything else is brought
+--       reagent is not noticed), skill, profession, patternName (as V.LearnLines takes them) };
+--       order as ProfitOrder:Get gives it. n: 1 to 9999; anything else is brought
 --       into that range (a fraction cut off, no number 1) and panel.n says what was used.
 --       "at max prices" is every needed unit at the max price the table shows.
---       panel = { id, itemId, icon, name, tooltip, note (first of the notes | nil), n, step,
+--       panel = { id, itemId, icon, name, nameColor (V.UNLEARNED | nil), learn = V.LearnLines'
+--       lines of the recipe, then the first one of each maker the ways use that he has not
+--       learned, led by its name | nil without any, tooltip, note (first of the notes | nil), n, step,
 --       mode, inOrder, cost, titles, titlesSorted, rows, sum,
 --       button = { text, enabled, action = "add" | "count" | "update" | nil,
 --                  tooltip = lines | nil },
@@ -148,6 +171,7 @@ local PALE = { 1, 0.85, 0.45 }
 local RED = { 1, 0.3, 0.3 }
 local BLUE = { 0.45, 0.75, 1 }
 local VIOLET = { 0.8, 0.65, 1 }
+V.UNLEARNED = { 0.55, 0.55, 0.55 }
 local ORANGE_CODE = "|cffff8000"
 local GREEN_CODE = "|cff66ff66"
 
@@ -219,9 +243,9 @@ function V.StateRows(state, profName)
     end
     local judged = false
     for _, row in ipairs(state.result and state.result.rows or {}) do
-        if row.group ~= "unjudged" then judged = true; break end
+        if row.group ~= "unjudged" and not row.orderOnly then judged = true; break end
     end
-    if not judged and loading == 0 then rows[#rows + 1] = Line("No recipe can be judged.") end
+    if not judged and loading == 0 and not state.pending then rows[#rows + 1] = Line("No recipe can be judged.") end
     if #rows == 0 then return nil, true end
     return rows, true
 end
@@ -398,6 +422,115 @@ local MARK_DAYS = 2
 -- The recipe's plan as of now: what the panel shows and adds, and what the list asks.
 local function LivePlan(row, stock) return Plans().Build(row, stock) end
 
+-- Recipes not learned ---------------------------------------------------------------
+
+function V.LearnLines(recipe, ui, leaves)
+    local toLearn = recipe.toLearn
+    if not toLearn then return nil end
+    local function NameOf(itemId)
+        if ui.patternName then return ui.patternName(itemId) end
+        local name = ui.names and ui.names(itemId)
+        return name and name:lower() ~= "item " .. itemId and name or nil   -- (what stands for no name)
+    end
+    -- A maker can be of another profession than the one shown.
+    local info = LazyProf.Constants.PROFESSIONS[toLearn.profKey or ""]
+    local foreign = toLearn.profKey and ui.profKey and toLearn.profKey ~= ui.profKey
+    local ok, lines = pcall(function()
+        return LazyProf.ProfitUnlearned.Lines(toLearn.Facts(), {
+            nameOf = NameOf, profession = info and info.name or ui.profession or "profession",
+            skill = not foreign and ui.skill or nil, leaves = leaves,
+        })
+    end)
+    if not ok then
+        LazyProf:Debug("pricing", "profit: how to get " .. RecipeName(recipe) .. " could not be told: " .. tostring(lines))
+        return nil
+    end
+    for _, line in ipairs(lines) do
+        if line.itemId and not NameOf(line.itemId) then line.loading = true end
+    end
+    return lines
+end
+
+-- Whether the item of a node that is made leaves Min profit bought ready at `price`; nil
+-- when that cannot be told.
+local function WorthReady(node, price)
+    local offer = node.offer   -- only the recipe's own reagents have one
+    if node.bound or not price then return nil end
+    if node.max then
+        if price > node.max then return false end
+        return (not offer or offer.buy) and true or nil
+    end
+    return offer ~= nil and offer.buy   -- (a vendor's is offered only while it is worth it)
+end
+
+-- The makers not learned that the figures of a judged row rest on: whether there is one, and
+-- the prices of what they make.
+local function MakersCounted(row, recipeOf)
+    local any, prices = false, {}
+    local function Go(option)
+        if option.how ~= "make" then return end
+        local maker = recipeOf(option.maker.id)
+        if maker and maker.toLearn then
+            local buy = option.ways and option.ways.buy
+            any, prices[option.maker.output] = true, buy and buy.price
+        end
+        for _, part in ipairs(option.parts) do Go(part.option) end
+    end
+    for _, option in ipairs(row.choices or {}) do Go(option) end
+    return any, prices
+end
+
+-- What to learn first, one text for each maker not learned. plan, ways: the panel's; without
+-- a plan the judged row's own choices, which are the plan's before any way is chosen.
+local function MakerNotes(row, plan, ctx)
+    local P, recipeOf, WayOf, priceOf = Plans(), ctx.recipeOf, nil, ctx.priceOf
+    if not recipeOf then return {} end
+    if plan then
+        WayOf = function(node) return P.Way(node, ctx.ways) end
+    else
+        local any, prices = MakersCounted(row, recipeOf)
+        plan = any and LivePlan(row, ctx.stock)
+        if not plan then return {} end
+        WayOf = function(node) return node.way end
+        priceOf = function(itemId) return prices[itemId] end
+    end
+
+    local makers, worth = {}, {}   -- worth[id]: true, false, or "unknown"; the worst of its places
+    local function Go(node)
+        if WayOf(node) ~= "make" then return end
+        local id = node.make.id
+        local maker = recipeOf(id)
+        if maker and maker.toLearn then
+            local here
+            if row.group ~= "unjudged" then here = WorthReady(node, (priceOf(node.item))) end
+            if here == nil then here = "unknown" end
+            if worth[id] == nil then
+                makers[#makers + 1], worth[id] = maker, here
+            elseif here == false or worth[id] == true then
+                worth[id] = here
+            end
+        end
+        for _, part in ipairs(node.make.parts) do Go(part) end
+    end
+    for _, node in ipairs(plan.nodes) do Go(node) end
+
+    local out = {}
+    for i, maker in ipairs(makers) do
+        local text = "Learn " .. RecipeName(maker) .. " first"
+        if worth[maker.id] == true then
+            text = text .. ", or buy it ready."
+        elseif worth[maker.id] == false then
+            text = text .. ": bought ready it leaves less than your Min profit."
+        else
+            text = text .. "."
+        end
+        out[i] = text
+    end
+    return out
+end
+
+-- The notes -------------------------------------------------------------------------
+
 -- The notes of V.Notes as { text, long, quiet }; `long` (or the text) is for tooltips.
 -- quiet: worth no dot in the list, for the row shows it already or it is true of most.
 local function CollectNotes(row, sum, plan, n, ctx)
@@ -430,6 +563,7 @@ local function CollectNotes(row, sum, plan, n, ctx)
         Add(changed)
     end
     for _, reasonNote in ipairs(why) do Add(reasonNote.text, reasonNote.long) end
+    for _, text in ipairs(MakerNotes(row, plan, ctx)) do Add(text) end
     if changed then Add(changed) end
     if ctx.noMax and row.leaves then   -- found by its name: why it cannot be added
         local sure = SoldToVendor(row, ctx.mode)
@@ -536,7 +670,9 @@ function V.Matches(row, text)
     return text == "" or RecipeName(row.recipe):lower():find(text:lower(), 1, true) ~= nil
 end
 
-function V.Listed(row) return row.group == "earns" or row.group == "unjudged" end
+function V.Listed(row)
+    return not row.orderOnly and (row.group == "earns" or row.group == "unjudged")
+end
 
 -- The rows drawn, each part in its order, and the one that leaves most of those that leave
 -- less than Min profit.
@@ -544,8 +680,8 @@ local function Sections(state, sort, direction, mode, search)
     local top, unjudged, under, best = {}, {}, {}, nil
     local more = InOrderOf("profit", "down")
     for _, row in ipairs(state.result and state.result.rows or {}) do
-        if not V.Matches(row, search) then
-            -- (not asked for)
+        if row.orderOnly or not V.Matches(row, search) then
+            -- (there for the order, or not asked for)
         elseif row.group == "earns" then
             top[#top + 1] = row
         elseif row.group == "unjudged" then
@@ -585,6 +721,23 @@ local function MoneyCells(row, mode, Z)
     return { cost, listing, profit, { text = Money(unsold), color = unsold < 0 and RED or GREEN } }
 end
 
+local LEFT_OUT_TIP = "They appear once a trainer offers them, their pattern is seen at the auction house, or "
+    .. "the recipe data confirms them."
+
+-- The tooltip of a recipe he has not learned.
+local function UnlearnedLines(recipe, notes, ui)
+    local lines = { { "Not learned", V.UNLEARNED[1], V.UNLEARNED[2], V.UNLEARNED[3] } }
+    local learn = V.LearnLines(recipe, ui)
+    if learn then lines[2] = { learn[1].text } end
+    return NoteLines(notes, lines)
+end
+
+-- `ui` as V.LearnLines takes it, for the profession of this state.
+local function LearnUi(state, ui)
+    return { profession = ui.profession, skill = ui.skill, patternName = ui.patternName, profKey = state.profKey,
+        names = ui.names or state.head and state.head.names }
+end
+
 function V.List(state, prefs, ui)
     prefs, ui = prefs or {}, ui or {}
     if state.kind ~= "ok" then return {}, nil end
@@ -592,7 +745,8 @@ function V.List(state, prefs, ui)
     local mode, Z = head.mode or prefs.mode or "vendor", head.minLeave or 0
     local _, sort, direction = V.Columns(mode, prefs.sort, prefs.reversed)
     local ctx = { nameOf = ui.names or head.names, scan = head.scan, stock = state.stock,
-        mode = mode, minLeave = Z }
+        mode = mode, minLeave = Z, recipeOf = V.RecipeReader(state) }
+    local learnUi = LearnUi(state, ui)
     local ordered = {}
     for _, pick in ipairs(ui.order and ui.order.picks or {}) do ordered[pick.id] = pick.n end
 
@@ -606,12 +760,15 @@ function V.List(state, prefs, ui)
             if not note.quiet and row.group ~= "unjudged" then mark = true end
         end
         firstId = firstId or id
+        local tooltip, toLearn = #notes > 0 and NoteLines(notes, {}) or nil, row.recipe.toLearn
+        if toLearn then tooltip = function() return UnlearnedLines(row.recipe, notes, learnUi) end end
         out[#out + 1] = {
             kind = "entry", recipeId = id, itemId = output, text = RecipeName(row.recipe),
+            color = toLearn and V.UNLEARNED or nil,
             icon = output and ui.icon and ui.icon(output) or nil,
             mark = mark, suffix = ordered[id] and "x" .. ordered[id] or nil,
             cells = MoneyCells(row, mode, Z), selected = ui.sel == id,
-            tooltip = #notes > 0 and NoteLines(notes, {}) or nil,
+            tooltip = tooltip,
             onClick = function() if ui.onRow then ui.onRow(id) end end,
         }
     end
@@ -621,10 +778,13 @@ function V.List(state, prefs, ui)
         local line = Line(text)
         line.note = note
         out[#out + 1] = line
+        return line
     end
     if searching and #top + #unjudged + #under == 0 then
-        Note("notFound", "No recipe you know has this in its name.")
-    elseif #top == 0 and not searching and best and (head.loading or 0) == 0 then
+        if not state.pending then
+            Note("notFound", "No recipe" .. (head.unlearned and "" or " you know") .. " has this in its name.")
+        end
+    elseif #top == 0 and not searching and best and (head.loading or 0) == 0 and not state.pending then
         local text = (Z > 0 and "Nothing leaves " .. Money(Z) or "Nothing earns") .. " at today's prices"
             .. (mode == "auction" and ", even if it sells." or ".")
         if best.leaves > 0 then
@@ -654,6 +814,13 @@ function V.List(state, prefs, ui)
         out[#out + 1] = { kind = "line", height = 22, note = "yours", color = GREY,
             text = Plural(yours, "price of your own counts", "prices of your own count"),
             action = { text = "Clear", onClick = function() if ui.onClearPrices then ui.onClearPrices(head.yours) end end } }
+    end
+    local unproven = head.unlearned and head.unlearned.unproven or 0
+    if state.pending then
+        if state.grey == "none" then Note("pending", "Looking at recipes you have not learned ...") end
+    elseif unproven > 0 and not searching then
+        Note("leftOut", Plural(unproven, "recipe", "recipes") .. " left out: not confirmed on WoW Forever.").tooltip =
+            { { LEFT_OUT_TIP } }
     end
     return out, firstId
 end
@@ -1394,6 +1561,23 @@ function V.LoadingReader(state, rows, priceOf)
     end
 end
 
+-- The panel's block on how to get what he has not learned: the recipe, and the makers its
+-- ways use.
+local function LearnBlock(state, row, plan, ways, recipeOf, ui)
+    local learnUi, out = LearnUi(state, ui), {}
+    for _, line in ipairs(V.LearnLines(row.recipe, learnUi, row.group ~= "unjudged" and row.leaves or nil) or {}) do
+        out[#out + 1] = line
+    end
+    for _, maker in ipairs(plan and Plans().ToLearn(plan, ways, recipeOf) or {}) do
+        local lines = V.LearnLines(maker, learnUi)
+        if lines then
+            lines[1].text = RecipeName(maker) .. ": " .. lines[1].text
+            out[#out + 1] = lines[1]
+        end
+    end
+    return #out > 0 and out or nil
+end
+
 function V.Panel(state, row, ui)
     local P, head = Plans(), state.head or {}
     local id, n, mode = row.recipe.id, WholeCrafts(ui.n), head.mode or "vendor"
@@ -1424,8 +1608,10 @@ function V.Panel(state, row, ui)
 
     -- at auction, a row that sells better to a vendor has a sure sum
     local toVendor = mode ~= "auction" or (row.group ~= "unjudged" and SoldToVendor(row, mode))
+    local recipeOf = ui.recipeOf or V.RecipeReader(state)
     local ctx = {
-        ways = ways, priceOf = ui.priceOf, stock = state.stock, breakdown = state.breakdown, scan = head.scan,
+        recipeOf = recipeOf, ways = ways,
+        priceOf = ui.priceOf, stock = state.stock, breakdown = state.breakdown, scan = head.scan,
         houseKey = ui.houseKey, nameOf = ui.names or head.names, icon = ui.icon, onWay = ui.onWay,
         onPrice = ui.onPrice, loading = V.LoadingReader(state, { row }, ui.priceOf), changed = changed, unread = unread,
         mode = mode, minLeave = head.minLeave,
@@ -1474,6 +1660,8 @@ function V.Panel(state, row, ui)
     local output = row.recipe.output
     return {
         id = id, itemId = output, icon = output and ui.icon and ui.icon(output) or nil, name = recipeNames[id],
+        nameColor = row.recipe.toLearn and V.UNLEARNED or nil,
+        learn = LearnBlock(state, row, plan, ways, recipeOf, ui),
         tooltip = NoteLines(notes, { { recipeNames[id] } }), note = notes[1] and notes[1].text or nil,
         n = n, step = step, mode = mode, inOrder = inOrder,
         cost = V.Boxes(sum, toVendor and "vendor" or "auction", nil, n * (head.minLeave or 0), true,

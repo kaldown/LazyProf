@@ -420,6 +420,11 @@ local function SkillAndCap(mode, profKey)
     return Client:ProfessionRank(profKey)
 end
 
+-- The character's skill in a profession, as the window reads it; nil when not known.
+function GuideWindow:SkillIn(profKey)
+    return (SkillAndCap(self.mode, profKey))
+end
+
 local function ProfitOn()
     return LazyProf.ClientFamily == "forever"
 end
