@@ -9,6 +9,8 @@
 --   P.Build(row, stock) -> plan | nil       nil for a row whose recipe was read wrong
 --   P.Way(node, ways) -> "buy" | "make" | "bound" | "none"
 --   P.WaysOf(pick, ways) -> the ways that count for a pick: its own, else those given
+--   P.KeptWays(old, new, ways) -> ways   for `new` in the place of `old`: each reagent is got
+--       the way it was with `ways`, wherever that is still offered
 --   P.Walk(picks, ways, stock) -> { items = { [itemId] = { need, have, buy } },
 --                                   makes = { [itemId] = { crafts, units, leftover } },
 --                                   short = { itemId, ... }, lack = { [itemId] = units },
@@ -250,6 +252,17 @@ function P.Way(node, ways)
 end
 
 function P.WaysOf(pick, ways) return pick.ways or ways end
+
+function P.KeptWays(old, new, ways)
+    local kept, used = {}, {}
+    for itemId, way in pairs(ways or {}) do kept[itemId] = way end
+    for _, node in ipairs(old.nodes) do used[node.item] = P.Way(node, ways) end
+    for _, node in ipairs(new.nodes) do
+        local way = used[node.item]
+        if way and node.offer and node.offer[way] then kept[node.item] = way end
+    end
+    return kept
+end
 
 local function Chosen(ways)
     return function(node) return P.Way(node, ways) end

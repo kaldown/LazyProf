@@ -199,7 +199,9 @@ function O:Update(profKey, id, plan, mode)
     local index = IndexOf(order, id)
     if not index then return false end
     local pick = order.picks[index]
+    local ways = LazyProf.ProfitPlan.KeptWays(pick.plan, plan, pick.ways)
     pick.plan, pick.mode, pick.at = LazyProf.Utils.DeepCopy(plan), mode, LazyProf.Client:Now()
+    pick.ways = OwnWays(pick, ways)
     return Save(profKey, order)
 end
 

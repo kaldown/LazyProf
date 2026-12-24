@@ -182,6 +182,24 @@ T.section("new figures", function()
     T.eq("the refused ones changed nothing", Text(), "1x30 auction, 2x50 vendor")
 end)
 
+T.section("new max prices keep the way each reagent is got", function()
+    Fresh()
+    O:Add(LW, Pick(1, { 11, 12 }), {})                      -- both could only be bought
+    local plan = Plan(1, { 11, 12 }, 12)
+    plan.nodes[2].way = "make"                              -- making it is offered now, and cheaper
+    O:Update(LW, 1, plan, "vendor")
+    T.eq("bought until now: bought still", P.Way(O:Find(LW, 1).plan.nodes[2], O:Find(LW, 1).ways), "buy")
+    O:SetWay(LW, 1, 12, "make")
+    O:Update(LW, 1, Copy(plan), "auction")
+    T.eq("his own choice stays", P.Way(O:Find(LW, 1).plan.nodes[2], O:Find(LW, 1).ways), "make")
+    O:Update(LW, 1, Plan(1, { 11, 12 }), "vendor")          -- making it is not offered any more
+    T.eq("a way not offered any more cannot", P.Way(O:Find(LW, 1).plan.nodes[2], O:Find(LW, 1).ways), "buy")
+    O:Update(LW, 1, plan, "vendor")
+    T.eq("... and does not come back by itself", P.Way(O:Find(LW, 1).plan.nodes[2], O:Find(LW, 1).ways), "buy")
+    O:Update(LW, 1, Plan(1, { 13 }), "vendor")
+    T.eq("other reagents: nothing of the old ones", Ways(), "")
+end)
+
 T.section("removing", function()
     Two()
     T.eq("remove: done", O:Remove(LW, 1), true)

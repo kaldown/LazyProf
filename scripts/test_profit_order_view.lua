@@ -1197,6 +1197,24 @@ T.section("new max prices to take", function()
     T.eq("no judgement: none", Drawn(Both(), nil, nil, { kind = "noBook" }).picks[1].update, nil)
 end)
 
+T.section("new max prices and the way a reagent is got", function()
+    -- added while the hide could only be bought; made it is cheaper now
+    local ready = World.market(990)
+    local _, rows = World.state({ prices = { [HIDE] = ready, [8171] = false } })
+    local order = OrderOf(rows, {}, { LEGGINGS, 50 })
+    T.check("fixture: only bought", rows[LEGGINGS] and not order.picks[1].plan.nodes[3].offer.make)
+    local update = Drawn(order, { prices = { [HIDE] = ready } }).picks[1].update
+    local text = update and NewMaxes(update) or "no button"
+    T.check("he can make it now", text:find("Cured Thick Hide: can be made now", 1, true), text)
+    T.check("but goes on buying it: no max price for what it is made from", not text:find("; Thick Hide: ", 1, true), text)
+
+    -- making it is chosen, and does not leave Min profit any more
+    order = Both()
+    update = Drawn(order, { prices = { [HIDE] = ready, [8171] = false } }).picks[1].update
+    text = update and NewMaxes(update) or "no button"
+    T.check("the way in use goes: said", text:find("Cured Thick Hide: bought from now on, not made", 1, true), text)
+end)
+
 T.section("new max prices follow the way the recipe is sold in the order", function()
     -- the leggings listed at 2g: at auction they leave more, so their max prices are higher
     local world = { sales = { [8212] = World.market(20000) } }

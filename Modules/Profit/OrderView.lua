@@ -232,15 +232,17 @@ local function LossOf(pick, sale, ways, ctx)
 end
 
 -- What changes for the player when `plan` takes the place of the pick's own: a line for each
--- max price the ways in use show, and for each way of getting a reagent offered only now.
+-- max price the ways in use show, for each reagent that can no longer be got the way it is,
+-- and for each way of getting one offered only now.
 local function Changes(pick, plan, ways, ctx)
     local P, Money = LazyProf.ProfitPlan, LazyProf.ProfitReport.Money
-    local function Of(p)
-        local picks = { { plan = p, n = 1, ways = ways } }
+    local kept = P.KeptWays(pick.plan, plan, ways)
+    local function Of(p, own)
+        local picks = { { plan = p, n = 1, ways = own } }
         return P.Maxes(picks), P.Walk(picks, nil, nil).order
     end
-    local new, items = Of(plan)
-    local old, before = Of(pick.plan)
+    local new, items = Of(plan, kept)
+    local old, before = Of(pick.plan, ways)
     local lines, seen = {}, {}
     local function Compare(list)
         for _, itemId in ipairs(list) do
@@ -254,14 +256,19 @@ local function Changes(pick, plan, ways, ctx)
     end
     Compare(items)
     Compare(before)
-    for i, node in ipairs(plan.nodes) do
-        local had = pick.plan.nodes[i]
-        had = had and had.item == node.item and had.offer or {}
-        for _, way in ipairs({ "buy", "make" }) do
-            if node.offer and node.offer[way] and not had[way] then
-                lines[#lines + 1] = { text = ctx.nameOf(node.item) .. (way == "buy" and ": can be bought now"
-                    or ": can be made now") }
-            end
+    local had = {}
+    for _, node in ipairs(pick.plan.nodes) do had[node.item] = node end
+    for _, node in ipairs(plan.nodes) do
+        local was = had[node.item]
+        local offered, moves = was and was.offer or {}, (was and P.Way(was, ways) or "") .. " " .. P.Way(node, kept)
+        local function Say(text) lines[#lines + 1] = { text = ctx.nameOf(node.item) .. text } end
+        if moves == "make buy" then
+            Say(": bought from now on, not made")
+        elseif moves == "buy make" then
+            Say(": made from now on, not bought")
+        else
+            if node.offer.buy and not offered.buy then Say(": can be bought now") end
+            if node.offer.make and not offered.make then Say(": can be made now") end
         end
     end
     return lines
