@@ -94,6 +94,7 @@ Modules\Profit\Prices.lua
 Modules\Profit\Items.lua
 Modules\Profit\Engine.lua
 Modules\Profit\Plan.lua
+Modules\Profit\Unlearned.lua
 Modules\Profit\Order.lua
 Modules\Profit\Report.lua
 Modules\Profit\View.lua

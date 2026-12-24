@@ -73,6 +73,17 @@ LazyProf.Constants = {
     -- TSM snapshot, which only reaches the game at login or /reload.
     AUCTION_FRESH_DAYS = 0,
 
+    -- What a recipe source's `certainty` proves: true = the recipe can be had on
+    -- WoW Forever; "notClassic" = only when the source is not also marked
+    -- `classic` (then it may be the old Classic record carried over). Any other
+    -- certainty, or none, proves nothing.
+    PROFIT_PROOF = {
+        INGAME = true,
+        GUIDE = true,
+        MANUAL = true,
+        WIKI = "notClassic",
+    },
+
     -- Profession IDs (spell IDs for TBC)
     PROFESSION_IDS = {
         FIRST_AID = 3273,
