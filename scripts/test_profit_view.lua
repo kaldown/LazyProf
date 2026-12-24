@@ -632,7 +632,10 @@ T.section("not learned: a maker", function()
     list, notes, panel = Both({}, { ways = { [8172] = "buy" } })
     T.eq("maker: the hide bought: no word of it", tostring(notes) .. "/" .. tostring(panel.learn), "/nil")
     list, notes = Both(HisPrices(1000))
-    T.eq("maker: too dear ready-made", list .. " / " .. notes, LESS .. " ! / " .. LESS)
+    T.eq("maker: ready-made it leaves less", list .. " / " .. notes, LESS .. " ! / " .. LESS)
+    -- (Above its max price, 12s 19c, which shares what is to spare among all reagents: 33s 29c are left.)
+    list, notes = Both({ prices = { [8172] = World.market(1300) } })
+    T.eq("maker: above its max, and it leaves enough", list .. " / " .. notes, READY .. " ! / " .. READY)
     list, notes = Both({ prices = { [8172] = false } })
     T.eq("maker: no price ready-made: nothing is claimed", list .. " / " .. notes, "Learn Cured Thick Hide first. ! / "
         .. "Learn Cured Thick Hide first.")
@@ -658,7 +661,7 @@ T.section("not learned: a maker", function()
             toLearn = World.toLearn({ type = "trainer" }) }) }, prices = { [60] = World.market(price) } }
     end
     list, notes, panel = Both(Glue(300))
-    T.eq("maker of a material", list .. " / " .. notes, "Learn Hide Glue first, or buy it ready. ! / Learn Hide Glue first, or buy it ready.")
+    T.eq("maker of a material: the tab offers no buying there", list .. " / " .. notes, "Learn Hide Glue first. ! / Learn Hide Glue first.")
     T.eq("maker of a material: how to get it", LearnText(panel), "Hide Glue: Taught by any Leatherworking trainer, fee not known.")
 end)
 
@@ -685,6 +688,51 @@ T.section("not learned: the chosen recipe", function()
     state, rows, ctx = World.state({ recipes = { grey }, prices = { [8153] = false } })
     T.check("chosen: no figures, no payback", not LearnText(V.Panel(state, rows[LEGGINGS],
         PanelUi(ctx, LearnUi()))):find("Paid back", 1, true))
+end)
+
+T.section("not learned: the note on a maker is what buying it ready shows, in random worlds", function()
+    math.randomseed(20261224)
+    local seen, bad = { ready = 0, less = 0, open = 0, overMax = 0 }, { list = 0, wrong = 0 }
+    for _ = 1, 1500 do
+        local hide = GreyHide()
+        hide.qmin = math.random(1, 3)
+        hide.qmax = hide.qmin
+        local function Price(low, high) return World.market(math.random(low, high)) end
+        local state, rows, ctx = World.state({ recipes = { hide }, minLeave = math.random(0, 4) * 1000,
+            stock = math.random(2) == 1 and {} or nil, prices = { [4304] = Price(200, 500), [8171] = Price(200, 900),
+                [8150] = math.random(3) == 1 and World.fixed(200) or Price(100, 400),
+                [8172] = math.random(8) > 1 and (math.random(4) == 1 and World.fixed(1500) or Price(500, 4000)) } })
+        local row, listed = rows[LEGGINGS], nil
+        for _, desc in ipairs(V.List(state, {}, LearnUi({ search = "leggings" }))) do
+            if desc.recipeId == LEGGINGS then listed = HoverText(desc) or "" end
+        end
+        local function PanelWith(way, n)
+            return V.Panel(state, row, PanelUi(ctx, LearnUi({ ways = { [8172] = way }, n = n, found = not V.Listed(row) })))
+        end
+        local panel = PanelWith(nil, 1)
+        local text = TipText(panel.tooltip):match("Learn Cured Thick Hide first[^;]*")
+        if text ~= listed:match("Learn Cured Thick Hide first[^;]*") then bad.list = bad.list + 1 end
+        if text then
+            local switched = PanelWith("buy", 6)
+            local offered = switched.ways[8172] == "buy" and switched.sum.profit
+            local want
+            if not offered then
+                want, seen.open = "Learn Cured Thick Hide first.", seen.open + 1
+            elseif switched.sum.profit >= 6 * state.head.minLeave then
+                want, seen.ready = "Learn Cured Thick Hide first, or buy it ready.", seen.ready + 1
+                local node = panel.plan.nodes[3]
+                if node.max and ctx.price(8172).price > node.max then seen.overMax = seen.overMax + 1 end
+            else
+                want = "Learn Cured Thick Hide first: bought ready it leaves less than your Min profit."
+                seen.less = seen.less + 1
+            end
+            if text ~= want then bad.wrong = bad.wrong + 1 end
+        end
+    end
+    T.eq("random: the note is what the panel shows with the hide bought", bad.wrong, 0)
+    T.eq("random: the list says the same", bad.list, 0)
+    T.check("random: enough of each", seen.ready > 100 and seen.less > 100 and seen.open > 50 and seen.overMax > 30,
+        seen.ready .. " " .. seen.less .. " " .. seen.open .. " " .. seen.overMax)
 end)
 
 -- (Rows of the result before: their recipe is the one of now, their choices hold the old one.)

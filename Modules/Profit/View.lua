@@ -69,8 +69,8 @@
 --       neither sum nor plan (n = 1): then the judged row's own figures speak.
 --       After a missing price: "Learn <maker> first", for a maker he has not learned that the
 --       ways (of a list row: the figures) use. "or buy it ready" follows when that leaves Min
---       profit, else that it does not; neither when that is not known (no price for it, a
---       recipe that is not judged).
+--       profit (the panel's own sum after switching to Buy), else that it does not; neither when
+--       buying it is not offered or there is no such sum (a recipe that is not judged).
 --   V.WhyNoCost(reason, missing, ctx) -> { { text, long }, ... }   what a cost waits for:
 --       reason = a judged row's `reason` | nil, missing = P.Sum's list | nil, ctx = { nameOf,
 --       scan, priceOf (with `missing`), loading }. Nothing about crafts the stock limits.
@@ -451,81 +451,95 @@ function V.LearnLines(recipe, ui, leaves)
     return lines
 end
 
--- Whether the item of a node that is made leaves Min profit bought ready at `price`; nil
--- when that cannot be told.
-local function WorthReady(node, price)
-    local offer = node.offer   -- only the recipe's own reagents have one
-    if node.bound or not price then return nil end
-    if node.max then
-        if price > node.max then return false end
-        return (not offer or offer.buy) and true or nil
-    end
-    return offer ~= nil and offer.buy   -- (a vendor's is offered only while it is worth it)
-end
-
--- The makers not learned that the figures of a judged row rest on: whether there is one, and
--- the prices of what they make.
-local function MakersCounted(row, recipeOf)
-    local any, prices = false, {}
+-- Whether the figures of a judged row rest on a maker not learned.
+local function CountsOnMaker(row, recipeOf)
     local function Go(option)
-        if option.how ~= "make" then return end
+        if option.how ~= "make" then return false end
         local maker = recipeOf(option.maker.id)
-        if maker and maker.toLearn then
-            local buy = option.ways and option.ways.buy
-            any, prices[option.maker.output] = true, buy and buy.price
+        if maker and maker.toLearn then return true end
+        for _, part in ipairs(option.parts) do
+            if Go(part.option) then return true end
         end
-        for _, part in ipairs(option.parts) do Go(part.option) end
+        return false
     end
-    for _, option in ipairs(row.choices or {}) do Go(option) end
-    return any, prices
+    for _, option in ipairs(row.choices or {}) do
+        if Go(option) then return true end
+    end
+    return false
 end
 
--- What to learn first, one text for each maker not learned. plan, ways: the panel's; without
--- a plan the judged row's own choices, which are the plan's before any way is chosen.
+-- P.Sum's priceOf from what a row was judged with: of everything its choices buy, and of
+-- what they make but could buy.
+local function JudgedPrices(row)
+    local prices = {}
+    local function Go(itemId, option)
+        local buy = option.how == "make" and option.ways.buy or option
+        if buy.how == "buy" then
+            prices[itemId] = { buy.price, buy.kind }
+        elseif buy.how == "bound" then
+            prices[itemId] = { buy.price, "bound" }
+        end
+        for i, part in ipairs(option.parts or {}) do Go(option.maker.reagents[i].itemId, part.option) end
+    end
+    for i, option in ipairs(row.choices) do Go(row.recipe.reagents[i].itemId, option) end
+    return function(itemId)
+        local known = prices[itemId]
+        if known then return known[1], known[2] end
+    end
+end
+
+-- Whether a craft still leaves Min profit with the made item bought ready instead, all else
+-- as it is: the sum the panel shows after that switch, over whole batches. nil when buying it
+-- is not offered (a material of what is made has no switch) or there is no such sum.
+local function WorthReady(row, plan, itemId, makerId, ways, priceOf, ctx)
+    local P, switched = Plans(), { [itemId] = "buy" }
+    for id, way in pairs(ways or {}) do
+        if id ~= itemId then switched[id] = way end
+    end
+    for _, maker in ipairs(P.ToLearn(plan, switched, ctx.recipeOf)) do
+        if maker.id == makerId then return nil end   -- still made, here or for another reagent
+    end
+    local n = P.Batch(plan, switched)
+    local sum = P.Sum({ { plan = plan, n = n, sale = { S = row.S, vendorS = row.vendorS } } }, switched, nil, priceOf)
+    return sum.profit and sum.profit >= n * (ctx.minLeave or 0)
+end
+
+-- What to learn first, one text for each maker not learned. plan: the panel's, with ctx.ways;
+-- without one the judged row's own choices, which are the plan's before any way is chosen.
 local function MakerNotes(row, plan, ctx)
-    local P, recipeOf, WayOf, priceOf = Plans(), ctx.recipeOf, nil, ctx.priceOf
-    if not recipeOf then return {} end
-    if plan then
-        WayOf = function(node) return P.Way(node, ctx.ways) end
-    else
-        local any, prices = MakersCounted(row, recipeOf)
-        plan = any and LivePlan(row, ctx.stock)
+    local P, ways, priceOf = Plans(), ctx.ways, ctx.priceOf
+    if not ctx.recipeOf then return {} end
+    local listed = plan == nil
+    if listed then
+        plan = CountsOnMaker(row, ctx.recipeOf) and LivePlan(row, ctx.stock)
         if not plan then return {} end
-        WayOf = function(node) return node.way end
-        priceOf = function(itemId) return prices[itemId] end
+        ways, priceOf = nil, JudgedPrices(row)
     end
 
-    local makers, worth = {}, {}   -- worth[id]: true, false, or "unknown"; the worst of its places
+    local out, had = {}, {}
     local function Go(node)
-        if WayOf(node) ~= "make" then return end
+        if (listed and node.way or P.Way(node, ways)) ~= "make" then return end
         local id = node.make.id
-        local maker = recipeOf(id)
-        if maker and maker.toLearn then
-            local here
-            if row.group ~= "unjudged" then here = WorthReady(node, (priceOf(node.item))) end
-            if here == nil then here = "unknown" end
-            if worth[id] == nil then
-                makers[#makers + 1], worth[id] = maker, here
-            elseif here == false or worth[id] == true then
-                worth[id] = here
+        local maker = ctx.recipeOf(id)
+        if maker and maker.toLearn and not had[id] then
+            had[id] = true
+            local worth
+            if row.group ~= "unjudged" and not ctx.unread then
+                worth = WorthReady(row, plan, node.item, id, ways, priceOf, ctx)
             end
+            local text = "Learn " .. RecipeName(maker) .. " first"
+            if worth then
+                text = text .. ", or buy it ready."
+            elseif worth == false then
+                text = text .. ": bought ready it leaves less than your Min profit."
+            else
+                text = text .. "."
+            end
+            out[#out + 1] = text
         end
         for _, part in ipairs(node.make.parts) do Go(part) end
     end
     for _, node in ipairs(plan.nodes) do Go(node) end
-
-    local out = {}
-    for i, maker in ipairs(makers) do
-        local text = "Learn " .. RecipeName(maker) .. " first"
-        if worth[maker.id] == true then
-            text = text .. ", or buy it ready."
-        elseif worth[maker.id] == false then
-            text = text .. ": bought ready it leaves less than your Min profit."
-        else
-            text = text .. "."
-        end
-        out[i] = text
-    end
     return out
 end
 
