@@ -282,6 +282,7 @@ Two things only a visit settles:
 | `book: build .. recipes=N learned=N read in N ms` | The recipe list was read from the game just now. `saved book of <date>` instead: the saved one was used. It is read again with the window open after a game update, after an addon update that changed what is read, or when the number of recipes changed. A list read by another game or addon version is never used: with the window closed the command then prints one line asking you to open it. |
 | `books saved: ..` | The professions with a saved recipe list. A reagent is made only through a recipe of these that this character has learned, in a profession it still has. |
 | `  not used, read by another game or addon version: ..` | These lists were saved before an update of the game or of LazyProf, so no reagent is made through them. Open each profession and run the command again. |
+| `hidden: N (left out here as on the Profit tab; Show hidden brings them back)` | Only while recipes you have hidden are not shown. They have no row below. Press `Show hidden` on the Profit tab and run the command again to see their figures. |
 | `not learned: listed N, needs a specialization N, currency setting off N, not confirmed N, not in the recipe data N` | Only with `Unlearned` on. `listed`: recipes of the game's list you have not learned. The others: why some of them were left out, and `not confirmed` counts those nothing shows to exist on WoW Forever (see "Recipes you have not learned" below). Those judged are the rest. |
 | `no learned recipe known: ..` | LazyProf does not know what this character has learned, so there are no groups. Open the profession window and run the command again. |
 | `cooldowns not known: ..` | The game has neither of the two calls that tell a recipe's cooldown (or the saved list does not say). A recipe with a cooldown then looks like any other, also as the maker of a reagent. |
@@ -374,6 +375,8 @@ Profit where that was Crafts.
 | `Sell to` | `Vendor`: the crafted item is sold to a vendor; that money is sure and drawn green. `Auction`: sold at the auction house after the cut; that money is potential, drawn blue, and every row also says what the craft leaves if it does not sell. |
 | `Min profit` | The amount one craft must leave. It filters the list and sets every max price. Three boxes: gold, silver, copper. What is written counts when the typing rests, without Enter; an empty box is 0. |
 | `Unlearned` | On (lit, the default): recipes you have not learned are judged and listed too. Off: they go at once, and nothing is worked out for them. The choice is kept, for every profession. |
+| `Show hidden` | Only while the profession has a recipe you have hidden (hover it: how many). On (lit): they stand in the list where their figures put them, faded. Off (always after a login or `/reload`): they are not there, and nothing is worked out for them, unless the shopping order has them. In a narrow window it says `Hidden`. |
+| `Hide`, `Unhide` | At the bottom left of the chosen recipe. Hides that recipe, or puts it back. Kept for this character and profession until you change it, also when you learn the recipe. Hiding never changes the shopping order, and other recipes can still count on making a reagent with it. |
 
 In a narrow window the words `per craft` and then the label `Sell to` give way, so that the button
 fits.
@@ -398,6 +401,9 @@ reason.
 | `Nothing leaves 1g at today's prices. The most is 16s 3c: Wild Leather Leggings.` | No recipe reaches your `Min profit` now; the second part names the one that comes closest and what it leaves (left out when every recipe loses money). At auction it says `, even if it sells`. At `Min profit` 0 it reads `Nothing earns at today's prices.` |
 | `N prices of your own count` | Prices you typed yourself are used instead of the auction house's. `Clear` forgets those counted here, also on what a reagent is made from: one that is too high can keep a recipe off the list. |
 | `Looking at recipes you have not learned ...` | They are still being judged, over the next frames. Your own recipes are already there. |
+| `Every recipe here is hidden.` | You have hidden all there is to list: press `Show hidden`. |
+| `N hidden recipes have this in their name.` | Your search also fits recipes you have hidden. Press `Show hidden` to see them. |
+| `N hidden recipes are not learned: switch on Unlearned to see them.` | `Show hidden` is on, `Unlearned` is off. |
 | `N recipes left out: not confirmed on WoW Forever.` | Only with `Unlearned` on. They are in the recipe data, but nothing shows they exist here. Hover it: they appear once a trainer offers them, their pattern is seen at the auction house, or the recipe data confirms them. |
 | `N items are still loading; their recipes follow.` | The game has not sent the data of some items yet. |
 | `No recipe can be judged.` | Every recipe is in `without a price`. Open the fold and hover a recipe for its reason; a scan of the auction house mends missing and old auction prices, not the other reasons. |
@@ -577,7 +583,7 @@ Auctionator has new prices (also while the auction house is open; TSM's count wh
 after a merchant visit that records a price this character pays that differs from the one kept,
 after a trainer visit, when you learn a recipe, switch `Unlearned` or the currency setting,
 when item data that was still loading arrives, when you set or clear a price of your own, and
-when you change `Sell to` or `Min profit`. Choosing a recipe, sorting, a fold, the number of crafts,
+when you change `Sell to` or `Min profit`. The first `Show hidden` judges the hidden recipes alone. Choosing a recipe, sorting, a fold, `Hide`, `Unhide`, the number of crafts,
 a `Buy` / `Make` switch and everything in the order only redraw.
 
 **The time of a judgement:** with "UI Updates" on under Debug, `/lp log` has a line

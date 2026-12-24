@@ -77,6 +77,7 @@ In this order; a view with nothing to show is skipped, and the report says so
 | `profit-min-10s`, `profit-min-1g-2s-3c`, `profit-min-widest` | The walk types these amounts into the Min profit boxes, key by key. The report says whether what is saved is what was typed (`typed: ... ok` or `WRONG`), how long the slowest key took (`keys:`), whether the box kept the keyboard, whether the tab's own redraw came once the typing rested (`redrawn by the tab's timer: yes` or `NO (still waiting)`), the panel's max prices before and after (`: same` when they did not change), and whether a craft at the max prices leaves the amount. The player's own amount is put back. |
 | `profit-reached` | Min profit typed down to 0, so that every recipe that earns is listed; the same report lines. Skipped when nothing earns at all. The player's own amount is put back. |
 | `profit-unlearned` | The button "Unlearned" turned on (put back after) and, once all is judged, the first grey recipe of the list chosen, at no Min profit when none is listed. Skipped when there is no recipe not learned. |
+| `profit-hidden` | "Show hidden" pressed and the first hidden recipe chosen. When the player has hidden none, the walk hides the chosen one for this view. What was hidden, and whether it was shown, is put back. |
 | `profit-price-box` | The box of a price of the player's own, over the first reagent that offers it. The walk types nothing, and Enter in this box saves nothing: it only closes it. The box holds the keyboard until the next view (a redraw meanwhile closes it). |
 | `profit-bottom` | The end of the Profit list (only when it scrolls). |
 | `order` | The Shopping tab with the shopping order (at the cap that tab is the order anyway; the `shopping*` scenes above show the leveling list below the cap). No line in the report while the order is empty. |
@@ -142,6 +143,8 @@ Per view, under `== NN scene ==`:
   labels: sell to <shown|hidden>, per craft <shown|hidden>` (`button TRUNC` when its word is cut),
   `(grey)` behind the name of a recipe not learned (list, chosen recipe, order), `learn: <line>` per
   line of how to get the chosen one, and in an order's `picked` row its `Learn first: ...` lines.
+  While the profession has a hidden recipe: `hidden: <shown|away>, <n> of the rows, button "<its word>"`
+  and `hide button: <Hide|Unhide>`, `(hidden)` behind the name of a faded row.
   `pending yes` means a view was shot before the tab had judged everything. The scene at which the
   walk stopped waiting for that has a line `<scene>: gave up waiting for the judgement, ...`; an
   order it fills after that line may rest on a list judged in part.
@@ -178,9 +181,10 @@ opened planning itself. It never presses Use, Reset, a craft / buy choice, Buy o
 size, nor on the Profit tab a price of the player's own, nor anything in the player's own shopping
 order. For the `profit-min-*` and `profit-reached` views it types into the Min profit boxes, for
 `profit-switch` it clicks one Buy / Make switch of a recipe that is not in the order,
-for `profit-unlearned` and `order-unlearned` it turns the button "Unlearned" on,
+for `profit-unlearned` and `order-unlearned` it turns the button "Unlearned" on, for `profit-hidden` it presses "Show hidden" and, with
+nothing hidden, "Hide",
 and for `order-50`, `order-two`, `order-switch` and `order-unlearned` it sets the player's order aside and fills one of its own;
-the amount, the way, the button and the order are put back right after, also when the walk is cut short. On the Profit tab it does change, and put back, the chosen recipe, folds, sort, "Sell to"
+the amount, the way, the buttons, what is hidden and the order are put back right after, also when the walk is cut short. On the Profit tab it does change, and put back, the chosen recipe, folds, sort, "Sell to"
 (through the tab's own controls), the number of crafts of the session and it opens a price box
 that cannot save; a price half typed before the walk is lost (its box is closed). It also
 switches the Shopping tab to the order and back. At its end, or when combat, a reload or a logout

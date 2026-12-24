@@ -4,6 +4,10 @@ All notable changes to LazyProf will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Hide a recipe on the Profit tab: choose it and press "Hide" at the bottom left. It stays hidden on this character until you put it back, and nothing is worked out for it. "Show hidden", at the top once something is hidden, brings the hidden recipes into the list, faded, each with "Unhide"; press it again and they go. A recipe in your shopping order stays in the order when you hide it.
+
 ### Changed
 
 - "Update max prices" is in Shopping now, under the recipe it is for, and shows only when it would change something. Hover it to see the new max prices beside the old ones.

@@ -16,7 +16,8 @@
 -- profit boxes, into which it types amounts of its own, and one Buy / Make
 -- switch of a recipe that is not in the shopping order (the session's choice
 -- alone), and the button "Unlearned", turned on for the scenes
--- "profit-unlearned" and "order-unlearned". On the Shopping
+-- "profit-unlearned" and "order-unlearned"; for "profit-hidden" the buttons "Hide" and
+-- "Show hidden". On the Shopping
 -- tab: the shopping order instead of the leveling list, and for the scenes
 -- "order-50", "order-two", "order-switch" and "order-unlearned" an order it fills itself
 -- with the add button while the player's own is set aside (not while a merchant is open:
@@ -100,6 +101,9 @@ end
 local function Round(x)
     return math.floor(x + 0.5)
 end
+
+-- A hidden recipe's row, drawn faded.
+local function IsFaded(row) return row.desc.kind == "entry" and (row.desc.alpha or 1) < 1 end
 
 -- Is this row's name the grey of a recipe not learned?
 local function IsGrey(row)
@@ -227,7 +231,8 @@ local function RowLine(index, row)
         head = "step " .. Plain(desc.badge and desc.badge.text)
         parts = { Plain(desc.text), Plain(desc.tag), Plain(desc.sub), Plain(desc.amount) }
     elseif kind == "entry" then
-        parts = { Plain(desc.text) .. (IsGrey(row) and " (grey)" or "") .. (desc.mark and " *" or "") }
+        parts = { Plain(desc.text) .. (IsGrey(row) and " (grey)" or "") .. (IsFaded(row) and " (hidden)" or "")
+            .. (desc.mark and " *" or "") }
         if desc.suffix then parts[#parts + 1] = Plain(desc.suffix) end
         for _, cell in ipairs(desc.cells or {}) do
             parts[#parts + 1] = Plain(type(cell) == "table" and cell.text or cell)
@@ -412,6 +417,16 @@ local function PutOrderBack(self)
     self.addon.CharStore:Profession(aside.key).profitOrder = aside.order
 end
 
+-- The recipes the player has hidden, and whether they are shown, when the walk had changed that.
+-- (Hidden.lua changes no saved table in place.)
+local function PutHiddenBack(self)
+    local aside = self.hiddenAside
+    if not aside then return end
+    self.hiddenAside = nil
+    self.addon.CharStore:Profession(aside.key).hiddenRecipes = aside.recipes
+    self.addon.ProfitHidden:Show(aside.key, aside.shown)
+end
+
 -- "Sell to", the least profit, the sort and the button "Unlearned" written back directly (they are saved settings);
 -- the judgement is asked for again when the mode changed.
 local function PutProfitSettingsBack(self)
@@ -445,6 +460,7 @@ local function Base(self, tab, advanced)
     if other and other:ShownFrom() then other:Hide() end
     for key in pairs(window.expanded) do window.expanded[key] = nil end
     PutOrderBack(self)
+    PutHiddenBack(self)
     PutProfitSettingsBack(self)
     PutProfitUiBack(self)
     for _, ui in pairs(ProfitUiTables(window)) do ui.search = nil end   -- (the whole list)
@@ -975,6 +991,24 @@ SCENES[#SCENES + 1] = { name = "profit-unlearned", setup = UnlearnedBase, late =
     end
     return false, NO_GREY
 end }
+-- The hidden recipes shown, the first of them chosen. A player who has none hidden gets the
+-- chosen one hidden for this view.
+SCENES[#SCENES + 1] = { name = "profit-hidden", setup = function(self)
+    if not ProfitBase(self) then return false end
+    local window, addon = self.window, self.addon
+    local Hidden, head, panel = addon.ProfitHidden, window.profitHead, window.profitPanel
+    if not (Hidden and head and head.hidden and panel.hide) then return false, nil, "no button for hidden recipes" end
+    local key = window.profitUiKey
+    self.hiddenAside = { key = key, recipes = addon.CharStore:Profession(key).hiddenRecipes, shown = Hidden:Shown(key) }
+    if not head.hidden:IsShown() then RunScript(panel.hide, "OnClick", "LeftButton") end
+    if not Hidden:Shown(key) then RunScript(head.hidden, "OnClick", "LeftButton") end
+    return true
+end, late = function(self)
+    for _, row in ipairs(EntryRows(self.window)) do
+        if IsFaded(row) then return RunScript(row, "OnClick", "LeftButton") end
+    end
+    return false, "no hidden recipe in the list"
+end }
 -- Where the Profit tab does not exist (another client) these scenes leave no
 -- line in the report.
 for _, scene in ipairs(SCENES) do
@@ -1287,6 +1321,14 @@ local function Describe(self)
             Add(self, "head labels: sell to " .. (head.sellLabel:IsShown() and "shown" or "hidden") .. ", per craft "
                 .. (head.perCraft:IsShown() and "shown" or "hidden") .. (cut and ", button TRUNC" or ""))
         end
+        if head.hidden and head.hidden:IsShown() then
+            local faded, cut = 0, false
+            for _, row in ipairs(EntryRows(window)) do if IsFaded(row) then faded = faded + 1 end end
+            for _, t in ipairs(Texts(head.hidden)) do cut = cut or t.truncated end
+            Add(self, string.format("hidden: %s, %d of the rows, button \"%s\"%s", head.hidden.selected and "shown" or "away",
+                faded, Plain(head.hidden:GetText()), cut and " TRUNC" or ""))
+            Add(self, "hide button:", Plain(window.profitPanel.hide:GetText()))
+        end
     end
     -- The order's sums stand over the window's list.
     if window.orderShown and window.orderHead and window.orderHead:IsShown() then
@@ -1365,6 +1407,7 @@ local function Restore(self)
     -- Saved settings and the choice of tab first, written directly.
     Step(self, "More options", function() addon.db.profile.showAdvanced = before.advanced end)
     Step(self, "shopping order", function() PutOrderBack(self) end)
+    Step(self, "hidden recipes", function() PutHiddenBack(self) end)
     Step(self, "Profit settings", function() PutProfitSettingsBack(self) end)
     Step(self, "remembered tab", function()
         local store = addon.CharStore and addon.CharStore:Get()
@@ -1723,6 +1766,7 @@ function Walk:Start(opts)
     self.at = 0
     self.hovered, self.detailsOpened, self.openedPlanning = nil, false, false
     self.waiting, self.shot, self.sceneLines, self.orderAside = nil, nil, nil, nil
+    self.hiddenAside = nil
     self.gaveUp = false
     self.run = { lines = {}, shots = {} }
 

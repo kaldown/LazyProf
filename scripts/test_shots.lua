@@ -807,7 +807,7 @@ local function profitEnv(atCap, noWindow)
     return env
 end
 
-local MIN_SCENES = "profit-min-10s,profit-min-1g-2s-3c,profit-min-widest,profit-reached,profit-price-box"
+local MIN_SCENES = "profit-min-10s,profit-min-1g-2s-3c,profit-min-widest,profit-reached,profit-price-box,profit-hidden"
 local PROFIT_SCENES = "profit,profit-2,profit-folds,profit-cost,profit-auction,profit-search,profit-50," .. MIN_SCENES
 -- The same in a world where a reagent can be bought or made, one of them beside a dear one.
 local SWITCH_SCENES = "profit,profit-2,profit-folds,profit-cost,profit-auction,profit-search,profit-50,"
@@ -968,6 +968,8 @@ local function kept(env)
     return dump({
         profit = profile.profit, advanced = profile.showAdvanced and true or false,
         order = addon.CharStore:Profession("tailoring").profitOrder,
+        hidden = addon.CharStore:Profession("tailoring").hiddenRecipes,
+        hiddenShown = addon.ProfitHidden:Shown("tailoring"),
         yours = env.yours, sessions = sessions,
         chosenTab = window.chosenTab, tab = window.tab, shoppingView = window.shoppingView,
         orderFolds = window.orderFolds or {},
@@ -1162,6 +1164,36 @@ local function withGrey(fn)
     fn()
     PRECIPES[10544].toLearn, PRECIPES[10482].toLearn = nil, nil
 end
+
+T.section("hidden recipes: the walk hides one of its own, and puts back what was hidden", function()
+    for _, his in ipairs({ false, true }) do
+        local env = profitEnv(true)
+        if his then
+            env.addon.ProfitHidden:Set("tailoring", 10544, true)
+            env.window:Render()
+        end
+        local before = kept(env)
+        env.walk:Start({})
+        T.check("the walk ends", drive(env))
+        local run = _G.LPShotsDB.run
+        local label = his and " (one of his)" or " (none of his)"
+        local shown = scene(run, "profit-hidden") or ""
+        T.check("the button, and how many" .. label, shown:find("\nhidden: shown, 1 of the rows, button \"", 1, true) ~= nil, shown)
+        T.check("a faded row" .. label, shown:find(his and "Wild Leather Vest (hidden)" or "(hidden)", 1, true) ~= nil, shown)
+        T.check("the way back in the panel" .. label, shown:find("\nhide button: Unhide", 1, true) ~= nil, shown)
+        local first = scene(run, "profit") or ""
+        T.check("away in the other scenes" .. label, his == (first:find("\nhidden: away, 0 of the rows", 1, true) ~= nil), first)
+        T.eq("everything as before" .. label, kept(env), before)
+    end
+    for _, event in ipairs({ "PLAYER_LOGOUT", "PLAYER_REGEN_DISABLED" }) do
+        local env = profitEnv(true)
+        local before = kept(env)
+        env.walk:Start({})
+        T.check("stopped in it", driveTo(env, "profit-hidden"))
+        env.ui.event(event)
+        T.eq("everything as before: " .. event, kept(env), before)
+    end
+end)
 
 -- The player's button is off: the walk has to press it, and to press it back.
 local function greyEnv()
