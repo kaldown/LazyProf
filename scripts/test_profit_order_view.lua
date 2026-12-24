@@ -819,6 +819,10 @@ T.section("a loss at prices that are not all of today", function()
     -- (The hide is made: what buying one would cost does not count.)
     local data = Drawn(vendor, { prices = { [4304] = World.market(650), [HIDE] = World.market(1500, 1) } })
     T.check("a price that does not count", data.picks[1].loss.text:find("at today's prices", 1, true) ~= nil, data.picks[1].loss.text)
+    local mine = World.market(650)
+    mine.yours, mine.source = true, "your price, typed 2026-12-21"
+    T.eq("a price he typed is called his", First(vendor, mine), "Loses 2g 82s 50c at today's prices. "
+        .. "Thick Leather costs 6s 50c (your own price), your max price is 5s 4c.")
 end)
 
 T.section("no word on a loss where something is wrong already", function()

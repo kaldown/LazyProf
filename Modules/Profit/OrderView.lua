@@ -50,7 +50,8 @@
 --                       now, owned ones too ("sold to a vendor": added at auction, no listing
 --                       counts; "at the last known prices": one that counts is not of today); the
 --                       material is the one furthest above the max price saved with this recipe,
---                       times its units; never beside a sub. sub = why it has
+--                       times its units ("(your own price)" after one he typed); never beside a
+--                       sub. sub = why it has
 --                       no cost | nil, stepper = { value,
 --                       step (its whole batch), onChange(n) }, action = Remove }
 --         materials     of the i-th pick { titles, rows }: what it is made of, for one
@@ -178,11 +179,12 @@ local function WorstMaterial(alone, sum, ctx)
     local maxes, most, text = LazyProf.ProfitPlan.Maxes({ alone }), 0, nil
     for _, itemId in ipairs(sum.order) do
         local max = maxes[itemId] and maxes[itemId].max
-        local price = ctx.priceOf(itemId)
+        local price, _, now = ctx.priceOf(itemId)
         local over = max and price and (price - max) * sum.items[itemId].buy or 0
         if over > most then
             most = over
-            text = ("%s costs %s, your max price is %s."):format(ctx.nameOf(itemId), Money(price), Money(max))
+            text = ("%s costs %s%s, your max price is %s."):format(ctx.nameOf(itemId), Money(price),
+                now and now.info and now.info.yours and " (your own price)" or "", Money(max))
         end
     end
     return text

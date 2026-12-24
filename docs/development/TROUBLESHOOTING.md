@@ -529,7 +529,7 @@ counts them all the same.
   today's prices` when an auction price that counts is of an earlier day, or its day is not known
   (`TSM`). The material named is the one that adds most to the loss by being above the max price
   this recipe was added with (in the total a lower one of another recipe can stand); none is named
-  when all are at or under it.
+  when all are at or under it. `(your own price)` follows a price you typed.
   `..., sold to a vendor`: the recipe was added for the auction house, but no listing counts there
   (none, too old, or a vendor pays more). A recipe that earns less than your `Min profit` has no such
   line, nor one that is under zero only because a maker gives more than an odd number of crafts uses,
