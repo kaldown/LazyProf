@@ -169,6 +169,10 @@ local function SharedNames(recipes)
     return shared
 end
 
+-- Patterns the auction house has or had: somebody sold one, and that stays true. So the price
+-- addons are asked about each once a session, not again at every judgement.
+local sold = {}
+
 -- What ProfitUnlearned asks about a profession's recipes: `rule` for U.Resolve and `ask`
 -- for U.Facts. saved: all recipes of the book; order: OrderIds of the shown profession; stock() -> the
 -- units owned, by item. nil for a profession this character does not have. One whose
@@ -210,7 +214,10 @@ local function Rule(profKey, saved, learned, order, stock)
             local info = Record(itemId)
             return info ~= nil and not info.tooOld
         end,
-        seenAtAuction = function(itemId) return Record(itemId) ~= nil end,
+        seenAtAuction = function(itemId)
+            if not sold[itemId] then sold[itemId] = Record(itemId) ~= nil end
+            return sold[itemId]
+        end,
     }
     local ask = {
         location = function(itemId)

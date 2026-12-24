@@ -1457,6 +1457,28 @@ T.section("not learned: what proves one, and how to get it", function()
     T.check("currency: the setting is on", env.rows[BOOTS] ~= nil)
 end)
 
+T.section("not learned: a pattern sold once is not asked for at every judgement", function()
+    local env = Unlearned()
+    local asked, api = {}, _G.Auctionator.API.v1
+    local read = api.GetAuctionPriceByItemID
+    api.GetAuctionPriceByItemID = function(caller, id)
+        asked[id] = (asked[id] or 0) + 1
+        return read(caller, id)
+    end
+    env.state()
+    T.check("nothing proves the hood", env.rows[HOOD] == nil and asked[HOOD_PATTERN] ~= nil)
+    asked = {}
+    env.auction[HOOD_PATTERN] = 32000
+    env.state()
+    T.check("listed since: asked again, and there", env.rows[HOOD] ~= nil and asked[HOOD_PATTERN] ~= nil)
+    asked = {}
+    env.state()
+    T.check("from then on it is known", env.rows[HOOD] ~= nil and asked[HOOD_PATTERN] == nil, asked[HOOD_PATTERN])
+    env.auction[HOOD_PATTERN] = 33000
+    env.state()
+    T.eq("how to get it goes by the price of now", env.rows[HOOD].recipe.toLearn.Facts().ways[1].cost, 33000)
+end)
+
 T.section("not learned: the saved books without a judgement", function()
     local env = Unlearned()
     local addon = env.addon
