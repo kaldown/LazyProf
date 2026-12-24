@@ -24,8 +24,9 @@
 --
 -- A view of the Profit tab is set up and shot only once the tab has judged all it
 -- shows (the recipes not learned follow the others over some frames). A judgement
--- that takes WAIT_TRIES waits is not waited for again in that walk: the views are
--- shot as they are and the report says "pending yes".
+-- that takes WAIT_TRIES waits is not waited for again in that walk: the report says at
+-- which scene it gave up, the views from there on are shot as they are, and those of the
+-- Profit tab say "pending yes".
 --
 -- It never presses Use, Reset, a craft / buy choice, Buy or "Shopping list"
 -- (it sets the tab itself), and never changes the target, the strategy,
@@ -1543,16 +1544,21 @@ local function Pending(self)
 end
 
 -- fn() once the Profit tab has judged all it shows; at once when nothing is pending, or
--- when a wait of this walk ran out before. A walk stopped meanwhile does nothing.
-local function WhenJudged(self, fn, tries)
-    if (tries or 0) >= WAIT_TRIES then self.gaveUp = true end
+-- when a wait of this walk ran out before (said in the report, with `name`, the scene).
+-- A walk stopped meanwhile does nothing.
+local function WhenJudged(self, name, fn, tries)
+    if (tries or 0) >= WAIT_TRIES and not self.gaveUp and Pending(self) then
+        self.gaveUp = true
+        Add(self, "")
+        Add(self, name .. ": gave up waiting for the judgement, later views do not wait for it")
+    end
     if self.gaveUp or not Pending(self) then
         fn()
         return
     end
     local run = self.run
     C_Timer.After(SETTLE, function()
-        if self.run == run and self.running then WhenJudged(self, fn, (tries or 0) + 1) end
+        if self.run == run and self.running then WhenJudged(self, name, fn, (tries or 0) + 1) end
     end)
 end
 
@@ -1575,7 +1581,7 @@ local function Try(self, scene)
         if lateOk and lateShow then
             C_Timer.After(SETTLE, function()
                 if self.run == run and self.running then
-                    WhenJudged(self, function() Shoot(self, scene) end)
+                    WhenJudged(self, scene.name, function() Shoot(self, scene) end)
                 end
             end)
         else
@@ -1584,7 +1590,7 @@ local function Try(self, scene)
         end
     end
     C_Timer.After(SETTLE, function()
-        if self.run == run and self.running then WhenJudged(self, Settled) end
+        if self.run == run and self.running then WhenJudged(self, scene.name, Settled) end
     end)
     return true
 end
@@ -1615,7 +1621,7 @@ Next = function(self)
             -- shown as found, and the setup waits for what that leaves to be judged.
             if scene.profit then pcall(Base, self, "profit", false) end
             if scene.profit and Pending(self) and not self.gaveUp then
-                WhenJudged(self, function()
+                WhenJudged(self, scene.name, function()
                     if not Try(self, scene) then Next(self) end
                 end)
                 return

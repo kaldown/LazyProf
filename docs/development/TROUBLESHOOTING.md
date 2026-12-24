@@ -439,8 +439,9 @@ list is chosen instead; one in your order stays, with the max prices it was adde
   price), a trainer and fee (`fee not known` when nobody recorded it), a reputation, a quest or a
   drop, or `Where it comes from is not known yet.` At most two ways, the second after `Or: `, then
   `Needs <profession> <skill> (you have <skill>).` when your skill is too low. `Paid back after N
-  crafts.` is the gold to learn divided by the profit one craft leaves with the ways shown, and is
-  missing when either is not known. A maker you have not learned adds a line of its own.
+  crafts.` is the gold to learn divided by the profit one craft leaves with the ways shown. It is
+  missing when either is not known, when there is nothing to pay (you own the pattern) and when a
+  craft leaves no profit. A recipe that comes with the profession says so. A maker you have not learned adds a line of its own.
 
 - The number of crafts: type it, or use `-` and `+`. When the recipe makes a reagent in batches,
   the buttons step by whole batches.
@@ -561,7 +562,9 @@ a `Buy` / `Make` switch and everything in the order only redraw.
 
 **The time of a judgement:** with "UI Updates" on under Debug, `/lp log` has a line
 `profit tab: judged N recipes in M ms` for each judgement. Recipes you have not learned follow over the next
-frames; when they are done a second line adds `K more in J slices, longest L ms`.
+frames; when they are done a second line adds `K more in J slices, longest L ms, put together in P ms`
+(P: grouping all of them into one result; the redraw after it is in none of the figures). A recipe
+you click before its turn is judged at once: it counts among the K, its time in no figure.
 
 A reagent that is made, such as a bolt of cloth, is counted in whole crafts wherever the recipe
 uses it, including when it is used at two places of one recipe.

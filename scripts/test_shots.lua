@@ -1268,6 +1268,7 @@ T.section("a Profit scene is set up and shot only once all is judged", function(
     T.eq("a scene is set up from a list judged whole", searched, "false")
     T.eq("every scene is there", names(run), GREY_SCENES)
     T.check("and the report says so", report(run):find("pending yes", 1, true) == nil, report(run))
+    T.check("no waiting was given up", report(run):find("gave up", 1, true) == nil, report(run))
 end) end)
 
 T.section("a judgement that never ends does not hold the walk", function()
@@ -1278,6 +1279,12 @@ T.section("a judgement that never ends does not hold the walk", function()
     T.check("the walk ends", drive(env))
     local text = scene(_G.LPShotsDB.run, "profit") or ""
     T.check("shot all the same, and said", text:find("pending yes\n", 1, true) ~= nil, text)
+    local whole, said = report(_G.LPShotsDB.run), {}
+    for line in whole:gmatch("[^\n]*gave up waiting[^\n]*") do said[#said + 1] = line end
+    T.eq("where the waiting ended, once", table.concat(said, " / "),
+        "as-found: gave up waiting for the judgement, later views do not wait for it")
+    T.check("before that view", (whole:find("gave up waiting", 1, true) or math.huge)
+        < (whole:find("%d+ as%-found ==") or 0), whole)
 end)
 
 -- Where the switches and the panel stand, as the client would say it (two screen pixels a

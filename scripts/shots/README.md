@@ -137,7 +137,9 @@ Per view, under `== NN scene ==`:
   labels: sell to <shown|hidden>, per craft <shown|hidden>` (`button TRUNC` when its word is cut),
   `(grey)` behind the name of a recipe not learned (list, chosen recipe, order), `learn: <line>` per
   line of how to get the chosen one, and in an order's `picked` row its `Learn first: ...` lines.
-  `pending yes` means a view was shot before the tab had judged everything.
+  `pending yes` means a view was shot before the tab had judged everything. The scene at which the
+  walk stopped waiting for that has a line `<scene>: gave up waiting for the judgement, ...`; an
+  order it fills after that line may rest on a list judged in part.
 - `panel: Other recipes` while that panel shows, then its `frames:` and `rows:` the same way.
 - `tooltip:` and its lines, while a tooltip shows.
 - `shot: <ok|failed|no answer> at <clock>`.
