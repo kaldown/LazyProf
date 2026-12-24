@@ -79,7 +79,7 @@ An Auctionator price from a scan you made this session (since login or /reload) 
 5. **Minimap button** (addon compartment on WoW Forever) - Plan any profession without opening it
    - Left-click: Open profession browser
    - Right-click: Open settings
-6. **Craft for profit (WoW Forever)** - The Profit tab lists the recipes you know that leave at least your Min profit, with what a craft costs, sells for and leaves at today's prices. Choose one, set how many to craft, and see the total, what you still have to buy and the max price to pay per reagent. Buy or make a reagent with one click, and type a price of your own into any price box. Find a recipe by its name. Add it to an order on the Shopping tab, which shows each recipe with its materials and what is left to do for every material (buy, fetch or make): its max prices stay fixed while prices move. At a profession's skill cap it replaces the Crafts tab
+6. **Craft for profit (WoW Forever)** - The Profit tab lists the recipes you know that leave at least your Min profit, with what a craft costs, sells for and leaves at today's prices. Choose one, set how many to craft, and see the total, what you still have to buy and the max price to pay per reagent. Buy or make a reagent with one click, and type a price of your own into any price box. Find a recipe by its name. Recipes you have not learned are listed too, with grey names, judged as if you knew them: choose one to see how to get it and after how many crafts it is paid back (the "Unlearned" button turns them off). Add it to an order on the Shopping tab, which shows each recipe with its materials and what is left to do for every material (buy, fetch or make): its max prices stay fixed while prices move. At a profession's skill cap it replaces the Crafts tab
 7. **At a vendor** - If the vendor sells reagents on your list, the LazyProf panel next to the merchant window buys them
 
 The merchant panel uses the list the Shopping tab showed last in this play session (the leveling path's, or your profit order), so open the profession (or the LazyProf window) once before shopping.
@@ -98,7 +98,7 @@ Access via `/lp` or the Interface Options panel:
 - **Count what crafts sell for** - Sold to a vendor (default), sold at auction after the 5% cut, or do not count; also "Selling" in the window, under More options
 - **Spare crafts (percent)** - How many extra crafts the checkbox "Plan N% extra crafts for bad luck" plans per step (5-30, default 15)
 - **Material Resolution** - What reagents without a choice of their own do: never craft intermediates, craft when cheaper, or always craft
-- **Suggest unlearned recipes** - Include recipes you haven't learned yet
+- **Suggest unlearned recipes** - Include recipes you haven't learned yet in the leveling plan (the Profit tab has its own "Unlearned" button)
 - **Open with the profession window** - Show the LazyProf window whenever you open a profession (on by default)
 - **Keep it open when the profession window closes** - The LazyProf window stays where it is until you press Escape or close it with its own button (off by default)
 - **Include bank items** - Count what is in your bank as owned, for the path and the shopping list (on by default; requires Syndicator)

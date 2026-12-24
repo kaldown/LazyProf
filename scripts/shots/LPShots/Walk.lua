@@ -15,11 +15,17 @@
 -- field alone), a click on a price, whose box it disarms and closes, the Min
 -- profit boxes, into which it types amounts of its own, and one Buy / Make
 -- switch of a recipe that is not in the shopping order (the session's choice
--- alone). On the Shopping
+-- alone), and the button "Unlearned", turned on for the scenes
+-- "profit-unlearned" and "order-unlearned". On the Shopping
 -- tab: the shopping order instead of the leveling list, and for the scenes
--- "order-50", "order-two" and "order-switch" an order it fills itself with the add button
--- while the player's own is set aside (not while a merchant is open: the
--- merchant panel buys by the order).
+-- "order-50", "order-two", "order-switch" and "order-unlearned" an order it fills itself
+-- with the add button while the player's own is set aside (not while a merchant is open:
+-- the merchant panel buys by the order).
+--
+-- A view of the Profit tab is set up and shot only once the tab has judged all it
+-- shows (the recipes not learned follow the others over some frames). A judgement
+-- that takes WAIT_TRIES waits is not waited for again in that walk: the views are
+-- shot as they are and the report says "pending yes".
 --
 -- It never presses Use, Reset, a craft / buy choice, Buy or "Shopping list"
 -- (it sets the tab itself), and never changes the target, the strategy,
@@ -45,6 +51,7 @@ local SETTLE = 0.5     -- seconds between setting a view up and its screenshot
 local GAP = 1.2        -- seconds between screenshots (the file name carries seconds)
 local TIMEOUT = 5      -- seconds to wait for the screenshot's event
 local MAX_OPEN = 3     -- runs opened one at a time
+local WAIT_TRIES = 20  -- waits of SETTLE for the Profit tab to judge
 local DETAILS_BUTTON = "Recipe details"
 local OTHER_BUTTON = "Other recipes"   -- "Other recipes (N)"
 local FRAMES = { "LazyProfOtherRecipes", "LazyProfRecipeDetails", "LazyProfMerchantPanel", "LazyProfBrowser", "GameTooltip" }
@@ -91,6 +98,13 @@ end
 
 local function Round(x)
     return math.floor(x + 0.5)
+end
+
+-- Is this row's name the grey of a recipe not learned?
+local function IsGrey(row)
+    local view = Addon() and Addon().ProfitView
+    local grey = view and view.UNLEARNED
+    return grey ~= nil and row.desc ~= nil and row.desc.color == grey
 end
 
 -- Reading the screen ---------------------------------------------------------
@@ -186,7 +200,8 @@ end
 -- where there is one, the part in use in capitals; a value in a box as
 -- "[<price>]"; the small line under a value in brackets after it, "(indent
 -- <n>)" at the end, a recipe of the shopping order "picked | <name> | <tag> | x<number>
--- | <sub-line>  [Remove]", a line with badges (a Shopping note)
+-- | <each> | <what to learn first> | <sub-line>  [Remove]" ("(grey)" behind the name
+-- of a recipe not learned, there as in an entry), a line with badges (a Shopping note)
 -- "line | <text> [1][2]<text after them>", from their descriptors (a badge
 -- is a frame of its own, not a text of the row); any other row its texts as
 -- drawn, left to right (its descriptor's when the client gives no regions).
@@ -211,7 +226,7 @@ local function RowLine(index, row)
         head = "step " .. Plain(desc.badge and desc.badge.text)
         parts = { Plain(desc.text), Plain(desc.tag), Plain(desc.sub), Plain(desc.amount) }
     elseif kind == "entry" then
-        parts = { Plain(desc.text) .. (desc.mark and " *" or "") }
+        parts = { Plain(desc.text) .. (IsGrey(row) and " (grey)" or "") .. (desc.mark and " *" or "") }
         if desc.suffix then parts[#parts + 1] = Plain(desc.suffix) end
         for _, cell in ipairs(desc.cells or {}) do
             parts[#parts + 1] = Plain(type(cell) == "table" and cell.text or cell)
@@ -230,10 +245,11 @@ local function RowLine(index, row)
             parts[#parts + 1] = value
         end
     elseif kind == "picked" then
-        parts = { Plain(desc.text) }
+        parts = { Plain(desc.text) .. (IsGrey(row) and " (grey)" or "") }
         if desc.tag then parts[#parts + 1] = Plain(desc.tag) end
         if row.stepper and row.stepper:IsShown() then parts[#parts + 1] = "x" .. Plain(row.stepper.box:GetText()) end
         if desc.info then parts[#parts + 1] = Plain(desc.info) end
+        for _, line in ipairs(desc.learn or {}) do parts[#parts + 1] = Plain(line.text) end
         if desc.sub then parts[#parts + 1] = Plain(desc.sub) end
     elseif kind == "pick" then
         parts = {}
@@ -393,7 +409,7 @@ local function PutOrderBack(self)
     self.addon.CharStore:Profession(aside.key).profitOrder = aside.order
 end
 
--- "Sell to", the least profit and the sort written back directly (they are saved settings);
+-- "Sell to", the least profit, the sort and the button "Unlearned" written back directly (they are saved settings);
 -- the judgement is asked for again when the mode changed.
 local function PutProfitSettingsBack(self)
     local addon, before = self.addon, self.before
@@ -401,7 +417,7 @@ local function PutProfitSettingsBack(self)
     if type(profit) ~= "table" or not before.profit then return end
     local changed = profit.mode ~= before.profit.mode
     profit.mode, profit.sort, profit.minLeave = before.profit.mode, before.profit.sort, before.profit.minLeave
-    profit.reversed = before.profit.reversed
+    profit.reversed, profit.unlearned = before.profit.reversed, before.profit.unlearned
     if changed and addon.Profit and addon.Profit.Invalidate then addon.Profit:Invalidate() end
 end
 
@@ -666,9 +682,8 @@ SCENES[#SCENES + 1] = { name = "profit-auction", setup = function(self)
     if type(profit) ~= "table" then return false end
     local other = (profit.mode == "auction") and "vendor" or "auction"
     self.addon.ProfitTab:OnMode(self.window, other)
-    WithRecipes(self)
     return true, "profit-" .. other
-end }
+end, late = WithRecipes }
 -- What the search box finds for a word of the shown list's first recipe, typed key by key.
 SCENES[#SCENES + 1] = { name = "profit-search", setup = function(self)
     if not RecipeBase(self) then return false end
@@ -916,6 +931,47 @@ end }
 SCENES[#SCENES + 1] = { name = "profit-bottom",
     setup = function(self) return RecipeBase(self) end,
     late = function(self) return ScrollToEnd(self.window) end }
+-- The recipes not learned: the button turned on (Base and Restore put it back), then,
+-- once they are judged, the first grey recipe of the list chosen.
+local function UnlearnedBase(self)
+    if not ProfitBase(self) then return false end
+    local window, head = self.window, self.window.profitHead
+    if not (head and head.unlearned and self.addon.ProfitTab.OnUnlearned) then
+        return false, nil, "no button for recipes not learned"
+    end
+    if not self.addon.db.profile.profit.unlearned then self.addon.ProfitTab:OnUnlearned(window) end
+    return true
+end
+
+-- The grey recipes of the list, by id. With none at the player's Min profit, the list is
+-- drawn without one.
+local function GreyRecipes(self)
+    local window = self.window
+    local function Find()
+        local ids = {}
+        for _, row in ipairs(EntryRows(window)) do
+            if IsGrey(row) then ids[#ids + 1] = row.desc.recipeId end
+        end
+        return ids
+    end
+    local ids, profit = Find(), self.addon.db.profile.profit
+    if #ids == 0 and type(profit) == "table" then
+        profit.minLeave = 0
+        window:RenderTab()
+        ids = Find()
+    end
+    return ids
+end
+
+local NO_GREY = "no recipe not learned in the list"
+
+SCENES[#SCENES + 1] = { name = "profit-unlearned", setup = UnlearnedBase, late = function(self)
+    local id = GreyRecipes(self)[1]
+    for _, row in ipairs(EntryRows(self.window)) do
+        if row.desc.recipeId == id then return RunScript(row, "OnClick", "LeftButton") end
+    end
+    return false, NO_GREY
+end }
 -- Where the Profit tab does not exist (another client) these scenes leave no
 -- line in the report.
 for _, scene in ipairs(SCENES) do
@@ -931,13 +987,13 @@ SCENES[#SCENES + 1] = { name = "order", order = true, setup = function(self)
     return window.orderShown == true
 end }
 
--- An order of the walk's own: the player's is set aside (Base and Restore put
--- it back), then recipes are added with the tab's own button, `counts` crafts of
--- each: the chosen one first, then those of the list (FindRecipe), at the least
--- profit `minLeave` (nil: the player's, or none when no recipe leaves it). The Shopping tab then shows it. False
--- when fewer can be added.
-local function FillOrder(self, counts, minLeave)
-    if not ProfitBase(self) then return false end
+-- An order of the walk's own, filled from the Profit tab as it shows: the player's is
+-- set aside (Base and Restore put it back), then recipes are added with the tab's own
+-- button, `counts` crafts of each: the chosen one first, then those of the list
+-- (FindRecipe), only those of `wanted` when it is given, at the least profit `minLeave`
+-- (nil: the player's, or none when no recipe leaves it). The Shopping tab then shows it.
+-- False when fewer can be added. FillOrder starts it from the Profit tab as found.
+local function AddToOwnOrder(self, counts, minLeave, wanted)
     local addon, window = self.addon, self.window
     if addon.Client.IsMerchantOpen and addon.Client:IsMerchantOpen() then return false, nil, "a merchant is open" end
     local key, order = window:ProfitProfession(), addon.ProfitOrder
@@ -948,7 +1004,8 @@ local function FillOrder(self, counts, minLeave)
     if minLeave then addon.db.profile.profit.minLeave = minLeave end
     window:RenderTab()   -- (the amount may bring a recipe where none was drawn)
     WithRecipes(self)
-    FindRecipe(window, 11, function()
+    FindRecipe(window, wanted and #EntryRows(window) or 11, function()
+        if wanted and not wanted[ui.sel] then return false end
         local n = counts[order:Count(key) + 1]
         ui.n, ui.last, ui.ordered = n, n, nil
         window:RenderTab()
@@ -962,6 +1019,10 @@ local function FillOrder(self, counts, minLeave)
     window:SelectTab("shopping")
     self.sceneLines = { "order filled by the probe, taken away after" }
     return window.orderShown == true
+end
+local function FillOrder(self, counts, minLeave)
+    if not ProfitBase(self) then return false end
+    return AddToOwnOrder(self, counts, minLeave)
 end
 SCENES[#SCENES + 1] = { name = "order-50", profit = true, setup = function(self) return FillOrder(self, { 50 }) end }
 -- Two recipes that share reagents, with no least profit so that both can be added.
@@ -1018,6 +1079,15 @@ end, late = function(self)
     self.sceneLines = { "order filled by the probe, taken away after", line, "switch moved: " .. moved,
         "total before: " .. before, "total after: " .. after .. (after == before and " (WRONG: the same)" or "") }
     return true
+end }
+
+-- A recipe not learned in the walk's own order.
+SCENES[#SCENES + 1] = { name = "order-unlearned", profit = true, setup = UnlearnedBase, late = function(self)
+    local wanted, any = {}, false
+    for _, id in ipairs(GreyRecipes(self)) do wanted[id], any = true, true end
+    if not any then return false, NO_GREY end
+    local ok, _, why = AddToOwnOrder(self, { 50 }, nil, wanted)
+    return ok, why
 end }
 
 -- Whether the profession shown has recipes in the shopping order.
@@ -1200,6 +1270,20 @@ local function Describe(self)
         local sorted = view and select(2, view.Columns(profit.mode, profit.sort))
         Add(self, "profit titles:", "[" .. (head.find and head.find:GetText() or "") .. "]" .. titles(head.titles, sorted))
         Add(self, "list:", ListState(window))
+        local button = head.unlearned
+        if button then
+            local grey = 0
+            for _, row in ipairs(EntryRows(window)) do
+                if IsGrey(row) then grey = grey + 1 end
+            end
+            Add(self, string.format("unlearned: %s, %d grey rows, pending %s", profit.unlearned and "on" or "off",
+                grey, (window.profitState and window.profitState.pending) and "yes" or "no"))
+            -- (In a narrow window two labels give way to the button.)
+            local cut = false
+            for _, t in ipairs(Texts(button)) do cut = cut or t.truncated end
+            Add(self, "head labels: sell to " .. (head.sellLabel:IsShown() and "shown" or "hidden") .. ", per craft "
+                .. (head.perCraft:IsShown() and "shown" or "hidden") .. (cut and ", button TRUNC" or ""))
+        end
     end
     -- The order's sums stand over the window's list.
     if window.orderShown and window.orderHead and window.orderHead:IsShown() then
@@ -1210,9 +1294,15 @@ local function Describe(self)
     -- a line per box of its sum, its titles, then its reagents as a list.
     if onProfit and chosen and chosen:IsShown() then
         rect("profit panel", chosen)
-        Add(self, "chosen:", (shown(chosen.name) or "") .. " | x" .. Plain(chosen.stepper.box:GetText())
+        local view = self.addon.ProfitView
+        local grey = view and view.UNLEARNED and chosen.data and chosen.data.nameColor == view.UNLEARNED
+        Add(self, "chosen:", (shown(chosen.name) or "") .. (grey and " (grey)" or "") .. " | x" .. Plain(chosen.stepper.box:GetText())
             .. " | " .. (shown(chosen.note) or "no note") .. " | [" .. Plain(chosen.button:GetText()) .. "]"
             .. (chosen.button:IsEnabled() and "" or " (off)"))
+        -- How to get what he has not learned, a line of the report per line of the block.
+        if chosen.learn and chosen.learn.frame:IsShown() then
+            for _, row in ipairs(chosen.learn.rows) do Add(self, "learn: " .. Plain(row.desc.text)) end
+        end
         sums("chosen", chosen.sums)
         Add(self, "chosen titles:", titles(chosen.titles))
         ListLines(self, chosen.list)
@@ -1446,6 +1536,59 @@ local function Skipped(self, scene, ok, err, why)
         or why and (" (" .. why .. ")") or ""))
 end
 
+-- Are recipes of the Profit tab still to be judged?
+local function Pending(self)
+    local window = self.window
+    return window.tab == "profit" and window.profitState ~= nil and window.profitState.pending == true
+end
+
+-- fn() once the Profit tab has judged all it shows; at once when nothing is pending, or
+-- when a wait of this walk ran out before. A walk stopped meanwhile does nothing.
+local function WhenJudged(self, fn, tries)
+    if (tries or 0) >= WAIT_TRIES then self.gaveUp = true end
+    if self.gaveUp or not Pending(self) then
+        fn()
+        return
+    end
+    local run = self.run
+    C_Timer.After(SETTLE, function()
+        if self.run == run and self.running then WhenJudged(self, fn, (tries or 0) + 1) end
+    end)
+end
+
+-- Set a scene up and shoot it. False when it is skipped; true when it goes on by timers.
+local function Try(self, scene)
+    local ok, show, renamed, why = pcall(scene.setup, self)
+    if renamed then scene = { name = renamed, late = scene.late } end
+    if not (ok and show) then
+        Skipped(self, scene, ok, show, why)
+        return false
+    end
+    Status(self, string.format("%s (%d of %d)", scene.name, self.at, #SCENES))
+    local run = self.run
+    local function Settled()
+        if not scene.late then
+            Shoot(self, scene)
+            return
+        end
+        local lateOk, lateShow, lateWhy = pcall(scene.late, self)
+        if lateOk and lateShow then
+            C_Timer.After(SETTLE, function()
+                if self.run == run and self.running then
+                    WhenJudged(self, function() Shoot(self, scene) end)
+                end
+            end)
+        else
+            Skipped(self, scene, lateOk, lateShow, lateWhy)
+            Next(self)
+        end
+    end
+    C_Timer.After(SETTLE, function()
+        if self.run == run and self.running then WhenJudged(self, Settled) end
+    end)
+    return true
+end
+
 Next = function(self)
     if not self.running then return end
     while true do
@@ -1467,33 +1610,17 @@ Next = function(self)
             end
         end
         if scene.order then absent = not HasOrder(self) end
-        local ok, show, renamed, why = true, false, nil, nil
-        if not absent then ok, show, renamed, why = pcall(scene.setup, self) end
-        if renamed then scene = { name = renamed, late = scene.late } end
-        if absent then
-            -- nothing: no line either
-        elseif ok and show then
-            Status(self, string.format("%s (%d of %d)", scene.name, self.at, #SCENES))
-            local run = self.run
-            C_Timer.After(SETTLE, function()
-                if self.run ~= run or not self.running then return end
-                if not scene.late then
-                    Shoot(self, scene)
-                    return
-                end
-                local lateOk, lateShow, lateWhy = pcall(scene.late, self)
-                if lateOk and lateShow then
-                    C_Timer.After(SETTLE, function()
-                        if self.run == run then Shoot(self, scene) end
-                    end)
-                else
-                    Skipped(self, scene, lateOk, lateShow, lateWhy)
-                    Next(self)
-                end
-            end)
-            return
-        else
-            Skipped(self, scene, ok, show, why)
+        if not absent then
+            -- A view of the Profit tab is set up from a list judged whole: the tab is
+            -- shown as found, and the setup waits for what that leaves to be judged.
+            if scene.profit then pcall(Base, self, "profit", false) end
+            if scene.profit and Pending(self) and not self.gaveUp then
+                WhenJudged(self, function()
+                    if not Try(self, scene) then Next(self) end
+                end)
+                return
+            end
+            if Try(self, scene) then return end
         end
     end
 end
@@ -1542,6 +1669,7 @@ function Walk:Start(opts)
     self.at = 0
     self.hovered, self.detailsOpened, self.openedPlanning = nil, false, false
     self.waiting, self.shot, self.sceneLines, self.orderAside = nil, nil, nil, nil
+    self.gaveUp = false
     self.run = { lines = {}, shots = {} }
 
     local version, build, _, toc = "?", "?", nil, "?"
@@ -1588,6 +1716,7 @@ function Walk:Start(opts)
         profit = type(addon.db.profile.profit) == "table"
             and { mode = addon.db.profile.profit.mode, sort = addon.db.profile.profit.sort,
                 reversed = addon.db.profile.profit.reversed,
+                unlearned = addon.db.profile.profit.unlearned,
                 minLeave = addon.db.profile.profit.minLeave } or nil,
         advanced = addon.db.profile.showAdvanced,
         expanded = Copy(window.expanded),

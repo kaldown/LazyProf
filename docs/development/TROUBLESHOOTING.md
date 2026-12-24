@@ -15,7 +15,7 @@ Run these in-game to check addon health:
 /lp diag               -- List available diagnostics
 /lp diag learned       -- Dump learned-recipe detection state (copyable window; Classic-family clients)
 /lp diag forever       -- Dump WoW Forever client facts and adapter results (copyable window)
-/lp diag profit [auction] [x<N>] [<amount>] -- Your learned recipes of the open (or last read) profession judged for profit (copyable window; WoW Forever)
+/lp diag profit [auction] [x<N>] [<amount>] -- Your recipes of the open (or last read) profession judged for profit (copyable window; WoW Forever)
 /lp diag prices        -- List every reagent price of the path, where it came from and which route was kept (copyable window)
 /lp diag merchant      -- At a merchant: what it sells as LazyProf reads it, and what would be bought (copyable window)
 /lp diag trainer       -- At a profession trainer: what it lists as LazyProf reads it, and what is remembered (copyable window)
@@ -247,9 +247,10 @@ Syndicator addon only; without it only the bags of the character you play count.
 
 ### `/lp diag profit` - which recipes earn
 
-**When to use:** to see which of your learned recipes earn when the reagents are bought and the
+**When to use:** to see which of your recipes earn when the reagents are bought and the
 result is sold, and how much to pay per reagent at most; or when a figure of that report looks
-wrong. WoW Forever only: on another client the command prints one line and does nothing.
+wrong. It follows the Profit tab's `Unlearned` button: with it on, recipes you have not learned are
+judged too (all at once). WoW Forever only: on another client the command prints one line and does nothing.
 
 `/lp diag profit [auction] [x<N>] [<amount>]`, in any order, for this one run only:
 
@@ -281,6 +282,7 @@ Two things only a visit settles:
 | `book: build .. recipes=N learned=N read in N ms` | The recipe list was read from the game just now. `saved book of <date>` instead: the saved one was used. It is read again with the window open after a game update, after an addon update that changed what is read, or when the number of recipes changed. A list read by another game or addon version is never used: with the window closed the command then prints one line asking you to open it. |
 | `books saved: ..` | The professions with a saved recipe list. A reagent is made only through a recipe of these that this character has learned, in a profession it still has. |
 | `  not used, read by another game or addon version: ..` | These lists were saved before an update of the game or of LazyProf, so no reagent is made through them. Open each profession and run the command again. |
+| `not learned: listed N, needs a specialization N, currency setting off N, not confirmed N, not in the recipe data N` | Only with `Unlearned` on. `listed`: recipes of the game's list you have not learned. The others: why some of them were left out, and `not confirmed` counts those nothing shows to exist on WoW Forever (see "Recipes you have not learned" below). Those judged are the rest. |
 | `no learned recipe known: ..` | LazyProf does not know what this character has learned, so there are no groups. Open the profession window and run the command again. |
 | `cooldowns not known: ..` | The game has neither of the two calls that tell a recipe's cooldown (or the saved list does not say). A recipe with a cooldown then looks like any other, also as the maker of a reagent. |
 | `prices: Auctionator=.. TSM=..; auction prices of today from Auctionator: A of the B reagents of these recipes that have an auction price` | Which price addons are there, and how many of the prices are of today. TSM does not say how old its prices are, so they are never counted as today's. `no price addon found`: nothing sold only at auction can be judged. |
@@ -298,6 +300,13 @@ Two things only a visit settles:
 | `== Earns when prices fall (N) ==` | It would leave that amount if the auction prices were lower. The nearest comes first. |
 | `== Cannot be judged (N) ==` | One reason per recipe and no figures: no price, an Auctionator price that is too old (3 days or more, or of unknown age; a TSM price has no known age, is used and says so), an item that cannot be bought and that you have too little of, data still loading, something that is not an item, a reagent you choose yourself, a craft that makes no item (an enchant), or nobody buys the result. |
 | `== Never leaves 10s (N) ==` | What the merchant and unbuyable reagents cost leaves no room, whatever the auction house asks. |
+
+A recipe you have not learned reads `<recipe> (not learned, <proof>)`, with how to get it on the
+lines under it (the same texts as in the tab). The proof is `data` (the bundled recipe data
+confirms it), `trainer` (a trainer you visited offered it), `stock` (you own its pattern) or
+`auction` (the auction house has or had its pattern). A reagent made with a recipe you have not
+learned says `(not learned)` after the maker's name. A recipe that is there for your shopping
+order only is not written.
 
 With `auction`, the first two titles add `auction sales are potential`, and in each group a recipe
 whose sale price two sources disagree on comes last.
@@ -350,7 +359,7 @@ profession, learned or not:
 
 **When to use:** to see, inside the LazyProf window, which of your learned recipes earn, to work
 out what a number of crafts costs and leaves, and to get the most to pay for each reagent. WoW
-Forever only. Cost, sale and profit of one craft are the ones `/lp diag profit` prints for the
+Forever only. It can also show recipes you have not learned (below). Cost, sale and profit of one craft are the ones `/lp diag profit` prints for the
 same moment: if the two disagree, paste both.
 
 **Where it shows:** always, for a profession the character has; there is no setting for it. Below
@@ -364,6 +373,10 @@ Profit where that was Crafts.
 |---------|--------------|
 | `Sell to` | `Vendor`: the crafted item is sold to a vendor; that money is sure and drawn green. `Auction`: sold at the auction house after the cut; that money is potential, drawn blue, and every row also says what the craft leaves if it does not sell. |
 | `Min profit` | The amount one craft must leave. It filters the list and sets every max price. Three boxes: gold, silver, copper. What is written counts when the typing rests, without Enter; an empty box is 0. |
+| `Unlearned` | On (lit, the default): recipes you have not learned are judged and listed too. Off: they go at once, and nothing is worked out for them. The choice is kept, for every profession. |
+
+In a narrow window the words `per craft` and then the label `Sell to` give way, so that the button
+fits.
 
 **The list:** only the recipes that leave at least `Min profit` at today's prices, one row each with
 what a craft costs, what it sells for and its profit. A recipe that would need cheaper reagents than
@@ -384,11 +397,32 @@ reason.
 |-----------|---------|
 | `Nothing leaves 1g at today's prices. The most is 16s 3c: Wild Leather Leggings.` | No recipe reaches your `Min profit` now; the second part names the one that comes closest and what it leaves (left out when every recipe loses money). At auction it says `, even if it sells`. At `Min profit` 0 it reads `Nothing earns at today's prices.` |
 | `N prices of your own count` | Prices you typed yourself are used instead of the auction house's. `Clear` forgets those counted here, also on what a reagent is made from: one that is too high can keep a recipe off the list. |
+| `Looking at recipes you have not learned ...` | They are still being judged, over the next frames. Your own recipes are already there. |
+| `N recipes left out: not confirmed on WoW Forever.` | Only with `Unlearned` on. They are in the recipe data, but nothing shows they exist here. Hover it: they appear once a trainer offers them, their pattern is seen at the auction house, or the recipe data confirms them. |
 | `N items are still loading; their recipes follow.` | The game has not sent the data of some items yet. |
 | `No recipe can be judged.` | Every recipe is in `without a price`. Open the fold and hover a recipe for its reason; a scan of the auction house mends missing and old auction prices, not the other reasons. |
 
+**Recipes you have not learned** stand in the same list with a grey name; icon and figures keep their
+colours. They are judged as if you knew them, sorted and filtered like yours, and their
+tooltip says `Not learned` with how to get it. One is listed when all of this holds: the recipe data
+has it, no specialization you lack keeps it from you, a recipe sold only for a currency counts only
+with "Include recipes bought with currency" on (or when you own its pattern or it is at the auction
+house), and something shows it exists on WoW Forever: the recipe data, a trainer you visited offering
+it (a trainer's offer proves no recipe whose name another recipe of the profession shares), its
+pattern in your stock, or a price of its pattern at the auction house, of any age. A recipe in your
+shopping order is judged whatever the settings; one taken only for that is not in the list.
+
+- With the profession's recipes never read on this character there are none: open its window once.
+  A recipe you learn while the profession window is closed stays grey until you open it.
+- A recipe not learned that the bundled data marks as a long-cooldown one is never used to make a
+  reagent.
+- A grey recipe can make a reagent for another (also one of yours). The other one then has the orange
+  mark and the note `Learn <maker> first, or buy it ready.`; `Learn <maker> first: bought ready it
+  leaves less than your Min profit.`; or `Learn <maker> first.` when there is no price to buy it at.
+- While they are judged, the list keeps the height it had, so the panel does not move under the mouse.
+
 **Find a recipe:** the box over the names shows, as you type, only recipes with that text in their
-name; upper and lower case are the same. It finds every recipe you know: those that do not leave
+name; upper and lower case are the same. It finds every recipe you know, and the grey ones: those that do not leave
 your `Min profit` stand under a line that says so. You can look at one of them, but not add it, and
 it shows no max prices, for they would be under today's prices; its note says what it leaves. The
 `x` or Escape brings the whole list back.
@@ -399,6 +433,14 @@ another recipe, change the number or switch between `Buy` and `Make`.
 
 **The chosen recipe** stands under the list. When it no longer leaves `Min profit` the first one of the
 list is chosen instead; one in your order stays, with the max prices it was added with.
+
+- A recipe you have not learned has its name grey and, under it, how to get it: your pattern (bags,
+  bank, mail, alt), its price at the auction house or a vendor (with the age of an older auction
+  price), a trainer and fee (`fee not known` when nobody recorded it), a reputation, a quest or a
+  drop, or `Where it comes from is not known yet.` At most two ways, the second after `Or: `, then
+  `Needs <profession> <skill> (you have <skill>).` when your skill is too low. `Paid back after N
+  crafts.` is the gold to learn divided by the profit one craft leaves with the ways shown, and is
+  missing when either is not known. A maker you have not learned adds a line of its own.
 
 - The number of crafts: type it, or use `-` and `+`. When the recipe makes a reagent in batches,
   the buttons step by whole batches.
@@ -486,6 +528,12 @@ counts them all the same.
 - Back on the Profit tab the button of such a recipe reads `In Shopping`, `Set to N` after you
   changed the number, or `Update max prices` when the recipe or your `Min profit` no longer match
   what was saved.
+- A recipe you have not learned keeps its grey name in the order, with `Learn first: ...` under
+  `Each:`; a maker you have not learned gets `Learn first: <maker>, ...`, but only when crafts of it
+  are left to do after your stock. That line tells the cheapest way with a known price, the one the
+  note under the reagents box counts: `plus learning 3g 20s`, or `plus learning` without an amount
+  when a cost is not known. Each recipe to learn is counted once and it is not in the sums. All of it
+  goes once the recipe is learned.
 - Below the skill cap the Shopping tab has a switch, `Leveling` / `Profit order`. At the cap it
   shows the order; an empty order says `Nothing here yet. Add a recipe on the Profit tab.`
 - At a vendor, the merchant panel offers the order's vendor reagents while the order is the list
@@ -506,6 +554,7 @@ counts them all the same.
 **Figures that change by themselves:** the tab judges again when your bags change, when
 Auctionator has new prices (also while the auction house is open; TSM's count when it closes),
 after a merchant visit that records a price this character pays that differs from the one kept,
+after a trainer visit, when you learn a recipe, switch `Unlearned` or the currency setting,
 when item data that was still loading arrives, when you set or clear a price of your own, and
 when you change `Sell to` or `Min profit`. Choosing a recipe, sorting, a fold, the number of crafts,
 a `Buy` / `Make` switch and everything in the order only redraw.

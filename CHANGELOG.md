@@ -4,6 +4,19 @@ All notable changes to LazyProf will be documented in this file.
 
 ## [Unreleased]
 
+**Recipes you have not learned, on the Profit tab (WoW Forever).** See what a recipe would earn before you get it, and how to get it.
+
+### Added
+
+- The Profit tab also lists the recipes you have not learned that are confirmed to exist on WoW Forever, with grey names, judged as if you knew them: they are sorted and filtered like your own. Choose one to see how to get it (a trainer and fee, a vendor, the auction house, a drop or quest) and after how many crafts it is paid back.
+- A button "Unlearned" on the Profit tab turns them off. It is on at first and the choice is kept. With it off, nothing is worked out for them.
+- Where a reagent is made with a recipe you have not learned, the recipe says so. In the shopping order it says "Learn first: ..." with how to get it, and the cost to learn is noted under the cost ("plus learning"), not added to the sums.
+- `/lp diag profit` names such recipes, says what confirms them and how to get them, and counts those left out.
+
+### Changed
+
+- "Suggest unlearned recipes" in the options is for the leveling plan only; the Profit tab has its own button. "Include recipes bought with currency" counts for both.
+
 ## [0.16.0] - 2026-12-23
 
 **No more hundreds of Mooncloth.** LazyProf no longer plans a leveling path around recipes on a long cooldown, and it asks before it uses green recipes where they would help.

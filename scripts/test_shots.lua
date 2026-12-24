@@ -1134,6 +1134,152 @@ T.section("a walk cut short in each new scene keeps them too", function() withSw
     end
 end) end)
 
+-- Recipes not learned: the vest is one, and so is the maker of the leggings' hide.
+local function withGrey(fn)
+    local function ToLearn(id, cost)
+        PRECIPES[id].toLearn = { proof = "data", profKey = "tailoring", Facts = function()
+            return { id = id, name = PRECIPES[id].name, ways = { { kind = "trainer", cost = cost } } }
+        end }
+    end
+    ToLearn(10544, 1800)
+    ToLearn(10482, 900)
+    fn()
+    PRECIPES[10544].toLearn, PRECIPES[10482].toLearn = nil, nil
+end
+
+-- The player's button is off: the walk has to press it, and to press it back.
+local function greyEnv()
+    local env = profitEnv(true)
+    env.addon.db.profile.profit.unlearned = false
+    env.window:Render()
+    return env
+end
+
+local GREY_SCENES = "as-found," .. PROFIT_SCENES:gsub(",profit%-price%-box", "%0,profit-unlearned") .. ","
+    .. ADDED_SCENES .. ",order-unlearned"
+
+T.section("recipes not learned: a grey one on the Profit tab and in the walk's own order", function() withGrey(function()
+    local env = greyEnv()
+    local before, writes = kept(env), spy(env)
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local run = _G.LPShotsDB.run
+    T.eq("scenes shot, in order", names(run), GREY_SCENES)
+    local shown = scene(run, "profit-unlearned") or ""
+    T.check("the button, the grey rows and nothing left to judge",
+        shown:find("\nunlearned: on, 1 grey rows, pending no\n", 1, true) ~= nil, shown)
+    T.check("the labels beside the button", shown:find("\nhead labels: sell to shown, per craft ", 1, true) ~= nil, shown)
+    T.check("a grey name in the list", shown:find("| Wild Leather Vest (grey) * |", 1, true) ~= nil, shown)
+    T.check("it is chosen", shown:find("\nchosen: Wild Leather Vest (grey) | ", 1, true) ~= nil, shown)
+    T.check("how to get it", shown:find("\nlearn: Taught by any Tailoring trainer, 18s.", 1, true) ~= nil, shown)
+    T.check("a known one is not grey", shown:find("Wild Leather Leggings (grey)", 1, true) == nil, shown)
+    local first = scene(run, "profit") or ""
+    T.check("the button off in the other scenes", first:find("\nunlearned: off, ", 1, true) ~= nil,
+        first)
+
+    local order = scene(run, "order-unlearned") or ""
+    T.check("the walk's own order", order:find("order filled by the probe, taken away after\n", 1, true) ~= nil, order)
+    T.check("the grey recipe in it", order:find("| Wild Leather Vest (grey) | x50 | ", 1, true) ~= nil, order)
+    T.check("what to learn first", order:find("| Learn first: Taught by any Tailoring trainer, 18s.", 1, true) ~= nil, order)
+    T.check("and what that costs, under the sums", order:find("plus learning 27s", 1, true) ~= nil, order)
+
+    T.eq("the button is off again", env.addon.db.profile.profit.unlearned, false)
+    T.eq("everything as before", kept(env), before)
+    T.eq("nothing else was written", others(writes), "")
+end) end)
+
+T.section("cut short in a scene of the recipes not learned", function() withGrey(function()
+    for _, name in ipairs({ "profit-unlearned", "order-unlearned" }) do
+        for _, event in ipairs({ "PLAYER_LOGOUT", "PLAYER_REGEN_DISABLED" }) do
+            local env = greyEnv()
+            local before, writes = kept(env), spy(env)
+            env.walk:Start({})
+            T.check("stopped in " .. name, driveTo(env, name))
+            env.ui.event(event)
+            T.eq("everything as before: " .. name .. ", " .. event, kept(env), before)
+            T.eq("nothing else was written: " .. name .. ", " .. event, others(writes), "")
+        end
+    end
+end) end)
+
+T.section("no recipe not learned: the two scenes say so", function()
+    local env = greyEnv()
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local text = report(_G.LPShotsDB.run)
+    for _, name in ipairs({ "profit-unlearned", "order-unlearned" }) do
+        T.check("skipped: " .. name,
+            text:find("\n" .. name .. ": skipped (no recipe not learned in the list)\n", 1, true) ~= nil, text)
+    end
+    T.eq("the button is off again", env.addon.db.profile.profit.unlearned, false)
+end)
+
+-- A tab whose new judgements stay pending for `rounds` frames, as in game while
+-- the recipes not learned are judged (nil: for good).
+local function slowly(env, rounds)
+    local tab, last, left, coming = env.addon.Profit.TabState, nil, 0, false
+    env.addon.Profit.TabState = function(...)
+        local state = tab(...)
+        if state.kind == "ok" and state ~= last then last, left = state, rounds or 1 end
+        if left > 0 then state.pending, state.grey = true, "none" end
+        return state
+    end
+    env.addon.ScheduleProfitSlices = function()
+        if coming or not rounds then return end
+        coming = true
+        C_Timer.After(0, function()
+            coming = false
+            left = left - 1
+            if left > 0 then
+                env.addon:ScheduleProfitSlices()
+            else
+                last.pending, last.grey = false, "now"
+                env.window:Refresh()
+            end
+        end)
+    end
+    env.addon.Profit:Invalidate()
+    env.window:Render()
+end
+
+T.section("a Profit scene is set up and shot only once all is judged", function() withGrey(function()
+    local env = profitEnv(true)
+    env.addon.db.profile.profit.unlearned = true
+    slowly(env, 5)
+    T.check("fixture: pending", env.window.profitState.pending)
+    local early, shoot = {}, _G.Screenshot
+    _G.Screenshot = function()
+        if env.window.tab == "profit" and env.window.profitState.pending then
+            early[#early + 1] = env.walk.run.shots[#env.walk.run.shots].name
+        end
+        shoot()
+    end
+    -- (The search scene comes right after "Sell to" was put back: judged again.)
+    local searched
+    local find = env.addon.ProfitTab.OnFind
+    env.addon.ProfitTab.OnFind = function(tab, window, text)
+        searched = searched or tostring(window.profitState.pending)
+        return find(tab, window, text)
+    end
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local run = _G.LPShotsDB.run
+    T.eq("no picture of a list half judged", table.concat(early, ","), "")
+    T.eq("a scene is set up from a list judged whole", searched, "false")
+    T.eq("every scene is there", names(run), GREY_SCENES)
+    T.check("and the report says so", report(run):find("pending yes", 1, true) == nil, report(run))
+end) end)
+
+T.section("a judgement that never ends does not hold the walk", function()
+    local env = profitEnv(true)
+    env.addon.db.profile.profit.unlearned = true
+    slowly(env, nil)
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local text = scene(_G.LPShotsDB.run, "profit") or ""
+    T.check("shot all the same, and said", text:find("pending yes\n", 1, true) ~= nil, text)
+end)
+
 -- Where the switches and the panel stand, as the client would say it (two screen pixels a
 -- unit); moved: how many units right and down the click on a switch puts them, or nil.
 -- settles: after a redraw everything stands elsewhere until the next frame.
