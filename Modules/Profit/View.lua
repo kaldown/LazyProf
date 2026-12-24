@@ -868,7 +868,7 @@ local AT_MAX_TIP = "The profit if every reagent costs its max price. "
     .. "Pay at most the max prices and you keep at least this."
 local LEARNING_TIP = "What learning the recipes named below costs. It is not part of these sums."
 local LEARNING_PART_TIP = LEARNING_TIP .. " Not known in gold for all of them."
-local LOSING_TIP = "Each judged alone, at today's prices. A red line under the recipe's name says how much it loses."
+local LOSING_TIP = "Each judged alone. A red line under the recipe's name says how much it loses."
 local UNSOLD_TIP = "What the vendor's price leaves if it does not sell."
 
 function V.Boxes(sum, mode, saleCaption, wanted, plain, listing, learning, losing)

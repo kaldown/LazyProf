@@ -48,8 +48,9 @@
 --                       costs 34s 79c, your max price is 9s 42c.", tooltip = lines } | nil: whole
 --                       batches of this recipe alone sell for less than all their materials cost
 --                       now, owned ones too ("sold to a vendor": added at auction, no listing
---                       counts); the material is the one furthest above the max price saved with
---                       this recipe, times its units; never beside a sub. sub = why it has
+--                       counts; "at the last known prices": one that counts is not of today); the
+--                       material is the one furthest above the max price saved with this recipe,
+--                       times its units; never beside a sub. sub = why it has
 --                       no cost | nil, stepper = { value,
 --                       step (its whole batch), onChange(n) }, action = Remove }
 --         materials     of the i-th pick { titles, rows }: what it is made of, for one
@@ -76,7 +77,7 @@ local OV = {}
 LazyProf.ProfitOrderView = OV
 
 local GOLD = { 1, 0.82, 0 }
-local LOSS_TIP = "Materials you own count at today's price too, not as free: "
+local LOSS_TIP = "Materials you own count at their price too, not as free: "
     .. "together the materials cost more than this sells for."
 local EMPTY = "Nothing here yet. Add a recipe on the Profit tab."
 
@@ -88,8 +89,8 @@ local function RowsById(state)
     return byId
 end
 
--- What one craft sells for the way it was added, else nil and why not. `listed`: at auction
--- it counts a listing, not the vendor's price.
+-- What one craft sells for the way it was added, else nil and why not. Its `listing`: the
+-- auction price that counts, nil where the vendor's does.
 -- (An auction side that does not count, for want of a listing or by its age, is the
 -- vendor's price. The two reasons are told apart only in a tab that sells at auction, so
 -- both read the same here.)
@@ -109,7 +110,9 @@ local function SaleOf(pick, row, state, ctx)
     local auction = row.auction
     if not auction then return nil, "loading" end
     local S = pick.mode == "auction" and auction.S or row.vendorS
-    if S > 0 then return { S = S, vendorS = row.vendorS, listed = auction.info ~= nil } end
+    if S > 0 then
+        return { S = S, vendorS = row.vendorS, listing = pick.mode == "auction" and auction.info or nil }
+    end
     if pick.mode == "auction" and (auction.note == "no auction price" or auction.note == "too old") then
         return nil, "no price for " .. ctx.nameOf(row.recipe.output)
     end
@@ -169,15 +172,14 @@ local function EachText(pick, row, sale, ways, ctx)
 end
 
 -- Of what this recipe buys, the one material that costs him the most above the max price
--- saved with it, in words; nil when none is above.
-local function WorstMaterial(alone, ctx)
-    local P, Money = LazyProf.ProfitPlan, LazyProf.ProfitReport.Money
-    local walk, maxes = P.Walk({ alone }, nil, nil), P.Maxes({ alone })
-    local most, text = 0, nil
-    for _, itemId in ipairs(walk.order) do
+-- saved with it, in words; nil when none is above. sum: P.Sum of the recipe alone.
+local function WorstMaterial(alone, sum, ctx)
+    local Money = LazyProf.ProfitReport.Money
+    local maxes, most, text = LazyProf.ProfitPlan.Maxes({ alone }), 0, nil
+    for _, itemId in ipairs(sum.order) do
         local max = maxes[itemId] and maxes[itemId].max
-        local price = max and ctx.priceOf(itemId)
-        local over = price and (price - max) * walk.items[itemId].buy or 0
+        local price = ctx.priceOf(itemId)
+        local over = max and price and (price - max) * sum.items[itemId].buy or 0
         if over > most then
             most = over
             text = ("%s costs %s, your max price is %s."):format(ctx.nameOf(itemId), Money(price), Money(max))
@@ -186,20 +188,34 @@ local function WorstMaterial(alone, ctx)
     return text
 end
 
+-- Whether every auction price that counts in `sum` (of one recipe alone, without stock) is
+-- of today; a price whose day nobody noted is not. listing: the one its sale counts, if any.
+local function AllOfToday(sum, listing, ctx)
+    if listing and listing.ageDays ~= 0 then return false end
+    for itemId, item in pairs(sum.items) do
+        if item.buy > 0 then
+            local _, kind, now = ctx.priceOf(itemId)
+            if kind == "market" and now and now.info and now.info.ageDays ~= 0 then return false end
+        end
+    end
+    return true
+end
+
 -- A recipe that loses money: judged alone, every unit at its price of now, owned ones too.
 -- Only when whole batches of it lose (then every number of crafts does): units left over
 -- are no loss of the recipe. -> what to say, copper lost | nil. sale: as SaleOf gives it.
 local function LossOf(pick, sale, ways, ctx)
     local P = LazyProf.ProfitPlan
     local function Alone(n) return { plan = pick.plan, n = n, ways = ways, sale = sale } end
-    local function Leaves(n) return P.Sum({ Alone(n) }, nil, nil, ctx.priceOf).profit end
-    local batch = Leaves(P.Batch(pick.plan, ways))
+    local function SumOf(n) return P.Sum({ Alone(n) }, nil, nil, ctx.priceOf) end
+    local batch = SumOf(P.Batch(pick.plan, ways)).profit
     if not batch or batch >= 0 then return nil end
-    local lost = -Leaves(pick.n)
-    local how = pick.mode ~= "auction" and "" or sale.listed and ", even if it sells" or ", sold to a vendor"
-    local why = WorstMaterial(Alone(pick.n), ctx)
-    return { text = "Loses " .. LazyProf.ProfitReport.Money(lost) .. " at today's prices" .. how .. "."
-        .. (why and " " .. why or ""), tooltip = { { text = LOSS_TIP } } }, lost
+    local sum = SumOf(pick.n)
+    local when = AllOfToday(sum, sale.listing, ctx) and " at today's prices" or " at the last known prices"
+    local how = pick.mode ~= "auction" and "" or sale.listing and ", even if it sells" or ", sold to a vendor"
+    local why = WorstMaterial(Alone(pick.n), sum, ctx)
+    return { text = "Loses " .. LazyProf.ProfitReport.Money(-sum.profit) .. when .. how .. "."
+        .. (why and " " .. why or ""), tooltip = { { text = LOSS_TIP } } }, -sum.profit
 end
 
 -- The recipes the i-th of the order needs that he has not learned: itself, then the makers

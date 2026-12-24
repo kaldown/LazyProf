@@ -726,7 +726,7 @@ T.section("a recipe that loses money is named", function()
     T.check("... the last one under the profit", data.cost.boxes[3].notes[#data.cost.boxes[3].notes] == note
         and #data.cost.boxes[3].notes == 2)
     T.eq("the hover", #data.picks[1].loss.tooltip .. " " .. data.picks[1].loss.tooltip[1].text,
-        "1 Materials you own count at today's price too, not as free: "
+        "1 Materials you own count at their price too, not as free: "
         .. "together the materials cost more than this sells for.")
     data = Drawn(Both(), { prices = DEAR.prices, facts = { [8211] = { sell = 9000, bind = 0 } } })
     T.eq("one of two", Losses(data) .. " | " .. LossNote(data), "Loses 2g 82s 50c at today's prices. "
@@ -793,6 +793,32 @@ T.section("a loss at auction", function()
     T.eq("a vendor pays more", First(World.market(9000)), "Loses 30g 82s 50c at today's prices, sold to a vendor.")
     T.eq("no listing", First(false), "Loses 30g 82s 50c at today's prices, sold to a vendor.")
     T.eq("a listing too old", First(World.market(90000, 4)), "Loses 30g 82s 50c at today's prices, sold to a vendor.")
+end)
+
+T.section("a loss at prices that are not all of today", function()
+    local _, rows = World.state()
+    local function First(order, price, sale)
+        local data = Drawn(order, { prices = { [4304] = price }, sales = { [8212] = sale } })
+        return data.picks[1].loss.text
+    end
+    local vendor = OrderOf(rows, { [HIDE] = "make" }, { LEGGINGS, 50 })
+    local auction = OrderOf(rows, { [HIDE] = "make" }, { LEGGINGS, 50, "auction" })
+    local WHY = " Thick Leather costs 6s 50c, your max price is 5s 4c."
+    T.eq("of today", First(vendor, World.market(650)), "Loses 2g 82s 50c at today's prices." .. WHY)
+    T.eq("a material seen yesterday", First(vendor, World.market(650, 1)), "Loses 2g 82s 50c at the last known prices." .. WHY)
+    local unknown = World.market(650)
+    unknown.ageDays = nil
+    T.eq("... on a day nobody noted", First(vendor, unknown), "Loses 2g 82s 50c at the last known prices." .. WHY)
+    T.eq("a vendor's price has no day", First(vendor, World.fixed(650)), "Loses 2g 82s 50c at today's prices." .. WHY)
+    T.eq("the listing it would sell at", First(auction, World.market(1000), World.market(13000, 1)):match("^.-%."),
+        "Loses 27g at the last known prices, even if it sells.")
+    T.eq("an old listing that counts for nothing", First(auction, World.market(1000), World.market(9000, 1)):match("^.-%."),
+        "Loses 30g 82s 50c at today's prices, sold to a vendor.")
+    local toVendor = Drawn(vendor, { prices = { [4304] = World.market(650) }, sales = { [8212] = World.market(13000, 1) } }).picks[1].loss
+    T.eq("added for the vendor: no word of a listing", toVendor.text, "Loses 2g 82s 50c at today's prices." .. WHY)
+    -- (The hide is made: what buying one would cost does not count.)
+    local data = Drawn(vendor, { prices = { [4304] = World.market(650), [HIDE] = World.market(1500, 1) } })
+    T.check("a price that does not count", data.picks[1].loss.text:find("at today's prices", 1, true) ~= nil, data.picks[1].loss.text)
 end)
 
 T.section("no word on a loss where something is wrong already", function()

@@ -525,14 +525,17 @@ counts them all the same.
 - **A red line `Loses 30g 84s 80c at today's prices, even if it sells. Blue Dragonscale costs 34s 79c,
   your max price is 9s 42c.`** stands under a recipe that sells for less than its materials cost now.
   It is judged alone, with its number of crafts and its own `Buy` / `Make` choices, and what you own
-  counts at today's price too. The material named is the one that adds most to the loss by being above
-  the max price this recipe was added with (in the total a lower one of another recipe can stand);
-  none is named when all are at or under it. `..., sold to a vendor`: the recipe was added for the
-  auction house, but no listing counts there (none, too old, or a vendor pays more). A recipe that
-  earns less than your `Min profit` has no such line, nor one that is under zero only because a maker
-  gives more than an odd number of crafts uses, nor one with an orange line. With more than one recipe
-  in the order, `1 recipe loses 30g 84s 80c` under the profit adds up the losses; it is there also
-  when the boxes show `-`. Nothing is removed or changed by it.
+  counts at its price too, not as free. `at the last known prices` stands there instead of `at
+  today's prices` when an auction price that counts is of an earlier day, or its day is not known
+  (`TSM`). The material named is the one that adds most to the loss by being above the max price
+  this recipe was added with (in the total a lower one of another recipe can stand); none is named
+  when all are at or under it.
+  `..., sold to a vendor`: the recipe was added for the auction house, but no listing counts there
+  (none, too old, or a vendor pays more). A recipe that earns less than your `Min profit` has no such
+  line, nor one that is under zero only because a maker gives more than an odd number of crafts uses,
+  nor one with an orange line. With more than one recipe in the order, `1 recipe loses 30g 84s 80c`
+  under the profit adds up the losses; it is there also when the boxes show `-`. Nothing is removed or
+  changed by it.
 - The max prices of a recipe are fixed when you add it. New prices move `Price`, the reagents'
   cost and the profit, never a max price or `at max prices`.
 - A reagent two recipes share shows the lower of their max prices; hover it for the recipe that
