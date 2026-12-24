@@ -86,13 +86,15 @@
 --       none for a state that is not "ok"
 --   V.LoadingReader(state, rows, priceOf) -> function(itemId) -> bool   whether an item's data
 --       is still on its way, as far as these judged rows wait for it
---   V.Boxes(sum, mode, saleCaption, wanted, plain, listing, learning) -> cost  for CreateSumBoxes; keys sale,
+--   V.Boxes(sum, mode, saleCaption, wanted, plain, listing, learning, losing) -> cost  for CreateSumBoxes; keys sale,
 --       cost, profit. `wanted`: copper all crafts together are to leave (under it the profit is
 --       pale). "-" in all three without a sum, or when something that cannot be bought is
 --       short. saleCaption nil: "Vendor pays" / "If sold". plain: no gold frame for the profit.
 --       listing: V.Listing's price, a note under the sale. learning = { gold = copper | nil when
 --       not known }: a note under the cost, "plus learning 3g 20s", which is in no sum; none
---       without a sum. The notes under the cost and the profit carry a tooltip, and that of the listing.
+--       without a sum. losing = { count, copper }: a red note under the profit, "2 recipes lose
+--       4g 22s 70c", also without a sum. The notes under the cost and the profit carry a tooltip,
+--       and that of the listing.
 --   V.ReagentColumns(scan, inOrder) -> columns, sortedKey     titles of the reagent table;
 --       inOrder: of the order's, whose max prices are those each recipe was added with
 --   V.Reagents(picks, ways, sum, ctx) -> rows        the reagent table of the chosen recipe
@@ -194,6 +196,11 @@ end
 local function RecipeName(recipe) return recipe.name or ("recipe " .. recipe.id) end
 
 local function Plural(n, one, many) return n .. " " .. (n == 1 and one or many) end
+
+local function Colored(text, color)
+    local function Byte(share) return math.floor(share * 255 + 0.5) end
+    return ("|cff%02x%02x%02x%s|r"):format(Byte(color[1]), Byte(color[2]), Byte(color[3]), text)
+end
 
 local function Report() return LazyProf.ProfitReport end
 local function Money(copper) return Report().Money(copper) end
@@ -861,9 +868,10 @@ local AT_MAX_TIP = "The profit if every reagent costs its max price. "
     .. "Pay at most the max prices and you keep at least this."
 local LEARNING_TIP = "What learning the recipes named below costs. It is not part of these sums."
 local LEARNING_PART_TIP = LEARNING_TIP .. " Not known in gold for all of them."
+local LOSING_TIP = "Each judged alone, at today's prices. A red line under the recipe's name says how much it loses."
 local UNSOLD_TIP = "What the vendor's price leaves if it does not sell."
 
-function V.Boxes(sum, mode, saleCaption, wanted, plain, listing, learning)
+function V.Boxes(sum, mode, saleCaption, wanted, plain, listing, learning, losing)
     local auction = mode == "auction"
     local sale = { key = "sale", caption = saleCaption or (auction and "If sold" or "Vendor pays"), notes = {} }
     if listing then sale.notes[1] = { label = "AH price each", amount = Money(listing), tooltip = ListingTip() } end
@@ -893,6 +901,10 @@ function V.Boxes(sum, mode, saleCaption, wanted, plain, listing, learning)
         end
     else
         for _, box in ipairs(boxes) do box.amount, box.amountColor = "-", GREY end
+    end
+    if losing then
+        profit.notes[#profit.notes + 1] = { label = Colored(Plural(losing.count, "recipe loses", "recipes lose"), RED),
+            amount = Money(losing.copper), amountColor = RED, tooltip = LOSING_TIP }
     end
     return { boxes = boxes, operators = { "-", "=" }, footnotes = {} }
 end
@@ -1443,11 +1455,6 @@ local function MakeStep(units, make, node, ctx)
     if node.make.needs then lines[3] = "Needs " .. table.concat(node.make.needs, ", ") .. "." end
     -- (A craft that gives several: how many crafts it takes is not the number of units.)
     return { text = "make " .. units, color = VIOLET, lines = lines, sub = make.units ~= make.crafts and crafts or nil }
-end
-
-local function Colored(text, color)
-    local function Byte(share) return math.floor(share * 255 + 0.5) end
-    return ("|cff%02x%02x%02x%s|r"):format(Byte(color[1]), Byte(color[2]), Byte(color[3]), text)
 end
 
 -- The To do cell: what is left to do until all units needed are there. node: one that is

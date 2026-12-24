@@ -32,7 +32,8 @@
 --                       cost what it takes to learn what `picks` says is to be learned first,
 --                       each recipe once: "plus learning 3g 20s", without an amount when one of
 --                       them has no known gold cost; none when all their patterns are owned.
---                       It is in no sum.
+--                       It is in no sum. Under the profit, with more than one recipe, what
+--                       those with a `loss` lose together: "1 recipe loses 30g 84s 80c".
 --         picks         a `picked` row for each recipe: { recipeId, itemId, text, color (V.UNLEARNED
 --                       for a recipe he has not learned), icon, tag =
 --                       "Auction" | nil, info = "Each: cost 73s 50c, AH price 1g 44s", for one
@@ -42,7 +43,13 @@
 --                       | nil: how to get the recipe, and each maker that has crafts left to
 --                       do for it, that he has not learned (also under a recipe he knows; not
 --                       where the stock or what an earlier recipe leaves over is enough). Of
---                       several ways the one the note under the cost counts, sub = why it has
+--                       several ways the one the note under the cost counts, loss = { text =
+--                       "Loses 30g 84s 80c at today's prices, even if it sells. Blue Dragonscale
+--                       costs 34s 79c, your max price is 9s 42c.", tooltip = lines } | nil: whole
+--                       batches of this recipe alone sell for less than all their materials cost
+--                       now, owned ones too ("sold to a vendor": added at auction, no listing
+--                       counts); the material is the one furthest above the max price saved with
+--                       this recipe, times its units; never beside a sub. sub = why it has
 --                       no cost | nil, stepper = { value,
 --                       step (its whole batch), onChange(n) }, action = Remove }
 --         materials     of the i-th pick { titles, rows }: what it is made of, for one
@@ -69,6 +76,8 @@ local OV = {}
 LazyProf.ProfitOrderView = OV
 
 local GOLD = { 1, 0.82, 0 }
+local LOSS_TIP = "Materials you own count at today's price too, not as free: "
+    .. "together the materials cost more than this sells for."
 local EMPTY = "Nothing here yet. Add a recipe on the Profit tab."
 
 local function RowsById(state)
@@ -79,7 +88,8 @@ local function RowsById(state)
     return byId
 end
 
--- What one craft sells for the way it was added, else nil and why not.
+-- What one craft sells for the way it was added, else nil and why not. `listed`: at auction
+-- it counts a listing, not the vendor's price.
 -- (An auction side that does not count, for want of a listing or by its age, is the
 -- vendor's price. The two reasons are told apart only in a tab that sells at auction, so
 -- both read the same here.)
@@ -99,7 +109,7 @@ local function SaleOf(pick, row, state, ctx)
     local auction = row.auction
     if not auction then return nil, "loading" end
     local S = pick.mode == "auction" and auction.S or row.vendorS
-    if S > 0 then return { S = S, vendorS = row.vendorS } end
+    if S > 0 then return { S = S, vendorS = row.vendorS, listed = auction.info ~= nil } end
     if pick.mode == "auction" and (auction.note == "no auction price" or auction.note == "too old") then
         return nil, "no price for " .. ctx.nameOf(row.recipe.output)
     end
@@ -156,6 +166,40 @@ local function EachText(pick, row, sale, ways, ctx)
         parts[#parts + 1] = "vendor pays " .. White(Money(math.floor(sale.vendorS / yield)))
     end
     return "Each: " .. table.concat(parts, ", ")
+end
+
+-- Of what this recipe buys, the one material that costs him the most above the max price
+-- saved with it, in words; nil when none is above.
+local function WorstMaterial(alone, ctx)
+    local P, Money = LazyProf.ProfitPlan, LazyProf.ProfitReport.Money
+    local walk, maxes = P.Walk({ alone }, nil, nil), P.Maxes({ alone })
+    local most, text = 0, nil
+    for _, itemId in ipairs(walk.order) do
+        local max = maxes[itemId] and maxes[itemId].max
+        local price = max and ctx.priceOf(itemId)
+        local over = price and (price - max) * walk.items[itemId].buy or 0
+        if over > most then
+            most = over
+            text = ("%s costs %s, your max price is %s."):format(ctx.nameOf(itemId), Money(price), Money(max))
+        end
+    end
+    return text
+end
+
+-- A recipe that loses money: judged alone, every unit at its price of now, owned ones too.
+-- Only when whole batches of it lose (then every number of crafts does): units left over
+-- are no loss of the recipe. -> what to say, copper lost | nil. sale: as SaleOf gives it.
+local function LossOf(pick, sale, ways, ctx)
+    local P = LazyProf.ProfitPlan
+    local function Alone(n) return { plan = pick.plan, n = n, ways = ways, sale = sale } end
+    local function Leaves(n) return P.Sum({ Alone(n) }, nil, nil, ctx.priceOf).profit end
+    local batch = Leaves(P.Batch(pick.plan, ways))
+    if not batch or batch >= 0 then return nil end
+    local lost = -Leaves(pick.n)
+    local how = pick.mode ~= "auction" and "" or sale.listed and ", even if it sells" or ", sold to a vendor"
+    local why = WorstMaterial(Alone(pick.n), ctx)
+    return { text = "Loses " .. LazyProf.ProfitReport.Money(lost) .. " at today's prices" .. how .. "."
+        .. (why and " " .. why or ""), tooltip = { { text = LOSS_TIP } } }, lost
 end
 
 -- The recipes the i-th of the order needs that he has not learned: itself, then the makers
@@ -240,6 +284,7 @@ function OV.Build(order, state, ctx)
     local sum = P.Sum(summed, nil, ctx.stock, ctx.priceOf)
 
     local picks, before, toLearn = {}, {}, {}
+    local losing = { count = 0, copper = 0 }
     for i, pick in ipairs(order.picks) do
         local ways = summed[i].ways
         local id, output = pick.id, type(pick.plan.out) == "number" and pick.plan.out or nil
@@ -257,6 +302,14 @@ function OV.Build(order, state, ctx)
                 onChange = function(n) if ctx.onCount then ctx.onCount(id, n) end end },
             action = { text = "Remove", onClick = function() if ctx.onRemove then ctx.onRemove(id) end end },
         }
+        -- (Where something is wrong the orange line says so, and no figure is sure.)
+        if summed[i].sale and not picks[i].sub then
+            local loss, lost = LossOf(pick, summed[i].sale, ways, ctx)
+            if loss then
+                picks[i].loss = loss
+                losing.count, losing.copper = losing.count + 1, losing.copper + lost
+            end
+        end
         before[i] = summed[i]
     end
 
@@ -270,7 +323,8 @@ function OV.Build(order, state, ctx)
         total = { titles = totalTitles, titlesSorted = totalSorted, rows = V.Totals(summed, nil, sum, ctx) },
         count = count, picks = picks, sum = sum,
         cost = V.Boxes(sum, auction and "auction" or "vendor", auction and "Sells for" or nil,
-            crafts * (state.head and state.head.minLeave or 0), true, nil, LearnCost(toLearn)),
+            crafts * (state.head and state.head.minLeave or 0), true, nil, LearnCost(toLearn),
+            count > 1 and losing.count > 0 and losing or nil),
     }
 end
 

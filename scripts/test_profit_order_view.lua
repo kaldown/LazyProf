@@ -700,6 +700,132 @@ T.section("a listing that no longer counts", function()
     end
 end)
 
+-- The red lines under the recipes ("-" without one), and the note under the profit.
+local function Losses(data)
+    local out = {}
+    for i, row in ipairs(data.picks) do out[i] = row.loss and row.loss.text or "-" end
+    return table.concat(out, "; ")
+end
+local function LossNote(data)
+    for _, note in ipairs(data.cost.boxes[3].notes) do
+        if note.label:find("lose", 1, true) then return Bare(note.label) .. " " .. note.amount, note end
+    end
+    return nil
+end
+
+T.section("a recipe that loses money is named", function()
+    local DEAR = { prices = { [4304] = World.market(650) } }
+    T.eq("none loses: nothing said", Losses(Drawn(Both())) .. " " .. tostring(LossNote(Drawn(Both()))), "-; - nil")
+    local data = Drawn(Both(), DEAR)
+    T.eq("both: its own loss, its own max price", Losses(data),
+        "Loses 2g 82s 50c at today's prices. Thick Leather costs 6s 50c, your max price is 5s 4c.; "
+        .. "Loses 1g 40s 20c at today's prices. Thick Leather costs 6s 50c, your max price is 4s 80c.")
+    local text, note = LossNote(data)
+    T.eq("the note adds them up", text, "2 recipes lose 4g 22s 70c")
+    T.eq("... in red", Color(note.amountColor) .. " " .. note.label:sub(1, 10), RED .. " |cffff4d4d")
+    T.check("... the last one under the profit", data.cost.boxes[3].notes[#data.cost.boxes[3].notes] == note
+        and #data.cost.boxes[3].notes == 2)
+    T.eq("the hover", #data.picks[1].loss.tooltip .. " " .. data.picks[1].loss.tooltip[1].text,
+        "1 Materials you own count at today's price too, not as free: "
+        .. "together the materials cost more than this sells for.")
+    data = Drawn(Both(), { prices = DEAR.prices, facts = { [8211] = { sell = 9000, bind = 0 } } })
+    T.eq("one of two", Losses(data) .. " | " .. LossNote(data), "Loses 2g 82s 50c at today's prices. "
+        .. "Thick Leather costs 6s 50c, your max price is 5s 4c.; - | 1 recipe loses 2g 82s 50c")
+
+    local _, rows = World.state()
+    data = Drawn(OrderOf(rows, { [HIDE] = "make" }, { LEGGINGS, 50 }), DEAR)
+    T.eq("the only recipe: the line, no note", tostring(data.picks[1].loss ~= nil) .. " " .. tostring(LossNote(data)), "true nil")
+    data = Drawn(Both(), { prices = DEAR.prices, stock = { [4304] = 5000, [8171] = 500, [8150] = 500 } })
+    T.eq("all owned: the same", LossNote(data), "2 recipes lose 4g 22s 70c")
+    data = Drawn(Both(), { minLeave = 9000 })
+    T.eq("under Min profit is no loss", Losses(data), "-; -")
+    -- (It sells for 11585; 16 x 614 + 2 x 28 + 2 x 847 = 11574, with leather at 615 it is 11590.)
+    data = Drawn(Both(), { prices = { [4304] = World.market(614) } })
+    T.eq("11 copper left", data.picks[1].loss, nil)
+    data = Drawn(Both(), { prices = { [4304] = World.market(615) } })
+    T.eq("5 copper short, 50 times", data.picks[1].loss.text:sub(1, 32), "Loses 2s 50c at today's prices. ")
+end)
+
+T.section("the material a loss names", function()
+    local order = Both()
+    -- both above their max: 14c over on 800 units is less than 20s over on 100
+    local data = Drawn(order, { prices = { [4304] = World.market(518), [8171] = World.market(2700) } })
+    T.eq("the one that costs him the most", data.picks[1].loss.text:match("%. (.*)$"),
+        "Thick Hide costs 27s, your max price is 8s 17c.")
+    -- a dear hide costs nothing where it is made
+    data = Drawn(order, { prices = { [HIDE] = World.market(90000), [4304] = World.market(650) } })
+    T.eq("only what is bought", data.picks[1].loss.text:match("%. (.*)$"), "Thick Leather costs 6s 50c, your max price is 5s 4c.")
+    order.picks[1].ways, order.picks[2].ways = { [HIDE] = "buy" }, { [HIDE] = "make" }
+    data = Drawn(order, { prices = { [HIDE] = World.market(90000) } })
+    T.check("each by its own ways", data.picks[1].loss.text:find("Cured Thick Hide costs 9g,", 1, true)
+        and data.picks[2].loss == nil, Losses(data))
+    data = Drawn(Both(), { facts = { [8212] = { sell = 100, bind = 0 } } })
+    T.eq("no price above its max: no reason guessed", Losses(data), "Loses 36g 25s at today's prices.; -")
+    data = Drawn(Both(), { prices = { [4304] = World.fixed(650) } })
+    T.check("a price that is a vendor's now", data.picks[1].loss.text:find("Thick Leather costs 6s 50c, your max price is 5s 4c.", 1, true))
+end)
+
+T.section("a loss is one of whole batches", function()
+    local world = { recipes = { World.recipe(1, 90, 1, { { 50, 1 } }), World.recipe(2, 50, 2, { { 51, 1 } }) }, judge = { 1 },
+        stock = {}, prices = { [51] = World.market(1000) }, facts = { [90] = { sell = 5000, bind = 0 } } }
+    local _, rows = World.state(world)
+    local function At(price, n)
+        world.prices = { [51] = World.market(price) }
+        local data = Drawn(OrderOf(rows, {}, { 1, n }), world)
+        return data.sum.profit .. " " .. Losses(data)
+    end
+    T.eq("half a batch left over", At(8000, 1), "-3000 -")
+    T.eq("a batch that breaks even", At(10000, 1), "-5000 -")
+    T.check("a batch that loses", At(10002, 1):find("^%-5002 Loses 50s 2c at today's prices%. Item 51 costs 1g 2c, ") ~= nil, At(10002, 1))
+    T.check("... of three crafts, two batches", At(10002, 3):find("^%-5004 Loses 50s 4c ") ~= nil, At(10002, 3))
+end)
+
+T.section("a loss at auction", function()
+    local _, rows = World.state()
+    local order = OrderOf(rows, { [HIDE] = "make" }, { LEGGINGS, 50, "auction" }, { VEST, 20 })
+    local function First(sale, over)
+        local world = { sales = { [8212] = sale }, prices = { [4304] = World.market(1000) } }
+        for key, value in pairs(over or {}) do world[key] = value end
+        return Losses(Drawn(order, world)):match("^(.-%.)")
+    end
+    T.eq("a listing that counts", First(World.market(13000)), "Loses 27g at today's prices, even if it sells.")
+    T.eq("... in either mode of the tab", First(World.market(13000), { mode = "auction" }), "Loses 27g at today's prices, even if it sells.")
+    T.eq("a vendor pays more", First(World.market(9000)), "Loses 30g 82s 50c at today's prices, sold to a vendor.")
+    T.eq("no listing", First(false), "Loses 30g 82s 50c at today's prices, sold to a vendor.")
+    T.eq("a listing too old", First(World.market(90000, 4)), "Loses 30g 82s 50c at today's prices, sold to a vendor.")
+end)
+
+T.section("no word on a loss where something is wrong already", function()
+    local function Say(name, order, overrides, over, state)
+        overrides.prices = overrides.prices or {}
+        if overrides.prices[4304] == nil then overrides.prices[4304] = World.market(650) end
+        local data = Drawn(order, overrides, over, state)
+        for i, row in ipairs(data.picks) do
+            T.check(name .. ": recipe " .. i, not (row.loss and row.sub), tostring(row.sub) .. " / " .. Losses(data))
+        end
+        return data
+    end
+    local data = Say("a price missing", Both(), { prices = { [8153] = false } })
+    T.eq("a price missing: no line, no note", Losses(data) .. tostring(LossNote(data)), "-; -nil")
+    T.eq("loading", Losses(Say("loading", Both(), { facts = { [8153] = false } })), "-; -")
+    local vest = World.recipe(VEST, 8211, 1, { { 4304, 14 }, { 8153, 2 }, { HIDE, 1 } }, { name = "Wild Leather Vest" })
+    data = Say("changed", Both(), { recipes = { vest } })
+    T.check("changed: the other one still says it", data.picks[1].loss and not data.picks[2].loss and data.picks[2].sub)
+    T.eq("... and the note, though there is no sum", data.cost.boxes[3].amount .. " " .. LossNote(data), "- 1 recipe loses 2g 82s 50c")
+    T.eq("no judgement", Losses(Drawn(Both(), { prices = { [4304] = World.market(650) } }, nil,
+        { kind = "error", message = "boom", profKey = "leatherworking" })), "-; -")
+
+    -- something nobody sells, enough of it for the first only
+    local world = { recipes = { World.recipe(1, 90, 1, { { 51, 1 }, { 60, 2 } }), World.recipe(2, 91, 1, { { 51, 1 }, { 60, 1 } }) },
+        judge = { 1, 2 }, stock = { [60] = 9 }, prices = { [51] = World.market(1000) },
+        facts = { [90] = { sell = 5000, bind = 0 }, [91] = { sell = 5000, bind = 0 }, [60] = { sell = 40, bind = 1 } } }
+    local _, rows = World.state(world)
+    world.prices = { [51] = World.market(6000) }
+    data = Drawn(OrderOf(rows, {}, { 1, 3 }, { 2, 5 }), world)
+    T.eq("short: the first loses, the second is short", tostring(data.picks[1].loss ~= nil and data.picks[1].sub == nil) .. " "
+        .. tostring(data.picks[2].loss) .. " " .. data.picks[2].sub, "true nil only 3 crafts: Item 60 cannot be bought")
+end)
+
 T.section("steps of whole batches", function()
     local world = { recipes = { World.recipe(1, 90, 1, { { 50, 1 } }), World.recipe(2, 50, 2, { { 51, 1 } }) }, judge = { 1 },
         stock = {}, prices = { [51] = World.market(1000) }, facts = { [90] = { sell = 5000, bind = 0 } } }
@@ -982,7 +1108,7 @@ T.section("random orders", function()
         seed = seed * 16807 % 2147483647
         return from + seed % (to - from + 1)
     end
-    local bad, seen = { unsaid = 0, needless = 0, moved = 0, sum = 0, merchant = 0, mode = 0, crafts = 0 }, { orders = 0, sums = 0, short = 0, vendor = 0, dear = 0 }
+    local bad, seen = { unsaid = 0, needless = 0, moved = 0, sum = 0, merchant = 0, mode = 0, crafts = 0, loss = 0, reason = 0, note = 0 }, { orders = 0, sums = 0, short = 0, vendor = 0, dear = 0, losses = 0, spared = 0, named = 0 }
     for _ = 1, 1500 do
         local recipes, id = {}, 0
         local function Add(output, from, yield)
@@ -1032,6 +1158,40 @@ T.section("random orders", function()
         local other = Drawn(order, second)
         if BoxText(other.cost) .. PickText(other.picks) .. Lines(other.total.rows)
             ~= BoxText(data.cost) .. PickText(data.picks) .. Lines(data.total.rows) then bad.mode = bad.mode + 1 end
+        -- Warned exactly when whole batches of it alone lose; the material named is above its max.
+        local lost, count = 0, 0
+        for i, pick in ipairs(order.picks) do
+            local row, judged = data.picks[i], World.state(second).result
+            local S
+            for _, r in ipairs(judged.rows) do
+                if r.recipe.id == pick.id and r.auction then S = pick.mode == "auction" and r.auction.S or r.vendorS end
+            end
+            local function Leaves(n)
+                return P.Sum({ { plan = pick.plan, n = n, sale = S and { S = S, vendorS = 0 } } }, pick.ways, nil, ctx.priceOf).profit
+            end
+            local all, batch = Leaves(pick.n), Leaves(P.Batch(pick.plan, pick.ways))
+            local loses = not row.sub and batch and batch < 0 or false
+            if loses ~= (row.loss ~= nil) then bad.loss = bad.loss + 1 end
+            if not row.sub and all and all < 0 and not loses then seen.spared = seen.spared + 1 end
+            if row.loss then
+                count, lost = count + 1, lost - all
+                if row.loss.text:find("Loses " .. LazyProf.ProfitReport.Money(-all) .. " at today's prices", 1, true) ~= 1 then bad.loss = bad.loss + 1 end
+                local item, most = row.loss.text:match("Item (%d+) costs .-, your max price is (.*)%.$")
+                local own, walk = P.Maxes({ pick }, pick.ways), P.Walk({ pick }, pick.ways, nil)
+                local worst = 0
+                for itemId, entry in pairs(own) do
+                    if entry.max then worst = math.max(worst, (ctx.priceOf(itemId) - entry.max) * walk.items[itemId].buy) end
+                end
+                item = tonumber(item)
+                if item then seen.named = seen.named + 1 end
+                local over = item and own[item] and own[item].max and (ctx.priceOf(item) - own[item].max) * walk.items[item].buy or 0
+                if over ~= worst or item and LazyProf.ProfitReport.Money(own[item].max) ~= most then bad.reason = bad.reason + 1 end
+            end
+        end
+        seen.losses = seen.losses + count
+        if LossNote(data) ~= (count > 0 and (count == 1 and "1 recipe loses " or "2 recipes lose ") .. LazyProf.ProfitReport.Money(lost) or nil) then
+            bad.note = bad.note + 1
+        end
         local said = (data.picks[1].sub or data.picks[2].sub) ~= nil
         local shown = data.cost.boxes[3].amount ~= "-"
         if not shown and not said then bad.unsaid = bad.unsaid + 1 end
@@ -1069,6 +1229,11 @@ T.section("random orders", function()
     T.eq("random: the merchant's rows are the table's, none above its max", bad.merchant, 0)
     T.eq("random: the crafts of each recipe are all crafts", bad.crafts, 0)
     T.eq("random: the same whatever the Profit tab sells to", bad.mode, 0)
+    T.eq("random: warned exactly when it loses", bad.loss, 0)
+    T.eq("random: the material named is the worst above its max", bad.reason, 0)
+    T.eq("random: the note adds the losses up", bad.note, 0)
+    T.check("random: enough losses", seen.losses > 300 and seen.spared > 0 and seen.named > 100,
+        seen.losses .. " " .. seen.spared .. " " .. seen.named)
     T.check("random: enough was tried", seen.sums > 300 and seen.short > 100 and seen.vendor > 500 and seen.dear > 50,
         seen.orders .. " " .. seen.sums .. " " .. seen.short .. " " .. seen.vendor .. " " .. seen.dear)
 end)
