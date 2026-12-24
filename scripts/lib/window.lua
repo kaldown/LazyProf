@@ -80,6 +80,7 @@ local FILES = {
     "Modules/Profit/Plan.lua",
     "Modules/Profit/Unlearned.lua",
     "Modules/Profit/Order.lua",
+    "Modules/Profit/Hidden.lua",
     "Modules/Profit/View.lua",
     "Modules/Profit/OrderView.lua",
     "Modules/UI/GuideWindow.lua",

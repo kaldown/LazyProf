@@ -15,7 +15,9 @@
 --                                   green = "yes" | "no" | nil, the player's answer to
 --                                   the offer of green recipes (Pathfinder:SetGreen),
 --                                   profitOrder = the shopping order of the profit view, or nil;
---                                   read and changed only through Modules/Profit/Order.lua }
+--                                   read and changed only through Modules/Profit/Order.lua,
+--                                   hiddenRecipes = { [recipe id] = true } he took out of the
+--                                   Profit tab's list, or nil (Modules/Profit/Hidden.lua) }
 --   Field profitHouse: the auction house visited last, as Client:AuctionHouseKey(true)
 --   names it at AUCTION_HOUSE_SHOW (Core/Init.lua), or nil; the profit view's own
 --   prices are read for it (Modules/Profit/Prices.lua).

@@ -101,7 +101,7 @@ LazyProf.defaults = {
 -- settings.
 LazyProf.RESET_MESSAGE = "Settings reset to defaults. Also cleared: the vendor prices and trainers LazyProf has seen; "
     .. "every character's targets, chosen recipes, remembered routes, green recipe answers, and craft-or-buy choices; "
-    .. "your own auction prices; the recipe lists read for the Profit tab; "
+    .. "your own auction prices; the recipe lists read for the Profit tab and the recipes hidden there; "
     .. "window positions; the known recipes (read again when you open each profession)."
 
 -- The stock options say "Requires: Syndicator" and are greyed out while it
@@ -576,7 +576,7 @@ LazyProf.options = {
                     desc = "Reset all settings to defaults. This also clears the vendor " ..
                            "prices and trainers LazyProf has seen, every character's " ..
                            "targets, chosen recipes, remembered routes, green recipe answers and craft-or-buy " ..
-                           "choices, your own auction prices, the recipe lists read for the Profit tab, " ..
+                           "choices, your own auction prices, the recipe lists read for the Profit tab and the recipes hidden there, " ..
                            "window positions and the known recipes " ..
                            "(read again when you open each profession).\n\n" ..
                            "Same as /lp reset",
@@ -586,7 +586,7 @@ LazyProf.options = {
                     confirmText = "Reset all settings to their defaults? This also clears the vendor " ..
                                   "prices and trainers LazyProf has seen, every character's " ..
                                   "targets, chosen recipes, remembered routes, green recipe answers and craft-or-buy " ..
-                                  "choices, your own auction prices, the recipe lists read for the Profit tab, " ..
+                                  "choices, your own auction prices, the recipe lists read for the Profit tab and the recipes hidden there, " ..
                                   "window positions and the known recipes " ..
                                   "(read again when you open each profession).",
                     func = function()
