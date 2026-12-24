@@ -114,12 +114,15 @@ local function load(opts)
     -- the names then read by the real name reader (env.itemNames through the client).
     addon.Profit.Judgement = function(profKey, _, _, o)
         env.judges = env.judges + 1
-        local names, nameless, waiting = NameOf, {}, nil
+        local names, nameless, waiting, waits = NameOf, {}, nil, {}
         if env.realItems then
             local Items = addon.ProfitItems
             Items:BeginRun()
             local met = {}
-            for _, id in ipairs(env.realItems) do met[id] = Items:Facts(id) or false end
+            for _, id in ipairs(env.realItems) do
+                met[id] = Items:Facts(id) or false
+                if not met[id] then waits[id] = true end
+            end
             names, nameless, waiting = addon.Profit.NameReader(met)
         end
         local result = E.Judge({
@@ -134,7 +137,8 @@ local function load(opts)
         local head = { mode = o.mode, minLeave = o.minLeave, book = { learned = #JUDGE }, loading = 0, names = names,
             nameless = nameless, namelessSet = waiting, scan = { time = NOW - 60, age = 0, now = NOW },
             sources = { auctionator = true }, todayCount = 4, marketCount = 4, yoursCount = 0 }
-        return result, head, env.owned or STOCK, {}
+        for _, id in ipairs(env.loadingIds or {}) do waits[id] = true end
+        return result, head, env.owned or STOCK, {}, { waits = waits }
     end
     local tabState = addon.Profit.TabState
     addon.Profit.TabState = function(self, ...)
@@ -1714,7 +1718,7 @@ local function withEvents(env, opts)
     end
     if not opts.realItems then
         addon.ProfitItems = { LoadingCount = function() return #(env.loadingIds or {}) end,
-            LoadingIds = function() return env.loadingIds or {} end, BeginRun = function() end,
+            BeginRun = function() end,
             IsLoading = function() return false end, Bound = function() return false end,
             Facts = function(_, id)
                 if not env.unknown[id] then return { sell = SELL[id] or 0, bind = 0 } end

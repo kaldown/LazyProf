@@ -9,12 +9,11 @@
 --                                 cooldowns it does not know of yet
 --   ProfitBook:Has(profKey)       whether this character has the profession now
 --   ProfitBook:Learned(profKey)   { [recipeId] = true }; empty for a profession
---                                 this character does not have (any more)
---   ProfitBook:KnowsLearned(profKey)
---                                 whether that answer can be trusted: false for a
---                                 profession this character lacks, and while it names
---                                 no recipe at all (never read on this character, or
---                                 the window's list is not there yet)
+--                                 this character does not have (any more). Empty also
+--                                 while it is not known what he learned (never read on
+--                                 this character, or the window's list is not there yet):
+--                                 then no recipe can be called not learned. For the open
+--                                 profession every call reads the client's whole list.
 --   ProfitBook:Current(saved)     whether a saved book is of the running game build
 --                                 and of this reader
 --   ProfitBook:Last()             the profession read last by this character
@@ -124,10 +123,6 @@ function ProfitBook:Learned(profKey)
     end
     local map = LazyProf.db and LazyProf.db.char and LazyProf.db.char.learnedRecipes
     return (map and map[profKey]) or {}
-end
-
-function ProfitBook:KnowsLearned(profKey)
-    return next(self:Learned(profKey)) ~= nil
 end
 
 function ProfitBook:Last()

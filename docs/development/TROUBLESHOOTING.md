@@ -511,7 +511,8 @@ when you change `Sell to` or `Min profit`. Choosing a recipe, sorting, a fold, t
 a `Buy` / `Make` switch and everything in the order only redraw.
 
 **The time of a judgement:** with "UI Updates" on under Debug, `/lp log` has a line
-`profit tab: judged N recipes in M ms` for each judgement.
+`profit tab: judged N recipes in M ms` for each judgement. Recipes you have not learned follow over the next
+frames; when they are done a second line adds `K more in J slices, longest L ms`.
 
 A reagent that is made, such as a bolt of cloth, is counted in whole crafts wherever the recipe
 uses it, including when it is used at two places of one recipe.

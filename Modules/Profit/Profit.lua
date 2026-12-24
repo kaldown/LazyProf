@@ -12,6 +12,7 @@
 --   Profit.NameReader(met)         names(itemId), nameless list, waiting set
 --   Profit:Invalidate(), Profit:TabState(profKey, opts)   the Profit tab's
 --                                  state, judged once per changed input
+--   Profit:Continue(ms)            the recipes the state was given without, in slices
 --   Profit:ItemArrived(itemId, success), Profit:Defer()   (see the tab's state)
 --
 -- Recipes not learned: those ProfitUnlearned lets take part are judged as if they were
@@ -117,7 +118,8 @@ end
 -- The saved books, for a `for`: profession key, recipes by id, and which of them this
 -- character knows ([id] = true) - nil for a book of another game build or reader. No
 -- figure of such a book counts: a changed recipe would make a reagent at a cost that is
--- not true. It only tells whose book a recipe is in (UnreadReader).
+-- not true. It only tells whose book a recipe is in (UnreadReader). Asking who knows what
+-- reads the open profession's whole list from the client: no more loops over this than needed.
 local function EachBook()
     local Book = LazyProf.ProfitBook
     local all, profKey, book = Book:All(), nil, nil
@@ -194,7 +196,7 @@ local function Rule(profKey, saved, learned, order, stock)
 
     local rule = {
         recipes = saved,
-        on = (profile.profit.unlearned and Book:KnowsLearned(profKey)) and true or false,
+        on = (profile.profit.unlearned and next(learned) ~= nil) and true or false,
         learned = learned,
         data = BundledById(profKey),
         order = order,
@@ -253,10 +255,10 @@ end
 
 -- Every recipe of the books that can be read, with this character's own `learned`, or
 -- `toLearn` for one that takes part without. New tables on every run: the engine keeps its
--- index of makers per table. Then the counts of ProfitUnlearned.Resolve for the shown
--- profession; nil when recipes not learned are switched off.
-local function AllRecipes(shown, stock)
-    local recipes, counts, order = {}, nil, OrderIds(shown)
+-- index of makers per table. order: OrderIds of the shown profession. Then the counts of
+-- ProfitUnlearned.Resolve for that one; nil when recipes not learned are switched off.
+local function AllRecipes(shown, stock, order)
+    local recipes, counts = {}, nil
     for profKey, saved, learned in EachBook() do
         if learned then
             local rule, ask = Rule(profKey, saved, learned, order, function() return stock end)
@@ -278,11 +280,11 @@ end
 -- cannot be read until its window was opened again; nil for any other recipe. (Not a
 -- profession the character has dropped: that window cannot be opened.)
 local function UnreadReader()
-    local unread = {}
-    for profKey, recipes, learned in EachBook() do
-        if not learned and LazyProf.ProfitBook:Has(profKey) then
+    local Book, unread = LazyProf.ProfitBook, {}
+    for profKey, book in pairs(Book:All()) do
+        if not Book:Current(book) and Book:Has(profKey) then
             local info = LazyProf.Constants.PROFESSIONS[profKey]
-            unread[#unread + 1] = { name = info and info.name or profKey, recipes = recipes }
+            unread[#unread + 1] = { name = info and info.name or profKey, recipes = book.recipes or {} }
         end
     end
     return function(id)
@@ -362,13 +364,37 @@ local function JudgedIds(book, recipes)
     return ids, learned, orderOnly
 end
 
--- Facts of an item, asked once a run: the answer cannot change halfway.
+-- Facts of an item, asked once a run: the answer cannot change halfway. Then what was
+-- answered ([itemId] = facts, or false while its data is loading) and the set of those
+-- found loading, for the caller to take items out of.
 local function FactsReader()
-    local met = {}   -- [itemId] = facts, or false while its data is loading
+    local met, waits = {}, {}
     return function(itemId)
-        if met[itemId] == nil then met[itemId] = LazyProf.ProfitItems:Facts(itemId) or false end
+        if met[itemId] == nil then
+            met[itemId] = LazyProf.ProfitItems:Facts(itemId) or false
+            if not met[itemId] then waits[itemId] = true end
+        end
         return met[itemId] or nil
-    end, met
+    end, met, waits
+end
+
+-- The ids to judge at once: those learned, those the shopping order needs and `chosen`.
+-- Then the others.
+local function AtOnce(ids, recipes, order, chosen)
+    local now, later = {}, {}
+    for _, id in ipairs(ids) do
+        local first = not recipes[id].toLearn or order[id] or id == chosen
+        table.insert(first and now or later, id)
+    end
+    return now, later
+end
+
+-- The items of a set, by id.
+local function Sorted(set)
+    local ids = {}
+    for id in pairs(set) do ids[#ids + 1] = id end
+    table.sort(ids)
+    return ids
 end
 
 -- The reagents of the recipes with these ids, each once, by id.
@@ -483,11 +509,19 @@ local function NameReader(met)
 end
 Profit.NameReader = NameReader
 
+-- What the head says of the prices of the player's own and of the items loading.
+local function PutAsked(head, yours, loading)
+    head.yours = Sorted(yours)
+    head.yoursCount, head.loading = #head.yours, #Sorted(loading)
+end
+
 -- The judgement of a profession's recipes, learned or taking part, as data: the engine's result,
 -- the head the report and the window read, the stock it counted with (the
 -- table given to the engine as ctx.stock) and where that stock is
--- (Inventory:ScanAll's breakdown). opts = { mode, minLeave, crafts }
+-- (Inventory:ScanAll's breakdown). opts = { mode, minLeave, crafts, first }
 -- (crafts only for the report; the window works its totals out per row).
+-- With opts.first = { sel = recipe id | nil } only the recipes AtOnce names are judged; then
+-- a fifth value, the run that goes on with the others (see "The run" below).
 -- head.names is read lazily: an item without a name yet that the facts do not
 -- already wait for is added to head.nameless when its name is asked for.
 -- head.scan = { time = ProfitPrices:ScanTime(), now = server time, age, tsm }
@@ -506,11 +540,13 @@ function Profit.Judgement(profKey, book, how, opts)
     Items:BeginRun()
 
     local stock, breakdown, stockMeta = LazyProf.Inventory:ScanAll()
-    local recipes, unlearned = AllRecipes(profKey, stock)
+    local order = OrderIds(profKey)
+    local recipes, unlearned = AllRecipes(profKey, stock, order)
     local judge, learned, orderOnly = JudgedIds(book, recipes)
-    local facts, met = FactsReader()
-    local yours, isYours = {}, {}
-    local loading, isLoading = 0, {}
+    local later
+    if opts.first then judge, later = AtOnce(judge, recipes, order, opts.first.sel) end
+    local facts, met, waits = FactsReader()
+    local yours, loading = {}, {}   -- [itemId] = true, what rows of the list asked for
     local ctx
     local function ForList() return not orderOnly[ctx.judging] end
     ctx = {
@@ -523,19 +559,13 @@ function Profit.Judgement(profKey, book, how, opts)
         judge = judge,
         price = function(itemId)
             local info = Prices:Lookup(itemId)
-            if info.yours and not isYours[itemId] and ForList() then
-                isYours[itemId] = true
-                yours[#yours + 1] = itemId
-            end
+            if info.yours and ForList() then yours[itemId] = true end
             return info
         end,
         market = function(itemId) return Prices:Market(itemId) end,
         facts = function(itemId)
             local item = facts(itemId)
-            if not item and not isLoading[itemId] and ForList() then
-                isLoading[itemId] = true
-                loading = loading + 1
-            end
+            if not item and ForList() then loading[itemId] = true end
             return item
         end,
         bound = Items.Bound,
@@ -544,7 +574,6 @@ function Profit.Judgement(profKey, book, how, opts)
     }
     local result = LazyProf.ProfitEngine.Judge(ctx)
 
-    table.sort(yours)
     local reagentIds = ReagentIds(learned, recipes)
     local today, market, age, tsm = CountPrices(reagentIds)
     local books, oldBooks = SavedBooks()
@@ -567,18 +596,18 @@ function Profit.Judgement(profKey, book, how, opts)
         sources = Prices:Sources(),
         todayCount = today,
         marketCount = market,
-        yoursCount = #yours,
-        yours = yours,
         scan = { time = Prices:ScanTime(), age = age, now = LazyProf.Client:Now(), tsm = tsm },
         bagsOnly = (stockMeta or {}).bagsOnly,
-        loading = loading,
         cooldownCalls = book.cooldownCalls,
         names = names,
         nameless = nameless,
         namelessSet = waiting,
         facts = BookFacts(book, recipes, reagentIds, met),
     }
-    return result, head, stock, breakdown
+    PutAsked(head, yours, loading)
+    local run = opts.first and { ctx = ctx, later = later, facts = facts, met = met, waits = waits,
+                                 yours = yours, loading = loading } or nil
+    return result, head, stock, breakdown, run
 end
 
 -- What BUYING one of an item costs right now, by the rules the engine buys by, from
@@ -619,12 +648,20 @@ end
 -- The Profit tab's state ------------------------------------------------------
 --
 --   Profit:Invalidate()             something that changes a figure happened
---   Profit:TabState(profKey, opts)  state (opts = { mode, minLeave }, each
---                                   defaulting to profile.profit)
+--   Profit:TabState(profKey, opts)  state (opts = { mode, minLeave, sel }, the first
+--                                   two defaulting to profile.profit; sel: the recipe
+--                                   chosen, whose row is then of now)
+--   Profit:Continue(ms)             done, finished: the next slice (see "The run")
 --
 -- States:
---   { kind = "ok", result, head, stock, breakdown, profKey, ms, unread }
---       breakdown: where the stock is; ms: time of the judgement (nil without a clock)
+--   { kind = "ok", result, head, stock, breakdown, profKey, ms, unread, waits, pending, grey }
+--       breakdown: where the stock is; ms: time of the judgement (nil without a clock),
+--       without that of the slices
+--       waits: { [itemId] = true }, items whose data is loading
+--       pending: recipes not learned are still to be judged; result and head change when
+--       they are, or when another of them is chosen, in the same state
+--       grey: which rows of recipes not learned stand in the result, besides those judged
+--       at once: "none", "old" (of the result before, each with `old` = true) or "now"
 --       unread(recipe id) -> name of the profession to open once, for a recipe in a
 --       saved book of another game build or reader; else nil
 --   { kind = "notice", key = "selfFound" | "noAddon" }   Pathfinder:Requirement's
@@ -633,7 +670,25 @@ end
 --   { kind = "oldBook", profKey }   a book of another game build or reader
 --   { kind = "error", message }     anything that went wrong inside, as text
 -- An "ok" state is kept while its key holds (see InputsKey) and no Invalidate
--- came. Callers: ProfitPrices:SetYours, ProfitBook's cooldown notes, the
+-- came. `sel` is no part of the key: choosing judges that recipe alone, and only when its
+-- row is missing or old.
+--
+-- The run: judging what he has not learned as well takes several times as long as his own
+-- recipes, too long for one frame. TabState judges his own, those the shopping order needs
+-- and the chosen one, and leaves the others to Continue, which the window calls once a frame
+-- (LazyProf:ScheduleProfitSlices). Each call judges at least one and goes on until `ms` have
+-- passed. The first ones ask for the data of every item the recipes name before judging, so
+-- it arrives together and not one slice after the other. What the slices find is held back
+-- until the last one: the rows appear in one redraw. done: nothing is left to do here,
+-- because all are judged (then `finished`: the state is another one now, draw it) or because
+-- an input changed (Invalidate, the button; whoever changed it draws again). An error ends
+-- the run and is the state until an input changes.
+--   Until then the rows of the last whole result stand, if it was of the same profession and
+-- way of selling: with the figures they had, put where a new Min profit has them
+-- (ProfitEngine.Regroup), and the head goes on counting the own prices and loading items they
+-- asked for. A new input in the middle of a run starts anew, with the same old rows.
+--
+-- Callers of Invalidate: ProfitPrices:SetYours, ProfitBook's cooldown notes, the
 -- merchant record of this character's vendor prices (VendorMemory:Record, through
 -- LazyProf:ProfitInputChanged), a trainer visit that told something new
 -- (TrainerMemory:Capture, the same way) and the Profit tab block of Core/Init.lua
@@ -651,7 +706,9 @@ end
 --       after it ends that.
 local generation = 0
 local deferred = nil   -- the generation Defer let the kept state answer for
-local kept   -- { key, generation, state }; state.waits: items the judgement waited for
+local kept   -- { key, order, recipes, generation, state, run }: the last judgement
+local whole  -- { profKey, mode, rows = { [id] = row }, yours, loading }: what the last whole
+             -- result has of recipes not learned, and the items its head counts
 
 function Profit:Invalidate()
     generation = generation + 1
@@ -689,9 +746,8 @@ end
 -- book (which ones, their time, count, whether they are of this build and, if not,
 -- whether the character still has the profession) with the learned recipes of each that
 -- AllRecipes would mark, how the shown book was come by (the head's "read in N ms"), the
--- day the prices count as today, the two settings that say which recipes not learned
--- count, and those the shopping order needs. (Only those: a learned recipe added to the
--- order or taken from it judges nothing again.)
+-- day the prices count as today and the two settings that say which recipes not learned
+-- count. Then those of them the shopping order needs, by id.
 local function InputsKey(profKey, opts, book, how)
     local Book, Client, profile = LazyProf.ProfitBook, LazyProf.Client, LazyProf.db.profile
     local parts = { profKey, opts.mode, tostring(opts.minLeave),
@@ -721,14 +777,117 @@ local function InputsKey(profKey, opts, book, how)
         end
     end
     table.sort(needed)
-    parts[#parts + 1] = "order " .. table.concat(needed, ",")
-    return table.concat(parts, "\031")
+    return table.concat(parts, "\031"), needed
+end
+
+-- What the shopping order's recipes (needed: InputsKey's) change in a judgement: only one
+-- that takes part for the order alone makes a difference. One that is learned, or takes part
+-- anyway in `recipes`, is added to the order and taken from it without judging again.
+local function OrderKey(needed, recipes)
+    local ids = {}
+    for _, id in ipairs(needed) do
+        local toLearn = recipes[id] and recipes[id].toLearn
+        if not toLearn or toLearn.proof == "order" then ids[#ids + 1] = id end
+    end
+    return table.concat(ids, ",")
 end
 
 local function Clock()
     local clock = _G.debugprofilestop
     return clock and clock() or nil
 end
+
+-- The rows a state shows while its run goes on: those judged at once or chosen, and for the
+-- others the old ones there are.
+local function PutPending(state, run)
+    local rows, old = {}, false
+    for _, row in ipairs(run.rows) do
+        if run.shown[row.recipe.id] then rows[#rows + 1] = row end
+    end
+    for _, id in ipairs(run.later) do
+        if run.old[id] and not run.shown[id] then
+            rows[#rows + 1], old = run.old[id], true
+        end
+    end
+    state.result = LazyProf.ProfitEngine.Group(rows, run.ctx)
+    state.pending, state.grey = true, old and "old" or "none"
+end
+
+-- All are judged: the result and the head of one go.
+local function PutWhole(state, run)
+    local head = state.head
+    state.result = LazyProf.ProfitEngine.Group(run.rows, run.ctx)
+    PutAsked(head, run.yours, run.loading)
+    head.names, head.nameless, head.namelessSet = NameReader(run.met)
+    state.pending, state.grey = false, "now"
+
+    whole = { profKey = state.profKey, mode = head.mode, rows = {}, yours = run.yours, loading = run.loading }
+    for _, row in ipairs(run.rows) do
+        if row.recipe.toLearn and not row.orderOnly then whole.rows[row.recipe.id] = row end
+    end
+end
+
+-- The rows of the last whole result for the recipes this run still has to judge, and its
+-- items in the head where they count still.
+local function TakeOld(state, run)
+    run.old = {}
+    if not whole then return end
+    for _, id in ipairs(run.later) do
+        local row = whole.rows[id]
+        if row then
+            row = LazyProf.ProfitEngine.Regroup(row, run.ctx.minLeave)
+            row.recipe, row.old = run.ctx.recipes[id], true
+            run.old[id] = row
+        end
+    end
+    local yours, loading = {}, {}
+    for id in pairs(run.yours) do yours[id] = true end
+    for id in pairs(run.loading) do loading[id] = true end
+    for id in pairs(whole.yours) do
+        if LazyProf.ProfitPrices:Lookup(id).yours then yours[id] = true end
+    end
+    for id in pairs(whole.loading) do
+        if not run.facts(id) then loading[id] = true end
+    end
+    PutAsked(state.head, yours, loading)
+end
+
+local function JudgeLater(run, id)
+    run.left[id], run.leftCount = nil, run.leftCount - 1
+    run.rows[#run.rows + 1] = LazyProf.ProfitEngine.JudgeOne(id, run.ctx)
+end
+
+-- The rows of these recipes are of now: judged here when a slice has not come to them.
+local function BringUpToDate(state, run, ids)
+    local changed = false
+    for _, id in ipairs(ids) do
+        if run.isLater[id] and not run.shown[id] then
+            if run.left[id] then JudgeLater(run, id) end
+            run.shown[id], changed = true, true
+        end
+    end
+    if not changed then return end
+    if run.leftCount == 0 then PutWhole(state, run) else PutPending(state, run) end
+end
+
+local function StartRun(state, run)
+    run.rows, run.shown, run.left, run.isLater = {}, {}, {}, {}
+    for i, row in ipairs(state.result.rows) do
+        run.rows[i], run.shown[row.recipe.id] = row, true
+    end
+    for _, id in ipairs(run.later) do run.left[id], run.isLater[id] = true, true end
+    run.leftCount, run.asked, run.at = #run.later, 0, 0
+    run.judged, run.count, run.slices, run.longest = #run.rows, #run.later, 0, 0
+    if run.leftCount == 0 then
+        PutWhole(state, run)
+    else
+        TakeOld(state, run)
+        PutPending(state, run)
+    end
+end
+
+-- Only with a clock: how long something took, as text.
+local function Ms(ms) return ms and string.format("%.0f", ms) or "?" end
 
 local function State(profKey, opts)
     local notice = LazyProf.Pathfinder:Requirement({}, 0, 0)
@@ -739,37 +898,92 @@ local function State(profKey, opts)
     if not book then return { kind = "noBook", profKey = profKey } end
     if not LazyProf.ProfitBook:Current(book) then return { kind = "oldBook", profKey = profKey } end
 
-    local key = InputsKey(profKey, opts, book, how)
-    if kept and kept.key == key and (kept.generation == generation or deferred == generation) then
+    local key, needed = InputsKey(profKey, opts, book, how)
+    if kept and kept.key == key and kept.order == OrderKey(needed, kept.recipes)
+            and (kept.generation == generation or deferred == generation) then
+        if kept.run and kept.state.pending then
+            needed[#needed + 1] = opts.sel
+            BringUpToDate(kept.state, kept.run, needed)
+            if not kept.state.pending then kept.run = nil end
+        end
         return kept.state
     end
 
+    local on = LazyProf.db.profile.profit.unlearned
+    if whole and not (on and whole.profKey == profKey and whole.mode == opts.mode) then whole = nil end
     local started = Clock()
-    local result, head, stock, breakdown = Profit.Judgement(profKey, book, how,
-        { mode = opts.mode, minLeave = opts.minLeave })
-    local stopped = Clock()
-    local ms = started and stopped and stopped - started or nil
-    local waits = {}
-    local Items = LazyProf.ProfitItems
-    for _, itemId in ipairs((Items and Items.LoadingIds) and Items:LoadingIds() or {}) do waits[itemId] = true end
+    local result, head, stock, breakdown, run = Profit.Judgement(profKey, book, how,
+        { mode = opts.mode, minLeave = opts.minLeave, first = { sel = opts.sel } })
     local state = { kind = "ok", result = result, head = head, stock = stock, breakdown = breakdown,
-                    profKey = profKey, ms = ms, waits = waits, unread = UnreadReader() }
-    kept = { key = key, generation = generation, state = state }
+                    profKey = profKey, waits = run and run.waits or {}, unread = UnreadReader(),
+                    pending = false, grey = "none" }
+    if run and on then StartRun(state, run) end
+    local stopped = Clock()
+    state.ms = started and stopped and stopped - started or nil
+    kept = { key = key, order = OrderKey(needed, result.recipes), recipes = result.recipes,
+             generation = generation, state = state, run = state.pending and run or nil }
     LazyProf:Debug("ui", string.format("profit tab: judged %d recipes in %s ms",
-        #result.rows, ms and string.format("%.0f", ms) or "?"))
+        run and on and run.judged or #result.rows, Ms(state.ms)))
     return state
 end
 
 function Profit:TabState(profKey, opts)
     local defaults = LazyProf.db.profile.profit
     opts = { mode = (opts and opts.mode) or defaults.mode,
-             minLeave = (opts and opts.minLeave) or defaults.minLeave }
+             minLeave = (opts and opts.minLeave) or defaults.minLeave, sel = opts and opts.sel }
     local ok, state = pcall(State, profKey, opts)
     if not ok then
         kept = nil
         return { kind = "error", message = tostring(state) }
     end
     return state
+end
+
+-- One slice of a run: true when it was the last.
+local function Slice(run, ms)
+    local started = Clock()
+    local function Spent()
+        local now = Clock()
+        return started and now and now - started or nil
+    end
+    -- (Without a clock, or with one another addon has set back, a slice is one recipe.)
+    local function HasTime()
+        local spent = Spent()
+        return spent ~= nil and spent >= 0 and spent < ms
+    end
+
+    while run.asked < #run.later and HasTime() do
+        run.asked = run.asked + 1
+        local recipe = run.ctx.recipes[run.later[run.asked]]
+        if not recipe.odd then   -- (of an odd one nothing is worked out)
+            run.facts(recipe.output)
+            for _, reagent in ipairs(recipe.reagents) do run.facts(reagent.itemId) end
+        end
+    end
+    repeat
+        repeat run.at = run.at + 1 until run.left[run.later[run.at]] or run.at > #run.later
+        if run.at <= #run.later then JudgeLater(run, run.later[run.at]) end
+    until run.leftCount == 0 or not HasTime()
+    run.slices, run.longest = run.slices + 1, math.max(run.longest, Spent() or 0)
+    return run.leftCount == 0
+end
+
+function Profit:Continue(ms)
+    local run = kept and kept.run
+    if not run then return true, false end
+    if kept.generation ~= generation or not LazyProf.db.profile.profit.unlearned then return true, false end
+    local state = kept.state
+    local ok, done = pcall(Slice, run, ms)
+    if ok and not done then return false, false end
+    kept.run = nil
+    if ok then ok, done = pcall(PutWhole, state, run) end
+    if not ok then
+        kept.state = { kind = "error", message = tostring(done) }
+        return true, true
+    end
+    LazyProf:Debug("ui", string.format("profit tab: judged %d recipes in %s ms, %d more in %d slices, longest %s ms",
+        run.judged, Ms(state.ms), run.count, run.slices, Ms(run.longest)))
+    return true, true
 end
 
 function Profit:RunDiagnostic(args)

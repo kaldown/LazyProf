@@ -532,6 +532,30 @@ function LazyProf:ProfitItemInfo(itemId, success)
     end
 end
 
+-- The Profit tab was drawn while recipes not learned are still to be judged: one slice of
+-- them a frame (Profit:Continue), then one redraw with all of them. Stops while another tab
+-- is shown, the window is hidden, in combat, and while Min profit is typed (its redraw
+-- judges with the new amount); the next redraw of the tab asks again. A run that an input
+-- ended draws nothing: what changed the input does. Never two at a time (pending flag).
+local slicesComing = false
+function LazyProf:ScheduleProfitSlices()
+    if slicesComing then return end
+    slicesComing = true
+    C_Timer.After(0, function()
+        slicesComing = false
+        local window = LazyProf.GuideWindow
+        if not LazyProf:ProfitTabShown() or window.tab ~= "profit" or window.minTyped or InCombatLockdown() then
+            return
+        end
+        local done, finished = LazyProf.Profit:Continue(LazyProf.Constants.PROFIT_SLICE_MS)
+        if not done then
+            LazyProf:ScheduleProfitSlices()
+        elseif finished and not RecalcComing() then
+            window:Refresh()
+        end
+    end)
+end
+
 -- A crafted item whose data never arrives stops counting as "still loading"
 -- after Constants.SALE_LOADING_TIMEOUT seconds. Nothing else happens at that
 -- moment, so one redraw is scheduled for it (pending flag, as above): the

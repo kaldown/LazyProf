@@ -1722,7 +1722,7 @@ end
 -- Rows of the Profit tab and the title over them: the one place they are
 -- asked for, only while the Profit tab is shown (Render and RenderTab, never
 -- while the window is hidden: Refresh waits for it to show). The state is
--- asked of Profit:TabState once here; the chosen recipe comes from the same
+-- asked of Profit:TabState here alone; the chosen recipe comes from the same
 -- answer (ProfitTab:Rows). The tab has no list title of its own.
 function GuideWindow:ProfitRows()
     local key = self:ProfitProfession()

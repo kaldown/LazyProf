@@ -83,6 +83,8 @@ LazyProf.Constants = {
         MANUAL = true,
         WIKI = "notClassic",
     },
+    -- Milliseconds of a frame the Profit tab takes for judging recipes that are not learned
+    PROFIT_SLICE_MS = 8,
 
     -- Profession IDs (spell IDs for TBC)
     PROFESSION_IDS = {

@@ -17,6 +17,12 @@
 --   E.RowTotals(row, crafts, stock) -> need, have, to buy for that many crafts
 --   E.CraftsLeave(row, n) -> what n crafts leave, or nil
 --   E.Judge(ctx)   -> { rows, groups = { earns, falls, unjudged, never }, counts, recipes = ctx.recipes }
+--   E.JudgeOne(id, ctx)   -> the row of one recipe, nil when ctx.recipes has none of this id
+--   E.Group(rows, ctx)    -> what E.Judge gives, from rows judged before; their order is free
+--   E.Regroup(row, minLeave) -> a copy of a row, standing where another ctx.minLeave puts it
+--
+-- E.Judge is E.JudgeOne for every id of ctx.judge, then E.Group. Judged in parts, with one
+-- `ctx`, the result is the same.
 --
 -- ctx = { mode = "vendor" | "auction", minLeave, cutPercent, staleDays,
 --         recipes = { [id] = R }, judge = { id, ... },
@@ -25,8 +31,8 @@
 --         stock = { [itemId] = n }, crafts = n | nil,
 --         orderOnly = { [id] = true } | nil: recipes judged for the shopping order alone;
 --             their rows have `orderOnly` = true and `counts` leaves them out }
--- E.Judge sets ctx.judging to the id of the recipe it is at, so what answers `price` and
--- `facts` can tell for which one it is asked.
+-- E.JudgeOne sets ctx.judging to the id of the recipe while it is at it, so what answers
+-- `price` and `facts` can tell for which one it is asked.
 --
 -- Money: every figure is whole copper for a batch: the smallest number of crafts
 -- for which every made reagent comes in whole crafts at every place of the tree it
@@ -719,6 +725,12 @@ local function Dispute(row, tree)
     row.disputed, row.leavesDearer = disputed, row.S - math.ceil(cost / row.batch)
 end
 
+-- Where a row that can be judged belongs when a craft is to leave `minLeave` (its Z_b).
+local function GroupOf(row, minLeave)
+    if row.leaves >= minLeave then return "earns" end
+    return (row.M_b == 0 or row.S_b - row.Z_b - row.F_b <= 0) and "never" or "falls"
+end
+
 local function JudgeRecipe(R, ctx)
     local row = { recipe = R, items = {}, made = {} }
     row.tags = {
@@ -771,14 +783,8 @@ local function JudgeRecipe(R, ctx)
         row.sellInstead = { reagents = math.floor(M_b * kept / (100 * batch)), craft = row.S }
     end
 
-    if row.leaves >= Z then
-        row.group = "earns"
-    elseif M_b == 0 or row.S_b - row.Z_b - F_b <= 0 then
-        row.group = "never"
-        return row
-    else
-        row.group = "falls"
-    end
+    row.group = GroupOf(row, Z)
+    if row.group == "never" then return row end
     if M_b > 0 then PayAtMost(row, tree, ctx) end
 
     if row.group == "falls" then
@@ -805,30 +811,31 @@ local function SortRows(rows, field)
     end)
 end
 
--- Every recipe of ctx.judge as a row. `rows` holds the groups one after another;
--- `counts[n]` is how many judged recipes leave at least n copper a craft today, those of
--- ctx.orderOnly not among them.
-function E.Judge(ctx)
+function E.JudgeOne(id, ctx)
+    local R = ctx.recipes[id]
+    if not R then return nil end
+    ctx.judging = id
+    local row = JudgeRecipe(R, ctx)
+    ctx.judging = nil
+    row.orderOnly = ctx.orderOnly and ctx.orderOnly[id] or nil
+    return row
+end
+
+-- `rows` holds the groups one after another; `counts[n]` is how many judged recipes leave at
+-- least n copper a craft today, those of ctx.orderOnly not among them.
+function E.Group(judged, ctx)
     local groups = { earns = {}, falls = {}, unjudged = {}, never = {} }
     local counts = {}
     for _, step in ipairs(E.LEAVE_STEPS) do counts[step] = 0 end
 
-    for _, id in ipairs(ctx.judge) do
-        local R = ctx.recipes[id]
-        if R then
-            ctx.judging = id
-            local row = JudgeRecipe(R, ctx)
-            row.orderOnly = ctx.orderOnly and ctx.orderOnly[id] or nil
-            table.insert(groups[row.group], row)
-            if row.group ~= "unjudged" and not row.orderOnly then
-                for _, step in ipairs(E.LEAVE_STEPS) do
-                    if row.leaves >= step then counts[step] = counts[step] + 1 end
-                end
+    for _, row in ipairs(judged) do
+        table.insert(groups[row.group], row)
+        if row.group ~= "unjudged" and not row.orderOnly then
+            for _, step in ipairs(E.LEAVE_STEPS) do
+                if row.leaves >= step then counts[step] = counts[step] + 1 end
             end
         end
     end
-
-    ctx.judging = nil
 
     SortRows(groups.earns, "leaves")
     SortRows(groups.falls, "room")
@@ -840,4 +847,24 @@ function E.Judge(ctx)
         for _, row in ipairs(groups[name]) do rows[#rows + 1] = row end
     end
     return { rows = rows, groups = groups, counts = counts, recipes = ctx.recipes }
+end
+
+-- What a craft costs and leaves does not depend on minLeave, so neither does anything the
+-- copy says of that. Its group, `room` and `Z_b` are those of the new amount, and so is a
+-- plan built from it (ProfitPlan). Not worked out again: the pay-at-most figures of its
+-- reagents and `above`.
+function E.Regroup(row, minLeave)
+    local copy = {}
+    for k, v in pairs(row) do copy[k] = v end
+    if row.group == "unjudged" or row.Z_b == row.batch * minLeave then return copy end
+    copy.Z_b = row.batch * minLeave
+    copy.group, copy.above = GroupOf(copy, minLeave), nil
+    copy.room = row.M_b > 0 and copy.group ~= "never" and (row.S_b - copy.Z_b - row.F_b) / row.M_b or nil
+    return copy
+end
+
+function E.Judge(ctx)
+    local rows = {}
+    for _, id in ipairs(ctx.judge) do rows[#rows + 1] = E.JudgeOne(id, ctx) end
+    return E.Group(rows, ctx)
 end

@@ -6,9 +6,11 @@
 -- frames and passes clicks on.
 --
 --   ProfitTab:Build(window)            the frames, once, inside the window's body, hidden
---   ProfitTab:Rows(window, profKey)    -> rows, {}: asks Profit:TabState once (the one
+--   ProfitTab:Rows(window, profKey)    -> rows, {}: asks Profit:TabState (the one
 --                                      place that does, GuideWindow:ProfitRows), fills the
---                                      controls and the panel, returns the list's rows
+--                                      controls and the panel, returns the list's rows.
+--                                      Asks for the slices of a state that is pending
+--                                      (LazyProf:ScheduleProfitSlices)
 --   ProfitTab:Layout(window, top, centre) -> listTop, height   before the list is drawn:
 --                                      places the controls, centred `centre` below the
 --                                      body's top (the window hides its status line
@@ -44,7 +46,10 @@
 -- window.profitUis[profKey] is the session's state of a profession, never saved;
 -- window.profitUi is the one shown (its key: window.profitUiKey):
 --   sel      the chosen recipe's id. Kept while the list has it (V.Listed) or the order;
---            else the first recipe drawn is taken, and with none drawn there is no panel
+--            else the first recipe drawn is taken, and with none drawn there is no panel.
+--            The panel never shows a figure of before (row.old): the state is asked for the
+--            chosen recipe, again when the choice falls on another one here. One not learned
+--            that leaves too little by its new figures stays until the others are of now too
 --   n        its number of crafts; the order's number when it was chosen from there
 --   last     the number typed last, for a recipe that is not in the order
 --   ordered  the order's number of it as drawn last: when that changes, n follows
@@ -403,10 +408,13 @@ end
 local function Searching(ui) return Trim(ui.search) ~= "" end
 
 -- The chosen recipe's row, unless Min profit keeps it off the list. One in the order is
--- shown all the same: its max prices are those it was added with. So is one found by name.
+-- shown all the same: its max prices are those it was added with. So is one found by name,
+-- and one not learned while the others are still judged: clicked with an old figure in the
+-- list, it does not vanish under the mouse.
 local function Shown(state, ui, order)
     local row = RowById(state, ui.sel)
-    return row and (View().Listed(row) or OrderedNumber(order, row.recipe.id) or Searching(ui)) and row or nil
+    return row and (View().Listed(row) or OrderedNumber(order, row.recipe.id) or Searching(ui)
+        or state.pending and row.recipe.toLearn) and row or nil
 end
 
 local function Choose(ui, id, order)
@@ -457,15 +465,16 @@ local function FillPanel(self, window, order)
     panel.button:SetEnabled(data.button.enabled and true or false)
 end
 
-function ProfitTab:Rows(window, profKey)
+function ProfitTab:Rows(window, profKey, again)
     self:Build(window)
     local V, head = View(), window.profitHead
     local ui = self:UseProfession(window, profKey)
-    local state = LazyProf.Profit:TabState(profKey)
+    local state = LazyProf.Profit:TabState(profKey, { sel = ui.sel })
     local settings = Settings()
     local prefs = { sort = settings.sort, reversed = settings.reversed, mode = settings.mode or "vendor" }
     window.profitState, window.profitPrefs = state, prefs
     window.profitHeadShown = state.kind == "ok"
+    if state.pending then LazyProf:ScheduleProfitSlices() end
 
     local info = LazyProf.Constants.PROFESSIONS[profKey or ""]
     local rows, follows = V.StateRows(state, info and info.name)
@@ -498,6 +507,8 @@ function ProfitTab:Rows(window, profKey)
     -- (With no other recipe to choose, one kept off the list is chosen again once it is back.)
     if astray or not Shown(state, ui, order) and (firstId or not RowById(state, ui.sel)) then
         Choose(ui, firstId, order)
+        local chosen = RowById(state, ui.sel)
+        if chosen and chosen.old and not again then return self:Rows(window, profKey, true) end
         for _, row in ipairs(drawn) do
             if row.recipeId then row.selected = row.recipeId == ui.sel end
         end

@@ -1098,6 +1098,7 @@ local function Unlearned()
         addon.Profit:Invalidate()
         env.st = addon.Profit:TabState("leatherworking")
         assert(env.st.kind == "ok", env.st.message or env.st.kind)
+        while env.st.pending do addon.Profit:Continue(1000) end   -- (slices: test_profit_slices.lua)
         env.rows = {}
         for _, row in ipairs(env.st.result.rows) do env.rows[row.recipe.id] = row end
         return env.st
