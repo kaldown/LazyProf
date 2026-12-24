@@ -22,7 +22,11 @@
 --         recipes = { [id] = R }, judge = { id, ... },
 --         price(itemId) -> PriceInfo, market(itemId) -> PriceInfo,
 --         facts(itemId) -> { sell, bind } | nil (loading), bound(facts) -> bool,
---         stock = { [itemId] = n }, crafts = n | nil }
+--         stock = { [itemId] = n }, crafts = n | nil,
+--         orderOnly = { [id] = true } | nil: recipes judged for the shopping order alone;
+--             their rows have `orderOnly` = true and `counts` leaves them out }
+-- E.Judge sets ctx.judging to the id of the recipe it is at, so what answers `price` and
+-- `facts` can tell for which one it is asked.
 --
 -- Money: every figure is whole copper for a batch: the smallest number of crafts
 -- for which every made reagent comes in whole crafts at every place of the tree it
@@ -802,7 +806,8 @@ local function SortRows(rows, field)
 end
 
 -- Every recipe of ctx.judge as a row. `rows` holds the groups one after another;
--- `counts[n]` is how many judged recipes leave at least n copper a craft today.
+-- `counts[n]` is how many judged recipes leave at least n copper a craft today, those of
+-- ctx.orderOnly not among them.
 function E.Judge(ctx)
     local groups = { earns = {}, falls = {}, unjudged = {}, never = {} }
     local counts = {}
@@ -811,15 +816,19 @@ function E.Judge(ctx)
     for _, id in ipairs(ctx.judge) do
         local R = ctx.recipes[id]
         if R then
+            ctx.judging = id
             local row = JudgeRecipe(R, ctx)
+            row.orderOnly = ctx.orderOnly and ctx.orderOnly[id] or nil
             table.insert(groups[row.group], row)
-            if row.group ~= "unjudged" then
+            if row.group ~= "unjudged" and not row.orderOnly then
                 for _, step in ipairs(E.LEAVE_STEPS) do
                     if row.leaves >= step then counts[step] = counts[step] + 1 end
                 end
             end
         end
     end
+
+    ctx.judging = nil
 
     SortRows(groups.earns, "leaves")
     SortRows(groups.falls, "room")

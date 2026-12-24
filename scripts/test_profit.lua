@@ -50,7 +50,8 @@ local function Setup()
         "Modules/Shopping/VendorMemory.lua",
         "Modules/Pricing/Providers/TSM.lua", "Modules/Pricing/Providers/Auctionator.lua",
         "Modules/Pricing/Providers/Vendor.lua", "Modules/Pricing/PriceManager.lua",
-        "Modules/Pathfinder/Pathfinder.lua", "Modules/Recipes/Availability.lua", "Modules/Guide/TrainerMemory.lua",
+        "Modules/Pathfinder/Pathfinder.lua", "Modules/Recipes/Availability.lua",
+        "Modules/Recipes/Cooldowns.lua", "Modules/Guide/TrainerMemory.lua",
         "Modules/Profit/Book.lua", "Modules/Profit/Prices.lua", "Modules/Profit/Items.lua",
         "Modules/Profit/Engine.lua", "Modules/Profit/Plan.lua", "Modules/Profit/Unlearned.lua",
         "Modules/Profit/Order.lua", "Modules/Profit/Report.lua", "Modules/Profit/Profit.lua",
@@ -1453,6 +1454,119 @@ T.section("not learned: the saved books without a judgement", function()
     read = addon.Profit.SavedRecipes("leatherworking")
     T.eq("an error: the order keeps its recipe", read(BOOTS).toLearn.proof, "order")
     T.eq("an error: another one is not there", read(HOOD), nil)
+end)
+
+T.section("not learned: a trainer's offer and two recipes of one name", function()
+    local NAMESAKE = 29999
+    local env = Unlearned()
+    local addon = env.addon
+    -- Hood by its data's source is a drop: only the offer would prove it.
+    addon.TrainerMemory:Record({ name = "Una", npcId = 1 }, { { name = "Hood", cost = 700 }, { name = "Cured Thick Hide", cost = 900 } })
+    env.state()
+    T.eq("fixture: the offer proves it", env.rows[HOOD].recipe.toLearn.proof, "trainer")
+
+    -- The game lists a second Hood, which the bundled data does not have.
+    env.window.leatherworking[NAMESAKE] = Recipe(NAMESAKE, "Hood", 5009, { { DUST, 1 } }, { learned = false })
+    env.state()
+    T.check("a namesake in the book only: it proves neither", env.rows[HOOD] == nil and env.rows[NAMESAKE] == nil)
+    T.eq("... and another recipe's offer still counts", env.rows[10482].recipe.toLearn.Facts().ways[1].cost, 900)
+    T.eq("the same from the saved books", addon.Profit.SavedRecipes("leatherworking")(HOOD), nil)
+
+    -- Proven otherwise, the fee may still be the namesake's.
+    env.data[3].source.certainty = "INGAME"
+    env.state()
+    local facts = env.rows[HOOD].recipe.toLearn.Facts()
+    T.check("no fee, no trainer", #facts.ways == 1 and facts.ways[1].kind == "drop", Dump(facts))
+    facts = addon.Profit.SavedRecipes("leatherworking")(HOOD).toLearn.Facts()
+    T.check("nor from the saved books", #facts.ways == 1 and facts.ways[1].kind == "drop", Dump(facts))
+end)
+
+T.section("not learned: a cooldown the bundled data knows of", function()
+    local env = Unlearned()
+    local addon = env.addon
+    env.state()
+    local boots = Figures(env, BOOTS)
+    env.order(BOOTS)
+    _G.CraftLib = { GetRecipeCooldown = function(_, id) return id == 10482 and 342000 or nil end }
+    env.state()
+    T.check("it makes nothing, for a grey recipe and for a known one", env.plan(BOOTS).nodes[2].make == nil
+        and env.plan(10572).nodes[2].make == nil and Figures(env, BOOTS) ~= boots)
+    T.eq("the hide is bought: 4 leather, hide, silk", env.rows[BOOTS].C, 4 * 350 + 1250 + 500)
+    T.check("the saved book is left alone",
+        addon.db.global.profitBooks.leatherworking.recipes[10482].cooldown == nil)
+    local saved = addon.Profit.SavedRecipes("leatherworking")
+    T.eq("the same from the saved books", saved(10482).cooldown, true)
+    T.eq("a plan that makes it no longer fits", (addon.ProfitPlan.Fits(
+        addon.ProfitOrder:Get("leatherworking").picks[1].plan, saved(BOOTS), saved)), false)
+    local row, figures = env.rows[10482], Figures(env, 10482)
+    T.check("its own row stays, tagged", row ~= nil and row.tags.cooldown == true)
+
+    -- Learned, with the cooldown told by the game: the same row.
+    env.window.leatherworking[10482].learned = true
+    env.cooling[10482] = "recipe"
+    env.state()
+    T.check("as a learned cooldown recipe", env.rows[10482].tags.cooldown == true and Figures(env, 10482) == figures)
+
+    env = Unlearned()
+    _G.CraftLib = {}
+    env.state()
+    T.eq("a CraftLib that knows no cooldowns: as before", Figures(env, BOOTS), boots)
+    _G.CraftLib = nil
+end)
+
+T.section("not learned: what the head says is of the list, not of the order's extra rows", function()
+    local env = Unlearned()
+    local addon = env.addon
+    table.remove(env.data, 1)   -- the hide's maker takes no part
+    env.button(false)
+    addon.db.global.profitYourPrices = {}
+    addon.Client.AuctionHouseKey = function() return "eu-pvp Alliance" end
+    local function Head()
+        local s = env.state()
+        return Dump({ s.result.counts, s.head.yours, s.head.yoursCount, s.head.loading, s.head.todayCount,
+            s.head.marketCount, s.head.scan, s.head.book.learned })
+    end
+    addon.ProfitPrices:SetYours(SILK, 450)
+    local before = Head()
+    env.button(true)
+    env.state()
+    env.order(BOOTS)
+    T.eq("on: his price on the silk counts", env.st.head.yoursCount, 1)
+    env.button(false)
+    T.eq("off: the head reads as without the order", Head(), before)
+    T.check("off: the order's recipe is judged at his price", env.rows[BOOTS].orderOnly == true
+        and env.rows[BOOTS].C == 4 * 350 + 1250 + 450, env.rows[BOOTS].C)
+
+    -- Item data only the order's recipe needs: not said of the list, but waited for.
+    addon.db.global.profitItems = nil
+    env.facts[SILK] = false
+    T.eq("off: loading is not said", Head(), before)
+    T.check("off: it is waited for", env.st.waits[SILK] == true and addon.Profit:ItemArrived(SILK, true) == true)
+    env.facts[LEATHER] = false
+    addon.db.global.profitItems = nil
+    env.state()
+    T.eq("off: one the list needs as well is said", env.st.head.loading, 1)
+end)
+
+T.section("not learned: small things", function()
+    local env = Unlearned()
+    local addon = env.addon
+    for _, recipe in pairs(env.window.leatherworking) do recipe.learned = false end
+    env.state()
+    T.check("an empty list of learned recipes says nothing of any", next(env.rows) == nil and env.st.head.unlearned == nil)
+
+    env = Unlearned()
+    addon = env.addon
+    env.state()
+    env.data[2].source.certainty = nil
+    addon.ProfitPrices.Market = function() error("broken scan") end
+    local said = {}
+    addon.Debug = function(_, category, msg) said[#said + 1] = category .. ": " .. msg end
+    local read = addon.Profit.SavedRecipes("leatherworking")
+    read(BOOTS)
+    read(HOOD)
+    T.check("an error of a price addon is noted, once", #said == 1 and said[1]:find("^pricing: ") ~= nil
+        and said[1]:find("broken scan", 1, true) ~= nil, table.concat(said, "; "))
 end)
 
 T.finish()

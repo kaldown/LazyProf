@@ -152,12 +152,26 @@ local function OrderIds(profKey)
     return ids
 end
 
--- What ProfitUnlearned asks about a profession's recipes: `rule` for U.Resolve (without
--- `recipes`) and `ask` for U.Facts. order: OrderIds of the shown profession; stock() -> the
+-- The recipes of a book that share their name with another one of it, by id.
+local function SharedNames(recipes)
+    local first, shared = {}, {}
+    for id, recipe in pairs(recipes) do
+        local name = recipe.name
+        if name and first[name] then
+            shared[first[name]], shared[id] = true, true
+        elseif name then
+            first[name] = id
+        end
+    end
+    return shared
+end
+
+-- What ProfitUnlearned asks about a profession's recipes: `rule` for U.Resolve and `ask`
+-- for U.Facts. saved: all recipes of the book; order: OrderIds of the shown profession; stock() -> the
 -- units owned, by item. nil for a profession this character does not have. One whose
 -- learned recipes were never read on this character counts as switched off: it cannot be
 -- said of any of them that he has not learned it.
-local function Rule(profKey, learned, order, stock)
+local function Rule(profKey, saved, learned, order, stock)
     local Book, Prices = LazyProf.ProfitBook, LazyProf.ProfitPrices
     if not Book:Has(profKey) then return nil end
     local profile = LazyProf.db.profile
@@ -168,9 +182,18 @@ local function Rule(profKey, learned, order, stock)
         local info = Prices:Market(itemId)
         return info.kind == "market" and info or nil
     end
-    local function Offered(id) return LazyProf.TrainerMemory:Offers(profKey, id) end
+    -- Trainers name what they teach and no more. The memory knows the names of the bundled
+    -- recipes; the game's list can hold a second recipe of the name that those lack, and
+    -- then the offer may be for that one.
+    local shared
+    local function Offered(id)
+        if not LazyProf.TrainerMemory:Offers(profKey, id) then return false end
+        shared = shared or SharedNames(saved)
+        return not shared[id]
+    end
 
     local rule = {
+        recipes = saved,
         on = (profile.profit.unlearned and Book:KnowsLearned(profKey)) and true or false,
         learned = learned,
         data = BundledById(profKey),
@@ -213,9 +236,14 @@ local function Usable(id, saved, learned)
     return recipe
 end
 
--- The same for a recipe not learned that takes part. rule, ask: Rule's.
+-- The same for a recipe not learned that takes part. rule, ask: Rule's. The game is asked
+-- for cooldowns again only of learned recipes (ProfitBook:Capture), so here the bundled data
+-- counts as well: a reagent he could make once in four days is not to be counted as made.
 local function UsableToLearn(id, saved, proof, rule, ask)
     local recipe, facts = Usable(id, saved, true), nil
+    if not recipe.cooldown and LazyProf.Cooldowns:Own(id) then
+        recipe.cooldown, recipe.cooldownBy = true, "data"
+    end
     recipe.toLearn = { proof = proof, Facts = function()
         facts = facts or LazyProf.ProfitUnlearned.Facts(rule.data[id] or recipe, ask)
         return facts
@@ -231,10 +259,9 @@ local function AllRecipes(shown, stock)
     local recipes, counts, order = {}, nil, OrderIds(shown)
     for profKey, saved, learned in EachBook() do
         if learned then
-            local rule, ask = Rule(profKey, learned, order, function() return stock end)
+            local rule, ask = Rule(profKey, saved, learned, order, function() return stock end)
             local take, left = {}, nil
             if rule then
-                rule.recipes = saved
                 take, left = LazyProf.ProfitUnlearned.Resolve(rule)
                 if profKey == shown and rule.on then counts = left end
             end
@@ -281,7 +308,7 @@ function Profit.SavedRecipes(profKey)
     end
     for key, recipes, learned in EachBook() do
         if learned then
-            local rule, ask = Rule(key, learned, order, Stock)
+            local rule, ask = Rule(key, recipes, learned, order, Stock)
             known[#known + 1] = { recipes = recipes, learned = learned, rule = rule, ask = ask }
         end
     end
@@ -293,6 +320,7 @@ function Profit.SavedRecipes(profKey)
                 rule.recipes = { [id] = saved }
                 local ok, take = pcall(LazyProf.ProfitUnlearned.Resolve, rule)
                 if not ok then
+                    LazyProf:Debug("pricing", "profit: recipes not learned could not be looked at: " .. tostring(take))
                     -- This answers while a window is drawn, also when a price addon raises
                     -- errors: switched off the rule asks nobody, and the order keeps its recipes.
                     rule.on = false
@@ -315,17 +343,23 @@ function Profit.SavedRecipes(profKey)
     end
 end
 
--- The recipes of a book to judge, by id, and those of them he has learned.
+-- The recipes of a book to judge, by id, those of them he has learned, and the set of
+-- those that are there for the shopping order alone.
 local function JudgedIds(book, recipes)
-    local ids, learned = {}, {}
+    local ids, learned, orderOnly = {}, {}, {}
     for id in pairs(book.recipes) do
         if recipes[id].learned then ids[#ids + 1] = id end
     end
     table.sort(ids)
     for _, id in ipairs(ids) do
-        if not recipes[id].toLearn then learned[#learned + 1] = id end
+        local toLearn = recipes[id].toLearn
+        if not toLearn then
+            learned[#learned + 1] = id
+        elseif toLearn.proof == "order" then
+            orderOnly[id] = true
+        end
     end
-    return ids, learned
+    return ids, learned, orderOnly
 end
 
 -- Facts of an item, asked once a run: the answer cannot change halfway.
@@ -463,6 +497,9 @@ Profit.NameReader = NameReader
 -- learned recipes alone: what he has not learned changes no mark on what he has.
 -- head.yours: the items the judgement asked a price for and got the player's own,
 -- also deep in what another profession makes (each can hide a recipe).
+-- result.counts, head.yours, yoursCount and loading speak of the list, so they leave out
+-- what only `orderOnly` rows asked for. Its item data is waited for all the same (the
+-- tab's state takes every loading item), and an own price counts in the order's sums.
 function Profit.Judgement(profKey, book, how, opts)
     local Prices, Items, Constants = LazyProf.ProfitPrices, LazyProf.ProfitItems, LazyProf.Constants
     Prices:BeginRun()
@@ -470,10 +507,13 @@ function Profit.Judgement(profKey, book, how, opts)
 
     local stock, breakdown, stockMeta = LazyProf.Inventory:ScanAll()
     local recipes, unlearned = AllRecipes(profKey, stock)
-    local judge, learned = JudgedIds(book, recipes)
+    local judge, learned, orderOnly = JudgedIds(book, recipes)
     local facts, met = FactsReader()
     local yours, isYours = {}, {}
-    local result = LazyProf.ProfitEngine.Judge({
+    local loading, isLoading = 0, {}
+    local ctx
+    local function ForList() return not orderOnly[ctx.judging] end
+    ctx = {
         mode = opts.mode,
         minLeave = opts.minLeave,
         crafts = opts.crafts,
@@ -483,22 +523,26 @@ function Profit.Judgement(profKey, book, how, opts)
         judge = judge,
         price = function(itemId)
             local info = Prices:Lookup(itemId)
-            if info.yours and not isYours[itemId] then
+            if info.yours and not isYours[itemId] and ForList() then
                 isYours[itemId] = true
                 yours[#yours + 1] = itemId
             end
             return info
         end,
         market = function(itemId) return Prices:Market(itemId) end,
-        facts = facts,
+        facts = function(itemId)
+            local item = facts(itemId)
+            if not item and not isLoading[itemId] and ForList() then
+                isLoading[itemId] = true
+                loading = loading + 1
+            end
+            return item
+        end,
         bound = Items.Bound,
         stock = stock,
-    })
-
-    for _, row in ipairs(result.rows) do
-        local toLearn = row.recipe.toLearn
-        if toLearn and toLearn.proof == "order" then row.orderOnly = true end
-    end
+        orderOnly = orderOnly,
+    }
+    local result = LazyProf.ProfitEngine.Judge(ctx)
 
     table.sort(yours)
     local reagentIds = ReagentIds(learned, recipes)
@@ -527,7 +571,7 @@ function Profit.Judgement(profKey, book, how, opts)
         yours = yours,
         scan = { time = Prices:ScanTime(), age = age, now = LazyProf.Client:Now(), tsm = tsm },
         bagsOnly = (stockMeta or {}).bagsOnly,
-        loading = Items:LoadingCount(),
+        loading = loading,
         cooldownCalls = book.cooldownCalls,
         names = names,
         nameless = nameless,
@@ -591,7 +635,8 @@ end
 -- An "ok" state is kept while its key holds (see InputsKey) and no Invalidate
 -- came. Callers: ProfitPrices:SetYours, ProfitBook's cooldown notes, the
 -- merchant record of this character's vendor prices (VendorMemory:Record, through
--- LazyProf:ProfitInputChanged) and the Profit tab block of Core/Init.lua
+-- LazyProf:ProfitInputChanged), a trainer visit that told something new
+-- (TrainerMemory:Capture, the same way) and the Profit tab block of Core/Init.lua
 -- (auction house shown and closed, bag changes, Recalculate; item data through
 -- Profit:ItemArrived below).
 --
