@@ -541,9 +541,14 @@ counts them all the same.
   cost and the profit, never a max price or `at max prices`.
 - A reagent two recipes share shows the lower of their max prices; hover it for the recipe that
   sets it.
+- `Update max prices` under a recipe takes the max prices that fit the prices known now and your
+  `Min profit` of now. Hover it for each new max price beside the old one. It fetches no prices, keeps
+  the number, `Buy` / `Make` and the way the recipe is sold, and shows only when something would
+  change and the recipe still leaves your `Min profit`. With another recipe in the order that has a
+  lower max price for the same reagent, the total goes on showing the lower one.
 - Back on the Profit tab the button of such a recipe reads `In Shopping`, `Set to N` after you
-  changed the number, or `Update max prices` when the recipe or your `Min profit` no longer match
-  what was saved.
+  changed the number, or `Sell at auction` / `Sell to a vendor` when the tab sells the other way than
+  the recipe was added with; that changes the way it is sold and takes new max prices with it.
 - A recipe you have not learned keeps its grey name in the order, with `Learn first: ...` under
   `Each:`; a maker you have not learned gets `Learn first: <maker>, ...`, but only when crafts of it
   are left to do after your stock. That line tells the cheapest way with a known price, the one the
@@ -560,12 +565,12 @@ counts them all the same.
 | Text | Meaning |
 |------|---------|
 | `only N crafts: <reagent> cannot be bought` | The recipe needs a reagent that cannot be bought and your stock covers N crafts. Above N no sum is shown. |
-| `recipe changed: update max prices` (Profit tab), `recipe changed: update it on the Profit tab, or remove it` (order) | The game's recipe no longer matches the saved one (a patch, or a reagent's own recipe now has a cooldown). The order shows no sum, and the merchant panel buys nothing for it, until you update. |
-| `open <Profession> once to check ...` | A reagent is made with another profession whose recipe list was not read since a game update. Open that profession's window once; the sums come back with the same max prices. Until then both tabs show the saved max prices and no sum, and `Update max prices` cannot be pressed. |
+| `recipe changed: update it in Shopping` (Profit tab), `recipe changed: update max prices` (order), or `recipe changed` and why there are no new max prices to take | The game's recipe no longer matches the saved one (a patch, or a reagent's own recipe now has a cooldown). The order shows no sum, and the merchant panel buys nothing for it, until you update. |
+| `open <Profession> once to check ...` | A reagent is made with another profession whose recipe list was not read since a game update. Open that profession's window once; the sums come back with the same max prices. Until then both tabs show the saved max prices and no sum, and there is no `Update max prices`. |
 | `no price`, `no auction price`, `no price for <reagent>` | Nobody charges a price LazyProf knows: scan the auction house or type a price of your own. |
 | `too old` | The listing is older than LazyProf counts; its date stands small under the price. |
 | `prices disagree` | Two price sources are far apart for the crafted item (Auction only). |
-| `under Min profit at today's prices` | A recipe in your order that would not leave `Min profit` if you bought at the prices of now. Its max prices stay as added, and `Update max prices` cannot be pressed. |
+| `under Min profit at today's prices` | A recipe in your order that would not leave `Min profit` if you bought at the prices of now. Its max prices stay as added, and there is no `Update max prices` in Shopping. |
 
 **Figures that change by themselves:** the tab judges again when your bags change, when
 Auctionator has new prices (also while the auction house is open; TSM's count when it closes),

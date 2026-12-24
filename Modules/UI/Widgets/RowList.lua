@@ -161,7 +161,8 @@
 --   (white lines under that, each wrapping; row.learn[i]), sub (an orange line, the last; the row grows
 --   with it), stepper = { value, step, onChange } (row.stepper, a
 --   Widgets.CreateStepper), action = { text, onClick } (a text button at the
---   right end, row.action), recipeId (whose number it is: a row reused for
+--   right end, row.action), update = { text, tooltip, onClick } (a text button on a
+--   line of its own under everything else, row.update), recipeId (whose number it is: a row reused for
 --   another recipe starts its stepper afresh). A cut name is in the tooltip,
 --   as on "entry". A render takes the
 --   keyboard from the stepper's box: a caller that draws again while the
@@ -321,6 +322,7 @@ local PICKED_SUB_TOP = 21      -- the second line's top
 local PICKED_SUB_LINE = 12
 local PICKED_BOTTOM = 4
 local PICKED_STEPPER_GAP = 8   -- left of the stepper
+local PICKED_UPDATE_GAP = 2    -- above the text button under the lines
 local TAG_GOLD = { 1, 0.82, 0 }
 local TAG_DARK = { 0.10, 0.08, 0.03 }
 local TAG_GREY = { 0.7, 0.7, 0.7 }
@@ -1725,6 +1727,32 @@ local function ApplyLossHover(row, desc)
     hover:Show()
 end
 
+-- The text button under the lines of an order's recipe, made when one is first needed.
+-- Returns where the row's content ends.
+local function ApplyUpdate(row, spec, x, top)
+    local button = row.update
+    if not spec then
+        if button then button:Hide() end
+        return top
+    end
+    if not button then
+        button = Widgets.CreateTextButton(row)
+        button:HookScript("OnLeave", function() GameTooltip:Hide() end)
+        button:HookScript("OnEnter", function(self) ShowTooltip(self, { tooltip = self.tooltip }) end)
+        row.update = button
+    end
+    button.tooltip = spec.tooltip
+    button:Set(spec.text, nil)
+    button:ClearAllPoints()
+    button:SetPoint("TOPLEFT", row, "TOPLEFT", x, -(top + PICKED_UPDATE_GAP))
+    button:SetScript("OnClick", function()
+        GameTooltip:Hide()
+        if spec.onClick then spec.onClick() end
+    end)
+    button:Show()
+    return top + PICKED_UPDATE_GAP + button:GetHeight()
+end
+
 KINDS.picked = {
     build = function(content)
         local row = CreateFrame("Button", nil, content)
@@ -1837,6 +1865,7 @@ KINDS.picked = {
             Under(row.learn[i], learn[i] and learn[i].text, { 1, 1, 1 }, Room())
         end
         Under(row.sub, desc.sub, ORANGE, Room())
+        top = ApplyUpdate(row, desc.update, x, top)
         if top == PICKED_SUB_TOP then return height end
         return math.max(height, top + PICKED_BOTTOM)
     end,

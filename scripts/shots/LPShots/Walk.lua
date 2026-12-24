@@ -301,6 +301,7 @@ local function RowLine(index, row)
     if kind == "picked" and desc.toggle == "closed" then line = line .. "  (folded)" end
     if kind == "entry" and desc.selected then line = line .. "  (chosen)" end
     if kind == "picked" and desc.action then line = line .. "  [" .. Plain(desc.action.text) .. "]" end
+    if kind == "picked" and desc.update then line = line .. "  [" .. Plain(desc.update.text) .. "]" end
     if kind == "cols" and TABLES[desc.layout] and (desc.indent or 0) > 0 then
         line = line .. "  (indent " .. desc.indent .. ")"
     end

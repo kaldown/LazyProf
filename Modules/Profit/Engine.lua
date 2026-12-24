@@ -866,6 +866,21 @@ function E.Regroup(row, minLeave)
     return copy
 end
 
+-- The row as if its craft were sold the other way (mode "vendor" | "auction"), whatever the
+-- mode it was judged in: what it sells for, leaves, its group and `Z_b`; so also a plan built
+-- from it (ProfitPlan). nil for a row without figures or without that sale. Not worked out
+-- again: the pay-at-most figures of its reagents, `room` and `above`.
+function E.SoldAs(row, mode)
+    if row.group == "unjudged" then return nil end
+    local S = row.vendorS
+    if mode == "auction" then S = row.auction and row.auction.S end
+    if not S or S <= 0 then return nil end
+    if S == row.S then return row end
+    local sold = setmetatable({ S = S, S_b = row.batch * S, leaves = S - row.C }, { __index = row })
+    sold.group = GroupOf(sold, row.Z_b / row.batch)
+    return sold
+end
+
 function E.Judge(ctx)
     local rows = {}
     for _, id in ipairs(ctx.judge) do rows[#rows + 1] = E.JudgeOne(id, ctx) end

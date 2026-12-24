@@ -48,7 +48,8 @@ local function Drawn(order, overrides, over, state)
         icon = function(itemId) return "icon" .. itemId end, recipeOf = function(id) return world.recipes[id] end,
         onCount = function(id, n) clicks[#clicks + 1] = "count " .. id .. " " .. n end,
         onRemove = function(id) clicks[#clicks + 1] = "remove " .. id end,
-        onWay = function(itemId, way) clicks[#clicks + 1] = itemId .. " " .. way end }
+        onWay = function(itemId, way) clicks[#clicks + 1] = itemId .. " " .. way end,
+        onUpdate = function(id, plan, mode) clicks[#clicks + 1] = { id = id, plan = plan, mode = mode } end }
     for key, value in pairs(over or {}) do ctx[key] = value end
     return OV.Build(order, state or judged, ctx), clicks, ctx
 end
@@ -473,7 +474,7 @@ T.section("recipes that cannot be costed", function()
     local vest = World.recipe(VEST, 8211, 1, { { 4304, 14 }, { 8153, 2 }, { HIDE, 1 } }, { name = "Wild Leather Vest" })
     data = Drawn(Both(), { recipes = { vest } })
     T.eq("changed: its row says what to do", PickText(data.picks),
-        "Wild Leather Leggings x50; Wild Leather Vest x20 !recipe changed: update it on the Profit tab, or remove it")
+        "Wild Leather Leggings x50; Wild Leather Vest x20 !recipe changed: update max prices")
     T.eq("changed: no sum", BoxText(data.cost), NO_SUM)
     T.eq("changed: counts and max prices of the plan saved", Lines(data.total.rows), PICTURE)
 
@@ -481,8 +482,8 @@ T.section("recipes that cannot be costed", function()
     local hide = World.recipe(10482, HIDE, 1, { { 8171, 3 }, { 8150, 1 } }, { name = "Cured Thick Hide" })
     data = Drawn(Both(), { recipes = { hide } })
     T.eq("maker changed: every recipe with it", PickText(data.picks),
-        "Wild Leather Leggings x50 !recipe changed: update it on the Profit tab, or remove it; "
-        .. "Wild Leather Vest x20 !recipe changed: update it on the Profit tab, or remove it")
+        "Wild Leather Leggings x50 !recipe changed: update max prices; "
+        .. "Wild Leather Vest x20 !recipe changed: update max prices")
     T.eq("maker changed: no sum", BoxText(data.cost), NO_SUM)
     T.eq("maker changed: counts and max prices of the plans saved", Column(data.total.rows, 3) .. "; " .. Column(data.total.rows, 5),
         COUNTS .. "; " .. MAXES)
@@ -491,8 +492,8 @@ T.section("recipes that cannot be costed", function()
     hide = World.recipe(10482, HIDE, 1, { { 8171, 1 }, { 8150, 1 } }, { name = "Cured Thick Hide", cooldown = true })
     data = Drawn(Both(), { recipes = { hide }, prices = { [HIDE] = false } })
     T.eq("maker on a cooldown: every recipe with it", PickText(data.picks),
-        "Wild Leather Leggings x50 !recipe changed: update it on the Profit tab, or remove it; "
-        .. "Wild Leather Vest x20 !recipe changed: update it on the Profit tab, or remove it")
+        "Wild Leather Leggings x50 !recipe changed; no price for Cured Thick Hide; "
+        .. "Wild Leather Vest x20 !recipe changed; no price for Cured Thick Hide")
     T.eq("maker on a cooldown: no sum", BoxText(data.cost), NO_SUM)
     T.eq("maker on a cooldown: counts and max prices of the plans saved", Column(data.total.rows, 3) .. "; "
         .. Column(data.total.rows, 5), COUNTS .. "; " .. MAXES)
@@ -1147,6 +1148,155 @@ end)
 
 -- Orders of two recipes over random goods, seen at other prices and with other stock than
 -- they were made with: a sum is there or a recipe says why not, and no max moves.
+-- "Thick Leather: 4s 80c (was 5s 4c); ..." of the hover, without its first and last line.
+local function NewMaxes(update)
+    local out = {}
+    for i = 2, #update.tooltip - 1 do out[#out + 1] = update.tooltip[i].text end
+    return table.concat(out, "; ")
+end
+
+T.section("new max prices to take", function()
+    local order = Both()
+    local data = Drawn(order)
+    T.check("nothing would change: no button", data.picks[1].update == nil and data.picks[2].update == nil)
+
+    -- Min profit of 15s instead of 10s: worked out by the plan of now
+    local clicks
+    data, clicks = Drawn(order, { minLeave = 1500 })
+    local update = data.picks[1].update
+    T.eq("Min profit changed: a button", update.text, "Update max prices")
+    T.eq("... the hover says for what", update.tooltip[1].text,
+        "Max prices of this recipe at the prices known now and your Min profit of 15s:")
+    local _, rows = World.state({ minLeave = 1500 })
+    local plan = P.Build(rows[LEGGINGS], World.STOCK)
+    local now = P.Maxes({ { plan = plan, ways = { [HIDE] = "make" } } })
+    local was = P.Maxes({ { plan = order.picks[1].plan, ways = { [HIDE] = "make" } } })
+    local Money, want = LazyProf.ProfitReport.Money, {}
+    for _, id in ipairs({ 4304, 8153, 8171, 8150 }) do
+        T.check("fixture: another max " .. id, now[id].max < was[id].max)
+        want[#want + 1] = World.NAMES[id] .. ": " .. Money(now[id].max) .. " (was " .. Money(was[id].max) .. ")"
+    end
+    T.eq("... each material that changes, new and old", NewMaxes(update), table.concat(want, "; "))
+    T.eq("... and that nothing is scanned", update.tooltip[#update.tooltip].text, "It does not fetch new prices.")
+    T.eq("the max prices drawn are still the saved ones", Column(data.total.rows, 5), MAXES)
+    update.onClick()
+    T.check("a click hands the plan of now and the way it is sold over", clicks[1].id == LEGGINGS
+        and clicks[1].mode == "vendor" and P.Same(clicks[1].plan, plan))
+    order.picks[1].plan = clicks[1].plan
+    data = Drawn(order, { minLeave = 1500 })
+    T.check("taken: gone here, still there on the other recipe", data.picks[1].update == nil and data.picks[2].update ~= nil)
+
+    -- only what the ways in use show counts
+    order = Both()
+    data = Drawn(order, { prices = { [HIDE] = World.market(1400) } })
+    local shown = data.picks[1].update and NewMaxes(data.picks[1].update) or ""
+    T.check("a price of the way not in use moves no max shown", not shown:find("Cured Thick Hide", 1, true), shown)
+
+    T.eq("under Min profit: no new ones", Drawn(Both(), { prices = { [4304] = World.market(900) } }).picks[1].update, nil)
+    T.eq("a price missing: none", Drawn(Both(), { prices = { [8153] = false } }).picks[1].update, nil)
+    T.eq("no judgement: none", Drawn(Both(), nil, nil, { kind = "noBook" }).picks[1].update, nil)
+end)
+
+T.section("new max prices follow the way the recipe is sold in the order", function()
+    -- the leggings listed at 2g: at auction they leave more, so their max prices are higher
+    local world = { sales = { [8212] = World.market(20000) } }
+    local _, rows = World.state({ mode = "auction", sales = world.sales })
+    local order = OrderOf(rows, { [HIDE] = "make" }, { LEGGINGS, 50, "auction" })
+    T.eq("added at auction, the tab sells to a vendor: nothing to take", Drawn(order, world).picks[1].update, nil)
+    T.eq("... nor with the tab at auction", Drawn(order, { sales = world.sales, mode = "auction" }).picks[1].update, nil)
+    local _, vendorRows = World.state(world)
+    local vendor = OrderOf(vendorRows, { [HIDE] = "make" }, { LEGGINGS, 50 })
+    T.eq("added for a vendor, the tab at auction: nothing to take",
+        Drawn(vendor, { sales = world.sales, mode = "auction" }).picks[1].update, nil)
+
+    -- a dearer leather: the vendor's price leaves nothing, the listing does
+    local dear = { sales = world.sales, prices = { [4304] = World.market(700) } }
+    T.eq("fixture: for a vendor there are none", Drawn(vendor, dear).picks[1].update, nil)
+    local data, clicks = Drawn(order, dear)
+    T.check("at auction there are, whatever the tab shows", data.picks[1].update ~= nil)
+    data.picks[1].update.onClick()
+    local _, now = World.state({ sales = world.sales, prices = dear.prices, mode = "auction" })
+    T.check("... those of the auction sale, and it stays one", clicks[1].mode == "auction"
+        and P.Same(clicks[1].plan, P.Build(now[LEGGINGS], World.STOCK)))
+end)
+
+T.section("new max prices of a recipe the game changed", function()
+    local vest = World.recipe(VEST, 8211, 1, { { 4304, 14 }, { 8153, 2 }, { HIDE, 1 } }, { name = "Wild Leather Vest" })
+    local order = Both()
+    local data, clicks = Drawn(order, { recipes = { vest } })
+    T.eq("changed: what to do, and the button for it", data.picks[2].sub .. " / " .. data.picks[2].update.text,
+        "recipe changed: update max prices / Update max prices")
+    T.eq("the other one has nothing to take", data.picks[1].update, nil)
+    data.picks[2].update.onClick()
+    order.picks[2].plan = clicks[1].plan
+    data = Drawn(order, { recipes = { vest } })
+    T.check("taken: the line and the button go, the sums are back", data.picks[2].sub == nil
+        and data.picks[2].update == nil and data.cost.boxes[1].amount ~= "-")
+
+    data = Drawn(Both(), { recipes = { vest }, prices = { [4304] = World.market(900) } })
+    T.eq("changed and under Min profit: says why there is no button", data.picks[2].sub .. " / " .. tostring(data.picks[2].update),
+        "recipe changed, and under your Min profit now / nil")
+    data = Drawn(Both(), { recipes = { vest }, prices = { [8153] = false } })
+    T.eq("changed and a price missing", data.picks[2].sub .. " / " .. tostring(data.picks[2].update),
+        "recipe changed; no price for Wildvine / nil")
+end)
+
+T.section("random worlds: new max prices", function()
+    math.randomseed(20261224)
+    local E, offered, other = World.engine, 0, 0
+    local wrongSale, wrongPlan, stays, tooLow = 0, 0, 0, 0
+    local modes, choice = { "vendor", "auction" }, { "buy", "make" }
+    for _ = 1, 400 do
+        local prices, sales = {}, {}
+        for _, id in ipairs({ 4304, 8153, 8171, 8150, HIDE }) do
+            if math.random(12) > 1 then prices[id] = World.market(math.random(20, 1500), math.random(0, 3)) end
+        end
+        for _, id in ipairs({ 8211, 8212 }) do
+            sales[id] = math.random(4) > 1 and World.market(math.random(3000, 30000), math.random(0, 3)) or false
+        end
+        local world = { prices = prices, sales = sales, minLeave = math.random(0, 3) * 500 }
+        local judged = {}
+        for _, mode in ipairs(modes) do
+            local _, rows = World.state({ prices = prices, sales = sales, minLeave = world.minLeave, mode = mode })
+            judged[mode] = rows
+        end
+        for _, id in ipairs({ LEGGINGS, VEST }) do
+            for i, mode in ipairs(modes) do
+                local want, sold = judged[mode][id], E.SoldAs(judged[modes[3 - i]][id], mode)
+                if sold then
+                    other = other + 1
+                    if sold.S ~= want.S or sold.leaves ~= want.leaves or sold.group ~= want.group then wrongSale = wrongSale + 1 end
+                    if not P.Same(P.Build(sold, World.STOCK), P.Build(want, World.STOCK)) then wrongPlan = wrongPlan + 1 end
+                end
+            end
+        end
+        local order = Both()
+        order.picks[1].mode, order.picks[2].mode = modes[math.random(2)], modes[math.random(2)]
+        order.ways[HIDE], world.mode = choice[math.random(2)], modes[math.random(2)]
+        local data, clicks = Drawn(order, world)
+        for i, row in ipairs(data.picks) do
+            if row.update then
+                offered = offered + 1
+                row.update.onClick()
+                local plan = clicks[#clicks].plan
+                order.picks[i].plan = plan
+                -- whole batches, every auction-priced unit bought at its new max price
+                local pick, sold = order.picks[i], judged[order.picks[i].mode][order.picks[i].id]
+                local alone = { plan = plan, n = P.Batch(plan, order.ways), ways = order.ways,
+                    sale = { S = sold.S, vendorS = sold.vendorS } }
+                local sum = P.Sum({ alone }, nil, nil, World.priceOf(World.ctx({ prices = prices, mode = pick.mode })))
+                if sum.atMax and sum.atMax < alone.n * world.minLeave then tooLow = tooLow + 1 end
+            end
+        end
+        for _, row in ipairs(Drawn(order, world).picks) do if row.update then stays = stays + 1 end end
+    end
+    T.eq("sold the other way: the figures of a judgement in that mode", wrongSale, 0)
+    T.eq("... and the same max prices", wrongPlan, 0)
+    T.eq("a button pressed is gone", stays, 0)
+    T.eq("at the new max prices a craft leaves Min profit", tooLow, 0)
+    T.check("enough of both was tried", offered > 100 and other > 300, offered .. " " .. other)
+end)
+
 T.section("random orders", function()
     local seed = 11
     local function Random(from, to)

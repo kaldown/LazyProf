@@ -4,6 +4,11 @@ All notable changes to LazyProf will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- "Update max prices" is in Shopping now, under the recipe it is for, and shows only when it would change something. Hover it to see the new max prices beside the old ones.
+- On the Profit tab, the button of a recipe in the order says "Sell at auction" or "Sell to a vendor" when the tab sells the other way than the order.
+
 ## [0.18.0] - 2026-12-24
 
 ### Added

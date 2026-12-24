@@ -1050,13 +1050,18 @@ T.section("panel: the button", function()
     local _, rows = World.state()
     local both = { [HIDE] = "make" }
     local function Order50(mode, plan) return OrderOf(both, { rows[LEGGINGS], 50, mode, plan }) end
+    local panel
     T.eq("button: in the order", ButtonText(PanelOf(nil, LEGGINGS, { order = Order50() })), "In Shopping off nil")
     T.eq("button: another number", ButtonText(PanelOf(nil, LEGGINGS, { n = 30, order = Order50() })), "Set to 30 on count")
-    T.eq("button: sold elsewhere when added", ButtonText(PanelOf(nil, LEGGINGS, { order = Order50("auction") })),
-        "Update max prices on update")
+    panel = PanelOf(nil, LEGGINGS, { order = Order50("auction") })
+    T.eq("button: sold elsewhere when added", ButtonText(panel), "Sell to a vendor on update")
+    T.eq("... its hover", TipText(panel.button.tooltip),
+        "In Shopping this recipe counts as sold at auction. Press to count it as sold to a vendor, with new max prices.")
+    panel = PanelOf({ mode = "auction", sales = { [8212] = World.market(20000) } }, LEGGINGS, { order = Order50() })
+    T.eq("button: ... the other way round", ButtonText(panel), "Sell at auction on update")
     local dearer = { prices = { [4304] = World.market(400) } }
-    local panel = PanelOf(dearer, LEGGINGS, { order = Order50() })
-    T.eq("button: new prices", ButtonText(panel), "Update max prices on update")
+    panel = PanelOf(dearer, LEGGINGS, { order = Order50() })
+    T.eq("button: new prices are taken in Shopping", ButtonText(panel), "In Shopping off nil")
     T.check("button: the order's max stands still, the plan of now goes along", panel.rows[1].cols[4] == "5s 4c"
         and panel.rows[1].cols[3] == "4s" and panel.plan.nodes[1].max ~= 504, panel.rows[1].cols[4])
     T.eq("button: the number goes first", ButtonText(PanelOf(dearer, LEGGINGS, { n = 30, order = Order50() })), "Set to 30 on count")
@@ -1067,7 +1072,7 @@ T.section("panel: the button", function()
         "Add 50 to Shopping off add")
     panel = PanelOf({ prices = { [4304] = World.market(900) } }, LEGGINGS, { order = Order50() })
     T.eq("button: nor its max prices taken anew", ButtonText(panel) .. ", " .. panel.note .. ", " .. panel.rows[1].cols[4],
-        "Update max prices off update, under Min profit at today's prices, 5s 4c")
+        "In Shopping off nil, under Min profit at today's prices, 5s 4c")
     T.eq("button: a price missing", ButtonText(PanelOf({ prices = { [8153] = false } }, LEGGINGS)), "Add 50 to Shopping off add")
 
     -- the game's recipe is another one now
@@ -1075,12 +1080,12 @@ T.section("panel: the button", function()
     old.nodes[1].n, old.nodes[1].max = 18, 111
     panel = PanelOf(nil, LEGGINGS, { order = Order50(nil, old) })
     T.eq("button: a changed recipe", ButtonText(panel) .. ", " .. tostring(panel.note),
-        "Update max prices on update, recipe changed: update max prices")
+        "In Shopping off nil, recipe changed: update it in Shopping")
     T.eq("button: a changed recipe shows the plan of now", TableText(panel.rows), MADE_TABLE)
     panel = PanelOf({ prices = { [8153] = false } }, LEGGINGS, { order = Order50(nil, old) })
-    T.eq("button: changed, and a price missing", ButtonText(panel), "Update max prices off update")
+    T.eq("button: changed, and a price missing", ButtonText(panel), "In Shopping off nil")
     T.eq("... the price first: without it nothing can be updated", panel.note .. "; " .. panel.tooltip[3][1],
-        "no price for Wildvine; recipe changed: update max prices")
+        "no price for Wildvine; recipe changed: update it in Shopping")
 end)
 
 T.section("panel: the recipe of a made reagent changed", function()
@@ -1090,7 +1095,7 @@ T.section("panel: the recipe of a made reagent changed", function()
     local state, now, ctx = World.state({ recipes = { hide }, prices = { [HIDE] = World.market(3000) } })
     local panel = V.Panel(state, now[LEGGINGS], PanelUi(ctx, { order = order, recipeOf = V.RecipeReader(state) }))
     T.eq("maker changed: the button and the note", ButtonText(panel) .. ", " .. tostring(panel.note),
-        "Update max prices on update, recipe changed: update max prices")
+        "In Shopping off nil, recipe changed: update it in Shopping")
     T.eq("maker changed: the plan of now", RowOf(panel.rows, "Thick Hide").cols[2], "300")
     order.picks[1].plan = panel.plan
     panel = V.Panel(state, now[LEGGINGS], PanelUi(ctx, { order = order, recipeOf = V.RecipeReader(state) }))
@@ -1101,7 +1106,7 @@ T.section("panel: the recipe of a made reagent changed", function()
     state, now, ctx = World.state({ recipes = { hide }, prices = { [HIDE] = World.market(3000) } })
     panel = V.Panel(state, now[LEGGINGS], PanelUi(ctx, { order = order, recipeOf = V.RecipeReader(state) }))
     T.eq("maker on a cooldown, under Min profit without it: the button and the note",
-        ButtonText(panel) .. ", " .. tostring(panel.note), "Update max prices off update, recipe changed")
+        ButtonText(panel) .. ", " .. tostring(panel.note), "In Shopping off nil, recipe changed")
     T.eq("maker on a cooldown: the plan of now", RowOf(panel.rows, "Cured Thick Hide").cols[2], "100")
 
     -- the maker's book cannot be read now
@@ -1113,7 +1118,7 @@ T.section("panel: the recipe of a made reagent changed", function()
         return known(id)
     end }))
     T.eq("maker not read: the button and the note", ButtonText(panel) .. ", " .. tostring(panel.note),
-        "Update max prices off nil, open Tailoring once to check max prices")
+        "In Shopping off nil, open Tailoring once to check max prices")
     for _, line in ipairs(panel.tooltip) do
         T.check("maker not read: nothing called a change", not line[1]:find("changed", 1, true), line[1])
     end
@@ -1127,7 +1132,7 @@ T.section("panel: the recipe of a made reagent changed", function()
         return known(id)
     end }))
     T.eq("maker not read, recipe changed: the button and the note", ButtonText(panel) .. ", " .. tostring(panel.note),
-        "Update max prices on update, recipe changed: update max prices")
+        "In Shopping off nil, recipe changed: update it in Shopping")
 
     local asked = { kind = "ok", result = { recipes = {} }, unread = function(id) return id == 5 and "Mining" or nil end }
     local found, owner = V.RecipeReader(asked)(5)

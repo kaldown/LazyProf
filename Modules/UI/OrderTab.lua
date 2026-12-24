@@ -32,6 +32,7 @@
 --   OnView(window, view)               "leveling" | "order"
 --   OnCount(window, id, n)             every valid number typed is the order's at once
 --   OnRemove(window, id), OnFold(window, id)
+--   OnUpdate(window, id, plan, mode)   the recipe's max prices are those of `plan` from now on
 --   OnWay(window, itemId, way, id)     for recipe id alone; the total follows
 --   OnPrice(window, itemId, desc), CommitPrice(window, itemId, text)
 local ADDON_NAME, LazyProf = ...
@@ -127,6 +128,7 @@ local function Context(self, window, profKey, state)
         priceOf = LazyProf.ProfitTab.PriceReader(), houseKey = Prices:HouseKey(), icon = Icon,
         onCount = function(id, n) self:OnCount(window, id, n) end,
         onRemove = function(id) self:OnRemove(window, id) end,
+        onUpdate = function(id, plan, mode) self:OnUpdate(window, id, plan, mode) end,
         onWay = function(itemId, way, id) self:OnWay(window, itemId, way, id) end,
         onPrice = function(itemId, desc) self:OnPrice(window, itemId, desc) end,
     }
@@ -331,6 +333,13 @@ end
 function OrderTab:OnRemove(window, id)
     DropPriceError(window)
     Order():Remove(window.orderUiKey, id)
+    Redraw(window)
+    window:OrderChanged()
+end
+
+function OrderTab:OnUpdate(window, id, plan, mode)
+    DropPriceError(window)
+    Order():Update(window.orderUiKey, id, plan, mode)
     Redraw(window)
     window:OrderChanged()
 end

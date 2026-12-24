@@ -2412,6 +2412,34 @@ T.section("fitted columns", function()
     end
 end)
 
+T.section("a picked row with new max prices to take", function()
+    local ui, _, list = loadRows()
+    local pressed, folded = 0, 0
+    local function desc(update)
+        return { kind = "picked", text = "Vest", itemId = 8211, info = "Each: cost 73s", sub = "recipe changed",
+            toggle = "open", onClick = function() folded = folded + 1 end, update = update,
+            action = { text = "Remove", onClick = function() end } }
+    end
+    list:Render({ desc() })
+    local row = list.rows[1]
+    local height = row.height
+    T.check("without: nothing made for it", not row.update)
+    list:Render({ desc({ text = "Update max prices", tooltip = { { text = "Why." } },
+        onClick = function() pressed = pressed + 1 end }) })
+    local button = row.update
+    T.check("a text button of its own, Remove untouched", button.shown and button.label.text == "Update max prices"
+        and row.action.shown and row.action.label.text == "Remove")
+    T.check("the last line, at the left of the others", -button.points[1][5] >= -row.sub.points[1][5] + row.sub:GetStringHeight()
+        and button.points[1][4] == row.sub.points[1][4], button.points[1][5])
+    T.check("the row grows by it", row.height >= height + button:GetHeight() and row.height <= height + button:GetHeight() + 6, row.height)
+    ui.fire(button, "OnEnter")
+    T.eq("its own hover", ui.tooltip:Text(), "Why.")
+    ui.fire(button, "OnClick", "LeftButton")
+    T.eq("a click is the button's, it folds nothing", pressed .. " " .. folded, "1 0")
+    list:Render({ desc() })
+    T.check("reused without: gone", not button.shown and row.height == height, row.height)
+end)
+
 T.section("column titles: natural widths", function()
     local _, W = loadRows()
     local titles = W.CreateColumnTitles(CreateFrame("Frame", nil, UIParent), function() end)

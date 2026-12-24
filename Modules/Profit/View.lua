@@ -160,7 +160,8 @@
 --       learned, led by its name | nil without any, tooltip, note (first of the notes | nil), n, step,
 --       mode, inOrder, cost, titles, titlesSorted, rows, sum,
 --       button = { text, enabled, action = "add" | "count" | "update" | nil,
---                  tooltip = lines | nil },
+--                  tooltip = lines | nil }; "update": sold the way this tab sells from now
+--                  on (new max prices alone are taken in the order: ProfitOrderView),
 --       plan = the plan of now, to add or update with, ways = the ways shown, to add with }
 --       A recipe in the order shows the order's plan and ways. One whose saved plan no
 --       longer fits the game's recipes is shown as if it were not there.
@@ -593,7 +594,7 @@ local function CollectNotes(row, sum, plan, n, ctx)
     -- First what he can act on, for only the first note is drawn. (A changed recipe cannot
     -- be updated while a price is missing: then that comes first.)
     local why = V.WhyNoCost(reason, sum and sum.missing, ctx)
-    local changed = ctx.changed and "recipe changed: update max prices" or nil
+    local changed = ctx.changed and "recipe changed: update it in Shopping" or nil
     if changed and (row.group == "falls" or row.group == "never") then changed = "recipe changed" end
     if ctx.unread then
         Add("open " .. ctx.unread .. " once to check max prices")
@@ -915,8 +916,12 @@ end
 
 local MAX_TIP = "The most to pay for one, so that a craft still leaves your Min profit."
 local ORDER_MAX_TIP = "The most to pay for one, so that a craft still leaves the Min profit it was added with."
-local UPDATE_TIP = "Changed your Min profit after adding this recipe? Press it, and its max prices fit the new amount."
-local UPDATE_TIP_PRICES = "It does not fetch new prices."
+local RESELL = {   -- by the way the tab sells: the button and its hover
+    vendor = { "Sell to a vendor", "In Shopping this recipe counts as sold at auction. "
+        .. "Press to count it as sold to a vendor, with new max prices." },
+    auction = { "Sell at auction", "In Shopping this recipe counts as sold to a vendor. "
+        .. "Press to count it as sold at auction, with new max prices." },
+}
 local SWITCH_TIP = "Buy it ready, or make it from the reagents listed under it."
 local TOO_DEAR_TIP = "Above its max price: too dear now."
 
@@ -1645,8 +1650,6 @@ function V.Panel(state, row, ui)
         changed, unread = not fits and not owner, owner
     end
     local inOrder = saved ~= nil and not changed
-    -- the max prices saved are of another Min profit, other prices or another way to sell
-    local stale = inOrder and (saved.mode ~= mode or not P.Same(live, saved.plan))
 
     local plan = inOrder and saved.plan or live
     local ways
@@ -1686,23 +1689,18 @@ function V.Panel(state, row, ui)
     local short = sum ~= nil and #sum.short > 0
     local addable = row.group == "earns" and sum ~= nil and sum.profit ~= nil and not short and live ~= nil and live.can
     local button
-    if unread then
-        -- (Taking the plan of now would lose the max prices saved.)
-        button = { text = "Update max prices", enabled = false }
-    elseif changed then
-        button = { text = "Update max prices", enabled = addable, action = "update" }
+    if unread or changed then
+        button = { text = "In Shopping", enabled = false }
     elseif inOrder and n ~= saved.n then
         button = { text = "Set to " .. n, enabled = not short, action = "count" }
-    elseif inOrder and live and live.can and stale then
-        -- (Under Min profit today the new ones would ask for prices nobody sells at.)
-        button = { text = "Update max prices", enabled = row.group == "earns", action = "update" }
+    elseif inOrder and saved.mode ~= mode and live and live.can then
+        -- (Under Min profit today its max prices would ask for prices nobody sells at.)
+        button = { text = RESELL[mode][1], enabled = row.group == "earns", action = "update",
+            tooltip = { { RESELL[mode][2] } } }
     elseif inOrder then
         button = { text = "In Shopping", enabled = false }
     else
         button = { text = "Add " .. n .. " to Shopping", enabled = addable, action = "add" }
-    end
-    if button.text == "Update max prices" then
-        button.tooltip = { { UPDATE_TIP }, { UPDATE_TIP_PRICES, GREY[1], GREY[2], GREY[3] } }
     end
 
     local notes = CollectNotes(row, sum, plan, n, ctx)

@@ -820,7 +820,7 @@ T.section("a maker's profession not read since an update", function()
     end
     env.requirement = nil
     env.window:Render()
-    T.eq("the Profit tab", profitNote(), "Wild Leather Leggings: open Mining once to check max prices / Update max prices")
+    T.eq("the Profit tab", profitNote(), "Wild Leather Leggings: open Mining once to check max prices / In Shopping")
 
     -- One recipe, one set of max prices: a second one, worked out without the maker, could
     -- be paid together with the order's and leave less than Min profit.
@@ -865,9 +865,9 @@ T.section("a maker's profession not read since an update", function()
     T.eq("opened: the Profit tab", profitNote(), "Wild Leather Leggings: nil / In Shopping")
 
     env.secondBook("gone")
-    T.check("read, and the recipe gone: changed", picks(env):find("!recipe changed: update it on the Profit tab", 1, true) ~= nil,
+    T.check("read, and the recipe gone: changed", picks(env):find("!recipe changed", 1, true) ~= nil,
         picks(env))
-    T.check("... on the Profit tab too", profitNote():find("recipe changed: update max prices", 1, true) ~= nil)
+    T.check("... on the Profit tab too", profitNote():find("recipe changed", 1, true) ~= nil, profitNote())
 end)
 
 T.section("the leveling Shopping list button", function()
@@ -1299,6 +1299,34 @@ T.section("the price box in a row with its name above", function()
     local l, t, r, b = Rect(list.editBox, list.content)
     local cl, ct, cr, cb = Rect(row.cellBoxes[4], list.content)
     T.eq("on its cell", l .. " " .. r .. " " .. (t + b) / 2, cl .. " " .. cr .. " " .. (ct + cb) / 2)
+end)
+
+T.section("taking new max prices in the window", function()
+    for _, width in ipairs({ 460, 560 }) do
+        local env = load({ setup = function(e) e.prices[8172] = Today(990) end })
+        env.window.frame:SetSize(width, 660)
+        both(env)
+        local name = width .. " wide: "
+        local row = pickRow(env, "Wild Leather Leggings")
+        T.check(name .. "nothing to take after adding", not (row.update and row.update.shown))
+        local old = env.addon.ProfitOrder:Find("tailoring", LEGGINGS)
+        env.prices[4304] = Today(400)
+        env.addon.Profit:Invalidate()
+        env.window:Refresh()
+        row = pickRow(env, "Wild Leather Leggings")
+        T.check(name .. "a new price: the button", row.update and row.update.shown)
+        CheckLayout(name .. "nothing overlaps", env)
+        local judged = env.judges
+        env.ui.fire(row.update, "OnClick", "LeftButton")
+        local pick, index = env.addon.ProfitOrder:Find("tailoring", LEGGINGS)
+        T.check(name .. "taken: another plan, the same number, place, sale and ways", index == 1 and pick.n == 50
+            and pick.mode == old.mode and pick.ways[8172] == old.ways[8172]
+            and not env.addon.ProfitPlan.Same(pick.plan, old.plan))
+        T.eq(name .. "nothing judged", env.judges, judged)
+        row = pickRow(env, "Wild Leather Leggings")
+        T.check(name .. "the button goes", not row.update.shown)
+        T.check(name .. "the other recipe keeps its own", pickRow(env, "Wild Leather Vest").update.shown)
+    end
 end)
 
 T.section("where the order's sums and list stand", function()

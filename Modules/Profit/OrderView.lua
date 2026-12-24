@@ -16,7 +16,8 @@
 --                               now (for an "ok" state V.RecipeReader's). nil instead of a function: no
 --                               book could be read, so nothing is said about any recipe
 --                 skill, profession, profKey, patternName   as V.LearnLines takes them
---                 onCount(id, n), onRemove(id), onWay(itemId, way, recipe id)
+--                 onCount(id, n), onRemove(id), onWay(itemId, way, recipe id),
+--                 onUpdate(id, plan, mode): take this plan, whose max prices are of now
 --               stock, breakdown, scan, nameOf default to the state's. A state that is not
 --               "ok" has none of them, so there the caller hands them over; without
 --                 stock       nothing is owned: every unit counts as to buy
@@ -53,7 +54,11 @@
 --                       times its units ("(your own price)" after one he typed); never beside a
 --                       sub. sub = why it has
 --                       no cost | nil, stepper = { value,
---                       step (its whole batch), onChange(n) }, action = Remove }
+--                       step (its whole batch), onChange(n) }, action = Remove,
+--                       update = { text = "Update max prices", tooltip = lines (every max price
+--                       of this recipe that changes, new and old), onClick } | nil: only where
+--                       pressing it changes something and the recipe leaves the Min profit of
+--                       now, sold the way it was added }
 --         materials     of the i-th pick { titles, rows }: what it is made of, for one
 --                       craft and for all of its crafts (V.MaterialTitles, V.Materials)
 --         total         { titles, titlesSorted, rows }: the one table of what the whole order
@@ -81,6 +86,8 @@ local GOLD = { 1, 0.82, 0 }
 local LOSS_TIP = "Materials you own count at their price too, not as free: "
     .. "together the materials cost more than this sells for."
 local EMPTY = "Nothing here yet. Add a recipe on the Profit tab."
+local CHANGED = "recipe changed"
+local GREY = { 0.7, 0.7, 0.7 }
 
 local function RowsById(state)
     local byId = {}
@@ -102,7 +109,7 @@ local function SaleOf(pick, row, state, ctx)
     -- Is the plan saved with it still made for what the game says it takes?
     local fits, misfit, owner = LazyProf.ProfitPlan.Fits(pick.plan, recipe, ctx.recipeOf)
     if misfit == "unread" then return nil, "open " .. owner .. " once to check this recipe" end
-    if not fits then return nil, "recipe changed: update it on the Profit tab, or remove it" end
+    if not fits then return nil, CHANGED end
     if not row then return nil end   -- nothing is judged: the state says why
     local reason = row.reason
     if reason and reason.kind == "odd" then
@@ -224,6 +231,67 @@ local function LossOf(pick, sale, ways, ctx)
         .. (why and " " .. why or ""), tooltip = tooltip }, -sum.profit
 end
 
+-- What changes for the player when `plan` takes the place of the pick's own: a line for each
+-- max price the ways in use show, and for each way of getting a reagent offered only now.
+local function Changes(pick, plan, ways, ctx)
+    local P, Money = LazyProf.ProfitPlan, LazyProf.ProfitReport.Money
+    local function Of(p)
+        local picks = { { plan = p, n = 1, ways = ways } }
+        return P.Maxes(picks), P.Walk(picks, nil, nil).order
+    end
+    local new, items = Of(plan)
+    local old, before = Of(pick.plan)
+    local lines, seen = {}, {}
+    local function Compare(list)
+        for _, itemId in ipairs(list) do
+            local now, was = new[itemId] and new[itemId].max, old[itemId] and old[itemId].max
+            if not seen[itemId] and now ~= was then
+                lines[#lines + 1] = { text = ("%s: %s (%s)"):format(ctx.nameOf(itemId),
+                    now and Money(now) or "no max price", was and "was " .. Money(was) or "had none") }
+            end
+            seen[itemId] = true
+        end
+    end
+    Compare(items)
+    Compare(before)
+    for i, node in ipairs(plan.nodes) do
+        local had = pick.plan.nodes[i]
+        had = had and had.item == node.item and had.offer or {}
+        for _, way in ipairs({ "buy", "make" }) do
+            if node.offer and node.offer[way] and not had[way] then
+                lines[#lines + 1] = { text = ctx.nameOf(node.item) .. (way == "buy" and ": can be bought now"
+                    or ": can be made now") }
+            end
+        end
+    end
+    return lines
+end
+
+-- The button that takes new max prices for a recipe; nil, and why, when there are none to
+-- take. (The max prices of a recipe under Min profit would ask for prices nobody sells at.)
+local function UpdateOf(pick, row, changed, ways, state, ctx)
+    local sold = row and LazyProf.ProfitEngine.SoldAs(row, pick.mode)
+    if not sold then return nil, "none" end
+    if sold.group ~= "earns" then return nil, "under" end
+    local plan = LazyProf.ProfitPlan.Build(sold, ctx.stock)
+    if not (plan and plan.can) then return nil, "none" end
+    local lines = Changes(pick, plan, ways, ctx)
+    if #lines == 0 and not changed then return nil end
+    table.insert(lines, 1, { text = "Max prices of this recipe at the prices known now and your Min profit of "
+        .. LazyProf.ProfitReport.Money(state.head.minLeave or 0) .. ":" })
+    lines[#lines + 1] = { text = "It does not fetch new prices.", r = GREY[1], g = GREY[2], b = GREY[3] }
+    return { text = "Update max prices", tooltip = lines,
+        onClick = function() if ctx.onUpdate then ctx.onUpdate(pick.id, plan, pick.mode) end end }
+end
+
+-- What a recipe the game changed says, with `why` there is nothing to take for it.
+local function ChangedText(update, why, row, ctx)
+    if update then return CHANGED .. ": update max prices" end
+    if why == "under" then return CHANGED .. ", and under your Min profit now" end
+    local reason = row and LazyProf.ProfitView.WhyNoCost(row.reason, nil, ctx)[1]
+    return CHANGED .. (reason and "; " .. reason.text or ": no new max prices now")
+end
+
 -- The recipes the i-th of the order needs that he has not learned: itself, then the makers
 -- its ways use, as far as it has crafts of them left to do (crafts: P.Sum's). One the game
 -- does not have any more needs nothing.
@@ -324,6 +392,12 @@ function OV.Build(order, state, ctx)
                 onChange = function(n) if ctx.onCount then ctx.onCount(id, n) end end },
             action = { text = "Remove", onClick = function() if ctx.onRemove then ctx.onRemove(id) end end },
         }
+        local changed = noSale[i] == CHANGED
+        if summed[i].sale or changed then
+            local why
+            picks[i].update, why = UpdateOf(pick, byId[id], changed, ways, state, ctx)
+            if changed then picks[i].sub = ChangedText(picks[i].update, why, byId[id], ctx) end
+        end
         -- (Where something is wrong the orange line says so, and no figure is sure.)
         if summed[i].sale and not picks[i].sub then
             local loss, lost = LossOf(pick, summed[i].sale, ways, ctx)

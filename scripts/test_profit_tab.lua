@@ -720,7 +720,7 @@ T.section("Min profit filters the list", function()
     env.ui.runTimers()
     T.eq("in the order: shown, not listed", outline() .. " " .. tostring(panel.shown), "Nothing leaves 1g" .. MOST .. " true")
     T.check("its max prices stand, and cannot be taken anew", plain(reagent(window, "Thick Leather").desc.cols[4]) == max
-        and panel.button.text == "Update max prices" and not panel.button:IsEnabled())
+        and panel.button.text == "In Shopping" and not panel.button:IsEnabled())
 end)
 
 T.section("a click on the button while Min profit is typed never adds another recipe", function()
@@ -797,12 +797,15 @@ T.section("the shopping order", function()
     env.prices = { [4304] = Today(450) }
     env.addon.Profit:Invalidate()
     window:Render()
-    T.eq("prices moved", button(window), "Update max prices")
+    T.eq("prices moved: new max prices are Shopping's to take", button(window), "In Shopping (off)")
+    env.addon.db.profile.profit.mode = "auction"
+    window:Render()
+    T.eq("sold another way here", button(window), "Sell at auction")
     local tip = env.ui.tooltip
     tip.lines = {}
     env.ui.fire(panel.button, "OnEnter")
-    T.check("a hint says what it is for", tip:Text():find("Changed your Min profit", 1, true)
-        and tip:Text():find("does not fetch new prices", 1, true) and tip.shown ~= false, tip:Text())
+    T.check("a hint says what it is for", tip:Text():find("counts as sold to a vendor", 1, true)
+        and tip.shown ~= false, tip:Text())
     local old = order(env).picks[1].plan
     press(env)
     T.check("a new plan", not env.addon.ProfitPlan.Same(old, order(env).picks[1].plan))
@@ -878,6 +881,13 @@ local function alterSavedPlan(env)
     env.window:Render()
 end
 
+-- What the button in Shopping does.
+local function update(env)
+    local pick = env.addon.CharStore:Profession("tailoring").profitOrder.picks[1]
+    env.addon.ProfitOrder:Update("tailoring", pick.id, env.window.profitPanel.data.plan, pick.mode)
+    env.window:Render()
+end
+
 T.section("make or buy of a changed recipe in the order", function()
     local env = load()
     env.prices = { [8172] = Today(990) }
@@ -887,15 +897,15 @@ T.section("make or buy of a changed recipe in the order", function()
     local function way() return plain(reagent(window, "Cured Thick Hide").desc.cols[2]) end
     press(env)
     alterSavedPlan(env)
-    T.eq("changed: new max prices to take", button(window) .. ", " .. way(), "Update max prices, make 2")
+    T.eq("changed: the plan of now, nothing to press", button(window) .. ", " .. way(), "In Shopping (off), make 2")
     window.profitUi.ways[LEGGINGS] = { [8172] = "buy" }     -- left from before
     window:Render()
     T.eq("the order's way, not the session's", way(), "make 2")
     env.ui.fire(reagent(window, "Cured Thick Hide").switch.buy, "OnClick", "LeftButton")
     T.eq("switched: the order has it", way() .. " " .. tostring(order(env).picks[1].ways[8172]), "2 buy")
     T.eq("nothing of it in the session", window.profitUi.ways[LEGGINGS], nil)
-    press(env)
-    T.eq("updated: in the order", button(window), "In Shopping (off)")
+    update(env)
+    T.eq("updated: nothing to say", tostring(window.profitPanel.data.note), "nil")
     T.eq("the way confirmed is the way kept", way() .. " " .. tostring(order(env).picks[1].ways[8172]), "2 buy")
     T.eq("still nothing in the session", window.profitUi.ways[LEGGINGS], nil)
 end)
@@ -906,10 +916,9 @@ T.section("the recipe of a made reagent in the order changed", function()
     local part = env.addon.CharStore:Profession("tailoring").profitOrder.picks[1].plan.nodes[3].make.parts[1]
     part.n = part.n + 2
     env.window:Render()
-    T.eq("maker changed: new max prices to take", button(env.window), "Update max prices")
-    T.eq("maker changed: the note", env.window.profitPanel.note:GetText(), "recipe changed: update max prices")
-    press(env)
-    T.eq("maker changed: updated", button(env.window), "In Shopping (off)")
+    T.eq("maker changed: the note", env.window.profitPanel.note:GetText(), "recipe changed: update it in Shopping")
+    update(env)
+    T.eq("maker changed: updated", tostring(env.window.profitPanel.data.note), "nil")
 end)
 
 T.section("two recipes of the order, one makes and one buys", function()
