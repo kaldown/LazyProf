@@ -860,6 +860,7 @@ local TO_BUY_TIP = "What the reagents you do not have yet cost at the prices sho
 local AT_MAX_TIP = "The profit if every reagent costs its max price. "
     .. "Pay at most the max prices and you keep at least this."
 local LEARNING_TIP = "What learning the recipes named below costs. It is not part of these sums."
+local LEARNING_PART_TIP = LEARNING_TIP .. " Not known in gold for all of them."
 local UNSOLD_TIP = "What the vendor's price leaves if it does not sell."
 
 function V.Boxes(sum, mode, saleCaption, wanted, plain, listing, learning)
@@ -877,7 +878,7 @@ function V.Boxes(sum, mode, saleCaption, wanted, plain, listing, learning)
         if learning and learning.gold then
             cost.notes[2] = { label = "plus learning", amount = Money(learning.gold), tooltip = LEARNING_TIP }
         elseif learning then
-            cost.notes[2] = { text = "plus learning", tooltip = LEARNING_TIP }
+            cost.notes[2] = { text = "plus learning", tooltip = LEARNING_PART_TIP }
         end
         profit.amount = Money(sum.profit)
         if auction then

@@ -883,6 +883,14 @@ T.section("the line tells the way that is counted", function()
     T.eq("owned", Now(SOLD, { auction = At(5000), location = function() return { type = "bags" } end }),
         "The pattern is in your bags: use it to learn the recipe. / nil")
     T.eq("no cost known", Now({ type = "drop", itemId = PATTERN }), "Pattern: Vest is a drop. / plus learning")
+
+    local function Tip(source)
+        return Drawn(Both(), { recipes = { Grey(World.VEST, source) } }, NAMED).cost.boxes[2].notes[2].tooltip
+    end
+    local WHAT = "What learning the recipes named below costs. It is not part of these sums."
+    T.eq("the note's tooltip", Tip(SOLD), WHAT)
+    T.eq("without an amount it says why", Tip({ type = "drop", itemId = PATTERN }),
+        WHAT .. " Not known in gold for all of them.")
 end)
 
 T.section("what learning costs", function()

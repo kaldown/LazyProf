@@ -30,8 +30,9 @@ local COUNTS = { "listed", "taken", "specialization", "currency", "unproven", "n
 local function Judge(source, o)
     o = o or {}
     local asked = {}
-    local function Answer(name)
-        return function() asked[#asked + 1] = name; return o[name] or false end
+    -- `id`: what the question is about, the recipe's id or its pattern's; any other gets no.
+    local function Answer(name, id)
+        return function(about) asked[#asked + 1] = name; return about == id and o[name] or false end
     end
     local take, counts = U.Resolve({
         on = o.on ~= false,
@@ -40,8 +41,9 @@ local function Judge(source, o)
         data = o.noData and {} or { [ID] = { id = ID, name = "A recipe", source = source } },
         order = o.order and { [ID] = true } or {},
         currency = o.currency or false,
-        blocked = Answer("blocked"), offered = Answer("offered"), inStock = Answer("inStock"),
-        buyable = Answer("buyable"), seenAtAuction = Answer("seenAtAuction"),
+        blocked = function(recipe) return Answer("blocked", ID)(recipe.id) end,
+        offered = Answer("offered", ID), inStock = Answer("inStock", PATTERN),
+        buyable = Answer("buyable", PATTERN), seenAtAuction = Answer("seenAtAuction", PATTERN),
     })
     local text = {}
     for _, key in ipairs(COUNTS) do
@@ -154,14 +156,17 @@ end)
 local function Facts(source, o)
     o = o or {}
     return U.Facts({ id = ID, name = "Frostsaber Boots", skillRequired = o.skill, source = source }, {
-        location = function(itemId) assert(itemId, "asked without an item"); return o.location end,
+        location = function(itemId)
+            assert(itemId, "asked without an item")
+            return itemId == PATTERN and o.location or nil
+        end,
         auction = function(itemId)
             assert(itemId, "asked without an item")
-            local a = o.auction or {}
+            local a = itemId == PATTERN and o.auction or {}
             return a[1], a[2], a[3], a[4]
         end,
-        fee = function() return o.fee end,
-        offered = o.offered ~= nil and function() return o.offered end or nil,
+        fee = function(id) return id == ID and o.fee or nil end,
+        offered = o.offered ~= nil and function(id) return id == ID and o.offered end or nil,
     })
 end
 local function Kinds(facts)
@@ -209,6 +214,9 @@ T.section("facts", function()
     T.eq("world drop", Kinds(Facts({ type = "world_drop", itemId = PATTERN })), "drop")
     T.eq("a type without words", Kinds(Facts({ type = "discovery", itemId = PATTERN })), "unknown")
     T.eq("no source", Kinds(Facts(nil)), "unknown")
+    local starter = Facts({ type = "starter", cost = 500 }).ways
+    T.eq("comes with the profession: no pattern, no cost", #starter .. " " .. starter[1].kind .. " "
+        .. tostring(starter[1].itemId) .. " " .. tostring(starter[1].cost), "1 starter nil nil")
     T.eq("a trainer was seen offering a drop", Kinds(Facts(Drop(), { fee = 500 })), "trainer drop")
     T.eq("the same without a fee", Kinds(Facts(Drop(), { offered = true })), "trainer drop")
     T.eq("a trainer recipe offered is one way", Kinds(Facts(TRAINER, { offered = true, fee = 5 })), "trainer")
@@ -225,6 +233,7 @@ T.section("gold", function()
     T.eq("vendor price 0 is not known", Gold(Vendor(0)), nil)
     T.eq("a currency has none", Gold({ type = "vendor", itemId = PATTERN, currency = CURRENCY }), nil)
     T.eq("a drop has none", Gold(Drop()), nil)
+    T.eq("one that comes with the profession has none", Gold({ type = "starter" }), nil)
 end)
 
 T.section("lines: one way", function()
@@ -267,6 +276,7 @@ T.section("lines: one way", function()
     Says("unknown, seen", { type = "unknown", itemId = PATTERN }, { auction = { nil, nil, nil, 12 } },
         NAME .. ". Where it comes from is not known yet. Last seen at the auction house 12 days ago.")
     Says("drop, seen", Drop(), { auction = { nil, nil, nil, 12 } }, NAME .. " is a drop. Last seen at the auction house 12 days ago.")
+    Says("comes with the profession", { type = "starter" }, { leaves = 100 }, "Comes with the profession.")
     Says("no source at all", nil, nil, "Where it comes from is not known yet.")
     Says("other kinds of pattern", Vendor(550), { name = "Plans: Sword" }, "Plans: Sword, 5s 50c at a vendor.")
     Says("name still loading", Vendor(550), { noName = true }, "The pattern, 5s 50c at a vendor.")

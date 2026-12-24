@@ -10,7 +10,8 @@
 --   U.Gold(facts) -> copper | nil       the lowest known gold cost of a way: 0 for a pattern
 --                                       owned; nil when none is known (a currency is no gold)
 --   U.Lines(facts, ctx) -> { { text, itemId = pattern | nil }, ... }
---   U.Short(facts, ctx) -> the first line's text
+--   U.Short(facts, ctx) -> the first line's text; it lacks the payback when the cheapest way
+--                                       is the second line (unless ctx.cheapest)
 --
 -- U.Resolve, ctx = {
 --   on        recipes not learned are shown at all,
@@ -52,6 +53,7 @@
 --   vendor      -
 --   currency    currency = { name, amount }, at a vendor
 --   reputation  faction, level, currency | nil
+--   starter     comes with the profession: no pattern, no cost
 --   quest, drop, unknown }
 -- In this order: owned, at auction, a trainer seen offering it (where the data names another
 -- source), the data's own source.
@@ -136,7 +138,7 @@ end
 ---------------------------------------------------------------------------
 -- The bundled data's source types; any other has no words of its own.
 local KINDS = { trainer = "trainer", vendor = "vendor", reputation = "reputation", quest = "quest",
-                drop = "drop", world_drop = "drop" }
+                drop = "drop", world_drop = "drop", starter = "starter" }
 
 function U.Facts(recipe, ask)
     local source = recipe.source or {}
@@ -161,7 +163,7 @@ function U.Facts(recipe, ask)
         Add({ kind = "trainer", cost = fee })
     end
 
-    local way = { kind = kind, itemId = pattern }
+    local way = { kind = kind, itemId = kind ~= "starter" and pattern or nil }
     if kind == "trainer" then
         way.cost = Known(source.trainingCost) or Known(source.cost) or fee
         local name = source.npcName
@@ -228,6 +230,7 @@ end
 
 local function WayText(way, ctx)
     if way.kind == "stock" then return StockText(way.location) end
+    if way.kind == "starter" then return "Comes with the profession." end
     if way.kind == "trainer" then
         local who = "any " .. ctx.profession .. " trainer"
         if way.trainer == "Special trainer" then
