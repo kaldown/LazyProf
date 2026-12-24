@@ -815,7 +815,7 @@ T.section("a loss at prices that are not all of today", function()
     T.eq("an old listing that counts for nothing", First(auction, World.market(1000), World.market(9000, 1)):match("^.-%."),
         "Loses 30g 82s 50c at today's prices, sold to a vendor.")
     local toVendor = Drawn(vendor, { prices = { [4304] = World.market(650) }, sales = { [8212] = World.market(13000, 1) } }).picks[1].loss
-    T.eq("added for the vendor: no word of a listing", toVendor.text, "Loses 2g 82s 50c at today's prices." .. WHY)
+    T.eq("added for the vendor: no word of a listing", toVendor.text .. #toVendor.tooltip, "Loses 2g 82s 50c at today's prices." .. WHY .. 1)
     -- (The hide is made: what buying one would cost does not count.)
     local data = Drawn(vendor, { prices = { [4304] = World.market(650), [HIDE] = World.market(1500, 1) } })
     T.check("a price that does not count", data.picks[1].loss.text:find("at today's prices", 1, true) ~= nil, data.picks[1].loss.text)
@@ -823,6 +823,21 @@ T.section("a loss at prices that are not all of today", function()
     mine.yours, mine.source = true, "your price, typed 2026-12-21"
     T.eq("a price he typed is called his", First(vendor, mine), "Loses 2g 82s 50c at today's prices. "
         .. "Thick Leather costs 6s 50c (your own price), your max price is 5s 4c.")
+end)
+
+T.section("the cut, where only it makes the loss", function()
+    -- 16 x 614 + 2 x 28 + 2 x 847 = 11574 to make; a listing of 12000 brings 11400.
+    local _, rows = World.state()
+    local order = OrderOf(rows, { [HIDE] = "make" }, { LEGGINGS, 50, "auction" }, { VEST, 20 })
+    local world = { prices = { [4304] = World.market(614) }, sales = { [8212] = World.market(12000) },
+        facts = { [8212] = { sell = 100, bind = 0 } } }
+    local row = Drawn(order, world).picks[1]
+    T.check("listed above its cost, and a loss", Bare(row.info):find("cost 1g 15s 74c, AH price 1g 20s", 1, true)
+        and row.loss.text:find("^Loses 87s at today's prices, even if it sells%.") ~= nil, Bare(row.info) .. " " .. row.loss.text)
+    T.eq("the hover tells of the cut", row.loss.tooltip[2] and row.loss.tooltip[2].text,
+        "The sale counts after the auction house's 5% cut.")
+    world.sales = { [8212] = false }
+    T.eq("not where a vendor's price counts", #Drawn(order, world).picks[1].loss.tooltip, 1)
 end)
 
 T.section("no word on a loss where something is wrong already", function()

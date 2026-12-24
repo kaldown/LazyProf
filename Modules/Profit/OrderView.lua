@@ -207,7 +207,7 @@ end
 -- Only when whole batches of it lose (then every number of crafts does): units left over
 -- are no loss of the recipe. -> what to say, copper lost | nil. sale: as SaleOf gives it.
 local function LossOf(pick, sale, ways, ctx)
-    local P = LazyProf.ProfitPlan
+    local P, V = LazyProf.ProfitPlan, LazyProf.ProfitView
     local function Alone(n) return { plan = pick.plan, n = n, ways = ways, sale = sale } end
     local function SumOf(n) return P.Sum({ Alone(n) }, nil, nil, ctx.priceOf) end
     local batch = SumOf(P.Batch(pick.plan, ways)).profit
@@ -216,8 +216,12 @@ local function LossOf(pick, sale, ways, ctx)
     local when = AllOfToday(sum, sale.listing, ctx) and " at today's prices" or " at the last known prices"
     local how = pick.mode ~= "auction" and "" or sale.listing and ", even if it sells" or ", sold to a vendor"
     local why = WorstMaterial(Alone(pick.n), sum, ctx)
+    local tooltip = { { text = LOSS_TIP } }
+    if sale.listing then   -- it can lose though it is listed above its cost
+        tooltip[2] = { text = "The sale counts after the auction house's " .. V.CutPercent() .. "% cut." }
+    end
     return { text = "Loses " .. LazyProf.ProfitReport.Money(-sum.profit) .. when .. how .. "."
-        .. (why and " " .. why or ""), tooltip = { { text = LOSS_TIP } } }, -sum.profit
+        .. (why and " " .. why or ""), tooltip = tooltip }, -sum.profit
 end
 
 -- The recipes the i-th of the order needs that he has not learned: itself, then the makers

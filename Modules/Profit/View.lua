@@ -86,6 +86,7 @@
 --       none for a state that is not "ok"
 --   V.LoadingReader(state, rows, priceOf) -> function(itemId) -> bool   whether an item's data
 --       is still on its way, as far as these judged rows wait for it
+--   V.CutPercent() -> 5   what the auction house keeps of a sale
 --   V.Boxes(sum, mode, saleCaption, wanted, plain, listing, learning, losing) -> cost  for CreateSumBoxes; keys sale,
 --       cost, profit. `wanted`: copper all crafts together are to leave (under it the profit is
 --       pale). "-" in all three without a sum, or when something that cannot be bought is
@@ -215,6 +216,7 @@ function V.Listing(row)
 end
 
 local function CutPercent() return math.floor((LazyProf.Constants.AUCTION_CUT or 0) * 100 + 0.5) end
+V.CutPercent = CutPercent
 
 local function ListingTip()
     return "The auction house's price of one item, before the " .. CutPercent() .. "% cut."
