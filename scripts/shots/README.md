@@ -120,8 +120,9 @@ Per view, under `== NN scene ==`:
 - With a shopping order: `shopping tab: Shopping (<number>)`, and on the Shopping tab below the
   cap `switch: Leveling | Profit order`, `(chosen)` on the one shown.
 - The order: `order sum: <caption> | <amount> | <note>` per box (`order sum note:` per
-  footnote), then in `rows:` its recipes, `picked | <name> | <tag> | x<number> | <sub-line>
-  [Remove]`, and its reagent table.
+  footnote), then in `rows:` its recipes, `picked | <name> | <tag> | x<number> | Each: ... |
+  Loses ... | <sub-line>  [Remove]` (`Loses ...` only for a recipe that loses money; the Profit
+  box then has the note `2 recipes lose <amount>`), and its reagent table.
 - A reagent table with a max price (the order's, and the chosen recipe's): `cols | <name> [<tag>] |
   <have> | <buy, "make <n>", or ok> | <price> | <max price>`. A reagent with a Buy / Make switch
   has it after its name, the part in use in capitals (`{BUY|Make}`, `{Buy|MAKE}`). A price in

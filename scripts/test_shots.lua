@@ -1071,6 +1071,22 @@ T.section("the new Profit scenes: what each one shows", function()
     end
 end)
 
+T.section("a recipe of the order that loses is reported", function()
+    local env = profitEnv(false)
+    addOrder(env)
+    local leather = PPRICES[4304]
+    PPRICES[4304] = Today(800)
+    env.addon.Profit:Invalidate()
+    env.walk:Start({})
+    local ended = drive(env)
+    PPRICES[4304] = leather
+    T.check("the walk ends", ended)
+    local order = scene(_G.LPShotsDB.run, "order") or ""
+    T.check("the red line, after what one costs", order:find("| Wild Leather Leggings | x1 | Each: cost [^|]* | "
+        .. "Loses [%w ]+ at today's prices%. item 4304 costs 8s, your max price is [%w ]+%.  %[Remove%]\n") ~= nil, order)
+    T.check("the note under the profit", order:find("\norder sum: Profit | [^\n]* | 2 recipes lose %d") ~= nil, order)
+end)
+
 T.section("a Buy / Make switch is reported", function()
     PPRICES[8172] = Today(990)
     local env = profitEnv(false)

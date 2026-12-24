@@ -201,7 +201,7 @@ end
 -- where there is one, the part in use in capitals; a value in a box as
 -- "[<price>]"; the small line under a value in brackets after it, "(indent
 -- <n>)" at the end, a recipe of the shopping order "picked | <name> | <tag> | x<number>
--- | <each> | <what to learn first> | <sub-line>  [Remove]" ("(grey)" behind the name
+-- | <each> | <what it loses> | <what to learn first> | <sub-line>  [Remove]" ("(grey)" behind the name
 -- of a recipe not learned, there as in an entry), a line with badges (a Shopping note)
 -- "line | <text> [1][2]<text after them>", from their descriptors (a badge
 -- is a frame of its own, not a text of the row); any other row its texts as
@@ -250,6 +250,7 @@ local function RowLine(index, row)
         if desc.tag then parts[#parts + 1] = Plain(desc.tag) end
         if row.stepper and row.stepper:IsShown() then parts[#parts + 1] = "x" .. Plain(row.stepper.box:GetText()) end
         if desc.info then parts[#parts + 1] = Plain(desc.info) end
+        if desc.loss then parts[#parts + 1] = Plain(desc.loss.text) end
         for _, line in ipairs(desc.learn or {}) do parts[#parts + 1] = Plain(line.text) end
         if desc.sub then parts[#parts + 1] = Plain(desc.sub) end
     elseif kind == "pick" then

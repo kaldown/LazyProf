@@ -4,6 +4,10 @@ All notable changes to LazyProf will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- The shopping order names a recipe that loses money: a red line under it says how much it loses at today's prices and which material costs the most above your max price. With more than one recipe in the order, a note under the profit says how many lose and how much together.
+
 ## [0.17.0] - 2026-12-24
 
 **Recipes you have not learned, on the Profit tab (WoW Forever).** See what a recipe would earn before you get it, and how to get it.
