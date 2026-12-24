@@ -2030,6 +2030,42 @@ T.section("picked rows", function()
     T.check("picked: with the full name in the tooltip", ui.tooltip:Text():find("At All", 1, true) ~= nil, ui.tooltip:Text())
 end)
 
+T.section("a picked row that loses money", function()
+    local ui, _, list = loadRows()
+    ui.wrapped = true
+    local clicks = {}
+    local TEXT = "Loses 30g 84s 80c at today's prices, even if it sells. "
+        .. "Blue Dragonscale costs 34s 79c, your max price is 9s 42c."
+    local function desc(loss)
+        return { kind = "picked", text = "Vest", itemId = 8211, info = "Each: cost 73s", loss = loss,
+            learn = { { text = "Learn first: Hide, 18s." } }, sub = "No price", toggle = "open",
+            onClick = function(button) clicks[#clicks + 1] = button end }
+    end
+    local function top(region) return -region.points[1][5] end
+    list:Render({ desc() })
+    local row = list.rows[1]
+    local height = row.height
+    T.check("without a loss: nothing made for it", not row.lossHover)
+    list:Render({ desc({ text = TEXT, tooltip = { { text = "Why." } } }) })
+    T.check("the same row", list.rows[1] == row)
+    T.check("red, with coins, wrapping", row.loss.shown and row.loss.color[1] == 1 and row.loss.color[2] < 0.5
+        and row.loss.text:find("|T", 1, true) ~= nil and row.loss.wordWrap ~= false)
+    T.check("under Each, over the rest", top(row.info) < top(row.loss) and top(row.loss) < top(row.learn[1])
+        and top(row.learn[1]) < top(row.sub))
+    T.check("the lines after it start under its last line", top(row.learn[1]) >= top(row.loss) + row.loss:GetStringHeight()
+        and row.loss:GetStringHeight() >= 24, row.loss:GetStringHeight())
+    T.eq("the row grows by its height", row.height, height + row.loss:GetStringHeight())
+    local hover = row.lossHover
+    T.eq("the mouse area covers it", hover.width .. "x" .. hover.height, row.loss.width .. "x" .. row.loss:GetStringHeight())
+    T.check("... from its top left", hover.points[1][2] == row.loss and hover.points[1][4] == 0 and hover.points[1][5] == 0)
+    ui.fire(hover, "OnEnter")
+    T.eq("its own hover, not the item's", ui.tooltip:Text(), "Why.")
+    ui.fire(hover, "OnClick", "LeftButton")
+    T.eq("a click there folds, as on the row", table.concat(clicks, ","), "LeftButton")
+    list:Render({ desc() })
+    T.check("reused without one: gone", not row.loss.shown and not hover.shown and row.height == height, row.height)
+end)
+
 T.section("a picked row that stands for another recipe", function()
     local _, _, list = loadRows()
     local function pick(id, value)

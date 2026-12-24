@@ -1249,6 +1249,45 @@ T.section("the smallest window: his own auctions, missing, crafts", function()
     CheckLayout("missing, and a number of crafts", env)
 end)
 
+T.section("a recipe that loses money, in the window", function()
+    for _, width in ipairs({ 460, 560 }) do
+        local env = load({ setup = function(e) e.prices[8172] = Today(990) end })
+        env.ui.wrapped = true
+        env.window.frame:SetSize(width, 660)
+        fill(env, { "Wild Leather Leggings", 370 }, { "Wild Leather Vest", 100 })
+        local name = width .. " wide: "
+        local row = pickRow(env, "Wild Leather Leggings")
+        local bare, sums = row.height, env.window.orderHead.height
+        T.check(name .. "none loses", not row.loss.shown and row.desc.loss == nil)
+        env.prices[4304] = Today(800)
+        env.addon.Profit:Invalidate()
+        env.window:Refresh()
+        row = pickRow(env, "Wild Leather Leggings")
+        T.check(name .. "the red line, wrapped, and the frame grows", row.loss.shown
+            and row.loss:GetStringHeight() >= 24 and row.height == bare + row.loss:GetStringHeight(), row.height .. " " .. bare)
+        T.check(name .. "says what and why", plain(row.desc.loss.text):find("^Loses .- at today's prices%. "
+            .. "Thick Leather costs 8s, your max price is ") ~= nil, row.desc.loss.text)
+        local notes = env.window.orderHead.sums.boxes[3].notes
+        T.check(name .. "the note under the profit", notes[2].label.text:find("2 recipes lose", 1, true) ~= nil
+            and notes[2].amount.shown and env.window.orderHead.height > sums)
+        CheckLayout(name .. "nothing overlaps", env)
+
+        -- a switch the line has nothing to do with (the materials of the other recipe)
+        local switched = material(env, LEGGINGS, "Cured Thick Hide")
+        local _, before = Rect(switched, env.window.frame)
+        local other = material(env, VEST, "Cured Thick Hide").switch
+        env.ui.fire(other.buy, "OnClick")
+        local _, after = Rect(material(env, LEGGINGS, "Cured Thick Hide"), env.window.frame)
+        T.eq(name .. "a switch of the other recipe moves nothing here", after, before)
+
+        env.ui.fire(pickRow(env, "Wild Leather Leggings"), "OnClick", "LeftButton")
+        row = pickRow(env, "Wild Leather Leggings")
+        T.check(name .. "folded: still there", row.desc.toggle == "closed" and row.loss.shown)
+        env.ui.fire(row.lossHover, "OnClick", "LeftButton")
+        T.eq(name .. "a click on the line opens it again", pickRow(env, "Wild Leather Leggings").desc.toggle, "open")
+    end
+end)
+
 T.section("the price box in a row with its name above", function()
     local env = Stocked(460, DEAR, { [4304] = 300 }, { [4304] = { bags = 100, bank = 150, mail = 50 } })
     local list = env.window.list

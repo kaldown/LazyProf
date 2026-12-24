@@ -155,7 +155,9 @@
 --   names it, and nothing is added).
 -- "picked" (a recipe of an order): 26 high: icon, text (the name), tag (a
 --   small grey plate after it), info (a grey line under them, may carry colour
---   codes; it has the row's whole width and the row grows with it), learn = { { text }, ... }
+--   codes; it has the row's whole width and the row grows with it), loss = { text,
+--   tooltip } (a red line under that, wrapping; row.loss. Its own hover shows
+--   `tooltip`, a click there is the row's: row.lossHover), learn = { { text }, ... }
 --   (white lines under that, each wrapping; row.learn[i]), sub (an orange line, the last; the row grows
 --   with it), stepper = { value, step, onChange } (row.stepper, a
 --   Widgets.CreateStepper), action = { text, onClick } (a text button at the
@@ -313,6 +315,7 @@ local SWITCH_DROP = 18         -- how far under the name the switch stands then
 local SWITCH_BOTTOM = 3        -- and the room the row keeps under it
 local PICKED_HEIGHT = DEFAULT_HEIGHT.picked
 local INFO_GREY = { 0.7, 0.7, 0.7 }
+local LOSS_RED = { 1, 0.3, 0.3 }
 local PICKED_ICON = 16
 local PICKED_SUB_TOP = 21      -- the second line's top
 local PICKED_SUB_LINE = 12
@@ -1697,6 +1700,31 @@ local function PickedLine(line)
     return line
 end
 
+-- The mouse area over the red line of a recipe that loses, made when one is first needed;
+-- hidden without a loss.
+local function ApplyLossHover(row, desc)
+    local hover = row.lossHover
+    if not desc.loss then
+        if hover then hover:Hide() end
+        return
+    end
+    if not hover then
+        hover = CreateFrame("Button", nil, row)
+        hover:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        hover:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        row.lossHover = hover
+    end
+    hover:ClearAllPoints()
+    hover:SetPoint("TOPLEFT", row.loss, "TOPLEFT", 0, 0)
+    hover:SetSize(row.loss:GetWidth(), math.max(PICKED_SUB_LINE, row.loss:GetStringHeight() or 0))
+    hover:SetScript("OnEnter", function(self) ShowTooltip(self, { tooltip = desc.loss.tooltip }) end)
+    hover:SetScript("OnClick", function(_, mouseButton)
+        if LinkClick(desc) then return end
+        if desc.onClick then desc.onClick(mouseButton) end
+    end)
+    hover:Show()
+end
+
 KINDS.picked = {
     build = function(content)
         local row = CreateFrame("Button", nil, content)
@@ -1711,7 +1739,9 @@ KINDS.picked = {
         row.tag = MakeTag(row, "well")
         row.info = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
         row.sub = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
+        row.loss = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
         PickedLine(row.info)
+        PickedLine(row.loss)
         PickedLine(row.sub)
         row.learn = {}   -- made as they are needed
         return row
@@ -1798,6 +1828,8 @@ KINDS.picked = {
         Under(row.info, desc.info, INFO_GREY, width - x - 4)
         -- (Straight under the name a line stops at the number.)
         local function Room() return width - x - (top == PICKED_SUB_TOP and right or 4) end
+        Under(row.loss, desc.loss and desc.loss.text, LOSS_RED, Room())
+        ApplyLossHover(row, desc)
         local learn = desc.learn or {}
         for i = 1, math.max(#learn, #row.learn) do
             row.learn[i] = row.learn[i]
