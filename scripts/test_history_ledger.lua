@@ -11,6 +11,7 @@ local T = require("scripts.lib.check").new()
 -- Loaded bare: nothing of the game and no constants are there.
 local addon = {}
 assert(loadfile("Modules/History/Ledger.lua"))("LazyProf", addon)
+assert(loadfile("Modules/History/LedgerTies.lua"))("LazyProf", addon)
 local L = addon.HistoryLedger
 
 local HOUSE, KAL, ALT = "eu-pvp Horde", "Player-1", "Player-2"
@@ -888,6 +889,253 @@ T.section("random returned stacks in every order", function()
     local what = "seed " .. SEED .. ", " .. WORLDS .. " worlds: "
     T.check(what .. "as many ends as auctions, each with its units or said to be open", #wrong == 0, #wrong .. ", first " .. tostring(wrong[1]))
     T.check(what .. "the order of the records changes nothing", #moved == 0, #moved .. ", first " .. tostring(moved[1]))
+end)
+
+T.section("the order of the own lists", function()
+    local early = Owned(T0 + 100, { up = { [77] = 5000 }, other = { Row(77, { buyout = 14000 }) } })
+    local late = Owned(T0 + 900, { up = { [77] = 4000 }, other = { Row(77, { buyout = 15000 }) } })
+    local one, other = Item({ early, late }), Item({ late, early })
+    T.eq("one auction", #one.listings, 1)
+    T.eq("as the first list had it", one.listings[1].price, 14000)
+    T.check("also when the later one is saved first", Same(one.listings, other.listings))
+end)
+
+---------------------------------------------------------------------------
+-- Ends without a number (LedgerTies.lua)
+---------------------------------------------------------------------------
+local LIFE, DELAY = 30 * 24 * HOUR, HOUR
+-- The item with everything known: since when all is recorded, and what a mail tells of its moment.
+-- without = names of those not known.
+local function Facts(records, now, without, more)
+    local opts = { since = { [KAL] = T0 - 10 * 24 * HOUR, [ALT] = T0 - 10 * 24 * HOUR }, mailLife = LIFE, moneyDelay = DELAY }
+    for _, name in ipairs(without or {}) do opts[name] = nil end
+    for name, value in pairs(more or {}) do opts[name] = value end
+    local all = { Craft(LEGGINGS, T0 - 11 * 24 * HOUR) }
+    for _, record in ipairs(records) do all[#all + 1] = record end
+    return Build(all, now or T0 + 48 * HOUR, opts).items[LEGGINGS]
+end
+-- The days a mail has left when it is taken `after` seconds after it was sent.
+local function Left(after) return (LIFE - after) / (24 * HOUR) end
+local function Prices(item)
+    if not item.backPrices then return "nil" end
+    local list = {}
+    for i, entry in ipairs(item.backPrices) do list[i] = entry[1] .. "x" .. entry[2] end
+    return table.concat(list, " ")
+end
+local function Back(item) return Count(item.ends, "how", "expired") + Count(item.ends, "how", "cancelled") end
+-- What the item tells, without what a number alone gives.
+local function Told(item)
+    return table.concat({ Prices(item), item.lost.copper, item.lost.unknown, item.lost.noFee, #item.listings, #item.ends, Back(item) }, "|")
+end
+
+T.section("a row of five at one price", function()
+    local records = {
+        List(T0, { units = 5, posted = 5, several = true, deposit = 3000 }),
+        Ended("cancel", T0 + HOUR, { item = LEGGINGS, fee = 0 }),
+        Sold(T0 + 5 * HOUR, 14450, { daysLeft = Left(HOUR) }), Sold(T0 + 6 * HOUR, 14450, { daysLeft = Left(HOUR) }),
+        Mail("cancelled", T0 + 2 * HOUR, { daysLeft = Left(HOUR) }),
+        Mail("expired", T0 + 25 * HOUR, { daysLeft = Left(HOUR) }), Mail("expired", T0 + 25 * HOUR, { daysLeft = Left(HOUR) }),
+    }
+    local item = Facts(records)
+    T.eq("five ends", #item.ends, 5)
+    for _, e in ipairs(item.ends) do
+        T.check("a " .. e.how .. " one has its price", e.listing and e.listing.price == 14450 and e.sure == "facts")
+    end
+    T.eq("every auction has ended", Count(item.listings, "state", "ended"), 5)
+    local used = {}
+    for _, e in ipairs(item.ends) do used[e.listing] = true end
+    local n = 0
+    for _ in pairs(used) do n = n + 1 end
+    T.eq("each end one of its own", n, 5)
+    T.check("three fifths of the deposit are lost", item.lost.copper == 1800 and item.lost.unknown == 0, item.lost.copper)
+    T.eq("by both ways", item.lostApart, nil)
+    T.eq("three came back at that price", Prices(item), "14450x3")
+    T.check("nothing is missing", not item.holes and not item.capped)
+    -- 1000 over three auctions: 334, 333, 333.
+    item = Facts({ List(T0, { units = 3, posted = 3, several = true, deposit = 1000 }), Sold(T0 + 5 * HOUR, 14450, { deposit = 333, daysLeft = Left(HOUR) }),
+        Mail("expired", T0 + 25 * HOUR, { daysLeft = Left(HOUR) }), Mail("expired", T0 + 25 * HOUR, { daysLeft = Left(HOUR) }) })
+    T.check("a deposit that does not divide: lost to the copper", item.lost.copper == 667 and item.lost.unknown == 0 and not item.lostApart, item.lost.copper)
+end)
+
+-- Two of one moment, at 4g and at 4g 20s.
+local function TwoPrices(first, second)
+    return { List(T0, { price = 40000, deposit = 500 }), List(T0, { price = 42000, deposit = 700 }), first, second }
+end
+local function Expired(fields)
+    fields = fields or {}
+    fields.daysLeft = fields.daysLeft or Left(HOUR)
+    return Mail("expired", T0 + 25 * HOUR, fields)
+end
+
+T.section("two prices, one came back", function()
+    local item = Facts(TwoPrices(Expired()), T0 + 25 * HOUR)
+    T.check("which price is not known", item.backPrices == nil and Back(item) == 1)
+    T.check("nor the deposit", item.lost.copper == 0 and item.lost.unknown == 1)
+    T.check("the end has no auction, and no price", item.ends[1].listing == nil and (item.ends[1].known or {}).price == nil)
+    T.eq("but its moment, the same for both", (item.ends[1].known or {}).at, T0)
+    item = Facts(TwoPrices(Expired(), Expired()))
+    T.eq("both back: both prices", Prices(item), "40000x1 42000x1")
+    T.check("and both deposits", item.lost.copper == 1200 and item.lost.unknown == 0, item.lost.copper)
+    T.check("which is which stays open", item.ends[1].listing == nil and item.ends[2].listing == nil)
+end)
+
+T.section("used up by a sale", function()
+    local item = Facts({ List(T0, { price = 40000, deposit = 500 }), List(T0, { price = 50000, deposit = 500 }),
+        Sold(T0 + 5 * HOUR, 50000, { deposit = 500, daysLeft = Left(HOUR) }), Expired() })
+    T.eq("the other one came back", Prices(item), "40000x1")
+    T.check("tied to it", item.ends[2].how == "expired" and item.ends[2].listing and item.ends[2].listing.price == 40000)
+    -- The same with a bid under the buyout: the sale could be of both.
+    item = Facts({ List(T0, { price = 40000, deposit = 500 }), List(T0, { price = 50000, bid = 30000, deposit = 500 }),
+        Sold(T0 + 5 * HOUR, 40000, { deposit = 500, daysLeft = Left(HOUR) }), Expired() })
+    T.eq("a sale two could be: not known", Prices(item), "nil")
+    T.check("the deposit is, as both paid the same", item.lost.copper == 500 and item.lost.unknown == 0)
+end)
+
+T.section("a commodity in parts", function()
+    local item = Facts({ List(T0, { units = 40, posted = 40, several = false, price = 100, deposit = 80 }),
+        Sold(T0 + 3 * HOUR, 1000, { units = 10, deposit = 20, daysLeft = Left(HOUR) }),
+        Sold(T0 + 4 * HOUR, 3000, { units = 30, deposit = 60, daysLeft = Left(HOUR) }) })
+    T.check("one auction, two sales", #item.listings == 1 and #item.ends == 2 and #(item.listings[1].ends or {}) == 2)
+    T.eq("ended", item.listings[1].state, "ended")
+    T.check("nothing came back", Prices(item) == "" and item.lost.copper == 0 and item.lost.unknown == 0)
+    item = Facts({ List(T0, { units = 40, posted = 40, several = false, price = 100, deposit = 80 }),
+        Sold(T0 + 3 * HOUR, 1000, { units = 10, deposit = 20, daysLeft = Left(HOUR) }), Expired({ units = 30 }) })
+    T.check("a part sold, the rest back: what did not come with the sale is lost", item.lost.copper == 60 and item.lost.unknown == 0
+        and Prices(item) == "100x1" and not item.lostApart, Told(item))
+    item = Facts({ List(T0, { units = 40, posted = 40, several = false, price = 100, deposit = 80, auction = 5, auctions = { 5 } }),
+        List(T0 + HOUR, { units = 20, posted = 20, several = false, price = 300, deposit = 30 }),
+        Sold(T0 + 3 * HOUR, 1000, { units = 10, deposit = 20, daysLeft = Left(HOUR) }),
+        Ended("cancel", T0 + 5 * HOUR, { fee = 0, auction = 5 }), Mail("cancelled", T0 + 6 * HOUR, { units = 30, daysLeft = Left(HOUR) }) })
+    T.check("the rest back by its number, the part by facts: the same", item.lost.copper == 60 and item.lost.unknown == 0, Told(item))
+end)
+
+T.section("a word and the money of two sales", function()
+    -- (The word is of the first auction, whose money still lies there; the money is that of the second.)
+    local function World(without)
+        return Facts({ List(T0, { price = 40000, deposit = 500 }), List(T0 + 60, { price = 50000, deposit = 700 }),
+            List(T0 + 5 * HOUR, { price = 50000, deposit = 700 }), Ended("notice", T0 + 4 * HOUR, { notice = 4, item = LEGGINGS }),
+            Sold(T0 + 20 * HOUR, 50000, { deposit = 700, daysLeft = Left(HOUR) }) }, nil, without)
+    end
+    local sale = World({ "mailLife" }).ends[1]
+    T.check("without a moment of the money: not tied", sale.at and sale.taken and not sale.listing, tostring(sale.sure))
+    T.check("nor its price told", not (sale.known and sale.known.price))
+    local item = World()
+    for _, e in ipairs(item.ends) do T.check("with it: two auctions, nothing told", not e.listing and not e.known) end
+    T.check("and said", item.holes == true)
+end)
+
+T.section("a stack put up before all was recorded", function()
+    local function World(since)
+        return Facts({ List(T0, { units = 5, posted = 1, several = false, auction = 7, deposit = 3000 }),
+            Ended("notice", T0 + 4 * HOUR, { notice = 5, item = LEGGINGS, auction = 7 }),
+            Mail("expired", T0 + 5 * HOUR, { units = 5 }) }, nil, { "mailLife" }, { since = { [KAL] = since } })
+    end
+    T.eq("all recorded: its deposit is lost", World(T0 - 24 * HOUR).lost.copper, 3000)
+    -- (The mail can be of an older one, which nothing tells of: a part of this one can have sold.)
+    local item = World(T0 + HOUR)
+    T.eq("not all: not known", item.lost.unknown, 1)
+    T.eq("and no amount", item.lost.copper, 0)
+end)
+
+T.section("by number and by facts", function()
+    local function World(ids)
+        local function Id(record, id)
+            if ids then record.auction = id end
+            return record
+        end
+        local first, second = List(T0, { price = 40000, deposit = 500 }), List(T0 + 60, { price = 50000, deposit = 700 })
+        return { Id(first, 1), Id(second, 2), Id(Ended("notice", T0 + 3 * HOUR, { notice = 4, item = LEGGINGS }), 2),
+            Id(Ended("cancel", T0 + 4 * HOUR, { item = LEGGINGS, fee = 30 }), 1),
+            Sold(T0 + 5 * HOUR, 50000, { deposit = 700, daysLeft = Left(HOUR) }), Mail("cancelled", T0 + 5 * HOUR, { daysLeft = Left(HOUR) }) }
+    end
+    local with, without = Facts(World(true)), Facts(World(false))
+    T.check("tied by number", with.ends[1].sure == "id" and with.ends[2].sure == "id")
+    T.check("tied by facts", without.ends[1].sure == "facts" and without.ends[2].sure == "facts")
+    T.eq("the same figures", Told(without), Told(with))
+    T.eq("the fee of the cancel is in what was lost", with.lost.copper, 530)
+    for i = 1, 2 do T.eq("the same price", without.ends[i].listing.price, with.ends[i].listing.price) end
+end)
+
+T.section("a hole", function()
+    local lost = Rec("unlisted", T0 + 60, { why = "answer" })
+    local function Check(name, item)
+        T.check(name .. ": no price, no deposit", item.backPrices == nil and item.lost.unknown == 2 and item.lost.copper == 0)
+        T.check(name .. ": said", item.holes == true)
+        T.check(name .. ": nothing tied", item.ends[1].listing == nil and item.ends[2].listing == nil)
+    end
+    local function World(more) return TwoPrices(Expired(), Expired()), more end
+    local records = World()
+    records[#records + 1] = lost
+    Check("a post that was lost", Facts(records))
+    Check("not known since when", Facts(World(), nil, { "since" }))
+    Check("recorded only since after it was put up", Facts(World(), nil, nil, { since = { [KAL] = T0 + 1 } }))
+    Check("older records dropped", Facts(World(), nil, nil, { oldest = T0 + 1 }))
+    Check("no moment", Facts(World(), nil, { "mailLife" }))
+    Check("a returned one too many", (function()
+        local item = Facts({ List(T0, { price = 40000 }), Expired(), Expired() })
+        return item
+    end)())
+    records = World()
+    records[#records + 1] = Rec("unlisted", T0 + 60, { item = HAT, why = "answer" })
+    T.eq("a lost post of another item is none", Prices(Facts(records)), "40000x1 42000x1")
+    records[#records] = Rec("unlisted", T0 + 60, { char = ALT, why = "answer" })
+    T.eq("nor one of another character", Prices(Facts(records)), "40000x1 42000x1")
+    records[#records] = Rec("unlisted", T0 + 40 * HOUR, { why = "answer" })
+    T.eq("nor one after they ended", Prices(Facts(records)), "40000x1 42000x1")
+    -- An end with its number stands.
+    local item = Facts({ List(T0, { price = 40000, deposit = 500, auction = 1 }), List(T0, { price = 42000, deposit = 700 }), lost,
+        Ended("expire", T0 + 24 * HOUR, { auction = 1 }), Expired() })
+    T.check("a tie by number holds", item.ends[1].sure == "id" and item.ends[1].listing.price == 40000)
+end)
+
+T.section("early return", function()
+    local item = Facts({ List(T0, { price = 40000 }), List(T0 + 2 * HOUR, { price = 50000, duration = 1 }),
+        Mail("expired", T0 + 5 * HOUR, { daysLeft = Left(HOUR) }) }, T0 + 5 * HOUR)
+    T.check("one mail: either auction", item.backPrices == nil and item.ends[1].listing == nil and not (item.ends[1].known or {}).price)
+    item = Facts({ List(T0, { price = 40000 }), List(T0 + 2 * HOUR, { price = 50000, duration = 1 }),
+        Mail("expired", T0 + 5 * HOUR, { daysLeft = Left(HOUR) }), Mail("expired", T0 + 6 * HOUR, { daysLeft = Left(2 * HOUR) }) })
+    T.check("two mails: neither has a price", not item.ends[1].listing and not item.ends[2].listing
+        and not (item.ends[1].known or {}).price and not (item.ends[2].known or {}).price)
+    T.eq("together they have both", Prices(item), "40000x1 50000x1")
+end)
+
+T.section("a late cancel mail", function()
+    local item = Facts({ List(T0, { price = 40000 }), Ended("cancel", T0 + HOUR, { item = LEGGINGS, fee = 0 }), List(T0 + 2 * HOUR, { price = 50000 }),
+        Mail("cancelled", T0 + 4 * HOUR, { daysLeft = Left(3 * HOUR) }) }, T0 + 5 * HOUR)
+    T.eq("one end", #item.ends, 1)
+    T.check("of the first auction", item.ends[1].listing and item.ends[1].listing.price == 40000 and item.ends[1].sure == "facts")
+    T.check("the second is up", item.listings[2].state == "up")
+    T.eq("its price", Prices(item), "40000x1")
+end)
+
+T.section("a save of today", function()
+    local item = Facts({ List(T0), List(T0 + 60, { price = 15000 }), Sold(T0 + 5 * HOUR, 14450, { cost = 9000 }), Mail("expired", T0 + 25 * HOUR) },
+        nil, { "since", "mailLife", "moneyDelay" })
+    local sale
+    for _, e in ipairs(item.ends) do if e.how == "sold" then sale = e end end
+    T.check("a sale has its price and cost", sale.price == 14450 and sale.cost == 9000 and sale.listing == nil)
+    T.check("at what price one came back is not known", item.backPrices == nil and item.lost.unknown == 1 and item.holes)
+    T.eq("nothing came back: nothing is unknown", Prices(Facts({ List(T0) }, nil, { "since", "mailLife", "moneyDelay" })), "")
+end)
+
+T.section("too large", function()
+    for _, equal in ipairs({ true, false }) do
+        local records = {}
+        for i = 1, 15 do
+            records[#records + 1] = List(T0 + i * 60, { units = 20, posted = 20, several = true, deposit = 12000 + (equal and 0 or 20 * i),
+                price = 14450 + (equal and 0 or i) })
+        end
+        for i = 1, 40 do records[#records + 1] = Expired({ daysLeft = Left(HOUR + i) }) end
+        local from = os.clock()
+        local item = Facts(records, nil, nil, { steps = 20000 })
+        T.check("under a second", os.clock() - from < 1, os.clock() - from)
+        T.eq("all came back", Back(item), 40)
+        if equal then
+            T.check("one price: told", Prices(item) == "14450x40" or item.capped, Prices(item))
+        else
+            T.check("many prices: not known", item.backPrices == nil and item.lost.unknown == 40, Told(item))
+        end
+    end
 end)
 
 T.section("item by item", function()

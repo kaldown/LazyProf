@@ -149,4 +149,14 @@ LazyProf.Constants = {
             icon = "Interface\\Icons\\Trade_Tailoring",
         },
     },
+
+    -- The history. How long a mail of the auction house lies in the mailbox, and how long after a
+    -- sale its money is sent, in seconds: nil until seen in game, and while either is nil no
+    -- moment is worked out from a mail.
+    HISTORY_MAIL_LIFE = nil,
+    HISTORY_MONEY_DELAY = nil,
+    -- How far, in seconds, a moment may be off when an end is held against an auction.
+    HISTORY_RETURN_SLACK = 900,
+    -- How many steps one search for all ways to tie ends to auctions may take.
+    HISTORY_JOINT_STEPS = 20000,
 }

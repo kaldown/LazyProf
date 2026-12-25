@@ -11,7 +11,7 @@
 --   L.Build(records, opts) -> ledger   the three in one go
 --     opts = { house = the auction house key the ledger is of, now = server time,
 --              since = { [char] = moment }, oldest, mailLife, moneyDelay, slack, steps }
---     Of the last six only `oldest` and `steps` are used so far; run.opts keeps them all.
+--     since, mailLife, moneyDelay and slack are for the ties without a number (LedgerTies.lua).
 --     steps: how far mails are moved about and read in other ways until all have their place, a
 --     character's sales and each question about the returned mails by themselves (20000 without
 --     it). Beside it LOOKS bounds what one item costs. What is not decided inside both has `either`.
@@ -27,7 +27,8 @@
 --     noUnits: `list` records of the items here that do not say how many auctions were
 --     created, so that some of them can be missing among the listings.
 -- item = { id, name | nil, since = moment of its first record | nil, crafts = { record, ... },
---          buys = {}, listings = { listing, ... }, ends = { end, ... } }   the oldest first
+--          buys = {}, listings = { listing, ... }, ends = { end, ... },   the oldest first
+--          lost, backPrices, holes, open, capped, lostApart: LedgerTies.lua }
 --
 -- A LISTING is one auction. A `list` record of n units of an item that does not stack is n
 -- listings with one price and moment; a post of a stack is one listing of n units that can
@@ -88,15 +89,17 @@
 --     price (of ALL its units, before the cut), cut, deposit (what came back), received, cost,
 --     costAbout, from, buyers, daysLeft. units: 1 for a single item, else the mail's.
 --     fee: of a cancel, nil when not known. auction: its id, also when no listing has it.
---     listing, sure: the auction it is the end of, and how that is known: "id" = by its number.
---     Both are nil when it is not known. What comes from the listing (price, deposit, how long it
---     was up) is then proven, whatever `either` says.
+--     listing, sure: the auction it is the end of, and how that is known: "id" = by its number,
+--     "facts" = without one, as no other fits (LedgerTies.lua; also `known` of an end). Both
+--     are nil when it is not known. What comes from the listing (price, deposit, how long it was
+--     up) is then proven, whatever `either` says.
 --     either = true: says nothing of the listing, but that the mail is not proven to be this
 --     end's, of a sale or a return: its mail (price, cut, deposit, received, cost, from, units,
 --     taken ...) can be that of another auction, or another mail its own; or the attachments of a
 --     returned mail can be one auction or several. The other auction can also be a listing without
---     an end: one that ran out while the player was away has no word of the game, only its mail. (Without a bid on the listing the price of a
---     sale is proven all the same, as only that one fits.) An end without a mail has it when a
+--     an end: one that ran out while the player was away has no word of the game, only its mail.
+--     (Without a bid on the listing the price of a sale is proven all the same, as only that one
+--     fits.) An end without a mail has it when a
 --     mail that is elsewhere could be its own.
 --     Counts and sums hold, but for two cases: attachments that can be read in more than one way
 --     (they are taken for one auction when they can be); and when only an assumption about the own
@@ -460,8 +463,12 @@ function L.Open(records, opts)
 
     -- Auctions only the own lists tell of, each once.
     for _, char in pairs(run.chars) do
-        local has = {}
-        for _, shown in ipairs(char.rows or {}) do
+        local has, rows = {}, char.rows or {}
+        -- (By what an auction was when a list first had it, whatever the order of the records.)
+        SortBy(rows, function(shown) return Num(shown.record.time) end, Field("id"), Field("item"),
+            function(shown) return Price(shown.row.buyout) end, function(shown) return Price(shown.row.bid) end,
+            function(shown) return Whole(shown.row.units) end, function(shown) return Num(shown.row.left) end)
+        for _, shown in ipairs(rows) do
             if not char.listed[shown.id] and not has[shown.id] then
                 has[shown.id] = true
                 shown.time = Num(shown.record.time)
@@ -1572,6 +1579,7 @@ local function JudgeItem(run, group)
         end
         JoinSales(part, sales, all, ends, soldLast, like, limit, looks)
         JoinReturns(part, char, returns, all, ends, closes, like, stacks, limit, { n = 0, most = most })
+        L.TieByFacts(item, { key = part.key, char = char, lists = part.lists, listings = all, ends = ends, closes = closes }, run.opts)
         for _, listing in ipairs(all) do
             Judge(listing, char, closes[listing], run.now)
             item.listings[#item.listings + 1] = listing
