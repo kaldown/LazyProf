@@ -1389,6 +1389,15 @@ section("item tooltip", function()
     _G.GameTooltip.fonts[2] = nil
     _G.GameTooltip.scripts.OnTooltipCleared(_G.GameTooltip)
     check(p .. "once", _G.GameTooltip.fonts[2] == nil)
+    -- Another addon may replace the script that tells of an emptied tooltip: then the
+    -- line is put back when the next title is made bigger.
+    show(_G.GameTooltip, { id = 8212 })
+    _G.GameTooltip.lines = { "another", "item", "with", "four lines" }
+    show(_G.GameTooltip, { id = 8212 })
+    check(p .. "a title nobody told us was emptied is small again at the next one",
+        _G.GameTooltip.fonts[5] == "small" and _G.GameTooltip.fonts[6] == "big", tostring(_G.GameTooltip.fonts[5]))
+    _G.GameTooltip.scripts.OnTooltipCleared(_G.GameTooltip)
+    _G.GameTooltip.lines, _G.GameTooltip.fonts = {}, {}
     _G.GameTooltip.lines, _G.GameTooltip.GetLeftLine = {}, nil
     show(_G.GameTooltip, { id = 8212 })
     check(p .. "a font that cannot be set costs no line", #_G.GameTooltip.lines == 3)

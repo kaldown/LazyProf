@@ -539,7 +539,9 @@ local function Enlarge(tooltip, color)
         tooltip:HookScript("OnTooltipCleared", function() pcall(PutFontBack, tooltip) end)
         hooked[tooltip] = true
     end
-    if bigger[tooltip] then return end
+    -- A line still changed was not put back by the hook (another addon can replace that
+    -- script): it goes back now, before it would stay bigger under another item.
+    PutFontBack(tooltip)
     local line = tooltip:GetLeftLine(tooltip:NumLines())
     local font = line:GetFontObject()
     if not (font and GameTooltipHeaderText) then return end

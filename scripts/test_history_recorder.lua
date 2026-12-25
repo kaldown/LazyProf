@@ -228,6 +228,7 @@ T.section("the record", function()
     T.check("what it gave", record.item == LEGGINGS and record.name == "Wild Leather Leggings" and record.units == 1)
     T.check("when, who, where", record.time == START + 100 and record.last == START + 100
         and record.char == "Player-1-TEST0001" and record.house == "eu-pvp Horde", record.time)
+    T.eq("the item keeps the time it was crafted at", env.C.Of(env.H:Costs(), LEGGINGS).last, START + 100)
     T.check("for the order, sold as it says", record.order == true and record.sellTo == "auction")
     T.eq("expected cost by the order's ways", record.cost, LEGGINGS_COST)
     T.check("what it may bring", record.vendor == 11585 and record.listing == 14450 and record.listingDays == 1)
