@@ -35,7 +35,13 @@
 -- selling, the search or a size, nor on the Profit tab a price of the player's
 -- own, nor anything in the player's own shopping order.
 --
--- After the last scene the text of "/lp diag profit" goes into the report.
+-- A walk runs the scenes Walk.RUN names, no other; after the last one the reports
+-- switched on in Walk.EXTRAS are added. The report's head says which these were.
+-- The scene "history-tooltip" shows the game's tooltip of an item the player crafted.
+--
+-- Without any walk: at every logout or reload the text of "/lp diag sales" of the character
+-- played is kept in LPShotsDB.sales, so a character without a profession only has to log out.
+-- The panel's button 1 keeps it as well, beside the list of professions (Walk:KeepSales).
 --
 -- When it ends (or is stopped by combat) it puts back what it changed. The
 -- saved settings and the choice of tab go first, each written directly and
@@ -518,6 +524,34 @@ local function Hover(self, pick)
     end
     return false
 end
+
+-- What a walk runs: names of scenes, exact or the start of one ending in "*". The name a
+-- scene is declared with counts, also where its setup gives it another. A scene that is not
+-- named is not set up and not mentioned in the report. Name a group again when that part of
+-- the window changes. Not run now, because they were looked at and settled:
+--
+--   crafts*, recipe-details, other-recipes, shopping*
+--       the leveling window: seen 2026-12-01 (v0.13.0, v0.13.1), unchanged since
+--   profit, profit-2, profit-folds, profit-cost, profit-auction, profit-search, profit-50,
+--   profit-switch, profit-dear, profit-reached, profit-price-box, profit-bottom
+--       the Profit tab's list and panel: seen 2026-12-22 to 2026-12-25 (v0.15.0 to v0.19.0)
+--   profit-min-*
+--       typing into Min profit: seen, and the keys timed, 2026-12-22
+--   profit-unlearned, order-unlearned
+--       recipes not learned: seen 2026-12-24 (v0.17.0)
+--   order-50, order-two, order-two-bottom, order-switch
+--       orders the probe fills itself: seen 2026-12-23 and 2026-12-24
+--
+-- Run now: as-found; profit-hidden (faded rows, not seen in game yet); order (the player's
+-- own, now with what is made of it); order-made (not seen in game yet); history*.
+Walk.RUN = { "as-found", "profit-hidden", "order", "order-made", "history*" }
+
+-- What is added to the report after the last scene:
+--   times    how long the Profit tab takes to judge: measured 2026-12-24 (37 to 42 ms)
+--   profit   the text of "/lp diag profit": most of a report's size
+--   sales    the text of "/lp diag sales": what the history has recorded
+Walk.EXTRAS = { times = false, profit = false, sales = true }
+local EXTRAS = { "times", "profit", "sales" }   -- in the order they are written
 
 -- Each scene sets its view up and says whether there is something to shoot.
 -- `late` (optional) runs once the view has settled and may still say no.
@@ -1031,6 +1065,56 @@ end }
 for _, scene in ipairs(SCENES) do
     if scene.name:sub(1, 7) == "profit-" or scene.name == "profit" then scene.profit = true end
 end
+-- What the history adds to an item's tooltip: of the items with crafted units left the one
+-- crafted last (those without a time after the others, then the lower id). The tooltip
+-- stands beside the window; Base and Restore hide it. Its lines are Describe's.
+local function LastCrafted(addon)
+    local state, Of = addon.History:Costs(), addon.HistoryCosts.Of
+    local id, facts
+    for itemId in pairs(state or {}) do
+        local found = Of(state, itemId)
+        if found then
+            local at, best = found.last or -1, facts and (facts.last or -1)
+            if not facts or at > best or (at == best and itemId < id) then id, facts = itemId, found end
+        end
+    end
+    return id, facts
+end
+local function ShowItemTooltip(self, itemId)
+    local tip, frame = _G.GameTooltip, self.window.frame
+    tip:SetOwner(frame, "ANCHOR_NONE")
+    tip:SetPoint("TOPLEFT", frame, "TOPRIGHT", 2, 0)
+    tip:SetHyperlink("item:" .. itemId)
+    tip:Show()
+end
+SCENES[#SCENES + 1] = { name = "history-tooltip", setup = function(self)
+    local addon = self.addon
+    if not (addon.History and addon.HistoryCosts) then return false, nil, "no history in this build" end
+    local id, facts = LastCrafted(addon)
+    if not id then return false, nil, "no crafted item with a recorded cost is left" end
+    Base(self, self.before.tab, self.before.advanced)
+    ShowItemTooltip(self, id)
+    self.historyItem = { id = id, facts = facts }
+    return true
+end, late = function(self)
+    local id, facts = self.historyItem.id, self.historyItem.facts
+    ShowItemTooltip(self, id)   -- (again: the item's data may have come only now)
+    local function Known(value) return value and tostring(Round(value)) or "not known" end
+    local lacks = type(facts.lacks) == "number" and tostring(facts.lacks) or facts.lacks and "yes" or "no"
+    self.sceneLines = {
+        "item: " .. id .. " " .. Plain(self.addon.Client:GetItemInfo(id) or "(no name yet)"),
+        string.format("costs: %d crafted left, low %s, high %s, about %s, lacks %s, last %s", facts.n, Known(facts.low),
+            Known(facts.high), facts.about and "yes" or "no", lacks,
+            facts.last and tostring(date("%Y-%m-%d %H:%M:%S", facts.last)) or "not known"),
+        function()   -- (as it stands when it is shot)
+            for _, line in ipairs(TooltipLines()) do
+                if line == "LazyProf" then return "block: yes" end
+            end
+            return "block: no"
+        end,
+    }
+    return true
+end }
 -- The shopping order on the Shopping tab (at the profession's cap that tab is
 -- the order anyway). No line in the report while the order is empty.
 SCENES[#SCENES + 1] = { name = "order", order = true, setup = function(self)
@@ -1517,22 +1601,64 @@ local function Restore(self)
     end)
 end
 
--- The text of "/lp diag profit" at the player's own settings: taken from the
--- command itself, whose window and chat line stay away meanwhile.
-local function ProfitReport(self)
-    local addon = self.addon
-    local profit = addon.Profit
-    if not (profit and profit.RunDiagnostic and self.window.profitHead) then return end
+-- The scenes of this walk, by Walk.RUN.
+local function Asked()
+    local out = {}
+    for _, scene in ipairs(SCENES) do
+        for _, pattern in ipairs(Walk.RUN) do
+            local start = pattern:match("^(.*)%*$")
+            if scene.name == pattern or (start and scene.name:sub(1, #start) == start) then
+                out[#out + 1] = scene
+                break
+            end
+        end
+    end
+    return out
+end
+
+-- The report's line about what this walk runs.
+local function AskedLine(self)
+    local extras = {}
+    for _, name in ipairs(EXTRAS) do
+        if Walk.EXTRAS[name] then extras[#extras + 1] = name end
+    end
+    return string.format("runs: %s (%d of %d scenes); extras: %s", table.concat(Walk.RUN, ", "),
+        #self.scenes, #SCENES, #extras > 0 and table.concat(extras, ", ") or "none")
+end
+
+-- The text of a "/lp diag" command as lines: run() is the command itself, whose window and
+-- chat line stay away meanwhile. An error is a line "failed: ...".
+local function DiagLines(addon, run)
     local show, say, text = addon.ShowDiagnosticOutput, addon.Print, nil
     addon.ShowDiagnosticOutput = function(_, output) text = output end
     addon.Print = function(_, line) text = text or tostring(line) end
-    local ok, err = pcall(profit.RunDiagnostic, profit, "")
+    local ok, err = pcall(run)
     addon.ShowDiagnosticOutput, addon.Print = show, say
-    Add(self, "")
-    Add(self, "== diag profit ==")
     if not ok then text = "failed: " .. tostring(err) end
-    for line in (tostring(text or "nothing") .. "\n"):gmatch("(.-)\n") do Add(self, line) end
+    local lines = {}
+    for line in (tostring(text or "nothing") .. "\n"):gmatch("(.-)\n") do lines[#lines + 1] = line end
+    return lines
+end
+
+local function AddDiag(self, name, run)
     Add(self, "")
+    Add(self, "== diag " .. name .. " ==")
+    for _, line in ipairs(DiagLines(self.addon, run)) do Add(self, line) end
+    Add(self, "")
+end
+
+-- "/lp diag profit" at the player's own settings.
+local function ProfitReport(self)
+    local profit = self.addon.Profit
+    if not (profit and profit.RunDiagnostic and self.window.profitHead) then return end
+    AddDiag(self, "profit", function() profit:RunDiagnostic("") end)
+end
+
+-- "/lp diag sales".
+local function SalesReport(self)
+    local addon = self.addon
+    if not addon.RunSalesDiagnostic then return end
+    AddDiag(self, "sales", function() addon:RunSalesDiagnostic() end)
 end
 
 local ROUNDS, SLICE_MS, MOST_SLICES = 3, 8, 1000
@@ -1581,13 +1707,18 @@ local function JudgingTimes(self)
     window:Refresh()
 end
 
+local EXTRA_REPORTS = { times = JudgingTimes, profit = ProfitReport, sales = SalesReport }
+
 local function Finish(self, why)
     if not self.running then return end
     self.running = false
     self.waiting, self.shot = nil, nil
     local ok, err = pcall(Restore, self)
     if not ok then Add(self, "restore failed:", tostring(err)) end
-    if why then Add(self, "stopped: " .. why) else pcall(JudgingTimes, self) ProfitReport(self) end
+    if why then Add(self, "stopped: " .. why) end
+    for _, name in ipairs(EXTRAS) do
+        if not why and Walk.EXTRAS[name] then pcall(EXTRA_REPORTS[name], self) end
+    end
     local taken, bad = 0, 0
     for _, shot in ipairs(self.run.shots) do
         taken = taken + 1
@@ -1632,7 +1763,7 @@ local function Shoot(self, scene)
     local index = #self.run.shots + 1
     Add(self, "")
     Add(self, string.format("== %02d %s ==", index, scene.name))
-    for _, line in ipairs(self.sceneLines or {}) do Add(self, line) end
+    for _, line in ipairs(self.sceneLines or {}) do Add(self, type(line) == "function" and line() or line) end
     self.sceneLines = nil
     local crop, screenW, screenH = Describe(self)
     local shot = {
@@ -1690,7 +1821,7 @@ local function Try(self, scene)
         Skipped(self, scene, ok, show, why)
         return false
     end
-    Status(self, string.format("%s (%d of %d)", scene.name, self.at, #SCENES))
+    Status(self, string.format("%s (%d of %d)", scene.name, self.at, #self.scenes))
     local run = self.run
     local function Settled()
         if not scene.late then
@@ -1719,7 +1850,7 @@ Next = function(self)
     if not self.running then return end
     while true do
         self.at = self.at + 1
-        local scene = SCENES[self.at]
+        local scene = self.scenes[self.at]
         if not scene then
             Finish(self)
             return
@@ -1797,6 +1928,7 @@ function Walk:Start(opts)
     self.waiting, self.shot, self.sceneLines, self.orderAside = nil, nil, nil, nil
     self.hiddenAside = nil
     self.gaveUp = false
+    self.scenes = Asked()
     self.run = { lines = {}, shots = {} }
 
     local version, build, _, toc = "?", "?", nil, "?"
@@ -1806,6 +1938,7 @@ function Walk:Start(opts)
     Add(self, string.format("client: %s build %s interface %s", tostring(version), tostring(build), tostring(toc)))
     Add(self, string.format("screen: %dx%d, UI scale %s", screenW, screenH,
         tostring(UIParent and UIParent.GetEffectiveScale and UIParent:GetEffectiveScale() or "?")))
+    Add(self, AskedLine(self))
 
     if not WindowShown(window) then
         local profKey = PickProfession(addon, window)
@@ -1874,5 +2007,49 @@ events:SetScript("OnEvent", function(_, event)
         if Walk.running then Finish(Walk, "logout") end
     elseif Walk.waiting then
         ShotAnswered(Walk, event == "SCREENSHOT_SUCCEEDED" and "ok" or "failed")
+    end
+end)
+
+-- The sales report of the character played, kept at a logout or a reload:
+-- LPShotsDB.sales[name] = { at = "YYYY-MM-DD HH:MM:SS", lines }, the last MAX_SALES characters.
+local MAX_SALES = 6
+local function KeepSales()
+    local addon, name = Addon(), UnitName("player")
+    if not (addon and addon.RunSalesDiagnostic and name) or addon.dependencyCheckFailed then return false end
+    local lines = DiagLines(addon, function() addon:RunSalesDiagnostic() end)
+    _G.LPShotsDB = _G.LPShotsDB or {}
+    local sales = type(_G.LPShotsDB.sales) == "table" and _G.LPShotsDB.sales or {}
+    _G.LPShotsDB.sales = sales
+    sales[name] = { at = date("%Y-%m-%d %H:%M:%S"), lines = lines }
+    local function At(key) return type(sales[key]) == "table" and tostring(sales[key].at) or "" end
+    while true do
+        local count, oldest = 0, nil
+        for key in pairs(sales) do
+            count = count + 1
+            if key ~= name and (not oldest or At(key) < At(oldest)) then oldest = key end
+        end
+        if count <= MAX_SALES then return true end
+        sales[oldest] = nil
+    end
+end
+
+-- The same when the panel's button asks for it (a character without a profession has no
+-- window to walk). Returns how many lines were kept, or nil when there is no report.
+function Walk:KeepSales()
+    local ok, kept = pcall(KeepSales)
+    if not (ok and kept) then return nil end
+    return #_G.LPShotsDB.sales[UnitName("player")].lines
+end
+
+-- LazyProf's recorder writes what was still waiting at PLAYER_LOGOUT as well. This frame asks
+-- for that event only at the login, after LazyProf has, so that it tends to be told later; the
+-- client promises no order. What the text may miss then is still in LazyProf's own save.
+local keeper = CreateFrame("Frame")
+keeper:RegisterEvent("PLAYER_LOGIN")
+keeper:SetScript("OnEvent", function(self, event)
+    if event == "PLAYER_LOGIN" then
+        self:RegisterEvent("PLAYER_LOGOUT")
+    else
+        pcall(KeepSales)
     end
 end)

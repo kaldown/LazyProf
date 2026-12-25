@@ -7,8 +7,8 @@
 #   shots.sh install   link the LPShots probe into the game's AddOns folder
 #   shots.sh remove    remove that link
 #   shots.sh report    turn the newest exchange/inbox/get-* (or DIR=...) into
-#                      report.txt, shots.tsv and cropped/ (needs lua5.1; the
-#                      crops need python3 with Pillow)
+#                      report.txt, shots.tsv, cropped/ and sales.txt (needs
+#                      lua5.1; the crops need python3 with Pillow)
 #   shots.sh file      report (if not done yet), then move that folder to
 #                      exchange/ui/<date>-<TOPIC>/ (TOPIC=... says what it
 #                      shows, e.g. TOPIC=crafts-tab-lw-282)
@@ -142,7 +142,10 @@ cmd_report() {
     echo "folder: $dir"
     if [ -f "$dir/LPShots.lua" ]; then
         lua5.1 "$REPO/scripts/shots/report.lua" "$dir"
-        if python3 -c "import PIL" 2>/dev/null; then
+        # A saved file without a walk (sales reports alone) has no shots.tsv.
+        if [ ! -f "$dir/shots.tsv" ] || [ "$(wc -l < "$dir/shots.tsv")" -lt 2 ]; then
+            echo "no screenshots listed: nothing to crop"
+        elif python3 -c "import PIL" 2>/dev/null; then
             python3 "$REPO/scripts/shots/crop.py" "$dir"
         else
             echo "no crops: python3 with Pillow is needed (pip install pillow)"

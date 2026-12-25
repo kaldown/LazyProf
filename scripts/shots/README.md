@@ -7,9 +7,9 @@ Development helpers. Nothing here is part of the addon package (`.pkgmeta` leave
 
 | Piece | What it does |
 |---|---|
-| `LPShots/` | A second, small addon for WoW Forever (interface 16001). It shows a panel with two numbered buttons and a line that says which one is next. **1** walks the LazyProf window - the Crafts and Shopping tabs, the first steps opened one at a time, a tooltip, recipe details, the Other recipes panel, the end of a list that scrolls, both tabs with More options (see "The views" below) - and takes one screenshot per view with the game's own screenshot call. **2** reloads the interface, which is when the game writes the report to disk. |
+| `LPShots/` | A second, small addon for WoW Forever (interface 16001). It shows a panel with two numbered buttons and a line that says which one is next. **1** walks the LazyProf window through the views asked for (see "Choosing the views" below) and takes one screenshot per view with the game's own screenshot call. **2** reloads the interface, which is when the game writes the report to disk. |
 | `shots.sh` | `get`: copies the probe's report (`LPShots.lua`), LazyProf's saved file (`LazyProf.lua`) and the screenshots of the last hour into `exchange/inbox/get-<date>-<time>/`. `install` / `remove`: the link in the game's AddOns folder. `report`: the two scripts below on the newest copy. `file`: report, then move the folder to `exchange/ui/<date>-<topic>/`. |
-| `report.lua` | `LPShots.lua` to `report.txt` (what every view showed, see "The report" below) and `shots.tsv`. |
+| `report.lua` | `LPShots.lua` to `report.txt` (what every view showed, see "The report" below) and `shots.tsv`; the sales reports of the characters that logged out to `sales.txt`. |
 | `crop.py` | Cuts each screenshot to the LazyProf frames (`cropped/NN-scene.png`). Needs Pillow. |
 
 ## Use
@@ -31,8 +31,7 @@ Each time:
 
 1. In game, open a profession. The panel appears beside the LazyProf window and says
    "Step 1 of 2: press 1", with button 1 marked green. Press **1**. The panel hides, the window
-   changes tab, opens steps and the Other recipes panel by itself for up to about a minute, and
-   the game says "Screen Captured" for each view. Leave the mouse off the window meanwhile.
+   changes by itself, about two seconds a view, and the game says "Screen Captured" for each. Leave the mouse off the window meanwhile.
 2. When it is done a sound plays, the panel is back and says "Step 2 of 2: press 2 now", with
    button 2 marked green. Press **2** (reload). After the reload a green line on the screen and
    in the chat says the report is saved.
@@ -47,9 +46,38 @@ alone is enough to hand over a single view.
 `make shots-file TOPIC=crafts-tab-lw-282` does the report (if it is not there yet) and moves the
 folder to `exchange/ui/<date>-<topic>/`, where looked-at screenshots are kept.
 
+## Choosing the views
+
+A walk makes only what the work open now needs. Two tables in `LPShots/Walk.lua` say what that is:
+
+- `Walk.RUN`: the scenes to run, by name, or by the start of a name ending in `*` (`"history*"`;
+  `"*"` is all of them). The name in the table below counts, also for `profit-auction`, which can
+  be shot as `profit-vendor`. A scene that is not named leaves no line in the report.
+- `Walk.EXTRAS`: what is added to the report after the last view (`true` or `false` each).
+
+The report's head says what was asked for: `runs: as-found, order (2 of 38 scenes); extras: sales`.
+When a part of the window changes, name its scenes again, `/reload` and walk; take them out once
+they were looked at.
+
+| Group | Run now | Last seen in game |
+|---|---|---|
+| `as-found` | yes | |
+| `crafts*`, `recipe-details`, `other-recipes`, `shopping*` (the leveling window) | no | 2026-12-01 (v0.13.0, v0.13.1), unchanged since |
+| `profit`, `profit-2`, `profit-folds`, `profit-cost`, `profit-auction`, `profit-search`, `profit-50`, `profit-switch`, `profit-dear`, `profit-reached`, `profit-price-box`, `profit-bottom` (list and panel of the Profit tab) | no | 2026-12-22 to 2026-12-25 (v0.15.0 to v0.19.0) |
+| `profit-min-*` (typing into Min profit) | no | 2026-12-22, keys timed |
+| `profit-unlearned`, `order-unlearned` (recipes not learned) | no | 2026-12-24 (v0.17.0) |
+| `order-50`, `order-two`, `order-two-bottom`, `order-switch` (orders the walk fills itself) | no | 2026-12-23, 2026-12-24 |
+| `profit-hidden` | yes | the faded rows: never |
+| `order` (the player's own) | yes | before it counted what is made |
+| `order-made` | yes | never |
+| `history*` | yes | never |
+| extra `times` (how long the Profit tab takes to judge) | no | 2026-12-24: 37 to 42 ms |
+| extra `sales` (the text of `/lp diag sales`) | yes | never |
+| extra `profit` (the text of `/lp diag profit`, most of a report's size) | no | 2026-12-25 |
+
 ## The views
 
-In this order; a view with nothing to show is skipped, and the report says so
+In this order; a view that is asked for and has nothing to show is skipped, and the report says so
 (`crafts-open-3: skipped`).
 
 | Scene | What it shows |
@@ -80,6 +108,7 @@ In this order; a view with nothing to show is skipped, and the report says so
 | `profit-hidden` | "Show hidden" pressed and the first hidden recipe chosen. When the player has hidden none, the walk hides the chosen one for this view. What was hidden, and whether it was shown, is put back. |
 | `profit-price-box` | The box of a price of the player's own, over the first reagent that offers it. The walk types nothing, and Enter in this box saves nothing: it only closes it. The box holds the keyboard until the next view (a redraw meanwhile closes it). |
 | `profit-bottom` | The end of the Profit list (only when it scrolls). |
+| `history-tooltip` | The game's tooltip of an item the player crafted, beside the window: of those with crafted units left the one crafted last. The report has `item: <id> <name>`, `costs: <n> crafted left, low <copper>, high <copper>, about <yes or no>, lacks <item id, yes or no>, last <date and time>` (`not known` where it is not), `block: <yes or no>` (does the tooltip have the part LazyProf adds?), and the tooltip's lines under `tooltip:`. Skipped when no crafted item with a recorded cost is left, or in a build without the history. |
 | `order` | The Shopping tab with the shopping order (at the cap that tab is the order anyway; the `shopping*` scenes above show the leveling list below the cap). No line in the report while the order is empty. |
 | `order-50` | An order the walk fills itself with the button "Add 50 to Shopping", for the chosen recipe (the next one that can be added when it cannot). The player's own order is set aside and put back. Skipped while a merchant is open. |
 | `order-two`, `order-two-bottom` | The same with 50 crafts of one recipe and 20 of another, at no Min profit; skipped when fewer than two recipes earn. The end of the list when it scrolls. |
@@ -88,12 +117,33 @@ In this order; a view with nothing to show is skipped, and the report says so
 | `order-switch` | The order of two again, and one click on the last recipe's first Buy / Make switch, on the part not in use. The report says what the total listed before and after (`total before:`, `total after:`, with `(WRONG: the same)` when nothing changed) and whether the switch moved. Skipped when no material has a switch. |
 | `probe-panel` | The probe's own panel, after the walk. |
 
-After the last view the walk judges the Profit tab three times with the button "Unlearned" off and
+With the extra `times` the walk then judges the Profit tab three times with the button "Unlearned" off and
 three times on (the game stands still for about a second) and writes the times under
 `== judging times ==`; the button is put back.
 
-After the last view the text of `/lp diag profit`, at the player's own settings, goes into the
+With the extra `profit` the text of `/lp diag profit`, at the player's own settings, goes into the
 report under `== diag profit ==`: there is nothing to type or to paste.
+
+With the extra `sales` the text of `/lp diag sales` follows under `== diag sales ==`.
+
+## Sales reports without a walk
+
+A character without a profession has no profession window, so nothing to walk. The panel is
+also there for everything LazyProf's minimap button leads to (left click): the list of professions,
+and the planning view that a click on a profession opens (the list closes then; the panel moves
+beside the planning view and keeps the step it is at). There its button 1 reads "Keep the sales
+report" and keeps the text of `/lp diag sales` of that character at once, with what the game said
+this session; button 2 reloads, then `make get`. No screenshot is taken, a planning view is not
+walked.
+
+At every logout and reload the probe keeps the text of `/lp diag sales` of the character played
+(the last six characters, `LPShotsDB.sales`). A character without a profession, such as one that
+only sells, just logs out; then `make get` and `make shots-report` give `sales.txt`: per character
+`== diag sales: <name>, saved <date and time> ==` and the text, the newest first. It is there also
+when nothing was walked; `report.txt` is then missing. A walk made earlier stays in the saved file
+and is reported again with it. The text is taken as late as the probe can, but the game promises no
+order at a logout: a record written in the last moment can be missing in it, never in LazyProf's
+own saved file.
 
 ## The report
 
@@ -169,7 +219,8 @@ there when a report should say more. The panel's own texts and its switch are in
 `LPShots/Panel.lua`.
 
 Keep to the rule below: a new scene may read anything, but may only press what changes nothing
-the player keeps. `scripts/test_shots.lua` runs the whole walk against the real window, so add
+the player keeps. Name the scene in `Walk.RUN` as long as its look is
+open. `scripts/test_shots.lua` runs every scene against the real window, so add
 the scene's name to the expected list there and a check for what it reports. The probe is linked
 into the game from this repository, so after a change a `/reload` is enough.
 
