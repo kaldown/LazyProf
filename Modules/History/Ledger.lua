@@ -18,7 +18,8 @@
 --
 -- ledger = { items = { [itemId] = item }, ids = { itemId, ... },
 --            unplaced = { noHouse, noItem, noDate, noUnits },
---            records = how many there are, oldest = opts.oldest or the first moment of any }
+--            records = how many there are, oldest = opts.oldest or the first moment of any,
+--            now = opts.now or the last moment of any }
 --     Only items with a `craft` record that were put up at least once: with a listing or an
 --     end. ids: in the order the records first name them.
 --     unplaced: records without an auction house; without an item, by id or by name; and
@@ -27,7 +28,11 @@
 --     noUnits: `list` records of the items here that do not say how many auctions were
 --     created, so that some of them can be missing among the listings.
 -- item = { id, name | nil, since = moment of its first record | nil, crafts = { record, ... },
---          buys = {}, listings = { listing, ... }, ends = { end, ... },   the oldest first
+--          listings = { listing, ... }, ends = { end, ... },   the oldest first
+--          buys = { { record, item, units, each, max, time }, ... }: the `buy` records of the materials its
+--              crafts name (record.spent.parts), the oldest first; each: paid for one unit,
+--          got = { [material] = true }: of these the ones a purchase or a craft is recorded of; all
+--              when a record of one can be missing (opts.oldest, or records that could not be placed),
 --          lost, backPrices, holes, open, capped, lostApart: LedgerTies.lua }
 --
 -- A LISTING is one auction. A `list` record of n units of an item that does not stack is n
@@ -388,6 +393,7 @@ function L.Open(records, opts)
         end
     end
     run.oldest, run.now = Num(opts.oldest) or oldest, Num(opts.now) or newest or 0
+    run.buys = {}   -- [item] = its `buy` records
 
     local unplaced = run.unplaced
     local function Group(item, record)
@@ -455,8 +461,8 @@ function L.Open(records, opts)
                 end
             elseif kind == "unlisted" then
                 char.unlisted[#char.unlisted + 1] = record
-            elseif kind == "buy" and not item then
-                unplaced.noItem = unplaced.noItem + 1
+            elseif kind == "buy" then
+                if item then table.insert(Member(run.buys, item), record) else unplaced.noItem = unplaced.noItem + 1 end
             end
         end
     end
@@ -1557,8 +1563,32 @@ local function Judge(listing, char, closing, now)
     listing.state = up and not listing.gone and "up" or "over"
 end
 
+-- The purchases of the materials the crafts name, and of which of them the records tell where they came from.
+local function Bought(run, crafts)
+    local buys, got, seen = {}, {}, {}
+    local gone = Num(run.opts.oldest) or run.unplaced.noItem + run.unplaced.noHouse > 0
+    for _, craft in ipairs(crafts) do
+        for _, part in ipairs(Tab(Tab(craft.spent).parts)) do
+            local id = Whole(Tab(part).item)
+            if id and not seen[id] then
+                seen[id] = true
+                local made = run.groups[id] and #run.groups[id].crafts > 0
+                if made or gone or run.buys[id] then got[id] = true end
+                for _, record in ipairs(run.buys[id] or {}) do
+                    local units, paid = Whole(record.units), Num(record.paid)
+                    buys[#buys + 1] = { record = record, item = id, units = units, each = units and paid and paid / units or nil,
+                                        max = Num(record.max), time = Num(record.time) }
+                end
+            end
+        end
+    end
+    SortBy(buys, Field("time"), Field("item"))
+    return buys, got
+end
+
 local function JudgeItem(run, group)
-    local item = { id = group.id, name = group.name, since = group.since, crafts = group.crafts, buys = {}, listings = {}, ends = {} }
+    local item = { id = group.id, name = group.name, since = group.since, crafts = group.crafts, listings = {}, ends = {} }
+    item.buys, item.got = Bought(run, group.crafts)
     for _, part in ipairs(group.order) do
         -- (Records of one moment can stand in any order.)
         SortBy(part.lists, Field("time"), Field("auction"), Field("price"), Field("units"), Field("bid"), Field("deposit"))
@@ -1617,7 +1647,8 @@ function L.Step(run)
 end
 
 function L.Close(run)
-    local ledger = { items = {}, ids = {}, unplaced = run.unplaced, records = run.records, oldest = run.oldest }
+    local ledger = { items = {}, ids = {}, unplaced = run.unplaced, records = run.records,
+                     oldest = run.oldest, now = run.now }
     for i, item in ipairs(run.judged) do
         ledger.items[item.id], ledger.ids[i] = item, item.id
     end

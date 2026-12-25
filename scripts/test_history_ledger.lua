@@ -8,10 +8,11 @@
 package.path = "./?.lua;" .. package.path
 local T = require("scripts.lib.check").new()
 
--- Loaded bare: nothing of the game and no constants are there.
+-- Loaded bare: nothing of the game is there. (The figures' constant and costs are loaded where they are tested.)
 local addon = {}
 assert(loadfile("Modules/History/Ledger.lua"))("LazyProf", addon)
 assert(loadfile("Modules/History/LedgerTies.lua"))("LazyProf", addon)
+assert(loadfile("Modules/History/LedgerFigures.lua"))("LazyProf", addon)
 local L = addon.HistoryLedger
 
 local HOUSE, KAL, ALT = "eu-pvp Horde", "Player-1", "Player-2"
@@ -1333,6 +1334,219 @@ T.section("item by item", function()
     T.eq("both are", L.Step(run), true)
     T.eq("again: nothing happens", L.Step(run), true)
     T.check("the same as in one go", #L.Close(run).ids == 2 and Same(L.Close(run), L.Build(records, opts)))
+end)
+
+---------------------------------------------------------------------------
+-- The figures
+---------------------------------------------------------------------------
+local LEATHER, SCALE, THREAD = 4304, 8165, 14341
+local DAY = 24 * HOUR
+_G.date = os.date
+if not string.trim then function string.trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end end
+addon.Constants = { AUCTION_CUT = 0.05 }
+addon.Utils = { FormatMoney = function(copper) return copper .. "c" end }
+addon.ProfitView = { CutPercent = function() return 5 end }
+assert(loadfile("Modules/History/Costs.lua"))("LazyProf", addon)
+assert(loadfile("Modules/History/Report.lua"))("LazyProf", addon)
+
+-- A craft record: its units and its parts { item, n, copper }.
+local function Made(time, id, units, parts, fields)
+    local record = Rec("craft", time, { item = LEGGINGS, id = id, units = units, crafts = units })
+    local copper, spent = 0, { about = false, parts = {} }
+    for i, part in ipairs(parts) do
+        spent.parts[i] = { item = part[1], n = part[2], copper = part[3] or nil }
+        if part.lacks then spent.lacks = part.lacks else copper = copper + (part[3] or 0) end
+        if part.about then spent.about = true end
+    end
+    spent.copper = not spent.lacks and copper or nil
+    record.spent = spent
+    for key, value in pairs(fields or {}) do record[key] = value end
+    return record
+end
+local function Of(records, now, opts)
+    local ledger = Build(records, now, opts)
+    return ledger.items[LEGGINGS], ledger
+end
+local function Figures(records, now, opts)
+    local item, ledger = Of(records, now, opts)
+    return L.Figures(item, { now = ledger.now }), item, ledger
+end
+
+T.section("figures: sold, price, rate", function()
+    local records = { Made(T0, 1, 30, { { LEATHER, 24, 3000 } }) }
+    for i = 1, 22 do records[#records + 1] = Sold(T0 + i * DAY, 38500, { cost = 27000, costAbout = false }) end
+    local f = Figures(records, T0 + 30 * DAY)
+    T.check("22 units in 22 sales", f.sold.units == 22 and f.sold.sales == 22 and f.sold.uncounted == 0)
+    T.check("about 5 a week", f.sold.weekly and math.abs(f.sold.weekly - 22 / 30 * 7) < 1e-9)
+    T.eq("since its first record", f.since, T0)
+    T.eq("crafted", f.crafted, 30)
+    T.eq("none came back", f.back.expired + f.back.cancelled, 0)
+    f = Figures({ Made(T0, 1, 3, {}), Sold(T0 + HOUR, 100) }, T0 + DAY - 1)
+    T.eq("no rate before a day is over", f.sold.weekly, nil)
+
+    f = Figures({ Made(T0, 1, 3, {}), Sold(T0 + 1, 39500), Sold(T0 + 2, 36000), Sold(T0 + 3, 38500) })
+    T.check("the middle price", f.price.mid == 38500 and f.price.low == 36000 and f.price.high == 39500 and not f.price.about)
+    f = Figures({ Made(T0, 1, 3, {}), Sold(T0 + 1, 400, { units = 2 }) })
+    T.eq("of one unit", f.price.mid, 200)
+    f = Figures({ Made(T0, 1, 3, {}), Sold(T0 + 1, 39500), Mail("sold", T0 + 2, { received = 30000 }) })
+    T.check("a mail without an invoice: about", f.price.mid == 39500 and f.price.about and f.price.missing == 1)
+    local none = Mail("sold", T0 + 2, { received = 30000 })
+    none.units = nil
+    f = Figures({ Made(T0, 1, 3, {}), none })
+    T.check("a mail without a count", f.sold.sales == 1 and f.sold.uncounted == 1 and f.price.mid == nil, tostring(f.sold.uncounted))
+end)
+
+T.section("figures: earned", function()
+    local records = { Made(T0, 1, 9, { { LEATHER, 9, 900 } }) }
+    local want, seed = 0, 7
+    for i = 1, 40 do
+        seed = (seed * 1103 + 12345) % 100003
+        local price, cost = 20000 + seed % 9000, 9000 + seed % 777
+        local cut = math.floor(price * 0.05)
+        records[#records + 1] = Sold(T0 + i * HOUR, price, { cut = cut, received = price - cut + 600, cost = cost, costAbout = false })
+        want = want + price - cut - cost
+    end
+    local f = Figures(records, T0 + 3 * DAY)
+    T.eq("the sum over its sales, to the copper", f.earned.copper, want)
+    T.check("exact", not f.earned.about and f.earned.withoutLost == nil and f.noCost.sales == 0)
+    T.eq("a sale", f.earned.each, want / 40)
+
+    f = Figures({ Made(T0, 1, 9, {}), Sold(T0 + 1, 10000, { cost = 4000, costAbout = false }), Sold(T0 + 2, 20000) })
+    T.check("a sale without a cost is left out", f.earned.copper == 5500 and f.noCost.sales == 1 and f.noCost.copper == 19000)
+    T.check("and the figure is not exact", f.earned.about)
+    f = Figures({ Made(T0, 1, 9, {}), Sold(T0 + 2, 20000) })
+    T.eq("no cost at all: not known", f.earned.copper, nil)
+
+    f = Figures({ Made(T0, 1, 9, {}), Sold(T0 + 1, 10000, { cost = 4000, costAbout = true }) })
+    T.check("an estimated material", f.earned.copper == 5500 and f.earned.about)
+    f = Figures({ Made(T0, 1, 9, {}), Mail("sold", T0 + 1, { received = 9500, cost = 4000, costAbout = false }) })
+    T.check("no invoice", f.earned.copper == 5500 and f.earned.about)
+
+    f = Figures({ Made(T0, 1, 9, {}), List(T0, { auction = 5, auctions = { 5 }, posted = 1, deposit = 700 }), Notice(5, T0 + 24 * HOUR, 5),
+        Mail("expired", T0 + 25 * HOUR), Sold(T0 + 26 * HOUR, 10000, { cost = 4000, costAbout = false }) }, T0 + 2 * DAY)
+    T.check("a deposit lost is taken off", f.lost.copper == 700 and f.earned.copper == 4800, tostring(f.earned.copper))
+    f = Figures({ Made(T0, 1, 9, {}), Mail("expired", T0 + 25 * HOUR), Sold(T0 + 26 * HOUR, 10000, { cost = 4000, costAbout = false }) }, T0 + 2 * DAY)
+    T.check("one that is not known is named", f.earned.copper == 5500 and f.earned.about and f.earned.withoutLost == 1 and f.backPrices == nil)
+    f = Figures({ Made(T0, 1, 9, {}), Mail("expired", T0 + 25 * HOUR) }, T0 + 2 * DAY)
+    T.check("only a return of an unknown deposit: not known", f.earned.copper == nil and f.earned.withoutLost == 1)
+end)
+
+T.section("figures: what a sale took", function()
+    local records = { Made(T0, 1, 12, {}) }
+    for i = 1, 12 do
+        local at = T0 + i * 10 * HOUR
+        records[#records + 1] = List(at, { auction = i, auctions = { i }, posted = 1 })
+        if i <= 9 then records[#records + 1] = Notice(4, at + i * 1000, i) end
+        records[#records + 1] = Sold(at + 9 * HOUR, 14450)
+    end
+    local f = Figures(records, T0 + 10 * DAY)
+    T.check("known for 9 of 12", f.took.known == 9 and f.took.of == 12, f.took.known .. " of " .. f.took.of)
+    T.check("middle, shortest, longest", f.took.mid == 5000 and f.took.low == 1000 and f.took.high == 9000)
+    f = Figures({ Made(T0, 1, 1, {}), Sold(T0 + 1, 100) })
+    T.check("known for none", f.took.known == 0 and f.took.mid == nil and f.took.of == 1)
+end)
+
+T.section("figures: crafted for", function()
+    local f = Figures({ Made(T0, 1, 2, { { LEATHER, 2, 5000 } }), Made(T0 + 1, 2, 1, { { LEATHER, 1, 2700 } }),
+        Sold(T0 + 2, 10000, { units = 2, cost = 5000, costAbout = false }) })
+    T.check("the lowest and highest, and that of the sold ones", f.cost.low == 2500 and f.cost.high == 2700 and f.cost.mean == 2500
+        and not f.cost.about)
+    f = Figures({ Made(T0, 1, 1, { { LEATHER, 2, 5000 } }), Made(T0 + 1, 2, 1, { { SCALE, 1, lacks = SCALE } }), Sold(T0 + 2, 10000) })
+    T.check("one craft without a cost: about", f.cost.low == 5000 and f.cost.about and f.cost.lacks == SCALE)
+    f = Figures({ Made(T0 + 1, 2, 1, { { SCALE, 1, lacks = SCALE } }), Sold(T0 + 2, 10000) })
+    T.check("none with one", f.cost.low == nil and f.cost.mean == nil and f.cost.lacks == SCALE)
+end)
+
+T.section("figures: totals", function()
+    local records = { Made(T0, 1, 9, {}), Craft(HAT, T0 - 50), Craft(POTION) }
+    for i, item in ipairs({ LEGGINGS, HAT, POTION }) do
+        -- (Costs of a third of a copper: each item is rounded once.)
+        for k = 1, 3 do records[#records + 1] = Sold(T0 + k, 10000 + i, { item = item, cut = 500, cost = 3000 + i + 1 / 3, costAbout = i == 2 }) end
+        records[#records + 1] = List(T0, { item = item, auction = i, auctions = { i }, posted = 1, deposit = 100 * i })
+        records[#records + 1] = Notice(5, T0 + 24 * HOUR, i, { item = item })
+        records[#records + 1] = Mail("expired", T0 + 25 * HOUR, { item = item })
+    end
+    records[#records + 1] = Sold(T0 + 9, 4000, { item = HAT, cut = 200 })
+    local ledger = Build(records, T0 + 3 * DAY)
+    local totals, earned, crafting, lost, sold = L.Totals(ledger), 0, 0, 0, 0
+    for _, id in ipairs(ledger.ids) do
+        local f = L.Figures(ledger.items[id], { now = ledger.now })
+        earned, crafting, lost, sold = earned + f.earned.copper, crafting + f.earned.crafting, lost + f.lost.copper, sold + f.earned.sold
+    end
+    T.check("three items", #ledger.ids == 3)
+    T.check("the sums of the items", totals.earned == earned and totals.crafting == crafting and totals.lost == lost and totals.sold == sold)
+    T.eq("sold less spent is earned", totals.sold - totals.crafting - totals.lost, totals.earned)
+    T.check("whole copper", totals.earned == math.floor(totals.earned))
+    T.check("about where one is", totals.craftingAbout and totals.earnedAbout)
+    T.check("the sale without a cost", totals.sales == 9 and totals.noCost.sales == 1 and totals.noCost.copper == 3800)
+    T.eq("since the first", totals.since, T0 - 50)
+end)
+
+T.section("marks: under cost", function()
+    local C, Report = addon.HistoryCosts, addon.HistoryReport
+    local cost = { low = 2000, high = 27104 / 7, about = false }
+    local floor = C.LowestPrice(cost.high)
+    local f, item = Figures({ Made(T0, 1, 9, {}), List(T0, { price = floor - 1, cost = cost }), List(T0 + 1, { price = floor, cost = cost }),
+        List(T0 + 2, { price = 1 }), (function() local r = List(T0 + 3, { bid = floor - 1, cost = cost }) r.price = nil return r end)(),
+        (function() local r = List(T0 + 4, { bid = 1, price = floor, cost = cost }) return r end)() })
+    local at = {}
+    for _, listing in ipairs(item.listings) do at[listing.at - T0] = listing end
+    T.check("a copper under it", at[0].under and at[0].under.price == floor - 1 and at[0].under.floor == floor and at[0].under.high == cost.high)
+    T.eq("at it: none", at[1].under, nil)
+    T.eq("no cost: none", at[2].under, nil)
+    T.check("only a bid: judged by it", at[3].under and at[3].under.price == floor - 1)
+    T.eq("a low bid beside a buyout: none", at[4].under, nil)
+    T.eq("counted", f.under, 2)
+    local shown
+    for _, row in ipairs(Report.Tooltip({ n = 1, low = cost.low, high = cost.high }, function() end)) do
+        if row.left and row.left:find("^List for at least") then shown = row.right end
+    end
+    T.eq("the tooltip's figure", Report.Money(floor), shown)
+end)
+
+T.section("marks: over max", function()
+    local function Buy(time, units, paid, max, fields)
+        local record = Rec("buy", time, { item = LEATHER, units = units, paid = paid, max = max })
+        for key, value in pairs(fields or {}) do record[key] = value end
+        return record
+    end
+    local f, item = Figures({ Made(T0, 1, 9, { { LEATHER, 24, 12000 } }), Sold(T0 + 9, 100), Buy(T0 + 1, 40, 40 * 540, 502), Buy(T0 + 2, 40, 40 * 502, 502),
+        Buy(T0 + 3, 40, 40 * 900), Buy(T0 + 4, 10, nil, 502), Buy(T0 + 5, 1, 9999, 1, { item = THREAD }), Buy(T0 + 6, 1, 9999, 1, { house = "other" }) })
+    T.check("the purchases of its materials", #item.buys == 4)
+    T.check("540 over a max of 502", item.buys[1].over and item.buys[1].each == 540)
+    T.check("502 is not, nor without a max or a price", not (item.buys[2].over or item.buys[3].over or item.buys[4].over))
+    T.eq("counted", f.over, 1)
+end)
+
+T.section("materials for one", function()
+    local first = Made(T0, 1, 2, { { LEATHER, 48, 24000 }, { THREAD, 2, 900 } })
+    local second = Made(T0 + 1, 2, 1, { { LEATHER, 24, 18000 }, { THREAD, 1, 450 } })
+    local bought = Rec("buy", T0 - 5, { item = LEATHER, units = 72, paid = 42000 })
+    local item = Of({ bought, first, second, Sold(T0 + 2, 90000, { units = 2, from = { { craft = 1, n = 2 } } }) })
+    local m = L.Materials(item)
+    T.check("the crafts the sold ones came from", m.basis == "sold" and #m.rows == 2 and m.rows[1].item == LEATHER and m.rows[1].n == 24
+        and m.rows[1].each == 500 and m.rows[1].copper == 12000 and m.total == 12450, m.basis .. " " .. #m.rows .. " " .. tostring(m.rows[1].n) .. " " .. tostring(m.rows[1].each) .. " " .. tostring(m.total))
+    T.check("a vendor's price, where no purchase is recorded", m.rows[2].vendor and not m.rows[1].vendor)
+    item = Of({ bought, first, second, Sold(T0 + 2, 90000) })
+    m = L.Materials(item)
+    T.check("without that, all of them", m.basis == "all" and m.rows[1].copper == 14000 and m.rows[1].n == 24 and m.total == 14450, m.basis .. " " .. m.rows[1].copper .. " " .. m.total)
+    item = Of({ first, Sold(T0 + 2, 90000) }, nil, { oldest = T0 - 100 })
+    T.eq("records may have been dropped: no word of a vendor", L.Materials(item).rows[2].vendor, nil)
+    item = Of({ Made(T0, 1, 1, { { LEATHER, 1, 500, about = true }, { THREAD, 1, 40 } }), Sold(T0 + 2, 90000) })
+    m = L.Materials(item)
+    -- (The record does not say which of them is the estimate.)
+    T.check("an estimate in the craft: about, and no word of a vendor", m.rows[1].about and m.rows[2].about
+        and not m.rows[1].vendor and not m.rows[2].vendor and m.about and m.total == 540)
+    item = Of({ Made(T0, 1, 1, { { LEATHER, 1, 500 }, { SCALE, 1, lacks = SCALE } }), Sold(T0 + 2, 90000) })
+    m = L.Materials(item)
+    T.check("one without a price: no sum", m.rows[1].copper == 500 and m.rows[2].copper == nil and m.total == nil and m.lacks == SCALE)
+end)
+
+T.section("figures of damaged and old records", function()
+    local f = Figures({ Rec("craft", T0, { item = LEGGINGS, spent = "x" }), Rec("craft", nil, { item = LEGGINGS, spent = { parts = { 5, { item = "a" } }, copper = "z" } }),
+        List(T0, { cost = { high = "x" }, price = 0 }), Rec("sold", nil, { item = LEGGINGS, price = "no", cost = {} }), Rec("buy", T0, { item = LEATHER }) })
+    T.check("figures, no error", f.sold.sales == 1 and f.cost.low == nil and f.under == 0, f.sold.sales)
+    T.check("and materials", #L.Materials((Of({ Rec("craft", T0, { item = LEGGINGS, spent = "x" }), List(T0) }))).rows == 0)
 end)
 
 T.finish()

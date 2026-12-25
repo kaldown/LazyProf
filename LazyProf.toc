@@ -110,6 +110,8 @@ Modules\History\Recorder.lua
 Modules\History\Report.lua
 Modules\History\Ledger.lua
 Modules\History\LedgerTies.lua
+Modules\History\LedgerFigures.lua
+Modules\History\View.lua
 
 # Modules - UI
 Modules\UI\Widgets\PanelShell.lua
