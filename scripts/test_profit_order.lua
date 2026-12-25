@@ -165,6 +165,94 @@ T.section("number of crafts", function()
     T.eq("the max prices stand", O:Find(LW, 1).plan.nodes[1].max, 100)
 end)
 
+T.section("counting crafts", function()
+    Two()
+    T.eq("added: nothing made yet", O:Find(LW, 1).made, 0)
+    O:SetCount(LW, 1, 2)
+    local key, pick = O:CountCraft(1)
+    T.check("one craft", key == LW and pick.n == 1 and pick.made == 1)
+    T.check("saved", Saved().picks[1].n == 1 and Saved().picks[1].made == 1)
+    pick.n, pick.made, pick.plan.nodes[1].max = 7, 7, 1
+    pick = O:Find(LW, 1)
+    T.check("what it gives is a copy", pick.n == 1 and pick.made == 1 and pick.plan.nodes[1].max == 100)
+    T.eq("the other recipe is as it was", O:Find(LW, 2).n .. " " .. O:Find(LW, 2).made, "50 0")
+    T.eq("two recipes left", O:Left(LW), 2)
+    O:CountCraft(1)
+    O:CountCraft(1)                       -- one past the end
+    pick = O:Find(LW, 1)
+    T.check("finished, and it goes on counting what was made", pick.n == 0 and pick.made == 3)
+    T.eq("recipes left", O:Left(LW), 1)
+    T.eq("recipes in the order", O:Count(LW), 2)
+    local before = Saved()
+    T.eq("a recipe in no order", O:CountCraft(99), nil)
+    T.eq("... and nothing is written", Saved(), before)
+    T.check("his way of a finished one leaves made alone", O:SetWay(LW, 1, 12, "buy")
+        and O:Find(LW, 1).made == 3 and O:Find(LW, 1).n == 0)
+    T.eq("no crafts cannot be set, finished or not", O:SetCount(LW, 1, 0), false)
+    O:SetCount(LW, 1, 10)
+    pick = O:Find(LW, 1)
+    T.check("a new number is what is left; made stays", pick.n == 10 and pick.made == 3)
+    O:Update(LW, 1, Plan(1, { 11, 12 }, 12), "auction")
+    T.eq("new max prices leave made alone", O:Find(LW, 1).made, 3)
+    O:Remove(LW, 1)
+    O:Add(LW, Pick(1, { 11 }))
+    T.eq("removed and added again: from nothing", O:Find(LW, 1).made, 0)
+
+    pick = Pick(3, { 11 })
+    pick.made = 5
+    T.check("a number made handed to Add is not taken", O:Add(LW, pick) and O:Find(LW, 3).made == 0)
+    pick = Pick(4, { 11 })
+    pick.n, pick.made = 0, 5
+    T.eq("no crafts to do: refused, whatever was made", O:Add(LW, pick), false)
+end)
+
+T.section("counting crafts: which order", function()
+    Two()
+    O:Add("tailoring", Pick(5, { 11 }))
+    Store:Profession("alchemy")
+    local key, pick = O:CountCraft(5)
+    T.check("found in another profession's order", key == "tailoring" and pick.id == 5 and pick.n == 49 and pick.made == 1)
+    T.eq("this one is as it was", Text(), "1x50 vendor, 2x50 vendor")
+    T.check("nothing left of an empty order", O:Left("alchemy") == 0 and O:Left("tailoring") == 1)
+    guid = "Player-1-0000BBBB"
+    T.eq("another character's order is not looked at", O:CountCraft(5), nil)
+    T.eq("... and nothing is written for that one", next(Store:Get().professions), nil)
+    guid = "Player-1-0000AAAA"
+    T.eq("the first one's stands", O:Find("tailoring", 5).made, 1)
+end)
+
+T.section("counting crafts: what a save says", function()
+    -- n and made of recipe 1 as read from a save, or "dropped".
+    local function Read(n, made)
+        Fresh()
+        local pick = Pick(1, { 11 })
+        pick.n, pick.made = n, made
+        Store:Profession(LW).profitOrder = { version = 1, picks = { pick } }
+        local _, text = pcall(function()
+            local order = O:Get(LW)
+            if #order.picks == 0 then return "dropped" end
+            order.picks[1].sale = { S = 1000, vendorS = 1000 }
+            P.Walk(order.picks, nil, {})
+            P.Sum(order.picks, nil, {}, function() return 5, "market" end)
+            return order.picks[1].n .. " " .. order.picks[1].made
+        end)
+        return text
+    end
+    T.eq("a save of before", Read(50, nil), "50 0")
+    T.eq("some made", Read(20, 30), "20 30")
+    T.eq("finished", Read(0, 50), "0 50")
+    T.eq("nothing to do and nothing made", Read(0, nil), "dropped")
+    T.eq("... or made 0", Read(0, 0), "dropped")
+    T.eq("n under 0", Read(-1, 5), "dropped")
+    for _, made in ipairs({ -1, 1.5, "3" }) do
+        T.eq("made " .. type(made) .. " " .. made .. ": counts as 0", Read(50, made), "50 0")
+        T.eq("... and with nothing to do the pick is dropped", Read(0, made), "dropped")
+    end
+    Read(1, nil)
+    O:CountCraft(1)
+    T.check("a save of before counts on", O:Find(LW, 1).n == 0 and O:Find(LW, 1).made == 1)
+end)
+
 T.section("new figures", function()
     Two()
     O:SetCount(LW, 1, 30)

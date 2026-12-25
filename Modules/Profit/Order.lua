@@ -8,18 +8,28 @@
 --   O:Get(profKey) -> order                     never nil
 --   O:Find(profKey, id) -> pick, index | nil    the pick of a recipe
 --   O:Count(profKey) -> number of picks
+--   O:Left(profKey) -> number of picks with crafts left (n over 0)
 --   O:Add(profKey, { id, name, n, mode, plan }, shownWays) -> bool
 --                       at the end, with the time of now, with the entries of shownWays for
---                       its own reagents as its ways. False (nothing changed) when the
---                       recipe is there already or the pick could not be read back.
---   O:SetCount(profKey, id, n) -> bool          whole, 1 to 9999; the max prices stay
+--                       its own reagents as its ways, and nothing made yet. False (nothing
+--                       changed) when the recipe is there already, there is no craft to do
+--                       or the pick could not be read back.
+--   O:SetCount(profKey, id, n) -> bool          crafts left: whole, 1 to 9999; the max
+--                       prices and what was made stay
+--   O:CountCraft(id) -> profKey, pick | nil     one craft of recipe id was finished: one less
+--                       to do (never under 0), one more made. Looks through the orders of all
+--                       professions of this character; the pick as it is after it. In none
+--                       of them: nil, and nothing is written.
 --   O:Update(profKey, id, plan, mode) -> bool   new figures, new time; same number and place
 --   O:Remove(profKey, id) -> bool
 --   O:SetWay(profKey, id, itemId, way) -> bool  "buy" | "make" for an own reagent of recipe id
 --
 -- order = { version = 1, picks = { pick, ... } }
--- pick  = { id = recipe id, name, n = crafts, mode = "vendor" | "auction" (sold to, when
---           added or updated), at = server time of that (0: not known), plan }
+-- pick  = { id = recipe id, name, n = crafts left, made = crafts counted,
+--           mode = "vendor" | "auction" (sold to, when added or updated),
+--           at = server time of that (0: not known), plan }
+--   made: 0 when none was counted, or the save does not say so in a whole number. n is 0
+--   only for a finished pick, one with made over 0; it stays in the order until removed.
 --   plan: as LazyProf.ProfitPlan.Build made it (Modules/Profit/Plan.lua). `picks` and
 --   go into the functions of that module as they are.
 --   ways = { [itemId] = "buy" | "make" }: how this recipe gets its own reagents; another one
@@ -96,8 +106,14 @@ local function IsPlan(plan, id)
         and IsListOf(plan.nodes, IsNode, engine and engine.MAX_DEPTH or 3)
 end
 
+-- Crafts counted of a pick; a save of before, or a damaged number, says none.
+local function MadeOf(pick)
+    return IsUnits(pick.made) and pick.made or 0
+end
+
 local function IsPick(pick)
-    return type(pick) == "table" and IsId(pick.id) and IsWhole(pick.n, MAX_CRAFTS)
+    return type(pick) == "table" and IsId(pick.id)
+        and (IsWhole(pick.n, MAX_CRAFTS) or pick.n == 0 and MadeOf(pick) > 0)
         and MODES[pick.mode] ~= nil and IsPlan(pick.plan, pick.id)
 end
 
@@ -109,6 +125,7 @@ local function CopyPick(pick)
         id = pick.id,
         name = IsText(pick.name) and pick.name or "Recipe " .. pick.id,
         n = pick.n,
+        made = MadeOf(pick),
         mode = pick.mode,
         at = type(pick.at) == "number" and pick.at or 0,
         plan = LazyProf.Utils.DeepCopy(pick.plan),
@@ -171,15 +188,23 @@ function O:Count(profKey)
     return #self:Get(profKey).picks
 end
 
+function O:Left(profKey)
+    local left = 0
+    for _, pick in ipairs(self:Get(profKey).picks) do
+        if pick.n > 0 then left = left + 1 end
+    end
+    return left
+end
+
 ---------------------------------------------------------------------------
 -- Changing
 ---------------------------------------------------------------------------
 function O:Add(profKey, pick, shownWays)
-    if not IsPick(pick) then return false end
+    if not IsPick(pick) or pick.n == 0 then return false end
     local order = self:Get(profKey)
     if IndexOf(order, pick.id) then return false end
     local added = CopyPick(pick)
-    added.at, added.ways = LazyProf.Client:Now(), OwnWays(added, shownWays)
+    added.made, added.at, added.ways = 0, LazyProf.Client:Now(), OwnWays(added, shownWays)
     order.picks[#order.picks + 1] = added
     return Save(profKey, order)
 end
@@ -191,6 +216,21 @@ function O:SetCount(profKey, id, n)
     if not index then return false end
     order.picks[index].n = n
     return Save(profKey, order)
+end
+
+function O:CountCraft(id)
+    for profKey, record in pairs(LazyProf.CharStore:Get().professions) do
+        if record.profitOrder then
+            local order = self:Get(profKey)
+            local index = IndexOf(order, id)
+            if index then
+                local pick = order.picks[index]
+                pick.n, pick.made = math.max(0, pick.n - 1), pick.made + 1
+                Save(profKey, order)
+                return profKey, LazyProf.Utils.DeepCopy(pick)
+            end
+        end
+    end
 end
 
 function O:Update(profKey, id, plan, mode)
