@@ -345,6 +345,21 @@ T.section("a logout or reload right after a craft", function()
     T.check("nothing is kept twice", #env.H:Records() == 2 and env.H:Records()[1].crafts == 1)
 end)
 
+T.section("a logout with debug messages on, their categories gone and the prices failing", function()
+    local env = Setup()
+    env.cast(LEGGINGS_ID)
+    env.cast(HIDE_ID)
+    env.addon.db.profile = { debug = true }
+    -- (What Core/Init.lua does with them.)
+    env.addon.Debug = function(self, category)
+        if self.db.profile.debug and self.db.profile.debugCategories[category] then error("not reached") end
+    end
+    env.addon.Profit.PriceNow = function() error("no prices any more") end
+    T.check("no error", pcall(env.logout))
+    T.eq("both crafts are kept", #env.H:Records(), 2)
+    T.check("and why their cost is not known is noted", env.noted("no prices any more"), env.notes())
+end)
+
 T.section("a damaged record", function()
     local damages = {
         units = function(record) record.units = "two" end,

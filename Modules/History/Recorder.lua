@@ -79,7 +79,8 @@ local function Guard(what, fn, ...)
     local ok, first, second = pcall(fn, ...)
     if ok then return first, second end
     R:Note(what .. " failed: " .. tostring(first))
-    LazyProf:Debug("professions", "history: " .. what .. " failed: " .. tostring(first))
+    -- (At a logout the settings can be without their debug categories: Debug raises then.)
+    pcall(LazyProf.Debug, LazyProf, "professions", "history: " .. what .. " failed: " .. tostring(first))
 end
 
 ---------------------------------------------------------------------------
