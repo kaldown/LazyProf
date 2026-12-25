@@ -4,6 +4,8 @@ All notable changes to LazyProf will be documented in this file.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-25
+
 **Your crafts count, and are remembered (WoW Forever).** After the update quit the game and start it again: `/reload` does not load new files.
 
 ### Added
