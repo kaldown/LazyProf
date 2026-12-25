@@ -348,10 +348,13 @@ T.section("attachments after a long history", function()
         and item.ends[1].listing == ByNumber(item.listings, 4))
     item = World({ cancel, Back(20), Back(20) })
     T.check("each as large as a post, but the larger stack is known to have ended", #item.ends == 1 and item.ends[1].units == 40)
-    T.eq("nothing known to have ended: posts of their own", #World({ Back(20), Back(20) }).ends, 2)
+    item = World({ Back(20), Back(20) })
+    T.check("nothing known to have ended: one mail is one auction, said to be open", #item.ends == 1 and item.ends[1].units == 40
+        and item.ends[1].either == true)
     T.eq("a post is that of one attachment only", #World({ Back(20), Back(20), Back(20), Back(20) }).ends, 1)
     item = World({ Ended("cancel", T0 + 8000, { auction = 1 }), Ended("cancel", T0 + 8001, { auction = 2 }), cancel, Back(20), Back(20) })
-    T.check("two small ones known to have ended as well: theirs", #item.ends == 3 and Count(item.ends, "units", 20) == 2)
+    T.check("two small ones known to have ended as well: still one mail, said to be open for all three", #item.ends == 3
+        and ByNumber(item.ends, 4).units == 40 and Count(item.ends, "either", true) == 3)
 end)
 
 T.section("a mail taken before the list still showed it sold", function()
@@ -620,6 +623,148 @@ T.section("everything once", function()
         end
     end
     T.check("300 worlds, " .. joined .. " mails", #wrong == 0, wrong[1])
+end)
+
+-- Returned stacks: every order in which the mails are taken, and in which records stand.
+local function Stack(time, units, id)
+    return List(time, { item = POTION, several = false, posted = units, units = units, auction = id, auctions = { id } })
+end
+-- mails = { { attachments, each of so many, daysLeft }, ... }; gap: seconds between two of them.
+local function Taken(records, kind, mails, order, gap)
+    local all = {}
+    for _, record in ipairs(records) do all[#all + 1] = record end
+    for place, i in ipairs(order) do
+        for _ = 1, mails[i][1] do
+            all[#all + 1] = Mail(kind, T0 + 90000 + place * gap, { item = POTION, units = mails[i][2], daysLeft = mails[i][3] })
+        end
+    end
+    return Item(all, T0 + 100000, POTION)
+end
+
+T.section("returned mails in every order", function()
+    for via, kind in pairs({ cancel = "cancelled", expire = "expired" }) do
+        for _, gap in ipairs({ 0, 1, 5 }) do
+            for _, order in ipairs({ { 1, 2 }, { 2, 1 } }) do
+                local what = kind .. ", " .. order[1] .. " first, " .. gap .. " s apart"
+                local item = Taken({ Stack(T0, 100, 1), Stack(T0 + 10, 40, 2), Ended(via, T0 + 1000, { auction = 1 }),
+                                     Ended(via, T0 + 1010, { auction = 2 }) }, kind, { { 5, 20, 29.01 }, { 2, 20, 29.02 } }, order, gap)
+                T.check("100 and 40 back whole: " .. what, #item.ends == 2 and ByNumber(item.ends, 1).units == 100
+                    and ByNumber(item.ends, 2).units == 40 and Count(item.ends, "either", true) == 0)
+
+                for _, ended in ipairs({ true, false }) do
+                    local records = { Stack(T0, 100, 4), Stack(T0 + 1, 20, 5), Stack(T0 + 2, 20, 6) }
+                    if ended then records[4] = Ended(via, T0 + 80000, { auction = 4 }) end
+                    item = Taken(records, kind, { { 1, 100, 29.1 }, { 2, 20, 29.2 } }, order, gap)
+                    T.check("100 and a pair of 20: " .. what .. (ended and ", known" or ""), #item.ends == 3
+                        and Count(item.ends, "units", 100) == 1 and Count(item.ends, "units", 20) == 2
+                        and (not ended or ByNumber(item.ends, 4).units == 100))
+                end
+            end
+            for _, order in ipairs({ { 1, 2, 3, 4 }, { 4, 1, 2, 3 }, { 1, 4, 3, 2 } }) do
+                for _, ended in ipairs({ true, false }) do
+                    local records = {}
+                    for i, size in ipairs({ 20, 20, 20, 100 }) do
+                        records[#records + 1] = Stack(T0 + i, size, i)
+                        if ended then records[#records + 1] = Ended(via, T0 + 1000 + i, { auction = i }) end
+                    end
+                    local item = Taken(records, kind, { { 1, 20, 29.01 }, { 1, 20, 29.02 }, { 1, 20, 29.03 }, { 3, 20, 29.9 } }, order, gap)
+                    T.check("three of 20 and 60 of 100: " .. kind .. ", " .. table.concat(order) .. ", " .. gap .. (ended and ", known" or ""),
+                        #item.ends == 4 and Count(item.ends, "units", 20) == 3 and Count(item.ends, "units", 60) == 1
+                        and (not ended or ByNumber(item.ends, 4).units == 60))
+                end
+            end
+        end
+    end
+end)
+
+T.section("mails that could change places", function()
+    local item = Item({ List(T0, { units = 2, auction = 1, price = 100, bid = 50 }), List(T0 + 10, { units = 2, auction = 11, price = 100, bid = 50 }),
+                        Owned(T0 + 100, { up = { [1] = 1, [2] = 1, [11] = 1, [12] = 1 }, other = { Row(2, { buyout = 100 }), Row(12, { buyout = 100 }) } }),
+                        Notice(4, T0 + 200, 2), Notice(4, T0 + 300, 12), Sold(T0 + 5000, 60), Sold(T0 + 5001, 90) }, T0 + 10000)
+    T.check("two sales of rows not known: either could have either's", #item.ends == 2 and Count(item.ends, "either", true) == 2
+        and Count(item.ends, "taken", nil) == 0)
+
+    local function Two(first, second, cancelled)
+        return Item({ Stack(T0, 100, 8), Stack(T0 + 1, 100, 9), Ended("cancel", T0 + 100, { auction = 8 }),
+                      Ended("cancel", cancelled, { auction = 9 }), Mail("cancelled", T0 + 300, { item = POTION, units = first, daysLeft = 29.9 }),
+                      Mail("cancelled", T0 + 301, { item = POTION, units = second, daysLeft = 29.8 }) }, T0 + 9000, POTION)
+    end
+    item = Two(20, 60, T0 + 200)
+    T.check("two returns: the same, both auctions proven", #item.ends == 2 and Count(item.ends, "either", true) == 2
+        and Count(item.ends, "sure", "id") == 2 and Count(item.ends, "units", 20) == 1 and Count(item.ends, "units", 60) == 1)
+    item = Two(20, 60, T0 + 301)
+    T.check("one taken before the other ended: only one way", ByNumber(item.ends, 8).units == 20 and ByNumber(item.ends, 9).units == 60
+        and Count(item.ends, "either", true) == 0)
+    item = Item({ Stack(T0, 100, 8), Stack(T0 + 1, 100, 9), Ended("cancel", T0 + 100, { auction = 8 }), Ended("cancel", T0 + 200, { auction = 9 }),
+                  Mail("cancelled", T0 + 300, { item = POTION, units = 20 }) }, T0 + 9000, POTION)
+    T.check("one mail for two: open for the one without as well", #item.ends == 2 and Count(item.ends, "either", true) == 2)
+end)
+
+T.section("over the step limit", function()
+    local records = {}
+    for i, size in ipairs({ 20, 20, 100 }) do records[i] = Stack(T0 + i, size, i) end
+    for _ = 1, 2 do records[#records + 1] = Mail("expired", T0 + 90000, { item = POTION, units = 20 }) end
+    records[#records + 1] = Mail("expired", T0 + 90001, { item = POTION, units = 100, daysLeft = 29.1 })
+    records[#records + 1] = Craft(POTION)
+    local item = L.Build(records, { house = HOUSE, now = T0 + 100000, steps = 0 }).items[POTION]
+    T.check("the attachments of one mail are one auction, said to be open", #item.ends == 2 and Count(item.ends, "units", 40) == 1
+        and Count(item.ends, "units", 100) == 1 and item.ends[1].either == true)
+end)
+
+T.section("random returned stacks in every order", function()
+    local SEED, WORLDS = 20251225, 300
+    math.randomseed(SEED)
+    local wrong, moved = {}, {}
+    local function Figures(item)
+        local lines = {}
+        for _, e in ipairs(item.ends) do
+            lines[#lines + 1] = table.concat({ e.how, tostring(e.auction), tostring(e.units), tostring(e.taken), tostring(e.daysLeft),
+                tostring(e.sure), tostring(e.either), tostring(e.listing and e.listing.auction) }, " ")
+        end
+        for _, listing in ipairs(item.listings) do lines[#lines + 1] = tostring(listing.auction) .. " " .. listing.state end
+        return table.concat(lines, "\n")
+    end
+    for world = 1, WORLDS do
+        local known, count = world % 2 == 0, math.random(2, 5)
+        local via, kind = "cancel", "cancelled"
+        if math.random(2) == 1 then via, kind = "expire", "expired" end
+        local records, mails, up, down = {}, {}, {}, {}
+        for i = 1, count do
+            local size = 20 * math.random(5)
+            local left = math.random(3) == 1 and 20 * math.random(size / 20) or size
+            records[#records + 1] = Stack(T0 + i * 10, size, i)
+            if known then records[#records + 1] = Ended(via, T0 + 1000 + i * 10, { auction = i }) end
+            mails[i] = { left / 20, 20, 29 + i / 100 }
+            up[i], down[count + 1 - i] = i, i
+        end
+        for name, order in pairs({ oldest = up, newest = down }) do
+            for _, gap in ipairs({ 0, 5 }) do
+                local item = Taken(records, kind, mails, order, gap)
+                local good = #item.ends == count
+                for _, e in ipairs(item.ends) do
+                    good = good and (e.either or not e.auction or e.units == mails[e.auction][1] * 20)
+                end
+                if not good then wrong[#wrong + 1] = "world " .. world .. ", " .. name .. " first, " .. gap .. " s: " .. #item.ends .. " ends for " .. count end
+            end
+        end
+        -- The very same records, in another order.
+        local all = { Craft(POTION) }
+        for _, record in ipairs(records) do all[#all + 1] = record end
+        for i, mail in ipairs(mails) do
+            for _ = 1, mail[1] do all[#all + 1] = Mail(kind, T0 + 90000 + i % 2, { item = POTION, units = 20, daysLeft = mail[3] }) end
+        end
+        local first = Figures(Build(all, T0 + 100000).items[POTION])
+        for _ = 1, 3 do
+            for i = #all, 2, -1 do
+                local j = math.random(i)
+                all[i], all[j] = all[j], all[i]
+            end
+            if Figures(Build(all, T0 + 100000).items[POTION]) ~= first then moved[#moved + 1] = "world " .. world end
+        end
+    end
+    local what = "seed " .. SEED .. ", " .. WORLDS .. " worlds: "
+    T.check(what .. "as many ends as auctions, each with its units or said to be open", #wrong == 0, #wrong .. ", first " .. tostring(wrong[1]))
+    T.check(what .. "the order of the records changes nothing", #moved == 0, #moved .. ", first " .. tostring(moved[1]))
 end)
 
 T.section("item by item", function()
