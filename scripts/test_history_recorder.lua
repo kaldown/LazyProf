@@ -492,13 +492,20 @@ T.section("a recipe no book has", function()
     local record = env.H:Records()[1]
     T.check("window open: its book is read, the craft kept", env.captures == 1 and record and record.recipe == 777
         and record.units == 2)
-    env.addon.db.global.profitBooks.tailoring = nil
+    local asked = 0
+    env.addon.Client.RecipeCount = function() asked = asked + 1 return 1 end
     env.cast(133)
     env.cast(134)
-    T.eq("read once a session", env.captures, 1)
+    T.check("asked for once a session", env.captures == 1 and asked == 0, asked)
+    -- /lp reset takes the saved books with it.
+    env.addon.db.global = { characters = {} }
+    env.cast(777)
+    env.cast(133)
+    env.advance(3)
+    T.check("gone after a reset: read once more, the craft kept", env.captures == 2 and record.crafts == 2, env.captures)
     env.line = "alchemy"
     env.cast(133)
-    T.eq("another profession has its own turn", env.captures, 2)
+    T.eq("another profession has its own turn", env.captures, 3)
     env.addon.Client.RecipeBook = function() error("boom") end
     env.line = "cooking"
     T.check("a read that fails raises nothing, and is noted", pcall(env.cast, 133) and env.noted("boom"), env.notes())

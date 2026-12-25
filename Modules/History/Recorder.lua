@@ -175,12 +175,13 @@ local function FindRecipe(id)
     return old, false
 end
 
--- Reads the book of the profession window that is open, once a session: a craft can come
--- before the profit view ever read it. Returns whether there is something new to look at.
+-- Reads the book of the profession window that is open, once a session, and again when a
+-- reset of the settings took the saved books: a craft can come before the profit view ever
+-- read it. Returns whether there is something new to look at.
 local function ReadOpenBook()
     if not LazyProf.Client:IsOpen() then return false end
     local profKey = LazyProf.Client:GetLine()
-    if not profKey or captured[profKey] then return false end
+    if not profKey or captured[profKey] and LazyProf.ProfitBook:All()[profKey] then return false end
     captured[profKey] = true
     local _, how = LazyProf.ProfitBook:Capture(profKey)
     if not how then captured[profKey] = nil end   -- (its list was not there yet)
