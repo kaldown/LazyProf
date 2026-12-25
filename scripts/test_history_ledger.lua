@@ -1171,7 +1171,9 @@ T.section("a deposit that does not divide", function()
         T.check(name, item.lost.copper == copper and item.lost.unknown == 0 and item.lost.about == about and not item.lostApart,
             Told(item) .. " about " .. tostring(item.lost.about))
     end
-    Check("1000 over 3 by number, 333 came with the sale", Row(1000, 3, { 333 }, true), 667)
+    -- (Without a moment the money can be that of an auction from before recording: a copper is open.)
+    Check("1000 over 3 by number, 333 came with the sale: about", Row(1000, 3, { 333 }, true), 667, true)
+    Check("a deposit that divides is exact all the same", Row(900, 3, { 300 }, true), 600)
     Check("1000 over 3 by facts, 334 came with the sale", Row(1000, 3, { 334 }), 666)
     Check("1003 over 7, three back", Row(1003, 7, { 144, 144, 143, 143 }), 429)
     -- One of two equal posts came back and its mail still lies there: which one is open, the sum is not.
@@ -1217,6 +1219,27 @@ T.section("a part of a stack whose money can be that of another auction", functi
     item = Facts({ List(T0, { units = 40, posted = 40, several = false, price = 100, deposit = 400, auction = 5, auctions = { 5 } }),
         Notice(4, T0 + 3 * HOUR, 5), Notice(5, T0 + 24 * HOUR, 5), Mail("expired", T0 + 26 * HOUR, { units = 40 }) }, nil, none)
     T.check("a part sold, yet all of it back: not known", item.lost.copper == 0 and item.lost.unknown == 1, Told(item))
+end)
+
+T.section("stacks sold in parts, and what the sums say", function()
+    local function Pile(time, units, deposit, id)
+        return List(time, { units = units, posted = units, several = false, price = 100, deposit = deposit, auction = id, auctions = id and { id } })
+    end
+    local function Sale(hours, units, deposit)
+        return Sold(T0 + hours * HOUR, 100 * units, { units = units, deposit = deposit, daysLeft = Left(HOUR) })
+    end
+    local function Return(units) return Mail("expired", T0 + 26 * HOUR, { units = units, daysLeft = Left(2 * HOUR) }) end
+    -- 100 over 60 units: 66 and 33 came back, a copper is lost by rounding, but not with a returned auction.
+    local item = Facts({ Pile(T0, 60, 100), Pile(T0, 20, 100), Sale(4, 40, 66), Sale(5, 20, 33), Return(20) })
+    T.check("a copper of rounding is no lost deposit", item.lost.copper == 100 and item.lost.unknown == 0 and not item.lost.about, Told(item))
+    -- Which stack each part is of is open, so only the sum tells, and it can have such coppers in it.
+    item = Facts({ Pile(T0, 60, 60), Pile(T0, 40, 100), Pile(T0, 40, 100), Sale(4, 20, 20), Sale(5, 10, 10), Sale(6, 20, 20),
+        Sale(7, 40, 100), Sale(8, 10, 10), Return(40) })
+    T.check("by the sum: about", item.lost.copper == 100 and item.lost.unknown == 0 and item.lost.about == true,
+        Told(item) .. " about " .. tostring(item.lost.about))
+    -- The money beside the number can as well be of a part of the second stack.
+    item = Facts({ Pile(T0, 40, 400, 5), Pile(T0, 20, 40), Notice(4, T0 + 3 * HOUR, 5), Notice(5, T0 + 24 * HOUR, 5), Sale(4, 10, 20), Return(30) })
+    T.check("a part whose money another stack fits: not known", item.lost.copper == 0 and item.lost.unknown == 1, Told(item))
 end)
 
 T.section("a stack back by its number, and a sale that can be a part of it", function()

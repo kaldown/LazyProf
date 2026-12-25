@@ -20,9 +20,12 @@
 -- item.lost = { copper, unknown, noFee, about }, always there: deposits of the auctions that came back,
 --     and the fees of cancels. copper: what is known. unknown: how many came back whose deposit
 --     is not known and not in it. noFee: how many were cancelled whose fee no record tells.
---     about = true: a copper or more off is possible: `copper` has shares of a row whose deposit
---     does not divide, only some of the row came back, and what the others got back is not known
---     for all (which auctions have the larger shares, no record says). nil: `copper` is exact.
+--     about = true: `copper` can be some coppers off, nil: it is exact. It is set when
+--     - only shares are known of a row whose deposit does not divide and of which only some came
+--       back (no record says which auctions have the larger shares), or
+--     - it is the sum of all paid less all that came with the sales, and in it is the money of a
+--       sale by number that can be of an auction no record tells of, a copper apart; or a stack
+--       that may have sold in parts, each rounded; or a row not all of which was created.
 -- item.backPrices = { { price, n }, ... }, the lowest first: at what price of one unit (the bid,
 --     without a buyout) the auctions that came back were listed. {} when none did, nil when it
 --     is not known for all of them.
@@ -853,11 +856,14 @@ function L.TieByFacts(item, of, opts)
     ---- the two ways to know what was lost
     -- (Not when the money of a sale can be that of an auction no record tells of, or is not that of
     -- the listing it is tied to. Of a single item sold by its number only its equal fits.)
+    local foreign = false   -- whether the sum can be a copper off for such a one
     for _, e in ipairs(of.ends) do
         if whole and e.how == "sold" and e.taken then
             local listing, deposit = e.listing, Num(e.deposit)
             local other = listing and listing.units == 1 and listing.deposit and deposit and math.abs(deposit - listing.deposit) > 1
-            whole = not (other or (e.either or e.sure ~= "id" or listing.units ~= 1) and Missing(MailFacts(e, opts, slack)))
+            local missing = Missing(MailFacts(e, opts, slack))
+            whole = not (other or (e.either or e.sure ~= "id" or listing.units ~= 1) and missing)
+            foreign = foreign or missing and whole and (Uneven(listing) or deposit ~= listing.deposit)
         end
     end
     local sums = whole and BySums(of.listings, of.ends)
@@ -865,7 +871,7 @@ function L.TieByFacts(item, of, opts)
     -- sum also has what a stack that sold in parts got back too little by rounding.)
     if sums and (unknown > 0 or math.abs(sums - deposits) <= #of.ends) then
         if back > 0 and (unknown > 0 or about) then
-            deposits, unknown, about = sums, 0, InParts(of.ends, of.closes)
+            deposits, unknown, about = sums, 0, foreign or InParts(of.ends, of.closes)
             for _, listing in ipairs(of.listings) do
                 local uneven, partly = Uneven(listing)
                 about = about or uneven and partly

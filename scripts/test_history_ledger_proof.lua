@@ -379,7 +379,7 @@ end
 ---------------------------------------------------------------------------
 -- A world held against its ledger
 ---------------------------------------------------------------------------
-local count = { items = 0, ends = 0, facts = 0, holes = 0, capped = 0, told = 0, known = 0, about = 0, swapped = 0, ways = 0, silent = 0, many = 0, taken = 0 }
+local count = { items = 0, ends = 0, facts = 0, holes = 0, capped = 0, told = 0, known = 0, about = 0, ways = 0, silent = 0, many = 0, taken = 0 }
 local wrong = {}
 local function Fail(world, what, detail)
     wrong[what] = wrong[what] or { n = 0 }
@@ -417,7 +417,9 @@ end
 
 -- Whether all that was paid for an item and all that came back is on record, and all is over.
 -- (Of one character, or of all.)
-local function SumsKnown(world, item, char)
+-- foreign[e] = "stack" | "single": a sale whose mail can be that of an auction no record tells of. Of a
+-- stack nothing is known then; of a single item (copper = true: no matter) all but a copper is.
+local function SumsKnown(world, item, foreign, char, copper)
     local units = 0
     for _, auction in ipairs(world.auctions) do
         if auction.item == item.id and (not char or auction.char == char) then
@@ -428,6 +430,7 @@ local function SumsKnown(world, item, char)
     for _, e in ipairs(item.ends) do
         if not char or e.char == char then
             if not e.taken and (e.how == "sold" or item.id == 200) then return false end
+            if foreign[e] == "stack" or foreign[e] and not copper then return false end
             units = units - (e.units or 1)
         end
     end
@@ -449,7 +452,7 @@ local function Check(world, item)
     end
     local trueLost, truePrices, tolerance, all, hole, either, stack = 0, {}, 0, true, false, false, false
     local sameLost, samePrices, loose = 0, {}, 0
-    local swapped, parts, backOpen, saleOpen = 0, false, false, false
+    local foreigners, parts, backOpen, saleOpen = {}, false, false, false
     -- (What a stack got back in parts can be a copper too little by rounding, sold whole or not.)
     for _, e in ipairs(item.ends) do parts = parts or item.id == 200 and e.how == "sold" end
     local mixed, vague, spread, many, taken, exact = false, false, 0, false, false, true
@@ -478,7 +481,7 @@ local function Check(world, item)
                 local foreign = Foreign(one)
                 one.foreign = foreign and not one.back
                 backOpen = backOpen or foreign and one.back
-                if one.foreign and facts.mailTruth ~= facts.truth then swapped = swapped + 1 end
+                if one.foreign then foreigners[e] = item.id == 200 and "stack" or "single" end
                 if one.fixed ~= facts.truth then Fail(world, "a tie by number is right", "") end
                 -- (The number itself can stand at another listing: an own list shows an auction whose
                 -- post was lost, and a like row without numbers takes it.)
@@ -655,7 +658,7 @@ local function Check(world, item)
                 end
             end
         end
-        if not lost and not first and SumsKnown(world, item, char) then
+        if not lost and not first and SumsKnown(world, item, foreigners, char, true) then
             exact = false     -- (all paid less all that came back needs no tie)
         elseif not lost and not first then sameLost = nil else sameLost = sameLost and sameLost + (lost or 0) end
         if not prices and not first then
@@ -677,19 +680,17 @@ local function Check(world, item)
     if item.lostApart then Fail(world, "both ways to what was lost agree", item.lostApart.ties .. " and " .. item.lostApart.sums) end
     if lost.unknown == 0 then
         count.told = count.told + 1
-        -- (The one thing left open: a single item sold by its number, whose mail is that of an auction
-        -- no record tells of, of the same price and a deposit a copper apart.)
-        local off = lost.about and tolerance * OFF or swapped
-        if swapped > 0 then count.swapped = count.swapped + 1 end
+        local off = lost.about and tolerance * OFF or 0
         if lost.about then count.about = count.about + 1 end
         if not taken and (lost.copper < trueLost - off or lost.copper > trueLost + spread + off or spread > tolerance) then
             Fail(world, "what was lost is true", lost.copper .. ", is " .. trueLost .. " to " .. trueLost + spread)
         end
-        if not sameLost and loose > 0 then Fail(world, "what was lost is the same in every way", lost.copper) end
-    elseif not taken and lost.copper > trueLost + spread + (lost.about and tolerance * OFF or swapped) then
+        -- (A number can stand at another listing: what is lost is that one's then.)
+        if not sameLost and not taken then Fail(world, "what was lost is the same in every way", lost.copper) end
+    elseif not taken and lost.copper > trueLost + spread + (lost.about and tolerance * OFF or 0) then
         Fail(world, "no more is lost than was", lost.copper .. ", is " .. trueLost)
     end
-    if lost.about and SumsKnown(world, item) and not parts and not item.capped and not hole and not either and not mixed then
+    if lost.about and SumsKnown(world, item, foreigners) and not parts and not item.capped and not hole and not either and not mixed then
         Fail(world, "about is not said where the sums are known", lost.copper)
     end
     if item.backPrices then
@@ -728,7 +729,7 @@ local function Text(item)
         lines[#lines + 1] = table.concat(line, " ")
     end
     table.sort(lines)
-    lines[#lines + 1] = table.concat({ item.lost.copper, item.lost.unknown, item.lost.noFee, item.backPrices and PricesOf(item) or "nil",
+    lines[#lines + 1] = table.concat({ item.lost.copper, item.lost.unknown, item.lost.noFee, tostring(item.lost.about), item.backPrices and PricesOf(item) or "nil",
         tostring(item.holes), tostring(item.open), tostring(item.capped) }, " ")
     return table.concat(lines, "\n")
 end
@@ -763,8 +764,8 @@ print(string.format("%s%d items, %d ends, %d tied by facts, %d ways looked at, %
     count.ends, count.facts, count.ways, os.clock() - from, 1000 * slowest))
 print(string.format("lost told %d times, by every way %d times in worlds without a hole; %d with a hole; %d capped; %d kept silent for `either`; %d about",
     count.told, count.known, count.holes, count.capped, count.silent, count.about))
-print(string.format("%d items with more ways than are looked at; %d with a number at a listing that is not its own; %d with the mail of an unknown auction at a number",
-    count.many, count.taken, count.swapped))
+print(string.format("%d items with more ways than are looked at; %d with a number at a listing that is not its own",
+    count.many, count.taken))
 for _, what in ipairs({ "a tie by number is right", "what was is among the ways", "a tie or single figures, not both",
     "nothing is told of an end where a post can be missing", "what is told has a way", "a hole is said", "both ways to what was lost agree", "what was lost is true",
     "about is not said where the sums are known", "what was lost is the same in every way", "no more is lost than was", "the prices are true", "the prices are the same in every way",
@@ -777,5 +778,5 @@ for _, name in ipairs(FIGURES) do
     end
 end
 T.check(head .. "enough was tied and told", count.facts > WORLDS / 4 and count.known > WORLDS / 15 and count.holes > WORLDS / 20
-    and count.many < WORLDS / 50 and count.taken < WORLDS / 50 and count.swapped < WORLDS / 20)
+    and count.many < WORLDS / 50 and count.taken < WORLDS / 50)
 if not only then T.finish() end
