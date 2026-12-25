@@ -142,8 +142,9 @@
 --     expire: it ran out. notice: the game's message, notice = its kind (1 removed, 4 sold,
 --     5 expired; no others are kept), name = its text as it came, item by that name as for a
 --     sale. auction is absent only in a notice without one.
---     The same via and auction is recorded once. (So of a stack that sells in parts, or sells
---     in part and then expires, only the first notice is.)
+--     A cancel or an expire of one auction is recorded once. Of notices each is, as a stack can
+--     sell in parts and the rest of it expire: only one of the same kind and auction at most 5
+--     seconds after the last recorded one is taken for the same, never one without auction.
 -- { kind = "owned", asked, up = { [id] = left }, sold = { [id] = left }, unread,
 --   other = { { auction, item, units, bid, buyout, left, status }, ... } }
 --     the complete list of his auctions when the game showed it. up: all that are active, sold:
@@ -155,7 +156,8 @@
 --     the list may be the answer to that. Absent when no question is known for it.
 --     unread: rows that could not be read, absent for none; an auction that is not in the list
 --     may be one of them.
---     Written when ids, status or unread differ from the last one of this character.
+--     Written when ids, status or unread differ from the last one of this character, or when
+--     that one has no `asked` and this one does.
 --   (and time, char, house: History:Add; time is when it was taken.) daysLeft: of the mail,
 --   as the game gives it. Prices are copper and may be a fraction in `paid`.
 --   Nobody's name but the item's is in a record or a note.
@@ -170,6 +172,7 @@ local POST_WAITS = 30     -- seconds a post waits for its auction to be created
 local ANSWER_TIME = 4     -- seconds after which a post is taken for answered, when it is only
                           -- not known whether the answer that came was its own
 local CANCEL_WAITS = 10   -- seconds a cancel he asked for waits until the game says it is done
+local NOTICE_REPEAT = 5   -- seconds in which the same notice again is the one before, told twice
 local NOTICES = { [1] = true, [4] = true, [5] = true }   -- the kinds that are an auction's end
 local FLUSH_AFTER = 1.1   -- a little over the second HistoryCrafts waits for a result
 
@@ -648,8 +651,9 @@ local function SamePost(post, other)
 end
 
 -- What this character's records say of auctions, read from the save once a session and kept
--- up from then on: { listed = { [auction id] = true } of the `list` records, ended = { [via and
--- auction id] = true }, holds = what the last `owned` record holds (Holds) | nil }.
+-- up from then on: { listed = { [auction id] = true } of the `list` records, ended = { [EndKey] =
+-- time of the last such record }, holds = what the last `owned` record holds (Holds) | nil,
+-- asked = whether that one says when it was asked for }.
 local function Table(value) return type(value) == "table" and value or {} end
 
 -- { [auction id] = status, unread = n }: two lists that hold the same are the same list.
@@ -664,6 +668,14 @@ local function Holds(owned)
     return holds
 end
 
+-- What makes two `ended` records the same: via and auction, of a notice its kind too. nil
+-- without an auction.
+local function EndKey(record)
+    if not record.auction then return nil end
+    return tostring(record.via) .. " " .. (record.via == "notice" and tostring(record.notice) .. " " or "")
+        .. tostring(record.auction)
+end
+
 local function Index()
     if index then return index end
     local found, char = { listed = {}, ended = {} }, LazyProf.CharStore:Guid()
@@ -676,9 +688,9 @@ local function Index()
                 if Sound(id) then found.listed[id] = true end
             end
         elseif record.kind == "ended" and record.auction then
-            found.ended[tostring(record.via) .. " " .. tostring(record.auction)] = true
+            found.ended[EndKey(record)] = Sound(record.time) and record.time or 0
         elseif record.kind == "owned" then
-            found.holds = Holds(record)
+            found.holds, found.asked = Holds(record), Sound(record.asked)
         end
     end
     index = found
@@ -895,15 +907,18 @@ function R:OnCreated(auctionId)
     self:Note(what .. " recorded: " .. PostText(record))
 end
 
--- Keeps that an auction ended, once; what: it in words, with its values.
+-- Keeps that an auction ended, but not a second time; what: it in words, with its values.
 local function Ended(record, what)
     record.kind = "ended"
     local writable, reason = LazyProf.History:Writable()
     if not writable then return R:Note(what .. " not recorded: " .. reason) end
-    local key, ended = record.auction and record.via .. " " .. record.auction, Index().ended
-    if key and ended[key] then return R:Note(what .. " not recorded: it is already") end
+    local key, ended, now = EndKey(record), Index().ended, LazyProf.Client:Now()
+    local last = key and ended[key]
+    if last and (record.via ~= "notice" or now - last <= NOTICE_REPEAT) then
+        return R:Note(what .. " not recorded: it is already")
+    end
     LazyProf.History:Add(record)
-    if key then ended[key] = true end
+    if key then ended[key] = now end
     R:Note(what .. " recorded")
 end
 
@@ -965,10 +980,12 @@ function R:OnOwned(rows, unread)
         .. With("not read", record.unread) .. With("asked for at", record.asked and date("%H:%M:%S", record.asked))
     local writable, reason = LazyProf.History:Writable()
     if not writable then return NoteOnce(what .. ", not kept: " .. reason) end
-    local holds = Holds(record)
-    if Index().holds and Equal(holds, Index().holds) then return NoteOnce(what .. ", the same as before") end
+    local holds, last = Holds(record), Index()
+    if last.holds and Equal(holds, last.holds) and (last.asked or not record.asked) then
+        return NoteOnce(what .. ", the same as before")
+    end
     LazyProf.History:Add(record)
-    Index().holds = holds
+    last.holds, last.asked = holds, record.asked ~= nil
     self:Note(what .. ", kept")
 end
 
