@@ -83,16 +83,17 @@
 --     price (of ALL its units, before the cut), cut, deposit (what came back), received, cost,
 --     costAbout, from, buyers, daysLeft. units: 1 for a single item, else the mail's.
 --     fee: of a cancel, nil when not known. auction: its id, also when no listing has it.
---     listing, sure = "id": tied by that id; else both are nil, but for the next line.
---     either = true: which mail is whose is not proven, so neither is what this one brought.
---     With sure = "id": its mail could as well be that of another auction, or another mail its
---     own. Counts and sums hold; without a bid on the listing its price does too, as only that one
---     fits.
---     Without `sure`: only an assumption about the own list keeps this end and another apart
---     (TooEarly), so even the count can be one too high, or a mail be the other one's. It can
---     then be an end that stands alone: a sale by mail without a listing, that can be the money
---     of an auction a list showed sold; or that auction, with `listing` (that is its id) and
---     without a mail, whose money can be here already.
+--     listing, sure: the auction it is the end of, and how that is known: "id" = by its number.
+--     Both are nil when it is not known. What comes from the listing (price, deposit, how long it
+--     was up) is then proven, whatever `either` says.
+--     either = true: says nothing of the listing, but that the mail is not proven to be this
+--     end's: its mail (price, cut, deposit, received, cost, from, taken ...) can be that of another
+--     auction, or another mail its own. (Without a bid on the listing the price is proven all the
+--     same, as only that one fits.) Counts and sums hold, but for one case: when only an
+--     assumption about the own list keeps a mail and an end apart (TooEarly), both have `either`,
+--     and they can be one sale. So an end that stands alone can have it: a sale by mail without a
+--     listing, that can be the money of an auction a list showed sold; or that auction, without a
+--     mail, whose money can be here already.
 --     covered = true: a part of a stack that sold, without units or price, while the mails of
 --     the stack's other ends hold all its units: parts that share one mail give a sold end each,
 --     and only one of them has the mail. It is no sale of its own to count, nor one not read yet.
@@ -756,7 +757,7 @@ local function JoinMails(part, bundles, all, ends, soldLast, like)
     end
     -- ASSUMED, until it is seen in game: a sold auction stays in the list only until its money is
     -- there. So a mail taken before a list still showed it sold is not its mail. That decides
-    -- which mail joins which end, but nothing that rests on it is given out as proven.
+    -- which mail joins which end, but what rests on it is not given out as proven (`either`).
     local function TooEarly(mail, e)
         return not e.at and soldLast[e] ~= nil and mail.time ~= nil and mail.time < soldLast[e]
     end
@@ -855,7 +856,7 @@ local function JoinMails(part, bundles, all, ends, soldLast, like)
             for _, mail in ipairs(mails) do
                 if TooEarly(mail, e) and CanBe(mail, e) then
                     local own = endOf[mail]
-                    e.either, e.sure, own.either, own.sure = true, nil, true, nil
+                    e.either, own.either = true, true
                 end
             end
         end

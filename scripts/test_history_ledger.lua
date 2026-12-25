@@ -444,7 +444,8 @@ T.section("a list that shows it sold before and after the mail", function()
         T.check(what .. ": two sales", #item.ends == 2 and Count(item.ends, "how", "sold") == 2)
         T.check(what .. ": the one shown has no price", shown.price == nil and shown.cost == nil and shown.taken == nil)
         T.check(what .. ": the mail stands alone", alone ~= shown and alone.price == 14450 and alone.listing == nil)
-        T.check(what .. ": neither is proven", shown.either and alone.either and not shown.sure and not alone.sure)
+        T.check(what .. ": whose the mail is stays open, not which auction was shown", shown.either and alone.either
+            and shown.sure == "id" and shown.listing == ByNumber(item.listings, 2) and not alone.sure)
         T.check(what .. ": the auction shown sold has ended all the same", ByNumber(item.listings, 2)["end"] == shown)
         if ByNumber(item.listings, 1) then
             T.check("the other one, not in the last list, is over without an end", ByNumber(item.listings, 1).ends == nil
@@ -455,11 +456,17 @@ T.section("a list that shows it sold before and after the mail", function()
     local item = Item({ a, b, first, mail, Owned(T0 + 9000, { sold = { [1] = 5 } }) }, T0 + 10000)
     local joined, other = ByNumber(item.ends, 2), ByNumber(item.ends, 1)
     T.check("another one shown sold only after it: the mail joins the first", #item.ends == 2 and joined.price == 14450)
-    T.check("but it could be the other's", joined.either and not joined.sure and other.either and not other.sure)
+    T.check("but it could be the other's", joined.either and joined.sure == "id" and other.either and other.sure == "id")
 
     item = Item({ a, b, first, mail, Owned(T0 + 9000, { sold = { [1] = 5, [2] = 60 } }) }, T0 + 10000)
-    T.check("both still shown: three sales, none proven", #item.ends == 3 and Count(item.ends, "either", true) == 3
-        and Count(item.ends, "sure", "id") == 0)
+    T.check("both still shown: three sales, no mail proven", #item.ends == 3 and Count(item.ends, "either", true) == 3
+        and Count(item.ends, "sure", "id") == 2)
+
+    item = Item({ a, b, Notice(4, T0 + 100, 1), first, mail, last }, T0 + 10000)
+    joined, other = ByNumber(item.ends, 1), ByNumber(item.ends, 2)
+    T.check("the other one with a notice of its own: the mail joins it", #item.ends == 2 and joined.price == 14450 and other.price == nil)
+    T.check("both auctions are proven, whose the mail is not", joined.sure == "id" and other.sure == "id"
+        and joined.at == T0 + 100 and joined.either and other.either)
 
     item = Item({ b, last, Sold(T0 + 9500, 14450) }, T0 + 10000)
     T.check("nothing else it could be: proven", #item.ends == 1 and item.ends[1].sure == "id" and item.ends[1].either == nil)
