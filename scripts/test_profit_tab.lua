@@ -890,6 +890,49 @@ T.section("a recipe of the order that is finished", function()
     T.eq("no number typed: one", button(window), "Set to 1")
 end)
 
+-- The game changed the recipe since it was put into the order.
+local function alterSavedPlan(env)
+    local node = env.addon.CharStore:Profession("tailoring").profitOrder.picks[1].plan.nodes[1]
+    node.n = node.n + 1
+    env.window:Render()
+end
+
+T.section("a craft counted while the box has no other number", function()
+    for _, keys in ipairs({ "", "50" }) do
+        local env = load()
+        local window, O = env.window, env.addon.ProfitOrder
+        typeNumber(env, "50")
+        press(env)
+        local box = typeNumber(env, keys)
+        O:CountCraft(LEGGINGS)
+        window:Refresh()
+        local name = keys == "" and "emptied: " or "typed again: "
+        T.check(name .. "what stands in the box stays", box:HasFocus() and box.text == keys, box.text)
+        T.eq(name .. "nothing to press", button(window), "In Shopping (off)")
+        box:ClearFocus()
+        T.eq(name .. "left: what the order has", box.text .. " " .. button(window), "49 In Shopping (off)")
+    end
+end)
+
+T.section("a finished recipe that the game changed", function()
+    local env = load()
+    local window, O = env.window, env.addon.ProfitOrder
+    typeNumber(env, "1")
+    press(env)
+    O:CountCraft(LEGGINGS)
+    window:Refresh()
+    typeNumber(env, "10")
+    T.eq("fixture: finished", button(window), "Set to 10")
+    alterSavedPlan(env)
+    T.eq("what he can do", button(window) .. ", " .. window.profitPanel.note:GetText(),
+        "In Shopping (off), recipe changed: remove it in Shopping to add it again")
+    O:Remove("tailoring", LEGGINGS)
+    window:Refresh()
+    T.eq("removed: it can be added", button(window) .. ", " .. tostring(window.profitPanel.data.note), "Add 10 to Shopping, nil")
+    press(env)
+    T.eq("added again", order(env).picks[1].n, 10)
+end)
+
 T.section("a finished recipe sets no max price for another", function()
     local env = load()
     local window = env.window
@@ -940,13 +983,6 @@ T.section("make or buy", function()
     T.eq("not the session's", window.profitUi.ways[LEGGINGS], nil)
     T.eq("nothing judged", env.judges, judged)
 end)
-
--- The game changed the recipe since it was put into the order.
-local function alterSavedPlan(env)
-    local node = env.addon.CharStore:Profession("tailoring").profitOrder.picks[1].plan.nodes[1]
-    node.n = node.n + 1
-    env.window:Render()
-end
 
 -- What the button in Shopping does.
 local function update(env)

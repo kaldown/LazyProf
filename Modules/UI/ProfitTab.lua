@@ -528,8 +528,11 @@ local function FillPanel(self, window, order)
         return
     end
     local ordered, inOrder = OrderedNumber(order, ui.sel), InOrder(order, ui.sel)
+    -- (Being typed: another number than the order's. An emptied box, or the same number
+    -- typed again, is none.)
     local typing = panel.stepper:Typing()
-    if ordered ~= ui.ordered and inOrder and not (typing and typing.touched) then ui.n = ordered or ui.last end
+    local typed = typing and typing.touched and ui.n ~= ui.ordered
+    if ordered ~= ui.ordered and inOrder and not typed then ui.n = ordered or ui.last end
     ui.ordered = ordered
 
     local data = View().Panel(state, row, ProfitTab.LearnInputs(window, window.profitUiKey, {

@@ -617,7 +617,11 @@ local function CollectNotes(row, sum, plan, n, ctx)
     local why = V.WhyNoCost(reason, sum and sum.missing, ctx)
     -- (There the button needs a recipe that leaves Min profit the way it is sold in the order.)
     local changed = ctx.changed and "recipe changed: update it in Shopping" or nil
-    if changed and row.group ~= "unjudged" then
+    if changed and ctx.finished then
+        -- (Its row in Shopping has no button but Remove, and only what earns can be added.)
+        changed = (row.group == "earns" or row.group == "unjudged")
+            and "recipe changed: remove it in Shopping to add it again" or "recipe changed"
+    elseif changed and row.group ~= "unjudged" then
         local there = LazyProf.ProfitEngine.SoldAs(row, ctx.savedMode)
         if not (there and there.group == "earns") then changed = "recipe changed" end
     end
@@ -1727,7 +1731,7 @@ function V.Panel(state, row, ui)
         priceOf = ui.priceOf, stock = state.stock, breakdown = state.breakdown, scan = head.scan,
         houseKey = ui.houseKey, nameOf = ui.names or head.names, icon = ui.icon, onWay = ui.onWay,
         onPrice = ui.onPrice, loading = V.LoadingReader(state, { row }, ui.priceOf), changed = changed, unread = unread,
-        savedMode = saved and saved.mode,
+        savedMode = saved and saved.mode, finished = saved ~= nil and saved.n == 0,
         mode = mode, minLeave = head.minLeave,
         recipeName = function(recipeId) return recipeNames[recipeId] or "recipe " .. recipeId end,
     }

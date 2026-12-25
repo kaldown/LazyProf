@@ -1172,6 +1172,17 @@ T.section("panel: the button", function()
     T.eq("button: changed, and a price missing", ButtonText(panel), "In Shopping off nil")
     T.eq("... the price first: without it nothing can be updated", panel.note .. "; " .. panel.tooltip[3][1],
         "no price for Wildvine; recipe changed: update it in Shopping")
+
+    -- finished: its row in Shopping has nothing to update with
+    local function Finished(over)
+        local order = Order50(nil, old)
+        order.picks[1].n, order.picks[1].made = 0, 50
+        local made = PanelOf(over, LEGGINGS, { order = order })
+        return ButtonText(made) .. ", " .. tostring(made.note)
+    end
+    T.eq("button: changed and finished", Finished(), "In Shopping off nil, recipe changed: remove it in Shopping to add it again")
+    T.eq("... under Min profit: it could not be added again", Finished({ prices = { [4304] = World.market(900) } }),
+        "In Shopping off nil, recipe changed")
 end)
 
 T.section("panel: a changed recipe that earns only one of the two ways", function()
@@ -1230,6 +1241,17 @@ T.section("panel: the recipe of a made reagent changed", function()
     end }))
     T.eq("maker not read: the button and the note", ButtonText(panel) .. ", " .. tostring(panel.note),
         "In Shopping off nil, open Tailoring once to check max prices")
+    order.picks[1].n, order.picks[1].made = 0, 50
+    local function Finished(recipeOf)
+        local made = V.Panel(before, thenRows[LEGGINGS], PanelUi(thenCtx, { n = 10, order = order, recipeOf = recipeOf }))
+        return ButtonText(made) .. ", " .. tostring(made.note)
+    end
+    T.eq("maker not read, finished: the same", Finished(function(id)
+        if id == 10482 then return false, "Tailoring" end
+        return known(id)
+    end), "In Shopping off nil, open Tailoring once to check max prices")
+    T.eq("... and that helps", Finished(known), "Set to 10 on count, nil")
+    order.picks[1].n, order.picks[1].made = 50, 0
     for _, line in ipairs(panel.tooltip) do
         T.check("maker not read: nothing called a change", not line[1]:find("changed", 1, true), line[1])
     end
