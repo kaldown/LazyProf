@@ -105,6 +105,7 @@ Modules\Profit\Profit.lua
 Modules\History\Costs.lua
 Modules\History\Store.lua
 Modules\History\Crafts.lua
+Modules\History\Takes.lua
 Modules\History\Recorder.lua
 
 # Modules - UI

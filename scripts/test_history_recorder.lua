@@ -1,7 +1,7 @@
 -- scripts/test_history_recorder.lua
 --
 -- The recorder of the history: what a finished craft does to the shopping order and
--- what is kept of it. The real order, plan, prices, recipe book, costs and save; fakes:
+-- what is kept of it, and what is kept of the auction house's mail. The real order, plan, prices, recipe book, costs and save; fakes:
 -- the client adapter, the auction addon, the clock and the window.
 --
 -- Run from the addon root:  lua5.1 scripts/test_history_recorder.lua
@@ -42,7 +42,7 @@ local function Setup(missing)
         "Modules/Profit/Engine.lua", "Modules/Profit/Plan.lua", "Modules/Profit/Order.lua",
         "Modules/Profit/Profit.lua",
         "Modules/History/Costs.lua", "Modules/History/Store.lua",
-        "Modules/History/Crafts.lua", "Modules/History/Recorder.lua",
+        "Modules/History/Crafts.lua", "Modules/History/Takes.lua", "Modules/History/Recorder.lua",
     })
     addon.ClientFamily = "forever"
     local env = { addon = addon, R = addon.Recorder, H = addon.History, C = addon.HistoryCosts,
@@ -62,6 +62,7 @@ local function Setup(missing)
             return env.missing
         end,
         StartLogout = function(_, onLogout) env.logout = onLogout end,
+        StartMail = function(_, callbacks) env.mailbox = callbacks end,
         Now = function() return START + math.floor(env.clock) end,
         AuctionHouseKey = function() return "eu-pvp Horde" end,
         BuildString = function() return BUILD end,
@@ -134,6 +135,36 @@ local function Setup(missing)
             if note:find(text, 1, true) then return true end
         end
         return false
+    end
+    -- The mailbox: env.mails are the mails in it, as the adapter reads them. env.take(index,
+    -- slot) asks for something, env.gone(index) gives the mail out and tells of it,
+    -- env.inbox() tells of the inbox as it is.
+    env.mails = {}
+    function env.inbox()
+        local mails = env.mails
+        env.mailbox.onUpdate({ total = #mails, At = function(index)
+            local mail, slots = mails[index], {}
+            if not mail then return nil end
+            for slot in pairs(mail.items) do slots[slot] = true end
+            return mail.key, mail.money > 0, slots
+        end })
+    end
+    function env.take(index, slot)
+        env.mailbox.onTake({ index = index, slot = slot, total = #env.mails, mail = env.mails[index] })
+    end
+    function env.gone(index)
+        table.remove(env.mails, index)
+        env.inbox()
+    end
+    -- One mail, all of it taken and given out; the last record.
+    function env.empty(mail)
+        env.mails = { mail }
+        env.inbox()
+        if mail.money > 0 then env.take(1, "money") end
+        for slot = 1, 16 do if mail.items[slot] then env.take(1, slot) end end
+        env.gone(1)
+        local records = env.H:Records()
+        return records[#records]
     end
     function env.notes() return table.concat(env.R:Notes(), "\n") end
     return env
@@ -504,6 +535,276 @@ T.section("when something fails", function()
     env.advance(3)
     T.check("a history of a newer version: the order still counts", env.pick().n == 2 and _G.LazyProfHistory.records == nil)
     T.check("and a note says why nothing is kept", env.noted("newer version"), env.notes())
+end)
+
+local function Mail(fields)
+    fields.key = fields.key or fields.type .. (fields.name or "")
+    fields.money, fields.items, fields.daysLeft = fields.money or 0, fields.items or {}, 29.5
+    return fields
+end
+local function SoldMail(units, name)
+    return Mail({ type = "sold", name = name or "Wild Leather Leggings", units = units or 1, bid = 14450 * (units or 1),
+        cut = 722 * (units or 1), deposit = 600, money = 13728 * (units or 1) + 600 })
+end
+local function WonMail(item, name, stacks, bid, units)
+    local items = {}
+    for slot, n in ipairs(stacks) do
+        items[slot] = { item = item, n = n }
+    end
+    return Mail({ type = "bought", name = name, units = units, bid = bid, items = items })
+end
+
+T.section("sold", function()
+    local env = Setup()
+    env.craft(LEGGINGS_ID, LEGGINGS)
+    env.C.Buy(env.H:Costs(), LEATHER, 16, 3200)
+    env.craft(LEGGINGS_ID, LEGGINGS)
+    local record = env.empty(SoldMail())
+    T.check("what was sold, for how much", record.kind == "sold" and record.name == "Wild Leather Leggings"
+        and record.item == LEGGINGS and record.units == 1 and record.price == 14450)
+    T.check("cut, deposit, and what came", record.cut == 722 and record.deposit == 600 and record.received == 14328)
+    T.check("when, who, where, its days left", record.time == START + math.floor(env.clock) and record.char == "Player-1-TEST0001"
+        and record.house == "eu-pvp Horde" and record.daysLeft == 29.5)
+    T.check("what the first of them had cost", record.cost == 5600 + 56 + 1980 and record.costAbout == true, record.cost)
+    local of = env.C.Of(env.H:Costs(), LEGGINGS)
+    T.check("the second is left", of.n == 1 and of.low == 3200 + 56 + 1980)
+    env.inbox()
+    env.inbox()
+    T.eq("seen again and again: one record", #env.H:Records(), 2)
+
+    record = env.empty(SoldMail(3))
+    T.check("more sold than recorded: no cost that would read as theirs", record.units == 3 and record.cost == nil
+        and record.costAbout == nil and env.C.Of(env.H:Costs(), LEGGINGS) == nil)
+    T.check("a note says it", env.noted("cost known for 1 of 3"), env.notes())
+    record = env.empty(SoldMail())
+    T.check("none recorded: none", record.item == LEGGINGS and record.cost == nil)
+
+    env = Setup()
+    env.C.Buy(env.H:Costs(), LEGGINGS, 2, 20000)
+    record = env.empty(SoldMail(2))
+    T.check("bought and sold again: what was paid, no estimate", record.cost == 20000 and record.costAbout == false, record.cost)
+    env.C.Buy(env.H:Costs(), 7777, 1, 500)
+    record = env.empty(SoldMail(1, "Blue Hat"))
+    T.check("a name nobody knows: no item, no cost", record.item == nil and record.cost == nil and record.name == "Blue Hat")
+    env.H:Add({ kind = "list", item = 7777, name = "Blue Hat" })
+    record = env.empty(SoldMail(1, "Blue Hat"))
+    T.check("once a listing names it: both", record.item == 7777 and record.cost == 500)
+
+    -- A crafted one whose cost is not known: none, and not 0.
+    env.C.Craft(env.H:Costs(), LEGGINGS, 1, {})
+    record = env.empty(SoldMail())
+    T.check("a cost that is not known: none", record.item == LEGGINGS and record.cost == nil and record.costAbout == nil
+        and env.C.Of(env.H:Costs(), LEGGINGS) == nil)
+
+    -- Without an invoice.
+    env = Setup()
+    env.craft(LEGGINGS_ID, LEGGINGS)
+    record = env.empty(Mail({ type = "sold", name = "Wild Leather Leggings", money = 14328 }))
+    T.check("no invoice: what came alone", record.received == 14328 and record.price == nil and record.cut == nil
+        and record.deposit == nil and record.units == nil and record.name == "Wild Leather Leggings")
+    T.check("units not known: no lot touched", record.cost == nil and env.C.Of(env.H:Costs(), LEGGINGS).n == 1)
+    record = env.empty(Mail({ type = "sold", name = "Wild Leather Leggings", units = 1, money = 14328 }))
+    T.check("units of the subject do", record.cost ~= nil and env.C.Of(env.H:Costs(), LEGGINGS) == nil)
+
+    env = Setup()
+    env.craft(LEGGINGS_ID, LEGGINGS)
+    env.H:Add({ kind = "list", item = 999, name = "Wild Leather Leggings" })
+    record = env.empty(SoldMail())
+    T.check("two items of that name: the name alone, no lot touched", record.item == nil and record.cost == nil
+        and record.name == "Wild Leather Leggings" and env.C.Of(env.H:Costs(), LEGGINGS).n == 1)
+end)
+
+T.section("bought", function()
+    local env = Setup()
+    env.order(50)
+    local order = env.addon.ProfitOrder:Get(LW)
+    local max = env.addon.ProfitPlan.Maxes(order.picks)[LEATHER].max
+    local record = env.empty(WonMail(LEATHER, "Thick Leather", { 20 }, 6000, 20))
+    T.check("what was bought, for how much", record.kind == "buy" and record.item == LEATHER and record.name == "Thick Leather"
+        and record.units == 20 and record.paid == 6000)
+    T.check("his max price", max and record.max == max, record.max)
+    local bought = env.H:Costs()[LEATHER].bought
+    T.check("it counts for the crafts", bought.n == 20 and bought.copper == 6000)
+
+    -- Ten stacks at one price, each in a mail of its own.
+    env = Setup()
+    for i = 1, 10 do env.mails[i] = WonMail(LEATHER, "Thick Leather", { 20 }, 6000, 20) end
+    env.inbox()
+    for _ = 1, 10 do
+        env.take(1, 1)
+        env.gone(1)
+        env.advance(30)
+    end
+    local records = env.H:Records()
+    T.check("ten stacks: one record", #records == 1 and records[1].units == 200 and records[1].paid == 60000, #records)
+    T.check("from the first to the last", records[1].last == records[1].time + 270)
+    T.eq("no order: no max", records[1].max, nil)
+    T.eq("all of them count", env.H:Costs()[LEATHER].bought.n, 200)
+
+    -- Ten stacks in one mail, some of it taken later.
+    env = Setup()
+    env.mails = { WonMail(LEATHER, "Thick Leather", { 20, 20, 5 }, 9000, 45) }
+    env.inbox()
+    env.take(1, 3)
+    env.mails = { WonMail(LEATHER, "Thick Leather", { 20, 20 }, 9000, 45) }
+    env.inbox()
+    record = env.H:Records()[1]
+    T.check("one stack of three: its share of the price", record.units == 5 and record.paid == 1000, record.paid)
+    env.take(1, 1)
+    env.take(1, 2)
+    env.gone(1)
+    T.check("the rest: the whole price, once", #env.H:Records() == 1 and record.units == 45
+        and math.abs(record.paid - 9000) < 0.001)
+
+    -- What does not belong together.
+    local other = env.empty(WonMail(LEATHER, "Thick Leather", { 20 }, 5000, 20))
+    T.check("another price: another record", other ~= record and other.units == 20)
+    env.empty(WonMail(SALT, "Refined Deeprock Salt", { 1 }, 279, 1))
+    T.eq("another item too", #env.H:Records(), 3)
+    env.empty(WonMail(LEATHER, "Thick Leather", { 20 }, 5000, 20))
+    T.check("which does not part the first", #env.H:Records() == 3 and other.units == 40)
+    env.advance(660)
+    env.empty(WonMail(LEATHER, "Thick Leather", { 20 }, 5000, 20))
+    T.eq("eleven minutes later: another", #env.H:Records(), 4)
+
+    -- After a reload the save is all there is; a damaged one is left alone.
+    for _, damaged in ipairs({ false, true }) do
+        env = Setup()
+        env.empty(WonMail(LEATHER, "Thick Leather", { 20 }, 5000, 20))
+        local save, clock = _G.LazyProfHistory, env.clock
+        if damaged then save.records[1].units = "many" end
+        env = Setup()
+        env.clock = clock
+        _G.LazyProfHistory = save
+        env.H:Open()
+        env.empty(WonMail(LEATHER, "Thick Leather", { 20 }, 5000, 20))
+        T.check(damaged and "a damaged record: a new one" or "a reload in between: still one",
+            #save.records == (damaged and 2 or 1) and save.records[#save.records].units == (damaged and 20 or 40)
+            and not env.noted("failed"), env.notes())
+    end
+
+    -- A price that is not known.
+    for name, mail in pairs({
+        ["no invoice"] = WonMail(LEATHER, "Thick Leather", { 20 }),
+        ["no number of units"] = WonMail(LEATHER, "Thick Leather", { 20 }, 6000),
+        ["fewer units than are there"] = WonMail(LEATHER, "Thick Leather", { 20 }, 6000, 5),
+        ["a price of nothing"] = WonMail(LEATHER, "Thick Leather", { 20 }, 0, 20),
+    }) do
+        env = Setup()
+        record = env.empty(mail)
+        T.check(name .. ": bought, no price, no cost", record.units == 20 and record.paid == nil
+            and env.H:Costs()[LEATHER] == nil)
+        env.empty(mail)
+        T.eq(name .. ": not put together", #env.H:Records(), 2)
+    end
+end)
+
+T.section("the max price of a purchase", function()
+    local env = Setup()
+    env.order(50)
+    -- The same leather in an order of another profession, at another max.
+    local other = env.addon.ProfitOrder:Get(LW).picks[1]
+    other.plan.nodes[1].max = 100
+    assert(env.addon.ProfitOrder:Add("tailoring", other))
+    T.eq("the lowest of all his orders", env.empty(WonMail(LEATHER, "Thick Leather", { 1 }, 300, 1)).max, 100)
+    env.empty(WonMail(LEATHER, "Thick Leather", { 1 }, 300, 1))
+    T.eq("the same max: one record", #env.H:Records(), 1)
+    env.addon.ProfitOrder:Remove("tailoring", LEGGINGS_ID)
+    local later = env.empty(WonMail(LEATHER, "Thick Leather", { 1 }, 300, 1))
+    T.check("another max since: a record of its own", #env.H:Records() == 2 and later.max and later.max ~= 100, later.max)
+    assert(env.addon.ProfitOrder:Add("tailoring", other))
+    for _ = 1, 50 do env.addon.ProfitOrder:CountCraft(LEGGINGS_ID) end
+    for _ = 1, 50 do env.addon.ProfitOrder:Remove(LW, LEGGINGS_ID) end
+    env.addon.ProfitOrder:SetCount("tailoring", LEGGINGS_ID, 1)
+    env.addon.ProfitOrder:CountCraft(LEGGINGS_ID)
+    T.eq("a finished recipe has none", env.addon.ProfitOrder:Left("tailoring"), 0)
+    T.eq("so the purchase has none", env.empty(WonMail(LEATHER, "Thick Leather", { 1 }, 299, 1)).max, nil)
+end)
+
+T.section("expired and cancelled", function()
+    local env = Setup()
+    env.craft(LEGGINGS_ID, LEGGINGS)
+    for i, kind in ipairs({ "expired", "cancelled" }) do
+        local record = env.empty(Mail({ type = kind, name = "Thick Leather", units = 20, items = { [1] = { item = LEATHER, n = 20 } } }))
+        T.check(kind .. ": item and units", #env.H:Records() == 1 + i and record.kind == kind and record.item == LEATHER
+            and record.units == 20 and record.name == "Thick Leather" and record.daysLeft == 29.5 and record.price == nil)
+    end
+    T.eq("no lot is touched", env.C.Of(env.H:Costs(), LEGGINGS).n, 1)
+
+    env = Setup()
+    for i = 1, 10 do env.mails[i] = Mail({ type = "expired", name = "Thick Leather", items = { [1] = { item = LEATHER, n = 1 } } }) end
+    env.inbox()
+    for _ = 1, 10 do
+        env.take(1, 1)
+        env.gone(1)
+    end
+    T.eq("ten equal ones: ten", #env.H:Records(), 10)
+end)
+
+T.section("a take that is no record", function()
+    local env = Setup()
+    env.mails = { SoldMail() }
+    env.inbox()
+    env.take(1, "money")
+    T.eq("asked for: nothing yet", #env.H:Records(), 0)
+    env.take(1, "money")
+    T.check("asked for twice: noted", env.noted("asked for already"), env.notes())
+    env.mailbox.onFailed()
+    env.inbox()
+    T.check("refused: none, and noted", #env.H:Records() == 0 and env.noted("refused"), env.notes())
+    env.take(1, "money")
+    env.gone(1)
+    T.eq("again, and given: one", #env.H:Records(), 1)
+    T.check("noted with its values", env.noted("14450") and env.noted("recorded"), env.notes())
+
+    env.mails = { SoldMail() }
+    env.take(1, "money")
+    env.mailbox.onClosed()
+    T.check("the mailbox closed before: none", #env.H:Records() == 1 and env.noted("closed"), env.notes())
+    env.take(1, "money")
+    env.advance(31)
+    env.gone(1)
+    T.check("thirty seconds without an answer: none", #env.H:Records() == 1 and env.noted("no answer"), env.notes())
+
+    -- An attachment in a sale, money in a purchase: not what these mails are for.
+    env = Setup()
+    local sold, won = SoldMail(), WonMail(LEATHER, "Thick Leather", { 20 }, 6000, 20)
+    sold.items = { [1] = { item = LEATHER, n = 1 } }
+    won.money = 5
+    env.empty(sold)
+    env.empty(won)
+    T.check("one record each", #env.H:Records() == 2 and env.noted("not recorded"), env.notes())
+
+    env = Setup()
+    env.mailbox.onSkip("no invoice")
+    local before = #env.R:Notes()
+    env.mailbox.onSkip("no invoice")
+    T.check("what is no take is noted, once in a row", env.noted("no invoice") and #env.R:Notes() == before)
+
+    env = Setup()
+    _G.LazyProfHistory = { version = 99 }
+    env.H:Open()
+    env.empty(SoldMail())
+    T.check("a history of a newer version: nothing, and a note", _G.LazyProfHistory.records == nil and env.noted("newer version"))
+
+    -- One that fails stops neither the next nor the client.
+    env = Setup()
+    local leave = env.C.Leave
+    env.craft(LEGGINGS_ID, LEGGINGS)
+    env.C.Leave = function() error("boom") end
+    T.check("a failure raises nothing, and is noted", pcall(env.empty, SoldMail()) and env.noted("boom"), env.notes())
+    env.C.Leave = leave
+    T.check("the next is kept", env.empty(SoldMail()).kind == "sold")
+end)
+
+T.section("no name of another player", function()
+    local env = Setup()
+    local mail = SoldMail()
+    mail.key = "Auction successful\nBuyerella\nseller"
+    env.empty(mail)
+    local found = env.notes():find("Buyerella") ~= nil
+    for _, value in pairs(env.H:Records()[1]) do found = found or tostring(value):find("Buyerella") ~= nil end
+    T.check("in no record and no note", not found, env.notes())
 end)
 
 T.section("what the client does not know", function()

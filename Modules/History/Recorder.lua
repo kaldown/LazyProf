@@ -9,6 +9,8 @@
 --   R:Flush(all)         keeps the crafts that are over a second old; runs by itself 1.1 s
 --                        after a cast or result, one timer at a time, as long as some wait.
 --                        all = true: every craft that waits, as at a logout or reload
+--   R:OnTake(take), R:OnInbox(inbox)   something was asked for in the mailbox; the inbox
+--                        changed (both as Core/Client/ForeverTrade.lua describes them)
 --   R:Note(text)         adds to the notes of this session, with the time of day
 --   R:Notes() -> list    the last 40 notes as text, the oldest first; not to be changed
 --
@@ -47,17 +49,43 @@
 -- enchant, which makes no item), not when a reagent is his to choose.
 -- A recipe whose book is of another game build: the reagents may have changed, so none is
 -- taken; the items are added with their cost not known.
+--
+-- Mail of the auction house, one record for each thing really taken out of it (what was
+-- only asked for waits: HistoryTakes). In doubt there is no record.
+-- { kind = "sold", name, item, units, price, cut, deposit, received, cost, costAbout, daysLeft }
+--     the money of a sale. price: of all units, before the cut. received: what the mail
+--     held (price - cut + deposit). Without an invoice price, cut and deposit are absent,
+--     and units too when the subject does not say them.
+--     item: only when his records or recipes know exactly one of that name (History:Id).
+--     With item and units they leave the costs, the oldest first (HistoryCosts.Leave).
+--     cost: what ALL the units had cost him, costAbout (true | false) whether an estimate
+--     is in it; both absent when that is not known for every one of them.
+-- { kind = "buy", item, name, units, paid, max, last, daysLeft }
+--     units of one attachment. paid: their share of the price of the mail; they go into
+--     the costs with it. Absent, and nothing into the costs, when the invoice does not say
+--     price and units, or says fewer units than the mail holds.
+--     max: the max price of one unit in his shopping orders of that moment, the lowest of
+--     the recipes with crafts left; absent when one of them has none, or none needs it.
+--     Purchases of one item at one price a unit and with one max, at most 10 minutes
+--     between them, are one record, also over a reload (time the first, last the last;
+--     daysLeft of the first). Those without `paid` are not put together.
+-- { kind = "expired" | "cancelled", item, name, units, daysLeft }
+--     one attachment that came back. The costs stay as they are: he has it again.
+--   (and time, char, house: History:Add; time is when it was taken.) daysLeft: of the mail,
+--   as the game gives it. Prices are copper and may be a fraction in `paid`.
+--   Nobody's name but the item's is in a record or a note.
 local ADDON_NAME, LazyProf = ...
 
 local R = {}
 LazyProf.Recorder = R
 
 local MAX_NOTES = 40
-local SAME_RECORD = 600   -- seconds between two crafts of one record
+local SAME_RECORD = 600   -- seconds between two crafts, or two purchases, of one record
 local FLUSH_AFTER = 1.1   -- a little over the second HistoryCrafts waits for a result
 
 local notes = {}
 local log = LazyProf.HistoryCrafts.New()
+local takes = LazyProf.HistoryTakes.New()
 local flushPending = false
 local captured = {}       -- [profKey] = true: its book was looked at for an unknown spell
 local latest = {}         -- [recipe id] = its record that may still grow, or false
@@ -262,6 +290,133 @@ local function Record(craft)
 end
 
 ---------------------------------------------------------------------------
+-- The mailbox
+---------------------------------------------------------------------------
+-- The lowest max price of the item in this character's orders, as the header says.
+local function MaxPrice(itemId)
+    local picks = {}
+    for profKey, record in pairs(LazyProf.CharStore:Get().professions) do
+        for _, pick in ipairs(record.profitOrder and LazyProf.ProfitOrder:Get(profKey).picks or {}) do
+            if pick.n > 0 then picks[#picks + 1] = pick end
+        end
+    end
+    local entry = LazyProf.ProfitPlan.Maxes(picks)[itemId]
+    return entry and entry.max
+end
+
+-- What was paid for n units of the mail, or nil.
+local function PaidFor(mail, n)
+    if not (mail.bid and mail.bid > 0 and mail.units) then return nil end
+    local there = 0
+    for _, attached in pairs(mail.items) do there = there + attached.n end
+    return there <= mail.units and mail.bid * n / mail.units or nil
+end
+
+-- The saved purchase of this character that this one goes on with, or nil.
+local function SamePurchase(bought, now)
+    local records, char = LazyProf.History:Records(), LazyProf.CharStore:Guid()
+    local house = LazyProf.Client:AuctionHouseKey()
+    for i = #records, 1, -1 do
+        local record = records[i]
+        if record.kind == "buy" and record.item == bought.item and record.char == char and record.house == house
+                and Sound(record.last) and now - record.last <= SAME_RECORD
+                and record.max == bought.max and Sound(record.paid) and Sound(record.units) then
+            local one, other = record.paid * bought.units, bought.paid * record.units
+            if math.abs(one - other) <= 1e-9 * other then return record end
+        end
+    end
+end
+
+local function RecordBuy(mail, attached)
+    local H, now = LazyProf.History, LazyProf.Client:Now()
+    local bought = { kind = "buy", item = attached.item, name = mail.name, units = attached.n,
+                     paid = PaidFor(mail, attached.n), max = Guard("the max price", MaxPrice, attached.item),
+                     time = now, last = now, daysLeft = mail.daysLeft }
+    if bought.paid then
+        LazyProf.HistoryCosts.Buy(H:Costs(), bought.item, bought.units, bought.paid)
+        local record = SamePurchase(bought, now)
+        if record then
+            record.units, record.paid, record.last = record.units + bought.units, record.paid + bought.paid, now
+            return bought, "put to the purchase before"
+        end
+    end
+    return H:Add(bought)
+end
+
+local function RecordSale(mail)
+    local H = LazyProf.History
+    local sold = { kind = "sold", name = mail.name, item = mail.name and H:Id(mail.name), units = mail.units,
+                   price = mail.bid, cut = mail.cut, deposit = mail.deposit, received = mail.money,
+                   daysLeft = mail.daysLeft }
+    local how
+    if sold.item and sold.units then
+        local left = LazyProf.HistoryCosts.Leave(H:Costs(), sold.item, sold.units)
+        if left.n < sold.units then
+            how = "cost known for " .. left.n .. " of " .. sold.units
+        elseif left.copper then
+            sold.cost, sold.costAbout = left.copper, left.about
+        end
+    elseif not sold.item then
+        how = "no item, or more than one, is known by this name"
+    end
+    return H:Add(sold), how
+end
+
+local VALUES = { "price", "cut", "deposit", "received", "paid", "max", "cost" }
+
+-- take: one the inbox shows to be done.
+local function RecordTake(take)
+    local mail, slot = take.mail, take.slot
+    local what = "mail (" .. mail.type .. ", " .. tostring(mail.name) .. ", " .. slot .. ")"
+    local writable, reason = LazyProf.History:Writable()
+    if not writable then return R:Note(what .. " not recorded: " .. reason) end
+    if (mail.type == "sold") ~= (slot == "money") then
+        return R:Note(what .. " not recorded: not what such a mail is for")
+    end
+
+    local record, how
+    if mail.type == "sold" then
+        record, how = RecordSale(mail)
+    elseif mail.type == "bought" then
+        record, how = RecordBuy(mail, mail.items[slot])
+    else
+        record = LazyProf.History:Add({ kind = mail.type, item = mail.items[slot].item, name = mail.name,
+                                        units = mail.items[slot].n, daysLeft = mail.daysLeft })
+    end
+    local text = { what .. " recorded: item " .. tostring(record.item) .. ", units " .. tostring(record.units) }
+    for _, key in ipairs(VALUES) do
+        if record[key] then text[#text + 1] = key .. " " .. record[key] end
+    end
+    text[#text + 1] = how
+    R:Note(table.concat(text, ", "))
+end
+
+local function NoteDropped(dropped, why)
+    for _, take in ipairs(dropped) do
+        R:Note("mail (" .. take.mail.type .. ", " .. tostring(take.mail.name) .. ", " .. take.slot
+            .. ") not recorded: " .. why)
+    end
+end
+
+function R:OnTake(take)
+    local waits, old = takes:Take(take, GetTime())
+    NoteDropped(old, "no answer came")
+    if not waits then NoteDropped({ take }, "asked for already") end
+end
+
+function R:OnInbox(inbox)
+    local done, old = takes:Update(inbox, GetTime())
+    for _, take in ipairs(done) do Guard("keeping the mail", RecordTake, take) end
+    NoteDropped(old, "no answer came")
+end
+
+-- Something was taken that is not for the history: noted, but not again and again.
+local function OnSkip(why)
+    local text, last = "mail not looked at: " .. why, notes[#notes]
+    if not (last and last:sub(-#text) == text) then R:Note(text) end
+end
+
+---------------------------------------------------------------------------
 -- What the client says
 ---------------------------------------------------------------------------
 local function Schedule()
@@ -333,6 +488,13 @@ function R:Start()
     Listen("StartCrafts", {
         onCast = function(spellId) R:OnCast(spellId) end,
         onResult = function(itemId, units, operationId) R:OnResult(itemId, units, operationId) end,
+    })
+    Listen("StartMail", {
+        onTake = function(take) Guard("a take of the mailbox", R.OnTake, R, take) end,
+        onUpdate = function(inbox) Guard("the inbox", R.OnInbox, R, inbox) end,
+        onFailed = function() NoteDropped(takes:Failed(), "the game refused it") end,
+        onClosed = function() NoteDropped(takes:Close(), "the mailbox was closed before the inbox showed it") end,
+        onSkip = OnSkip,
     })
     -- What waits for its result would be lost with the session: counted in the order, but
     -- its materials still held and its items without a cost.

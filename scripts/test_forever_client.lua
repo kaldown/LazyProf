@@ -3,8 +3,8 @@
 -- Core/Client/Forever.lua: the WoW Forever implementation of LazyProf.Client
 -- (C_TradeSkillUI profession info and recipes, ProfessionsFrame and its recipe
 -- ScrollBox, GetProfessions skill ranks, C_Item item info, events and scroll
--- callbacks), Core/Client/ForeverTrade.lua (finished crafts and their results), the
--- milestone-panel hint for a hidden unlearned next recipe, and
+-- callbacks), Core/Client/ForeverTrade.lua (finished crafts and their results, what is
+-- taken out of the mailbox), the milestone-panel hint for a hidden unlearned next recipe, and
 -- the addon-compartment entry that replaces the minimap button on Forever.
 --
 -- Run from the addon root:  lua5.1 scripts/test_forever_client.lua
@@ -210,7 +210,7 @@ local SURFACE = { "IsOpen", "AnchorFrame", "PanelOffsetX", "GetLine", "NoDataPro
                   "BagContents", "IsSelfFoundCharacter", "Now", "RunStockDiagnostic",
                   "KnowsSpell", "ItemTooltipText", "ColorblindMode", "AuctionHouseKey",
                   "RecipeBook", "RecipeCount", "RecipeCooldown", "ItemFacts", "BuildString",
-                  "StartCrafts", "StartLogout" }
+                  "StartCrafts", "StartLogout", "StartMail" }
 
 -- Names of the functions an adapter installs.
 local function methodNames(client)
@@ -1423,6 +1423,231 @@ section("crafts", function()
     classic.Client:StartLogout(function() end)
     check(p .. "Classic listens to nothing", #frames == 0 and next(classic.events) == nil)
     _G.issecretvalue, _G.CreateFrame = savedSecret, savedFrame
+end)
+
+-- ===========================================================================
+-- 7. The mailbox (ForeverTrade.lua): what is taken out of auction house mail
+-- ===========================================================================
+section("mail", function()
+    local p = "mail: "
+    local SECRET = {}
+    local NAMES = { "issecretvalue", "CreateFrame", "hooksecurefunc", "GetInboxNumItems", "GetInboxHeaderInfo",
+        "GetInboxInvoiceInfo", "GetInboxItem", "HasInboxItem", "GetInboxText", "TakeInboxMoney", "TakeInboxItem",
+        "AutoLootMailItem", "AUCTION_SOLD_MAIL_SUBJECT", "AUCTION_WON_MAIL_SUBJECT", "AUCTION_EXPIRED_MAIL_SUBJECT",
+        "AUCTION_REMOVED_MAIL_SUBJECT", "AUCTION_MAIL_ITEM_STACK" }
+    local saved = {}
+    for _, name in ipairs(NAMES) do saved[name] = _G[name] end
+
+    local frames, hooks, unknown = {}, {}, nil
+    _G.issecretvalue = function(value) return value == SECRET end
+    _G.CreateFrame = function()
+        local frame = { events = {} }
+        function frame:RegisterEvent(event)
+            if event == unknown then error("unknown event " .. event) end
+            self.events[event] = true
+        end
+        function frame:SetScript(name, fn) self[name] = fn end
+        frames[#frames + 1] = frame
+        return frame
+    end
+    _G.hooksecurefunc = function(name, fn)
+        if name == unknown then error("no function " .. name) end
+        hooks[name] = fn
+    end
+    local function subjects(sold, won, expired, removed)
+        _G.AUCTION_SOLD_MAIL_SUBJECT, _G.AUCTION_WON_MAIL_SUBJECT = sold, won
+        _G.AUCTION_EXPIRED_MAIL_SUBJECT, _G.AUCTION_REMOVED_MAIL_SUBJECT = expired, removed
+    end
+    local function english()
+        subjects("Auction successful: %s", "Auction won: %s", "Auction expired: %s", "Auction canceled: %s")
+        _G.AUCTION_MAIL_ITEM_STACK = "%s (%d)"
+    end
+    english()
+
+    -- mail = { subject, sender, money, cod, invoice = { 13 values }, items = { [slot] = { name, id, icon, count, ... } } }
+    local mails = {}
+    _G.GetInboxNumItems = function() return #mails, #mails + 20 end
+    _G.GetInboxHeaderInfo = function(index)
+        local mail = mails[index]
+        if not mail then return nil end
+        if mail.broken then error("no header") end
+        return "icon", "stationery", mail.sender or "Horde Auction House", mail.subject, mail.money or 0, mail.cod or 0,
+            29.5, mail.items and 1 or nil, false, false, true, false, false
+    end
+    _G.GetInboxInvoiceInfo = function(index) if mails[index].invoice then return unpack(mails[index].invoice, 1, 13) end end
+    _G.HasInboxItem = function(index, slot) return mails[index].items ~= nil and mails[index].items[slot] ~= nil end
+    _G.GetInboxItem = function(index, slot)
+        local item = mails[index].items and mails[index].items[slot]
+        if item then return unpack(item, 1, 7) end
+    end
+    _G.GetInboxText = function() error("the text of a mail was read") end
+
+    local takes, skips, updates, failed, closed = {}, {}, {}, 0, 0
+    local callbacks = {
+        onTake = function(take) takes[#takes + 1] = take end,
+        onSkip = function(why) skips[#skips + 1] = why end,
+        onUpdate = function(inbox) updates[#updates + 1] = inbox end,
+        onFailed = function() failed = failed + 1 end,
+        onClosed = function() closed = closed + 1 end,
+    }
+    local addon = loadAdapter(16001)
+    local missing = addon.Client:StartMail(callbacks)
+    check(p .. "nothing is missing", type(missing) == "table" and #missing == 0)
+    local frame = frames[1]
+    check(p .. "its events", #frames == 1 and sortedKeys(frame.events) == "MAIL_CLOSED,MAIL_FAILED,MAIL_INBOX_UPDATE",
+        sortedKeys(frame.events))
+    check(p .. "the three ways to take", sortedKeys(hooks) == "AutoLootMailItem,TakeInboxItem,TakeInboxMoney", sortedKeys(hooks))
+
+    -- What the first mail gives for one take call; the takes of it.
+    local function take(mail, how, ...)
+        mails, takes, skips = { mail }, {}, {}
+        hooks[how or "TakeInboxItem"](1, ...)
+        return takes[1] and takes[1].mail, takes
+    end
+    local function leggings(count) return { [1] = { "Wild Leather Leggings", 8212, "icon", count or 1, 2, true, false } } end
+
+    -- A sale with its invoice: thirteen values, each at its place.
+    local invoice = { "seller", "Wild Leather Leggings", "Buyerella", 14450, 15000, 600, 722, 0, 12, 30, 1, false, "thirteenth" }
+    mails = { { subject = "x", money = 1 }, { subject = "Auction successful: Something else", money = 14328, invoice = invoice } }
+    hooks.TakeInboxMoney(2)
+    local mail = takes[1] and takes[1].mail
+    check(p .. "where it was taken", #takes == 1 and takes[1].index == 2 and takes[1].slot == "money" and takes[1].total == 2)
+    check(p .. "a sale: name, units and money of the invoice", mail.type == "sold" and mail.name == "Wild Leather Leggings"
+        and mail.units == 1 and mail.bid == 14450 and mail.deposit == 600 and mail.cut == 722 and mail.money == 14328)
+    check(p .. "its days left, no items", mail.daysLeft == 29.5 and next(mail.items) == nil)
+    local names = false
+    for key, value in pairs(mail) do if key ~= "key" and tostring(value):find("Buyerella") then names = true end end
+    check(p .. "the buyer's name is nowhere", not names and not mail.key:find("Buyerella"))
+
+    -- A purchase, several stacks.
+    local stacks = { [1] = { "Thick Leather", 4304, "icon", 20 }, [3] = { "Thick Leather", 4304, "icon", 5 },
+                     [4] = { "Honor", 1901, "icon", 7, 1, true, true } }
+    local won = { subject = "Auction won: Thick Leather (25)", items = stacks,
+        invoice = { "buyer", "Thick Leather", nil, 8750, 8750, 0, 0, 0, 0, 0, 25, false } }
+    mail = take(won, "TakeInboxItem", 3)
+    check(p .. "a purchase", mail.type == "bought" and mail.name == "Thick Leather" and mail.units == 25 and mail.bid == 8750)
+    check(p .. "its slot, and all that is in it but currencies", takes[1].slot == 3 and mail.items[1].item == 4304
+        and mail.items[1].n == 20 and mail.items[3].n == 5 and mail.items[4] == nil)
+    won.money = 5
+    local _, all = take(won, "AutoLootMailItem")
+    check(p .. "all at once: the money and each attachment", #all == 3 and all[1].slot == "money" and all[2].slot == 1
+        and all[3].slot == 3, #all)
+    won.money = nil
+    _, all = take(won, "AutoLootMailItem")
+    check(p .. "without money the attachments alone", #all == 2 and all[1].slot == 1)
+
+    -- A sale whose money is still to come, and an invoice of a kind nobody knows.
+    for _, kind in ipairs({ "seller_temp_invoice", "something new" }) do
+        _, all = take({ subject = "Auction successful: X", money = 5, invoice = { kind, "X", nil, 5, 5, 0, 0, 0, 0, 0, 1 } },
+            "TakeInboxMoney")
+        check(p .. kind .. ": no take, and why", #all == 0 and #skips == 1, #all)
+    end
+
+    -- The four subjects without an invoice, in two languages.
+    local function four(language, texts)
+        mail = take({ subject = texts[1], money = 100 }, "TakeInboxMoney")
+        check(p .. language .. " sold", mail and mail.type == "sold" and mail.name == "Leggings" and mail.money == 100
+            and mail.bid == nil and mail.cut == nil and mail.deposit == nil and mail.units == nil)
+        mail = take({ subject = texts[2], items = leggings() }, nil, 1)
+        check(p .. language .. " won", mail and mail.type == "bought" and mail.name == "Leggings" and mail.bid == nil)
+        mail = take({ subject = texts[3], items = leggings(20) }, nil, 1)
+        check(p .. language .. " expired, units of the subject", mail and mail.type == "expired" and mail.name == "Leggings"
+            and mail.units == 20 and mail.items[1].item == 8212 and mail.items[1].n == 20)
+        mail = take({ subject = texts[4], items = leggings() }, nil, 1)
+        check(p .. language .. " cancelled", mail and mail.type == "cancelled" and mail.name == "Leggings", mail and mail.name)
+    end
+    four("English", { "Auction successful: Leggings", "Auction won: Leggings", "Auction expired: Leggings (20)",
+        "Auction canceled: Leggings" })
+    subjects("Auktion erfolgreich: %s", "Auktion gewonnen: %s", "Auktion abgelaufen: %s", "Auktion abgebrochen: %s")
+    four("German", { "Auktion erfolgreich: Leggings", "Auktion gewonnen: Leggings", "Auktion abgelaufen: Leggings (20)",
+        "Auktion abgebrochen: Leggings" })
+    _, all = take({ subject = "Auction expired: Leggings", items = leggings() }, nil, 1)
+    check(p .. "the text of another language is none", #all == 0)
+    -- French ends the subject of a cancelled one with a period, and may name the place of the text.
+    subjects("Vente reussie : %s", "Vente gagnee : %s", "Vente terminee : %1$s", "Vente annulee : %s.")
+    four("French", { "Vente reussie : Leggings", "Vente gagnee : Leggings", "Vente terminee : Leggings (20)",
+        "Vente annulee : Leggings." })
+    mail = take({ subject = "Vente annulee : Leggings (3).", items = leggings(3) }, nil, 1)
+    check(p .. "units before the period", mail and mail.name == "Leggings" and mail.units == 3)
+    -- One language has one text for sold and won: what is in the mail tells.
+    subjects("Sold: %s", "Sold: %s", "Expired: %s", "Removed: %s")
+    mail = take({ subject = "Sold: Leggings", money = 5 }, "TakeInboxMoney")
+    check(p .. "one text for both: money is a sale", mail and mail.type == "sold")
+    mail = take({ subject = "Sold: Leggings", items = leggings() }, nil, 1)
+    check(p .. "an item a purchase", mail and mail.type == "bought")
+    _, all = take({ subject = "Sold: Leggings", items = leggings(), money = 5 }, nil, 1)
+    check(p .. "both: not known", #all == 0)
+    english()
+    _G.AUCTION_MAIL_ITEM_STACK = "%s<%d>"
+    mail = take({ subject = "Auction expired: Leggings<7>", items = leggings(7) }, nil, 1)
+    check(p .. "units as this client writes a stack", mail and mail.name == "Leggings" and mail.units == 7)
+    english()
+
+    mail = take({ subject = "Auction expired: 50% Off (Red) Hat (20)", items = leggings(20) }, nil, 1)
+    check(p .. "a name with ( and %", mail and mail.name == "50% Off (Red) Hat" and mail.units == 20, mail and mail.name)
+    mail = take({ subject = "Auction expired: Hat (Red)", items = leggings() }, nil, 1)
+    check(p .. "brackets that are no number belong to it", mail and mail.name == "Hat (Red)" and mail.units == nil)
+
+    -- Nothing of the auction house, nothing in it, nothing that can be read: no take.
+    local function none(name, mailed, how, ...)
+        local ok = pcall(take, mailed, how, ...)
+        check(p .. name .. ": no take", ok and #takes == 0, ok and #takes)
+    end
+    none("a letter of a player", { subject = "RE: Auction expired: Leggings", items = leggings() }, nil, 1)
+    none("a subject without a name", { subject = "Auction expired: ", items = leggings() }, nil, 1)
+    none("to be paid on delivery", { subject = "Auction won: Leggings", cod = 5, items = leggings() }, nil, 1)
+    none("no money", { subject = "Auction successful: X", invoice = invoice }, "TakeInboxMoney")
+    none("no money and no item", { subject = "Auction successful: X", invoice = invoice }, "AutoLootMailItem")
+    none("an empty slot", { subject = "Auction expired: X", items = leggings() }, nil, 2)
+    none("no slot", { subject = "Auction expired: X", items = leggings() }, nil)
+    none("no subject", { items = leggings() }, nil, 1)
+    none("a header that raises", { broken = true, items = leggings() }, nil, 1)
+    none("a secret subject", { subject = SECRET, money = 5 }, "TakeInboxMoney")
+    none("a secret sender", { subject = "Auction successful: X", sender = SECRET, money = 5 }, "TakeInboxMoney")
+    none("secret money", { subject = "Auction successful: X", money = SECRET }, "TakeInboxMoney")
+    none("a secret item", { subject = "Auction won: X", items = { [1] = { "X", SECRET, "icon", 1 } } }, nil, 1)
+    none("a secret price", { subject = "x", money = 5, invoice = { "seller", "X", nil, SECRET, 5, 5, 5, 0, 0, 0, 1 } }, "TakeInboxMoney")
+    none("a price that is a text", { subject = "x", money = 5, invoice = { "seller", "X", nil, "5", 5, 5, 5, 0, 0, 0, 1 } }, "TakeInboxMoney")
+    none("a secret kind", { subject = "Auction successful: X", money = 5, invoice = { SECRET, "X", nil, 5 } }, "TakeInboxMoney")
+    check(p .. "and why is told", #skips == 1 and type(skips[1]) == "string")
+    mails, takes = { won }, {}
+    check(p .. "an index that is none", pcall(hooks.TakeInboxItem, nil, 1) and pcall(hooks.TakeInboxItem, SECRET, 1)
+        and pcall(hooks.TakeInboxItem, 9, 1) and #takes == 0)
+
+    -- The inbox as the takes are held against it.
+    mails = { { subject = "Auction successful: X", money = 5, invoice = invoice }, won, { subject = "hello" }, { broken = true } }
+    frame:OnEvent("MAIL_INBOX_UPDATE")
+    local inbox = updates[1]
+    check(p .. "an update: the mails that can be reached", #updates == 1 and inbox.total == 4)
+    local key, money, slots = inbox.At(1)
+    check(p .. "a mail with money", type(key) == "string" and money == true and next(slots) == nil)
+    key, money, slots = inbox.At(2)
+    check(p .. "one with attachments", money == false and slots[1] == true and slots[2] == nil and slots[3] == true)
+    takes = {}
+    hooks.TakeInboxItem(2, 1)
+    check(p .. "its key is that of the take", key == takes[1].mail.key)
+    stacks[1] = nil
+    check(p .. "and stays when something is taken", key == (inbox.At(2)))
+    check(p .. "a mail without anything", inbox.At(3) ~= nil and select(2, inbox.At(3)) == false)
+    check(p .. "one that cannot be read, and none", inbox.At(4) == nil and inbox.At(5) == nil)
+    _G.GetInboxNumItems = function() return SECRET end
+    frame:OnEvent("MAIL_INBOX_UPDATE")
+    check(p .. "a number of mails that cannot be read: no update", #updates == 1)
+
+    frame:OnEvent("MAIL_FAILED", 8212)
+    frame:OnEvent("MAIL_CLOSED")
+    check(p .. "a take that failed, a mailbox closed", failed == 1 and closed == 1)
+
+    for _, name in ipairs({ "MAIL_FAILED", "TakeInboxMoney" }) do
+        frames, hooks, unknown = {}, {}, name
+        local ok, off = pcall(addon.Client.StartMail, addon.Client, callbacks)
+        check(p .. name .. " missing: named, the rest works", ok and #off == 1 and off[1] == name
+            and hooks.TakeInboxItem ~= nil and frames[1].events.MAIL_CLOSED)
+    end
+    unknown, frames, hooks = nil, {}, {}
+    loadAdapter(11508).Client:StartMail(callbacks)
+    check(p .. "Classic listens to nothing", #frames == 0 and next(hooks) == nil)
+    for _, name in ipairs(NAMES) do _G[name] = saved[name] end
 end)
 
 print(string.format("\n%d/%d checks passed", total - failures, total))

@@ -511,11 +511,14 @@ function Client:AuctionHouseKey(_atAuctionHouse)
     return nil
 end
 
--- Crafts are counted and recorded on WoW Forever only (Core/Client/ForeverTrade.lua).
+-- Crafts and the mailbox are counted and recorded on WoW Forever only (Core/Client/ForeverTrade.lua).
 function Client:StartCrafts(_callbacks)
 end
 
 function Client:StartLogout(_onLogout)
+end
+
+function Client:StartMail(_callbacks)
 end
 
 -- Item tooltips are read on WoW Forever only (/lp diag spec); the owner plays
