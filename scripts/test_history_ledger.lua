@@ -157,6 +157,64 @@ T.section("a row of today", function()
     T.eq("a row with another status that a record names: no second listing", #item.listings, 1)
 end)
 
+T.section("a record that says what was posted", function()
+    local function Shares(item)
+        local out = {}
+        for i, listing in ipairs(item.listings) do out[i] = tostring(listing.deposit) end
+        return table.concat(out, " ")
+    end
+    local item = Item({ List(T0, { several = true, posted = 5, units = 2, deposit = 500, auction = 501, auctions = { 501, 502 } }) })
+    T.check("a row that stopped: two listings", #item.listings == 2 and Count(item.listings, "units", 1) == 2)
+    T.eq("each with its share of all five", Shares(item), "100 100")
+
+    local row = { several = true, posted = 3, units = 3, deposit = 1000, auction = 1, auctions = { 1, 2, 3 } }
+    T.eq("a share that does not divide: whole copper, together the deposit", Shares(Item({ List(T0, row) })), "334 333 333")
+    T.eq("so for an older record", Shares(Item({ List(T0, { units = 3, deposit = 1000, auction = 1 }) })), "334 333 333")
+    row.units, row.auctions = 2, { 1, 2 }
+    T.eq("of a row that stopped, those of its first", Shares(Item({ List(T0, row) })), "334 333")
+
+    -- Another record of the item got two ids: without the word this one would be a row.
+    local two = List(T0, { units = 2, auction = 8, auctions = { 8, 9 } })
+    item = Item({ two, List(T0 + 1, { several = false, posted = 5, units = 5, deposit = 500, auction = 7 }) })
+    local stack = ByNumber(item.listings, 7)
+    T.check("one auction of five", #item.listings == 3 and stack.units == 5 and stack.deposit == 500)
+
+    row = List(T0, { several = true, posted = 3, units = 3, deposit = 900, auction = 1, auctions = { 1 } })
+    item = Item({ row, Mail("expired", T0 + 90000) }, T0 + 90000)
+    T.check("one mail back: a row still", #item.listings == 3 and Count(item.listings, "units", 1) == 3 and #item.ends == 1)
+    item = Item({ row, Mail("expired", T0 + 90000), Mail("expired", T0 + 90000), Mail("expired", T0 + 90000) }, T0 + 90000)
+    T.eq("three at once: three auctions", #item.ends, 3)
+    item = Item({ row, Mail("expired", T0 + 90000, { units = 2 }) }, T0 + 90000)
+    T.eq("whatever a mail of the item says", #item.listings, 3)
+end)
+
+T.section("posted, and not known how many were created", function()
+    local function World(others, auctions, more)
+        local row = List(T0, { several = true, posted = 5, deposit = 500, auction = auctions[1], auctions = auctions })
+        row.units = nil
+        local other = {}
+        for i, id in ipairs(others) do other[i] = Row(id, more) end
+        return Build({ Craft(LEGGINGS), row, Owned(T0 + 100, { other = other }) }), row
+    end
+    local ledger, row = World({}, { 501, 502 })
+    local listings = ledger.items[LEGGINGS].listings
+    T.check("those with a number", #listings == 2 and Count(listings, "units", 1) == 2 and Count(listings, "deposit", 100) == 2)
+    T.eq("that there may be more is counted", ledger.unplaced.noUnits, 1)
+
+    ledger, row = World({ 503, 504 }, { 501, 502 })
+    listings = ledger.items[LEGGINGS].listings
+    T.check("and those the own list shows", #listings == 4 and Count(listings, "record", row) == 4 and Count(listings, "deposit", 100) == 4)
+    T.eq("one may be missing still", ledger.unplaced.noUnits, 1)
+    ledger, row = World({ 503, 504, 505, 506 }, { 501, 502 })
+    listings = ledger.items[LEGGINGS].listings
+    T.check("never more than were posted: the last is one of its own", #listings == 6 and Count(listings, "record", row) == 5)
+    T.eq("all are there", ledger.unplaced.noUnits, 0)
+    ledger, row = World({ 503 }, { 501, 502 }, { buyout = 99 })
+    T.eq("another price is not of it", Count(ledger.items[LEGGINGS].listings, "record", row), 2)
+    ledger, row = World({}, {})
+    T.eq("no number at all: the one the record was made for", #ledger.items[LEGGINGS].listings, 1)
+end)
+
 T.section("an alt whose listings no record knows", function()
     local item = Item({ Owned(T0, { char = ALT, up = { [1] = 7200, [2] = 7200 },
                                     other = { Row(1), Row(2, { units = 20, buyout = 100 }) } }) })
@@ -323,6 +381,7 @@ T.section("holes", function()
         List(T0, { auction = 3, units = 9, bid = 5 }), Notice(4, T0 + 5, 1, { name = "a" }), Ended("cancel", T0 + 5, { auction = 3, fee = 3 }),
         Owned(T0 + 9, { up = { [2] = 5 }, sold = { [1] = false }, other = { Row(8), Row(9, { units = 5 }) } }),
         Sold(T0 + 90, 14450, { name = "a" }), Mail("expired", T0 + 90), Mail("cancelled", T0 + 91), Rec("buy", T0, { item = HAT }),
+        List(T0, { several = true, posted = 4, units = 2, auctions = { 20, 21 } }), List(T0, { several = false, posted = 7, units = 7 }),
         Rec("unlisted", T0, { why = "unread" }), Rec("something new", T0) }
     local broken = {}
     for i, record in ipairs(whole) do

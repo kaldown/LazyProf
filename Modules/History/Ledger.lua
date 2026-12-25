@@ -14,13 +14,15 @@
 --     Of the last six only `oldest` is used so far; run.opts keeps them all.
 --
 -- ledger = { items = { [itemId] = item }, ids = { itemId, ... },
---            unplaced = { noHouse, noItem, noDate },
+--            unplaced = { noHouse, noItem, noDate, noUnits },
 --            records = how many there are, oldest = opts.oldest or the first moment of any }
 --     Only items with a `craft` record that were put up at least once: with a listing or an
 --     end. ids: in the order the records first name them.
 --     unplaced: records without an auction house; without an item, by id or by name; and
 --     without a moment, or a mail without `daysLeft`. Those of noHouse and noItem are in no
 --     item, those of noDate are.
+--     noUnits: `list` records of the items here that do not say how many auctions were
+--     created, so that some of them can be missing among the listings.
 -- item = { id, name | nil, since = moment of its first record | nil, crafts = { record, ... },
 --          buys = {}, listings = { listing, ... }, ends = { end, ... } }   the oldest first
 --
@@ -35,7 +37,11 @@
 --     list first showed it, nil when none did. units: nil when not known.
 --     price, bid: of one unit. Of a stack only an `owned` list tells of, neither: it is not
 --     known whether the list means one unit or all.
---     deposit: its share of what was paid for the row; of a stack all of it.
+--     deposit: of a stack all that was paid. Of a row its share, in whole copper: what was
+--     paid is for all units posted, also those that were never created. What does not divide
+--     goes, a copper each, to the first auctions of the row, so the shares of a row that was
+--     created whole add up to it, and those of one row can differ by one copper. nil when
+--     it is not known for how many it was paid.
 --     duration: 1 | 2 | 3 (L.SECONDS). cost, market, marketDays: the record's cost, listing
 --     and listingDays. record: its `list` record, nil without one.
 --     state: "ended"  what ended it is tied to it: ["end"]
@@ -50,10 +56,14 @@
 --     either = true: more than one row could have taken its auction id. The number of
 --     listings is right, but no end is tied by that id (the end has it as `auction`).
 --
--- What the records do not say of an item: whether it stacks. It does when a mail or a list
--- had several units of it in one; else it does not when one post got several ids, or an
--- unrecorded auction of one unit fits a row. When nothing tells, a post with its ids kept
--- got them all, so one id is one stack; an older one is a row, if it can be one (ROW_MOST).
+-- A `list` record says whether it is a row (`several`). When a row does not say how many were
+-- created, its listings are those with an id (one at least, as the record was made for one)
+-- and the auctions of an `owned` list that fit it, never more than were posted.
+-- Records of before `several` was do not say whether the item stacks. It does when a mail or
+-- a list had several units of it in one, or another post says so; else it does not when a
+-- post says so or got several ids, or an unrecorded auction of one unit fits a row. When
+-- nothing tells, a post with its ids kept got them all, so one id is one stack; an older one
+-- is a row, if it can be one (ROW_MOST).
 --
 -- An END is an auction that sold, ran out or was cancelled, or a part of a stack that sold.
 -- The same one is seen up to three times: an `ended` record (the moment, the id), an `owned`
@@ -236,7 +246,7 @@ end
 function L.Open(records, opts)
     opts = opts or {}
     local run = { opts = opts, next = 1, order = {}, groups = {}, chars = {}, judged = {},
-                  records = #records, unplaced = { noHouse = 0, noItem = 0, noDate = 0 } }
+                  records = #records, unplaced = { noHouse = 0, noItem = 0, noDate = 0, noUnits = 0 } }
     -- By name, among all records of every house.
     local byName, oldest, newest = {}, nil, nil
     for _, record in ipairs(records) do
@@ -379,7 +389,11 @@ local function Stacks(group)
             if (Whole(shown.row.units) or 1) > 1 then return "stack" end
         end
         for _, record in ipairs(part.lists) do
-            if #Ids(record) > 1 then
+            local units = Whole(record.posted) or Whole(record.units) or 1
+            if type(record.several) == "boolean" then
+                if units > 1 and not record.several then return "stack" end
+                single = single or record.several
+            elseif #Ids(record) > 1 then
                 single = true
             elseif not single and (Whole(record.units) or 1) > 1 then
                 for _, shown in ipairs(part.shown) do single = single or OfRow(shown, record) end
@@ -389,32 +403,54 @@ local function Stacks(group)
     return single and "single" or nil
 end
 
--- The listings of a `list` record.
-local function FromRecord(record, stacks, char)
+-- What a `list` record is of: { n = how many listings are sure, units = of each | nil, ids,
+-- shares = how many auctions its deposit was paid for | nil when not known, room = how many
+-- more there can be, unsure = true when it is not known how many were created }.
+local function Shape(record, stacks)
     local ids, keptAll = Ids(record)
-    local units = Whole(record.units)
-    local n = math.max(1, #ids)
-    if units and units > 1 and units <= ROW_MOST
-        and (#ids > 1 or stacks == "single" or stacks == nil and not keptAll) then
-        n = math.max(n, units)
+    local units, posted = Whole(record.units), Whole(record.posted)
+    local row = record.several
+    if type(row) ~= "boolean" then
+        row = #ids > 1 or units ~= nil and units > 1 and units <= ROW_MOST
+            and (stacks == "single" or stacks == nil and not keptAll)
+        if not row then
+            return { n = 1, units = units or stacks == "single" and 1 or nil, ids = ids, room = 0,
+                     shares = (units or posted) and 1 or nil, unsure = not units }
+        end
+    elseif not row then
+        -- (One auction is created whole.)
+        return { n = 1, units = units or posted, ids = ids, room = 0, shares = 1 }
     end
-    local each = n > 1 and 1 or units or stacks == "single" and 1 or nil
-    local deposit = units and Num(record.deposit)
-    local listings = {}
-    for i = 1, n do
-        listings[i] = { char = char, at = Num(record.time), units = each, price = Price(record.price), bid = Price(record.bid),
-                        deposit = deposit and deposit / n or nil, duration = L.SECONDS[record.duration] and record.duration or nil,
-                        auction = ids[i], cost = type(record.cost) == "table" and record.cost or nil,
-                        market = Price(record.listing), marketDays = Num(record.listingDays), record = record }
-    end
-    return listings
+    if units and units > ROW_MOST then units = nil end
+    -- (Without any id one is sure: the record was made when it was created.)
+    local n = math.max(1, #ids, units or 0)
+    return { n = n, units = 1, ids = ids, room = not units and posted and math.max(posted - n, 0) or 0,
+             shares = (posted or units) and math.max(posted or 0, n) or nil, unsure = not units and n ~= posted }
 end
 
--- All listings of a character's part; byId: the one with each auction id.
+-- The listing of the i-th auction of a record.
+local function FromRecord(record, shape, i, char)
+    local deposit = shape.shares and Num(record.deposit)
+    if deposit and shape.shares > 1 then
+        local rest = math.floor(deposit) % shape.shares
+        deposit = math.floor(deposit / shape.shares) + (i <= rest and 1 or 0)
+    end
+    return { char = char, at = Num(record.time), units = shape.units, price = Price(record.price), bid = Price(record.bid),
+             deposit = deposit or nil, duration = L.SECONDS[record.duration] and record.duration or nil,
+             auction = shape.ids[i], cost = type(record.cost) == "table" and record.cost or nil,
+             market = Price(record.listing), marketDays = Num(record.listingDays), record = record }
+end
+
+-- All listings of a character's part; byId: the one with each auction id; and of how many
+-- records it stays unknown how many auctions they are.
 local function Listings(part, stacks)
-    local all, byId, open = {}, {}, {}
+    local all, byId, open, shapes, unsure = {}, {}, {}, {}, 0
     for _, record in ipairs(part.lists) do
-        for _, listing in ipairs(FromRecord(record, stacks, part.char)) do
+        local shape = Shape(record, stacks)
+        shapes[record] = shape
+        if shape.room > 0 then open[record] = {} end
+        for i = 1, shape.n do
+            local listing = FromRecord(record, shape, i, part.char)
             local id = listing.auction
             if id and byId[id] then
                 -- (Two records with one id: the auction is there already.)
@@ -436,12 +472,20 @@ local function Listings(part, stacks)
             if open[record] and OfRow(shown, record) then
                 rows = rows + 1
                 -- The newest that has room.
-                if open[record][1] then found = record end
+                if open[record][1] or shapes[record].room > 0 then found = record end
             end
         end
         local listing
         if found then
+            local shape = shapes[found]
             listing = table.remove(open[found], 1)
+            if not listing then
+                -- One more of its row than was known.
+                shape.n, shape.room = shape.n + 1, shape.room - 1
+                shape.unsure = shape.room > 0
+                listing = FromRecord(found, shape, shape.n, part.char)
+                all[#all + 1] = listing
+            end
             listing.either = rows > 1 or nil
         else
             local units = Whole(shown.row.units)
@@ -452,7 +496,10 @@ local function Listings(part, stacks)
         listing.auction = shown.id
         byId[shown.id] = listing
     end
-    return all, byId
+    for _, record in ipairs(part.lists) do
+        if shapes[record].unsure then unsure = unsure + 1 end
+    end
+    return all, byId, unsure
 end
 
 ---------------------------------------------------------------------------
@@ -749,7 +796,8 @@ local function Judge(listing, char, closing, now)
         listing["end"], listing.state = closing, "ended"
         return
     end
-    local posted = listing.at and listing.at + POST_TAKES + (listing.record and Whole(listing.record.units) or 1) or listing.seen
+    local posted = listing.at and listing.at + POST_TAKES
+        + (listing.record and (Whole(listing.record.posted) or Whole(listing.record.units)) or 1) or listing.seen
     if listing.auction and posted and char.cleanAsked and char.cleanAsked > posted
         and not (shown and shown.last >= char.cleanAt) then
         listing.gone = true
@@ -767,7 +815,8 @@ local function JudgeItem(run, group)
     local stacks = Stacks(group)
     for _, part in ipairs(group.order) do
         local char = run.chars[part.key]
-        local all, byId = Listings(part, stacks)
+        local all, byId, unsure = Listings(part, stacks)
+        run.unplaced.noUnits = run.unplaced.noUnits + unsure
         local ends, words, seenSold, closes = {}, {}, {}, {}
         EndsById(part, char, stacks, byId, ends, words, seenSold, closes)
         EndsWithoutId(part, ends, words, seenSold)
