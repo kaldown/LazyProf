@@ -21,7 +21,7 @@
 --   Client:StartAuctionEnds({ onCancelAsked = function(auctionId, fee, itemId) end,
 --                             onCancelled = function(auctionId) end, onExpired = function(auctionId) end,
 --                             onNotice = function(kind, text, auctionId) end,
---                             onOwnedAsked = function() end, onOwned = function(rows) end })
+--                             onOwnedAsked = function() end, onOwned = function(rows, unread) end })
 --                                  how an auction of his ends, and the list of them
 --   Client:StartItemTooltip(function(itemId) return { { title, color },
 --                           { left, right, color }, ... } | nil end)
@@ -534,10 +534,11 @@ end
 --          5 expired). text = the name of the item.
 -- onOwnedAsked(): the list of his own auctions was asked for, by the game's window or another
 --          addon; never by LazyProf.
--- onOwned(rows): that list, when all of it is there. rows[i] = { auction = id, item | nil,
+-- onOwned(rows, unread): that list, when all of it is there. rows[i] = { auction = id, item | nil,
 --          status = "active" | "sold" | what else came | nil, units | nil, left | nil = seconds,
 --          bid | nil, buyout | nil = copper as the list has them }. A row without a readable id
---          is left out. The bidder is not read.
+--          is left out; unread = how many those were: with any, an auction that is not in rows
+--          can be there all the same. The bidder is not read.
 -- A value of an event that cannot be read is nil, the auction's id too: that something ended is
 -- told all the same.
 --
@@ -576,15 +577,16 @@ local function ReadOwnedRow(info)
              bid = Number(info.bidAmount), buyout = Number(info.buyoutAmount) }
 end
 
--- All rows, or nil while the list is not complete. Raises when it cannot be read.
+-- All rows and how many were left out, or nil while the list is not complete. Raises when it
+-- cannot be read.
 local function ReadOwned()
     if not Want(C_AuctionHouse.HasFullOwnedAuctionResults(), "boolean") then return nil end
-    local rows = {}
+    local rows, unread = {}, 0
     for _, info in ipairs(Want(C_AuctionHouse.GetOwnedAuctions(), "table")) do
         local ok, row = pcall(ReadOwnedRow, info)
-        if ok and row then rows[#rows + 1] = row end
+        if ok and row then rows[#rows + 1] = row else unread = unread + 1 end
     end
-    return rows
+    return rows, unread
 end
 
 function Client:StartAuctionEnds(callbacks)
@@ -600,18 +602,16 @@ function Client:StartAuctionEnds(callbacks)
             local ok, text = pcall(Want, second, "string")
             callbacks.onNotice(Number(first), ok and text or nil, Number(third))
         elseif event == "OWNED_AUCTIONS_UPDATED" then
-            local ok, rows = pcall(ReadOwned)
-            if ok and rows then callbacks.onOwned(rows) end
+            local ok, rows, unread = pcall(ReadOwned)
+            if ok and rows then callbacks.onOwned(rows, unread) end
         end
     end)
     Hook({
         CancelAuction = function(auctionId)
             local id = Number(auctionId)
             if not id then return end
-            -- (A client that cannot say the fee of it is not asked for its item.)
             local ok, fee = pcall(function() return C_AuctionHouse.GetCancelCost(id) end)
-            local read, item
-            if ok then read, item = pcall(ReadAuctionItem, id) end
+            local read, item = pcall(ReadAuctionItem, id)
             callbacks.onCancelAsked(id, ok and Number(fee) or nil, read and item or nil)
         end,
         QueryOwnedAuctions = function() callbacks.onOwnedAsked() end,

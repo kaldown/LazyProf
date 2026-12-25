@@ -2113,8 +2113,13 @@ section("auction ends", function()
     cost = function() return SECRET end
     check(p .. "a secret fee is none", tells("onCancelAsked", cancel(77), 77, nil, 8212))
     cost = function() error("no such auction") end
-    check(p .. "a fee that raises: the number alone", tells("onCancelAsked", cancel(77), 77, nil, nil))
+    check(p .. "a fee that raises: the item all the same", tells("onCancelAsked", cancel(77), 77, nil, 8212))
+    local answers = house.GetAuctionInfoByID
+    house.GetAuctionInfoByID = function() error("no such auction") end
+    check(p .. "both raise: the number alone", tells("onCancelAsked", cancel(77), 77, nil, nil))
     cost = function() return 1200 end
+    check(p .. "an item that raises: the fee all the same", tells("onCancelAsked", cancel(77), 77, 1200, nil))
+    house.GetAuctionInfoByID = answers
     check(p .. "no facts of the auction: no item", tells("onCancelAsked", cancel(76), 76, 1200, nil))
     infos[75], infos[74] = SECRET, { itemKey = { itemID = SECRET } }
     check(p .. "secret facts: no item", tells("onCancelAsked", cancel(75), 75, 1200, nil)
@@ -2144,6 +2149,7 @@ section("auction ends", function()
     local rows = calls[1] and calls[1][1] or {}
     check(p .. "a complete list, without the rows that have no number", #calls == 1 and calls[1].name == "onOwned" and #rows == 4
         and rows[1].auction == 77 and rows[2].auction == 78 and rows[3].auction == 79 and rows[4].auction == 80, #rows)
+    check(p .. "and how many those were", calls[1] and calls[1].n == 2 and calls[1][2] == 2, calls[1] and calls[1][2])
     local row = rows[1]
     check(p .. "a row that is up", row.item == 8212 and row.status == "active" and row.units == 1 and row.left == 3600
         and row.bid == 12000 and row.buyout == 14450)
@@ -2157,10 +2163,20 @@ section("auction ends", function()
         for _, value in pairs(one) do if value == BIDDER then named = true end end
     end
     check(p .. "the bidder is nowhere", not named)
+    local function up(id) return { auctionID = id, itemKey = { itemID = 8212 }, status = 0, quantity = 1 } end
+    for _, id in ipairs({ SECRET, "78" }) do
+        owned, calls = { up(77), up(id), up(79) }, {}
+        update()
+        check(p .. "one of three without a readable number: two rows, one unread", #calls == 1 and #calls[1][1] == 2
+            and calls[1][2] == 1)
+    end
+    owned, calls = { up(77), up(78), up(79) }, {}
+    update()
+    check(p .. "every number readable: none unread", #calls == 1 and #calls[1][1] == 3 and calls[1][2] == 0)
     owned = {}
     calls = {}
     update()
-    check(p .. "a complete list of nothing is one", #calls == 1 and #calls[1][1] == 0)
+    check(p .. "a complete list of nothing is one", #calls == 1 and #calls[1][1] == 0 and calls[1][2] == 0)
     owned = SECRET
     calls = {}
     check(p .. "a list that cannot be read: nothing", pcall(update) and #calls == 0)
