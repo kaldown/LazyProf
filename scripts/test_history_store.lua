@@ -130,6 +130,38 @@ T.section("a damaged save", function()
     T.check("no version: ours", saved.version == 1 and saved.records[1] == good and H:Writable())
 end)
 
+T.section("holes in the records", function()
+    local r = {}
+    for i = 1, 5 do r[i] = { kind = "buy", item = i } end
+    local records = { r[1], nil, r[3], "text", r[5] }
+    records[9] = r[2]
+    records.note = "kept"
+    local saved = Open({ version = 1, records = records, costs = {} })
+    local read = H:Records()
+    T.check("all are read, in order", #read == 4 and read[1] == r[1] and read[2] == r[3] and read[3] == r[5]
+        and read[4] == r[2])
+    local new = H:Add({ kind = "sold" })
+    T.check("a new one comes last", saved.records[6] == new and H:Records()[5] == new)
+    T.check("nothing else is dropped", saved.records[3] == "text" and saved.records.note == "kept"
+        and saved.records[7] == nil and saved.records[9] == nil)
+end)
+
+T.section("a version nobody wrote", function()
+    for _, version in ipairs({ "2", true, 0, 1.5, -1, 0 / 0 }) do
+        local odd = { version = version, records = "packed", costs = 5 }
+        local before = Dump(odd)
+        local saved = Open(odd)
+        local name = "version " .. tostring(version) .. ": "
+        local ok, reason = H:Writable()
+        T.check(name .. "not writable, with a reason of its own", ok == false and type(reason) == "string"
+            and not reason:find("newer", 1, true), reason)
+        T.eq(name .. "nothing is added", H:Add({ kind = "buy" }), nil)
+        T.check(name .. "untouched", saved == odd and Dump(odd) == before)
+    end
+    Open(nil)
+    T.check("a good save after it is writable", H:Writable())
+end)
+
 T.section("a save of a newer version", function()
     local newer = { version = 2, records = "packed", costs = { ["eu-pvp Horde"] = { [1] = { 5 } } }, more = { a = 1 } }
     local before = Dump(Copy(newer))
@@ -160,6 +192,8 @@ T.section("which item a name means", function()
             [6] = { id = 6, name = "Wild Leather Vest", output = 8211 },
         } },
         broken = 5,
+        brokenRecipes = { recipes = "text" },
+        brokenRecipe = { recipes = { [7] = 5, [8] = "x", [9] = { id = 9, name = "Beside", output = 91 } } },
     }
     H:Add({ kind = "craft", item = 8212, name = "Wild Leather Leggings" })
     H:Add({ kind = "list", item = 8212, name = "Wild Leather Leggings" })
@@ -176,6 +210,7 @@ T.section("which item a name means", function()
     T.eq("two recipes of one name, two items", H:Id("Twice"), nil)
     T.eq("a recipe that makes no item", H:Id("Enchant"), nil)
     T.eq("a record goes before the books", H:Id("Known"), 40)
+    T.eq("beside damaged recipes", H:Id("Beside"), 91)
     T.eq("nobody knows it", H:Id("Nothing"), nil)
     T.eq("no name", H:Id(nil), nil)
 end)

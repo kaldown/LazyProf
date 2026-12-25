@@ -132,7 +132,8 @@ T.section("a cost not known", function()
     C.Craft(s, HIDE, 1, { Paid(100) })
     T.eq("the lot says so", Lots(s, HIDE), "1xnil lacks " .. THREAD .. "; 1x100")
     local of = C.Of(s, HIDE)
-    T.check("Of names it beside what is known", of.n == 2 and of.lacks == THREAD and of.low == 100 and of.high == 100)
+    T.check("Of gives no figure while one lot is not known", of.n == 2 and of.lacks == THREAD and of.low == nil
+        and of.high == nil)
     local use = C.Use(s, HIDE, 2, { price = 10 })
     T.check("its later use is not known either", use.copper == nil and use.lacks == THREAD)
     C.Craft(s, LEGGINGS, 1, { use })
@@ -140,6 +141,26 @@ T.section("a cost not known", function()
     T.check("nor what is made of it", of.lacks == THREAD and of.low == nil and of.high == nil)
     local sale = C.Leave(s, LEGGINGS, 1)
     T.check("nor its sale", sale.copper == nil and sale.lacks == THREAD and sale.n == 1)
+end)
+
+T.section("a cost not known, without a word on why", function()
+    local s = {}
+    local cost = C.Craft(s, HIDE, 1, { Paid(50), { about = true } })
+    T.check("lacks says true", cost.copper == nil and cost.lacks == true and cost.about == false)
+    C.Craft(s, HIDE, 1, { Paid(100) })
+    local of = C.Of(s, HIDE)
+    T.check("it never reads as known", of.n == 2 and of.lacks == true and of.low == nil and of.high == nil)
+    local use = C.Use(s, HIDE, 1, { price = 10 })
+    T.check("nor its use", use.copper == nil and use.lacks == true)
+    of = C.Of(s, HIDE)
+    T.check("once it is gone the rest is known", of.low == 100 and of.high == 100 and of.lacks == nil)
+
+    cost = C.Craft(s, LEGGINGS, 1, {})
+    T.check("a craft nothing is told of is not free", cost.copper == nil and cost.lacks == true)
+    T.check("nor its lot", C.Of(s, LEGGINGS).lacks == true and C.Of(s, LEGGINGS).low == nil)
+    cost = C.Craft(s, LEGGINGS, 1, { {}, { lacks = THREAD } })
+    T.eq("a reagent with a name goes before one without", cost.lacks, THREAD)
+    T.eq("in what is left too", C.Of(s, LEGGINGS).lacks, THREAD)
 end)
 
 T.section("at most 200 lots", function()
@@ -172,6 +193,32 @@ T.section("a damaged entry", function()
     C.Buy(s, HIDE, 1, 10)
     T.eq("and is replaced", C.Use(s, HIDE, 1, {}).copper, 10)
     T.eq("a part too", C.Use(s, LEATHER, 1, { price = 7 }).copper, 7)
+
+    local nan, inf = 0 / 0, math.huge
+    for name, bought in pairs({ empty = {}, text = { n = "2", copper = 5 }, noCopper = { n = 2 }, noUnits = { n = 0, copper = 500 },
+            negative = { n = 2, copper = -1 }, nan = { n = nan, copper = 1 }, inf = { n = 1, copper = inf } }) do
+        s = { [HIDE] = { bought = bought, lots = {} } }
+        T.eq("bought, " .. name .. ": nothing was", C.Use(s, HIDE, 1, { price = 7 }).copper, 7)
+        s = { [HIDE] = { bought = bought, lots = {} } }
+        C.Buy(s, HIDE, 1, 10)
+        T.eq("bought, " .. name .. ": a purchase counts alone", C.Use(s, HIDE, 1, {}).copper, 10)
+    end
+    for name, lot in pairs({ number = 5, noUnits = { each = 5 }, noneLeft = { n = 0, each = 5 }, nanUnits = { n = nan, each = 5 },
+            text = { n = 1, each = "x" }, negative = { n = 1, each = -5 }, nanEach = { n = 1, each = nan } }) do
+        s = { [HIDE] = { bought = { n = 0, copper = 0 }, lots = { lot, { n = 1, each = 100, about = false } } } }
+        local of = C.Of(s, HIDE)
+        T.check("a lot, " .. name .. ": dropped, the good one stays", of.n == 1 and of.low == 100 and of.high == 100)
+        s = { [HIDE] = { bought = { n = 0, copper = 0 }, lots = { lot } } }
+        T.eq("a lot, " .. name .. ": its use counts at the price of now", C.Use(s, HIDE, 1, { price = 7 }).copper, 7)
+        s = { [HIDE] = { bought = { n = 0, copper = 0 }, lots = { lot } } }
+        T.eq("a lot, " .. name .. ": alone it is no lot", C.Of(s, HIDE), nil)
+    end
+    s = { [HIDE] = { bought = { n = 0, copper = 0 }, lots = { { n = 1 }, { n = 1, each = 100, about = false } } } }
+    local of = C.Of(s, HIDE)
+    T.check("a lot without a cost and a reason is not known", of.n == 2 and of.lacks == true and of.low == nil)
+    s = { [HIDE] = { bought = { n = 0, copper = 0 }, lots = { { n = 1, each = 5, lacks = THREAD } } } }
+    of = C.Of(s, HIDE)
+    T.check("nor one with both", of.lacks == THREAD and of.low == nil)
 end)
 
 T.finish()

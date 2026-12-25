@@ -6,29 +6,33 @@
 --
 --   state = { [itemId] = { bought = { n = units, copper = paid for all of them },
 --                          lots = { { n = units, each = copper for one | nil,
---                                     about = bool, lacks = itemId | nil }, ... } } }
+--                                     about = bool, lacks = itemId | true | nil }, ... } } }
 --     lots: the crafted units, the oldest first. Neighbours with equal each, about
 --     and lacks are one lot. At most 200 an item: the oldest goes first.
 --     about: an estimate is in the cost (a reagent counted at the price of that
---     moment, not at one paid). lacks: a reagent nobody had a price for; the cost is
---     then not known: no `each`, and `about` is false.
---     An item nothing is left of has no entry.
+--     moment, not at one paid). lacks: why the cost is not known: the item id of a
+--     reagent nobody had a price for, or true when it is not known which. Here and in
+--     every answer below a cost has either its copper or `lacks`, never both and never
+--     neither (except Leave of no unit); without copper `about` is false.
+--     An item nothing is left of has no entry. Damaged values of a save are mended when
+--     the item is asked for: a `bought` without sound numbers counts as nothing bought, a
+--     lot without units or with an `each` that is no sum is dropped.
 --
 --   C.Buy(state, itemId, n, copper)   n units bought for copper together
 --   C.Use(state, itemId, n, now)      n units go into a craft
---       -> { copper = for all n | nil, about = bool, lacks = itemId | nil }
+--       -> { copper = for all n | nil, about = bool, lacks = itemId | true | nil }
 --       now = { price = copper for one | nil, paid = bool } | nil: what the units
 --       nothing is known of count at; paid: that is what he pays (a vendor's price),
 --       else it is an estimate. Without a price the cost is not known.
 --   C.Craft(state, itemId, n, uses)   n units crafted, all crafts together; adds the lot
 --       uses = what C.Use gave for each reagent -> { copper, about, lacks } of them all.
---       Without any use nothing is known of the cost: no lot, no copper, no lacks.
+--       A use with neither copper nor lacks, or no use at all: not known, lacks = true.
 --   C.Leave(state, itemId, n)         n units sold; takes only what is there
 --       -> { copper, about, lacks, n }: the cost of the n units covered, which may be
 --       fewer than asked for. n = 0: no copper (not known is not free).
 --   C.Of(state, itemId)               the crafted lots left -> nil without one, else
---       { n = units, low, high = copper for one, about, lacks }. low and high are over
---       the lots whose cost is known (nil when none is); about, lacks: of any lot.
+--       { n = units, low, high = copper for one, about, lacks }. low and high are
+--       nil as long as the cost of any lot left is not known (lacks); about: of any lot.
 --       Bought units change nothing here.
 --   C.LowestPrice(each)               the lowest whole price that leaves `each` after
 --                                     the auction house's cut
@@ -43,7 +47,29 @@ LazyProf.HistoryCosts = C
 
 local MAX_LOTS = 200
 
--- The entry of an item; `make`: a missing or damaged one is made.
+-- A number of units or copper a save can hold: not negative, not infinite, not NaN.
+local function Sound(value)
+    return type(value) == "number" and value >= 0 and value < math.huge
+end
+
+-- The first reagent named says why a cost is not known; true only while none is named.
+local function Why(before, lacks)
+    if type(before) == "number" then return before end
+    return lacks or before
+end
+
+-- Makes a saved lot keep the promises of the header; false when it cannot.
+local function Mend(lot)
+    if type(lot) ~= "table" or not Sound(lot.n) or lot.n == 0 then return false end
+    if lot.each ~= nil and not Sound(lot.each) then return false end
+    if type(lot.lacks) ~= "number" and lot.lacks ~= true then lot.lacks = nil end
+    if lot.lacks then lot.each = nil end
+    if not lot.each then lot.lacks = lot.lacks or true end
+    lot.about = lot.each ~= nil and lot.about == true
+    return true
+end
+
+-- The entry of an item, its values mended; `make`: a missing or damaged one is made.
 local function Entry(state, itemId, make)
     local entry = state[itemId]
     if type(entry) ~= "table" then
@@ -51,16 +77,22 @@ local function Entry(state, itemId, make)
         entry = {}
         state[itemId] = entry
     end
-    if type(entry.bought) ~= "table" then entry.bought = { n = 0, copper = 0 } end
+    local bought = entry.bought
+    if not (type(bought) == "table" and Sound(bought.n) and bought.n > 0 and Sound(bought.copper)) then
+        entry.bought = { n = 0, copper = 0 }
+    end
     if type(entry.lots) ~= "table" then entry.lots = {} end
+    for i = #entry.lots, 1, -1 do
+        if not Mend(entry.lots[i]) then table.remove(entry.lots, i) end
+    end
     return entry
 end
 
 -- A sum of costs: one part not known makes the whole not known.
 local function Total() return { copper = 0, about = false } end
 local function Add(total, copper, about, lacks)
-    total.lacks = total.lacks or lacks
-    if total.copper and copper then
+    if lacks or not copper then total.lacks = Why(total.lacks, lacks or true) end
+    if not total.lacks then
         total.copper = total.copper + copper
         total.about = total.about or about or false
     else
@@ -114,8 +146,8 @@ function C.Use(state, itemId, n, now)
 end
 
 function C.Craft(state, itemId, n, uses)
-    if not uses[1] then return { about = false } end
     local total = Total()
+    if not uses[1] then Add(total, nil) end
     for _, use in ipairs(uses) do Add(total, use.copper, use.about, use.lacks) end
     if not (n and n > 0) then return total end
 
@@ -145,12 +177,13 @@ function C.Of(state, itemId)
     for _, lot in ipairs(entry.lots) do
         of.n = of.n + lot.n
         of.about = of.about or lot.about
-        of.lacks = of.lacks or lot.lacks
+        if lot.lacks then of.lacks = Why(of.lacks, lot.lacks) end
         if lot.each then
             of.low = math.min(of.low or lot.each, lot.each)
             of.high = math.max(of.high or lot.each, lot.each)
         end
     end
+    if of.lacks then of.low, of.high, of.about = nil, nil, false end
     return of
 end
 
