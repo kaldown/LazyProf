@@ -43,7 +43,8 @@ See [CraftLib's profession coverage](https://github.com/kaldown/CraftLib#profess
 - **Skill gaps** - Paths bridge a gap with a green recipe while its skill-up chance is at least 10%, otherwise the gap is shown, with patterns that would help when there are any. When green recipes would take the plan further or make it clearly cheaper, the window asks whether to use them
 - **No cooldown recipes by surprise** - Recipes on a cooldown of an hour or more (Mooncloth, transmutes), and recipes that need such a material, are never chosen for you; where only those are left, the gap says so instead of bridging it with green recipes
 - **Recipe Availability Filtering** - Only suggests recipes you can actually obtain - checks inventory, trainers, vendors, and Auction House listings
-- **Craft for profit (WoW Forever)** - The Profit tab lists the recipes you know that leave at least your Min profit when you buy the reagents and sell to a vendor or at auction, with one max price to pay per reagent. Buy or make a reagent with one click, find a recipe by its name, and add it to a shopping order: each recipe with its materials, and one table for all of them that says what is left to do for every material: buy it, fetch it from the bank or an alt, or make it
+- **Craft for profit (WoW Forever)** - The Profit tab lists the recipes you know that leave at least your Min profit when you buy the reagents and sell to a vendor or at auction, with one max price to pay per reagent. Buy or make a reagent with one click, find a recipe by its name, and add it to a shopping order: each recipe with its materials, and one table for all of them that says what is left to do for every material: buy it, fetch it from the bank or an alt, or make it. Each craft counts down in the order by itself
+- **What your crafts cost (WoW Forever)** - LazyProf records what you craft, buy, list and sell at the auction house. The tooltip of an item you crafted says what it cost you and the lowest price to list it at without a loss
 - **Recipe details panel** - Opened with "Recipe details" on a step: ingredients, difficulty thresholds, sources, and Wowhead links; it moves aside when the Other recipes panel is open
 - **Planning mode** - The same window, opened from the minimap button or `/lp browse`, plans any profession without opening it - or without having learned it
 - **Every Classic expansion** - One install plans correctly on Classic Era / Vanilla, Season of Discovery, The Burning Crusade, and Wrath of the Lich King (including Inscription, skill cap 450)
@@ -81,7 +82,7 @@ Commands:
 - `/lp browse` - Open profession browser
 - `/lp resetpanels` - Move the window and panels back to their default place and size
 - `/lp log` - Open debug log window
-- `/lp diag` - List the diagnostic dumps (prices, merchant, trainer, stock, client)
+- `/lp diag` - List the diagnostic dumps (prices, merchant, trainer, stock, client; on WoW Forever also profit and sales)
 
 ## Required Addon
 

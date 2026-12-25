@@ -4,6 +4,19 @@ All notable changes to LazyProf will be documented in this file.
 
 ## [Unreleased]
 
+**Your crafts count, and are remembered (WoW Forever).** After the update quit the game and start it again: `/reload` does not load new files.
+
+### Added
+
+- The shopping order counts down by itself: each craft of a recipe in it takes one off the number still to make, and a line says how many are done ("12 of 50 made"). Materials, cost and profit are for what is left. A finished recipe stays as "All 50 made" until you remove it. Correct the number by hand as before.
+- LazyProf records what you craft, what you buy, list and sell at the auction house, and which auctions expired or were cancelled. Purchases, sales and returned auctions are recorded when you take them out of your mailbox. It only listens: nothing is bought, posted or sent.
+- The tooltip of an item you crafted says what it cost you and the lowest price to list it at to get that back after the 5% cut. The cost is what you paid for the materials; where that is not recorded, their price at the time of the craft counts and the tooltip says "about".
+- `/lp diag sales` shows the record: a line for each item with what was crafted, listed, sold, earned, expired and cancelled, and the latest entries.
+
+### Changed
+
+- "Reset All Settings" and `/lp reset` leave this history alone, and say so.
+
 ## [0.19.0] - 2026-12-25
 
 ### Added

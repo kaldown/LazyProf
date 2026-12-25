@@ -16,13 +16,14 @@ Run these in-game to check addon health:
 /lp diag learned       -- Dump learned-recipe detection state (copyable window; Classic-family clients)
 /lp diag forever       -- Dump WoW Forever client facts and adapter results (copyable window)
 /lp diag profit [auction] [x<N>] [<amount>] -- Your recipes of the open (or last read) profession judged for profit (copyable window; WoW Forever)
+/lp diag sales         -- What you crafted, listed and sold, as LazyProf recorded it (copyable window; WoW Forever)
 /lp diag prices        -- List every reagent price of the path, where it came from and which route was kept (copyable window)
 /lp diag merchant      -- At a merchant: what it sells as LazyProf reads it, and what would be bought (copyable window)
 /lp diag trainer       -- At a profession trainer: what it lists as LazyProf reads it, and what is remembered (copyable window)
 /lp diag stock         -- Where your stock is counted from, your bags as LazyProf reads them, and the characters Syndicator knows (copyable window)
 /lp diag spec          -- The profession specializations you know, the recipes left out for them, and what unknown patterns require (copyable window)
 /lp resetpanels        -- Move the LazyProf window and its panels back to their default place and size
-/lp reset              -- Reset database to defaults
+/lp reset              -- Reset database to defaults (the history of what you crafted and sold stays)
 ```
 
 Enable debug mode in LazyProf settings to see detailed logging.
@@ -356,6 +357,55 @@ profession, learned or not:
 | `SECTION ERROR: profit: ..` | The report could not be made; the line says where it failed. Paste it. |
 | `bound reagents met: <item id>=<bind type>, ..` | Reagents of the judged recipes that cannot be bought, with the bind type the client reports. |
 
+### `/lp diag sales` - what you crafted, listed and sold
+
+**When to use:** to see what LazyProf recorded of your crafts and auctions, or when the cost in an
+item's tooltip looks wrong or a craft, purchase or sale is missing. WoW Forever only: on another
+client the command prints one line and does nothing. It works anywhere, with every window closed.
+
+**What is recorded:** each craft when it is finished; a listing when the game says the auction was
+created; a purchase, a sale, and an expired or cancelled auction when you **take the money or the item
+out of the mail** (by hand, with "Open all" or with another addon). An auction that only stands in the
+mailbox is not recorded yet. In doubt nothing is recorded: a missed mail is better than one
+counted twice.
+
+| Line | Meaning |
+|------|---------|
+| `sales: N records since <date> (N days)` | All records of this account and the oldest day among them. At most 10000 are kept; the oldest go first. |
+| `sales: nothing recorded yet.` | No craft, listing or mail was recorded so far. |
+| `sales: The saved history is from a newer version ...`, `... has a version that cannot be read ...` | The save is left as it is: nothing is read from it or added to it. Update LazyProf. |
+| `auction house: eu-pvp Horde` | The auction house of this character: region, ruleset, faction. Costs are kept for each one apart. `not known`: no cost is kept. |
+| `== Items you crafted or put up (N) ==` | A line for each item; parts that are zero are left out. An item you only bought has no line. |
+| `<name>: crafted 12, listed 12, sold 7 for 26g 60s (earned 1g 40s), expired 3, cancelled 2` | Numbers of items. `sold ... for`: what came in after the auction house's cut, without the deposit that came back. `earned`: that less what the items had cost; below zero it has a `-`. |
+| `sold 1 for about ..` | The mail had no invoice that could be read, so a returned deposit may be in the amount. |
+| `earned about ..` | An estimate is in the cost or in the amount. |
+| `earned not known`, `.. not known for N sales` | What was sold had no recorded cost, for all of it or for N of the sales, which are then not in `earned`. |
+| `an unknown number` | The game did not say how many. |
+| `<name> (<auction house>): ..` | Records of a character at another auction house. |
+| `  not sold or used yet, as far as recorded: 5, crafted for ..` | The items whose cost the tooltip still tells, and that cost. |
+| `== The last 40 records (oldest first) ==` | Each with its time. A craft tells what each material cost, and after `at that time:` what one craft was expected to cost (only in the order), what a vendor pays and the auction price of one item then. A run of crafts of one recipe is one record. |
+| `== What the game said this session ... ==` | The last 40 casts, results, mails, posts and purchases with their values, and for each whether it was recorded or why not. Not saved: gone after a `/reload`. |
+| `SECTION ERROR: sales: ..` | The report could not be made; the line says where it failed. Paste it. |
+
+**The tooltip of an item you crafted**
+
+| Text | Meaning |
+|------|---------|
+| `LazyProf: crafted for 29g` | What the materials of one item cost you: what you paid at the auction house, as far as it is recorded, and a vendor's price for a vendor's goods. `28g 40s to 29g 12s`: the items you have left cost differently. |
+| `crafted for about ..` | For some materials nothing is recorded (gathered, or bought before LazyProf recorded): they count at their price at the time of the craft. |
+| `List at 30g 52s 64c or more to get that back (5% cut)` | The lowest price for one item that gives the cost of the dearest one back after the auction house's cut, rounded up to the copper. The deposit is not in it: it comes back with a sale. |
+| `crafted, cost not known (no price for Rune Thread)` | For at least one of the items left, a material had neither a recorded nor a known price. No price to list at is given then. |
+
+**Known limits**
+
+- Items crafted before this version have no line.
+- What you sell to a vendor, trade, mail away or destroy is not noticed: it stays counted, and the
+  tooltip keeps its lines.
+- When several items at different costs are left, the oldest are taken to be sold or used first.
+- As with every addon, a crash of the game loses what was recorded since the last `/reload` or logout.
+- The history is in `LazyProf.lua` in SavedVariables, beside the settings. `/lp reset` leaves it
+  alone; deleting that file deletes it too.
+
 ### The Profit tab
 
 **When to use:** to see, inside the LazyProf window, which of your learned recipes earn, to work
@@ -561,6 +611,11 @@ counts them all the same.
   note under the reagents box counts: `plus learning 3g 20s`, or `plus learning` without an amount
   when a cost is not known. Each recipe to learn is counted once and it is not in the sums. All of it
   goes once the recipe is learned.
+- Every craft of a recipe in the order takes one off its number, also with the windows closed, and
+  `12 of 50 made` stands under it. Everything shown is for what is left. `All 50 made`: that recipe is
+  in no sum any more and stays until you press `Remove`. Changing the number changes what is left,
+  never what was made. An item that is both sold and a material in the same order counts for the
+  recipe that sells it.
 - Below the skill cap the Shopping tab has a switch, `Leveling` / `Profit order`. At the cap it
   shows the order; an empty order says `Nothing here yet. Add a recipe on the Profit tab.`
 - At a vendor, the merchant panel offers the order's vendor reagents while the order is the list
@@ -616,7 +671,7 @@ read-only (no `Show`/`Hide`/`SetAttribute`), so they are safe to run any time, i
 in combat-adjacent situations. Document the new topic's output lines in this section.
 Lines that read the profession window or other client APIs belong in the client
 adapter (`Core/Client/Classic.lua` for Classic clients, `Core/Client/Forever.lua` for
-WoW Forever): `/lp diag learned` gets its lines from `LazyProf.Client:RunDiagnostic(lines)`,
+WoW Forever, `Core/Client/ForeverTrade.lua` for what the history listens to there): `/lp diag learned` gets its lines from `LazyProf.Client:RunDiagnostic(lines)`,
 `/lp diag merchant` from `Client:RunMerchantDiagnostic(lines)`, `/lp diag trainer` from
 `Client:RunTrainerDiagnostic(lines)` and `/lp diag stock` from `Client:RunStockDiagnostic(lines)`,
 so each client family reports what its own API sees.
@@ -1070,7 +1125,7 @@ WoW Client: <Retail/Classic/TBC/Anniversary>
 If all else fails, reset LazyProf's database:
 
 1. Exit WoW completely
-2. Delete or rename SavedVariables:
+2. Delete or rename SavedVariables (on WoW Forever the history of what you crafted and sold is in the same file and goes with it; `/lp reset` keeps it):
    ```bash
    mv "/Volumes/kaldown/battlenet/world of warcraft/_anniversary_/WTF/Account/KALDOWN/SavedVariables/LazyProf.lua" \
       "/Volumes/kaldown/battlenet/world of warcraft/_anniversary_/WTF/Account/KALDOWN/SavedVariables/LazyProf.lua.backup"
