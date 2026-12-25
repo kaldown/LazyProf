@@ -1351,8 +1351,17 @@ section("item tooltip", function()
     local saved = { _G.issecretvalue, _G.TooltipDataProcessor, _G.Enum, _G.GameTooltip, _G.ItemRefTooltip }
     _G.issecretvalue = function(value) return value == SECRET end
     local function tooltip()
-        local tip = { lines = {} }
-        function tip:AddLine(text) self.lines[#self.lines + 1] = text end
+        local tip = { lines = {}, fonts = {}, scripts = {} }
+        local function Put(self, text) self.lines[#self.lines + 1] = text end
+        function tip:AddLine(text) Put(self, text) end
+        function tip:AddDoubleLine(left, right) Put(self, left .. "=" .. right) end
+        function tip:NumLines() return #self.lines end
+        function tip:GetLeftLine(n)
+            return { GetFontObject = function() return self.fonts[n] or "small" end,
+                     SetFontObject = function(_, font) self.fonts[n] = font end,
+                     SetTextColor = function() end }
+        end
+        function tip:HookScript(name, fn) self.scripts[name] = fn end
         return tip
     end
     _G.GameTooltip, _G.ItemRefTooltip = tooltip(), tooltip()
@@ -1361,7 +1370,9 @@ section("item tooltip", function()
     local calls = {}
     _G.Enum = setmetatable({ TooltipDataType = { Item = 0 } }, { __index = saved[3] })
     _G.TooltipDataProcessor = { AddTooltipPostCall = function(kind, fn) calls[#calls + 1] = { kind, fn } end }
-    local asked, answer = {}, { "one", "two" }
+    local ROWS = { { title = "LazyProf", color = { 1, 1, 1 } }, { left = "one", right = "1", color = { 1, 1, 1 } } }
+    local asked, answer = {}, ROWS
+    _G.GameTooltipHeaderText = "big"
     local missing = addon.Client:StartItemTooltip(function(itemId)
         asked[#asked + 1] = itemId
         if answer == "error" then error("broken") end
@@ -1370,9 +1381,20 @@ section("item tooltip", function()
     check(p .. "one call, for items", #missing == 0 and #calls == 1 and calls[1][1] == 0)
     local show = calls[1][2]
     show(_G.GameTooltip, { id = 8212 })
-    check(p .. "the lines, in order", table.concat(_G.GameTooltip.lines, ",") == "one,two" and asked[1] == 8212)
+    check(p .. "set apart, the title, then left and right", table.concat(_G.GameTooltip.lines, ",") == " ,LazyProf,one=1"
+        and asked[1] == 8212, table.concat(_G.GameTooltip.lines, ","))
+    check(p .. "only the title is bigger", _G.GameTooltip.fonts[2] == "big" and not _G.GameTooltip.fonts[1] and not _G.GameTooltip.fonts[3])
+    _G.GameTooltip.scripts.OnTooltipCleared(_G.GameTooltip)
+    check(p .. "its font goes back when the tooltip is emptied", _G.GameTooltip.fonts[2] == "small")
+    _G.GameTooltip.fonts[2] = nil
+    _G.GameTooltip.scripts.OnTooltipCleared(_G.GameTooltip)
+    check(p .. "once", _G.GameTooltip.fonts[2] == nil)
+    _G.GameTooltip.lines, _G.GameTooltip.GetLeftLine = {}, nil
+    show(_G.GameTooltip, { id = 8212 })
+    check(p .. "a font that cannot be set costs no line", #_G.GameTooltip.lines == 3)
+    asked = { 8212 }
     show(_G.ItemRefTooltip, { id = 8212 })
-    check(p .. "in the window of a link too", #_G.ItemRefTooltip.lines == 2)
+    check(p .. "in the window of a link too", #_G.ItemRefTooltip.lines == 3)
     show(comparison, { id = 8212 })
     check(p .. "none in another tooltip", #comparison.lines == 0 and #asked == 2)
 

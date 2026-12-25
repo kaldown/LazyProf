@@ -6,7 +6,8 @@
 --
 --   state = { [itemId] = { bought = { n = units, copper = paid for all of them },
 --                          lots = { { n = units, each = copper for one | nil,
---                                     about = bool, lacks = itemId | true | nil }, ... } } }
+--                                     about = bool, lacks = itemId | true | nil,
+--                                     at = time of its last craft | nil }, ... } } }
 --     lots: the crafted units, the oldest first. Neighbours with equal each, about
 --     and lacks are one lot. At most 200 an item: the oldest goes first.
 --     about: an estimate is in the cost (a reagent counted at the price of that
@@ -24,7 +25,8 @@
 --       now = { price = copper for one | nil, paid = bool } | nil: what the units
 --       nothing is known of count at; paid: that is what he pays (a vendor's price),
 --       else it is an estimate. Without a price the cost is not known.
---   C.Craft(state, itemId, n, uses)   n units crafted, all crafts together; adds the lot
+--   C.Craft(state, itemId, n, uses, at)   n units crafted at that time, all crafts together;
+--       adds the lot
 --       uses = what C.Use gave for each reagent -> { copper, about, lacks } of them all.
 --       A use with neither copper nor lacks, or no use at all: not known, lacks = true.
 --       n nil: the cost alone, no lot.
@@ -32,7 +34,8 @@
 --       -> { copper, about, lacks, n }: the cost of the n units covered, which may be
 --       fewer than asked for. n = 0: no copper (not known is not free).
 --   C.Of(state, itemId)               the crafted lots left -> nil without one, else
---       { n = units, low, high = copper for one, about, lacks }. low and high are
+--       { n = units, low, high = copper for one, about, lacks, last }. last: when the newest
+--       of them was crafted, nil when that is not known. low and high are
 --       nil as long as the cost of any lot left is not known (lacks); about: of any lot.
 --       Bought units change nothing here.
 --   C.LowestPrice(each)               the lowest whole price that leaves `each` after
@@ -67,6 +70,7 @@ local function Mend(lot)
     if lot.lacks then lot.each = nil end
     if not lot.each then lot.lacks = lot.lacks or true end
     lot.about = lot.each ~= nil and lot.about == true
+    if not Sound(lot.at) then lot.at = nil end
     return true
 end
 
@@ -146,7 +150,7 @@ function C.Use(state, itemId, n, now)
     return total
 end
 
-function C.Craft(state, itemId, n, uses)
+function C.Craft(state, itemId, n, uses, at)
     local total = Total()
     if not uses[1] then Add(total, nil) end
     for _, use in ipairs(uses) do Add(total, use.copper, use.about, use.lacks) end
@@ -156,9 +160,9 @@ function C.Craft(state, itemId, n, uses)
     local lots = Entry(state, itemId, true).lots
     local last = lots[#lots]
     if last and last.each == each and last.about == total.about and last.lacks == total.lacks then
-        last.n = last.n + n
+        last.n, last.at = last.n + n, at
     else
-        lots[#lots + 1] = { n = n, each = each, about = total.about, lacks = total.lacks }
+        lots[#lots + 1] = { n = n, each = each, about = total.about, lacks = total.lacks, at = at }
         while #lots > MAX_LOTS do table.remove(lots, 1) end
     end
     return total
@@ -185,6 +189,7 @@ function C.Of(state, itemId)
         end
     end
     if of.lacks then of.low, of.high, of.about = nil, nil, false end
+    of.last = entry.lots[#entry.lots].at
     return of
 end
 

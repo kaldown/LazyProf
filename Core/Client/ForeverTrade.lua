@@ -18,8 +18,9 @@
 --                          onRow = function(count, total) end, onRowStopped = function() end,
 --                          onPaid = function(paid) end })
 --                                  what is put up at the auction house and what a purchase cost
---   Client:StartItemTooltip(function(itemId) return { text, ... } | nil end)
---                                  lines of our own at the end of an item's tooltip, asked for
+--   Client:StartItemTooltip(function(itemId) return { { title, color },
+--                           { left, right, color }, ... } | nil end)
+--                                  a block of our own at the end of an item's tooltip, asked for
 --                                  each time one is shown
 --
 -- Every Start... answers the list of the events and functions it asked for and this
@@ -518,14 +519,51 @@ end
 -- hovers or opens from a link get lines (as in Blizzard_PTRFeedback_Tooltips.lua:87-92).
 -- data.id is the item (TooltipUtil.lua:9-37, GetDisplayedItem). Whatever fails,
 -- the tooltip stays as it was.
--- Verify in game: that the lines stand at the auction house too.
-function Client:StartItemTooltip(linesOf)
+-- The title is a line in the font of a tooltip's first one (GameTooltipHeaderText). The lines
+-- are used again for the next item, so its own font goes back when the tooltip is emptied (as
+-- Blizzard_AuctionHouseBuyDialog.lua:47 puts one back).
+-- Verify in game: that the lines stand at the auction house too, and that no line of another
+-- tooltip is bigger afterwards.
+local GOLD = { 1, 0.82, 0 }
+local bigger = {}   -- [tooltip] = { line = font string, font = what it had } while one is changed
+local hooked = {}   -- [tooltip] = true
+
+local function PutFontBack(tooltip)
+    local was = bigger[tooltip]
+    bigger[tooltip] = nil
+    if was then was.line:SetFontObject(was.font) end
+end
+
+local function Enlarge(tooltip, color)
+    if not hooked[tooltip] then
+        tooltip:HookScript("OnTooltipCleared", function() pcall(PutFontBack, tooltip) end)
+        hooked[tooltip] = true
+    end
+    if bigger[tooltip] then return end
+    local line = tooltip:GetLeftLine(tooltip:NumLines())
+    local font = line:GetFontObject()
+    if not (font and GameTooltipHeaderText) then return end
+    bigger[tooltip] = { line = line, font = font }
+    line:SetFontObject(GameTooltipHeaderText)
+    line:SetTextColor(color[1], color[2], color[3])
+end
+
+function Client:StartItemTooltip(rowsOf)
     local function Extend(tooltip, data)
         if tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip then return end
         if issecretvalue and issecretvalue(data) then return end
         local itemId = Number(data.id)
         if not itemId or itemId <= 0 then return end
-        for _, text in ipairs(linesOf(itemId) or {}) do tooltip:AddLine(text, 1, 1, 1) end
+        for i, row in ipairs(rowsOf(itemId) or {}) do
+            if i == 1 then tooltip:AddLine(" ") end
+            local color = row.color
+            if row.title then
+                tooltip:AddLine(row.title, color[1], color[2], color[3])
+                pcall(Enlarge, tooltip, color)
+            else
+                tooltip:AddDoubleLine(row.left, row.right, GOLD[1], GOLD[2], GOLD[3], color[1], color[2], color[3])
+            end
+        end
     end
     local ok = pcall(function()
         TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(...) pcall(Extend, ...) end)

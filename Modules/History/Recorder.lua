@@ -244,7 +244,7 @@ local function Spend(made, units)
         total = { about = false, lacks = true }
     else
         local keeps = made.output and not recipe.odd
-        total = C.Craft(costs, made.output, keeps and units or nil, uses)
+        total = C.Craft(costs, made.output, keeps and units or nil, uses, made.time)
     end
     return { copper = total.copper, about = total.about, lacks = total.lacks, parts = parts }
 end

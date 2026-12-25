@@ -163,6 +163,25 @@ T.section("a cost not known, without a word on why", function()
     T.eq("in what is left too", C.Of(s, LEGGINGS).lacks, THREAD)
 end)
 
+T.section("when it was crafted", function()
+    local s = {}
+    local function Made(copper, at) C.Craft(s, HIDE, 1, { { copper = copper, about = false } }, at) end
+    Made(100)
+    T.eq("a craft without a time", C.Of(s, HIDE).last, nil)
+    Made(100, 5000)
+    T.check("one lot, the time of its last craft", #s[HIDE].lots == 1 and C.Of(s, HIDE).last == 5000)
+    Made(200, 6000)
+    T.eq("the newest of all that are left", C.Of(s, HIDE).last, 6000)
+    C.Leave(s, HIDE, 1)
+    T.eq("the oldest leave first", C.Of(s, HIDE).last, 6000)
+    Made(300)
+    T.eq("not known for the newest: none", C.Of(s, HIDE).last, nil)
+    for _, bad in ipairs({ "x", -1, 1 / 0 }) do
+        s = { [HIDE] = { bought = { n = 0, copper = 0 }, lots = { { n = 1, each = 5, about = false, at = bad } } } }
+        T.check("a damaged time: the lot stays, without it", C.Of(s, HIDE).low == 5 and C.Of(s, HIDE).last == nil)
+    end
+end)
+
 T.section("at most 200 lots", function()
     local s = {}
     for i = 1, 201 do C.Craft(s, HIDE, 1, { Paid(i) }) end

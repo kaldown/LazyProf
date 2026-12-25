@@ -49,38 +49,57 @@ local function Known(copper, about) return { { copper = copper, about = about or
 local function Has(text, line) return ("\n" .. text .. "\n"):find("\n" .. line .. "\n", 1, true) ~= nil end
 
 ---------------------------------------------------------------------------
+-- "left: right" of each row, the title alone.
+local function Rows(rows)
+    local out = {}
+    for i, row in ipairs(rows or {}) do out[i] = row.title or row.left .. ": " .. row.right end
+    return rows and table.concat(out, "\n") or nil
+end
+local LAST = NOW - 3 * DAY
+local DATED = "Last crafted: " .. os.date("%Y-%m-%d %H:%M", LAST)
+
 T.section("the tooltip", function()
     local function Lines(...)
         local state = {}
         for _, uses in ipairs({ ... }) do C.Craft(state, LEGGINGS, 1, uses) end
-        return Join(Report.Tooltip(C.Of(state, LEGGINGS), NameOf))
+        return Rows(Report.Tooltip(C.Of(state, LEGGINGS), NameOf))
     end
     T.eq("one cost", Lines(Known(290000)),
-        "LazyProf: crafted for 29g\nList at 30g 52s 64c or more to get that back (5% cut)")
+        "LazyProf\nCrafted for: 29g\nList for at least (5% cut): 30g 52s 64c")
     T.eq("an estimate", Lines(Known(290000, true)),
-        "LazyProf: crafted for about 29g\nList at 30g 52s 64c or more to get that back (5% cut)")
+        "LazyProf\nCrafted for: about 29g\nList for at least (5% cut): 30g 52s 64c")
     T.eq("two costs: the dearer one is what it lists at", Lines(Known(291200), Known(284000)),
-        "LazyProf: crafted for 28g 40s to 29g 12s\nList at 30g 65s 27c or more to get that back (5% cut)")
+        "LazyProf\nCrafted for: 28g 40s to 29g 12s\nList for at least (5% cut): 30g 65s 27c")
     T.eq("two costs, one an estimate", Lines(Known(291200, true), Known(284000)),
-        "LazyProf: crafted for about 28g 40s to 29g 12s\nList at 30g 65s 27c or more to get that back (5% cut)")
+        "LazyProf\nCrafted for: about 28g 40s to 29g 12s\nList for at least (5% cut): 30g 65s 27c")
     T.eq("two costs that read the same are one", Lines(Known(1000.2), Known(1000.4)),
-        "LazyProf: crafted for 10s\nList at 10s 54c or more to get that back (5% cut)")
+        "LazyProf\nCrafted for: 10s\nList for at least (5% cut): 10s 54c")
     T.eq("a reagent without a price", Lines({ { about = false, lacks = THREAD } }),
-        "LazyProf: crafted, cost not known (no price for Rune Thread)")
+        "LazyProf\nCrafted for: not known (no price for Rune Thread)")
     T.eq("one lot of two: no figure", Lines(Known(290000), { { about = false, lacks = THREAD } }),
-        "LazyProf: crafted, cost not known (no price for Rune Thread)")
+        "LazyProf\nCrafted for: not known (no price for Rune Thread)")
     T.eq("not known which", Lines({ { about = false, lacks = true } }),
-        "LazyProf: crafted, cost not known (no price for a reagent)")
+        "LazyProf\nCrafted for: not known (no price for a reagent)")
     T.eq("a name that is not there yet", Lines({ { about = false, lacks = 99 } }),
-        "LazyProf: crafted, cost not known (no price for a reagent)")
-    T.eq("it cost nothing: no price to list at", Lines(Known(0)), "LazyProf: crafted for 0c")
+        "LazyProf\nCrafted for: not known (no price for a reagent)")
+    T.eq("it cost nothing: no price to list at", Lines(Known(0)), "LazyProf\nCrafted for: 0c")
     T.eq("under half a copper is not nothing", Lines(Known(0.3)),
-        "LazyProf: crafted for 1c\nList at 1c or more to get that back (5% cut)")
+        "LazyProf\nCrafted for: 1c\nList for at least (5% cut): 1c")
     T.eq("nor beside a dearer one", Lines(Known(0.3, true), Known(500)),
-        "LazyProf: crafted for about 1c to 5s\nList at 5s 27c or more to get that back (5% cut)")
+        "LazyProf\nCrafted for: about 1c to 5s\nList for at least (5% cut): 5s 27c")
     T.eq("no lot", Report.Tooltip(nil, NameOf), nil)
     T.eq("one that cannot be put up: its cost alone",
-        Join(Report.Tooltip({ n = 1, low = 290000, high = 290000, about = false }, NameOf, true)), "LazyProf: crafted for 29g")
+        Rows(Report.Tooltip({ n = 1, low = 290000, high = 290000, about = false }, NameOf, true)), "LazyProf\nCrafted for: 29g")
+    local state = {}
+    C.Craft(state, LEGGINGS, 1, Known(290000), LAST)
+    T.eq("the day of the last craft", Rows(Report.Tooltip(C.Of(state, LEGGINGS), NameOf)),
+        "LazyProf\nCrafted for: 29g\nList for at least (5% cut): 30g 52s 64c\n" .. DATED)
+    C.Craft(state, LEGGINGS, 1, { { about = false, lacks = THREAD } }, LAST)
+    T.eq("also without a cost", Rows(Report.Tooltip(C.Of(state, LEGGINGS), NameOf)),
+        "LazyProf\nCrafted for: not known (no price for Rune Thread)\n" .. DATED)
+
+    local rows = Report.Tooltip({ n = 1, low = 5, high = 5, about = false, last = LAST }, NameOf)
+    T.check("the price to list at stands out", rows[3].color ~= rows[2].color and rows[3].color ~= rows[4].color)
 
     -- A sale at the price shown gives the cost back, a copper less does not.
     local bad
@@ -278,13 +297,17 @@ T.section("the tooltip of the game", function()
     addon:StartItemTooltip()
     local costs = addon.History:Costs()
     addon.HistoryCosts.Craft(costs, LEGGINGS, 1, Known(290000))
-    T.eq("the lines of the item", Join(env.linesOf(LEGGINGS)),
-        "LazyProf: crafted for 29g\nList at 30g 52s 64c or more to get that back (5% cut)")
+    T.eq("the rows of the item", Rows(env.linesOf(LEGGINGS)),
+        "LazyProf\nCrafted for: 29g\nList for at least (5% cut): 30g 52s 64c")
+    addon.Widgets = { Coins = function(text) return (text:gsub("g", " gold")) end }
+    T.eq("amounts with coins, the words as they are", Rows(env.linesOf(LEGGINGS)),
+        "LazyProf\nCrafted for: 29 gold\nList for at least (5% cut): 30 gold 52s 64c")
+    addon.Widgets = nil
     T.eq("none for another", env.linesOf(HIDE), nil)
     env.facts = { [LEGGINGS] = { sell = 1, bind = 2 } }
-    T.eq("bound when worn: it can be listed", #env.linesOf(LEGGINGS), 2)
+    T.eq("bound when worn: it can be listed", #env.linesOf(LEGGINGS), 3)
     env.facts = { [LEGGINGS] = { sell = 1, bind = 1 } }
-    T.eq("bound when picked up: no price to list at", Join(env.linesOf(LEGGINGS)), "LazyProf: crafted for 29g")
+    T.eq("bound when picked up: no price to list at", Rows(env.linesOf(LEGGINGS)), "LazyProf\nCrafted for: 29g")
     env.facts = nil
     -- Hovers come often: the records are not gone through.
     addon.History.Records = function() error("the records were read") end

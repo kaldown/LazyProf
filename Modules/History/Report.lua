@@ -4,7 +4,8 @@
 -- recorded and one figure, the lowest price that gives a cost back; it warns of nothing
 -- and judges nothing. (Shown by Core/Init.lua: StartItemTooltip, RunSalesDiagnostic.)
 --
---   Report.Tooltip(facts, nameOf, bound) -> { line, ... } | nil
+--   Report.Tooltip(facts, nameOf, bound) -> { { title, color }, { left, right, color }, ... } | nil
+--       the title and the rows under it; color = { r, g, b } of the title or of `right`
 --       facts   HistoryCosts.Of's answer, nil without a crafted unit left (no line then)
 --       nameOf(itemId) -> name | nil
 --       bound   the item cannot be put up at auction (it binds when picked up): its cost
@@ -74,29 +75,44 @@ local function NoPrice(lacks, nameOf)
     return "no price for " .. (Num(lacks) and Str(nameOf(lacks)) or "a reagent")
 end
 
--- "crafted for 28g 40s to 29g 12s", or why that is not known.
-local function CraftedFor(facts, nameOf)
-    if not facts.high then return nil, "cost not known (" .. NoPrice(facts.lacks, nameOf) .. ")" end
+-- "28g 40s to 29g 12s"; nil when the cost is not known.
+local function Cost(facts)
+    if not facts.high then return nil end
     -- (A part of a copper is not nothing.)
     local function Each(copper) return Money(copper > 0 and math.max(copper, 1) or 0) end
     local low, high = Each(facts.low), Each(facts.high)
-    return "crafted for " .. (facts.about and "about " or "") .. (low == high and high or low .. " to " .. high)
+    return (facts.about and "about " or "") .. (low == high and high or low .. " to " .. high)
+end
+
+-- "crafted for 28g 40s to 29g 12s", or why that is not known.
+local function CraftedFor(facts, nameOf)
+    local cost = Cost(facts)
+    if not cost then return nil, "cost not known (" .. NoPrice(facts.lacks, nameOf) .. ")" end
+    return "crafted for " .. cost
 end
 
 ---------------------------------------------------------------------------
 -- The tooltip
 ---------------------------------------------------------------------------
+local BLUE, WHITE, GREEN, GREY = { 0.45, 0.75, 1 }, { 1, 1, 1 }, { 0.4, 1, 0.4 }, { 0.7, 0.7, 0.7 }
+
 function Report.Tooltip(facts, nameOf, bound)
     if not facts then return nil end
-    local cost, unknown = CraftedFor(facts, nameOf)
-    if not cost then return { "LazyProf: crafted, " .. unknown } end
-    local lines = { "LazyProf: " .. cost }
-    local price = LazyProf.HistoryCosts.LowestPrice(facts.high)
-    if price > 0 and not bound then
-        lines[2] = "List at " .. Money(price) .. " or more to get that back ("
-            .. LazyProf.ProfitView.CutPercent() .. "% cut)"
+    local rows = { { title = "LazyProf", color = BLUE } }
+    local function Row(left, right, color) rows[#rows + 1] = { left = left, right = right, color = color } end
+    local cost = Cost(facts)
+    if cost then
+        Row("Crafted for", cost, WHITE)
+        local price = LazyProf.HistoryCosts.LowestPrice(facts.high)
+        if price > 0 and not bound then
+            Row("List for at least (" .. LazyProf.ProfitView.CutPercent() .. "% cut)", Money(price), GREEN)
+        end
+    else
+        Row("Crafted for", "not known (" .. NoPrice(facts.lacks, nameOf) .. ")", GREY)
     end
-    return lines
+    local last = Time(facts.last)
+    if last then Row("Last crafted", date("%Y-%m-%d %H:%M", last), GREY) end
+    return rows
 end
 
 ---------------------------------------------------------------------------

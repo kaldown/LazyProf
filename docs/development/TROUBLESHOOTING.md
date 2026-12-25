@@ -391,10 +391,11 @@ counted twice.
 
 | Text | Meaning |
 |------|---------|
-| `LazyProf: crafted for 29g` | What the materials of one item cost you: what you paid at the auction house, as far as it is recorded, and a vendor's price for a vendor's goods. `28g 40s to 29g 12s`: the items you have left cost differently. |
-| `crafted for about ..` | For some materials nothing is recorded (gathered, or bought before LazyProf recorded): they count at their price at the time of the craft. |
-| `List at 30g 52s 64c or more to get that back (5% cut)` | The lowest price for one item that gives the cost of the dearest one back after the auction house's cut, rounded up to the copper. The deposit is not in it: it comes back with a sale. An item that binds when picked up has no such line: it cannot be listed. |
-| `crafted, cost not known (no price for Rune Thread)` | For at least one of the items left, a material had neither a recorded nor a known price. No price to list at is given then. |
+| `Crafted for: 29g` | What the materials of one item cost you: what you paid at the auction house, as far as it is recorded, and a vendor's price for a vendor's goods. `28g 40s to 29g 12s`: the items you have left cost differently. |
+| `Crafted for: about ..` | For some materials nothing is recorded (gathered, or bought before LazyProf recorded): they count at their price at the time of the craft. |
+| `List for at least (5% cut): 30g 52s 64c` | The lowest price for one item that gives the cost of the dearest one back after the auction house's cut, rounded up to the copper. The deposit is not in it: it comes back with a sale. An item that binds when picked up has no such line: it cannot be listed. |
+| `Crafted for: not known (no price for Rune Thread)` | For at least one of the items left, a material had neither a recorded nor a known price. No price to list at is given then. |
+| `Last crafted: 2026-12-25 18:20` | When you crafted the newest of the items left. Missing when it was crafted before LazyProf kept the time. |
 
 **Known limits**
 
