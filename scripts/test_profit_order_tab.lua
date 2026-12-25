@@ -453,6 +453,73 @@ T.section("the numbers", function()
     T.eq("one judgement, for the bags", env.judges, judges + 1)
 end)
 
+local function count(env, id, crafts)
+    for _ = 1, crafts do env.addon.ProfitOrder:CountCraft(id) end
+    env.window:Refresh()
+end
+local function said(env, text)
+    for _, row in ipairs(env.window.list.rows) do if row.desc.text == text then return true end end
+    return false
+end
+local FINISHED = "Everything in this order is made."
+
+T.section("crafts counted", function()
+    local env = load()
+    both(env)
+    local judges = env.judges
+    count(env, LEGGINGS, 12)
+    local row = pickRow(env, "Wild Leather Leggings")
+    T.check("the line", row.made.shown and row.made.text == "12 of 50 made")
+    T.eq("the box: what is left", row.stepper.box.text, "38")
+    T.eq("the total follows", total(env, "Thick Leather").desc.cols[3], "buy " .. 38 * 16 + 20 * 12 - 100)
+    T.check("the other has none", not pickRow(env, "Wild Leather Vest").made.shown)
+    env.ui.fire(row, "OnClick", "LeftButton")
+    row = pickRow(env, "Wild Leather Leggings")
+    T.check("folded: still there", row.desc.toggle == "closed" and row.made.shown)
+    T.eq("nothing judged for it", env.judges, judges)
+
+    -- a number half typed for the vest while leggings are crafted
+    local box = pickRow(env, "Wild Leather Vest").stepper.box
+    keys(box, "13")
+    count(env, LEGGINGS, 1)
+    box = pickRow(env, "Wild Leather Vest").stepper.box
+    T.check("typing goes on", box:HasFocus() and box.text == "13")
+    box:type("5")
+    T.eq("into the vest", saved(env), LEGGINGS .. " x37; " .. VEST .. " x135")
+    count(env, LEGGINGS, 37)   -- (its row above has no box from now on)
+    box = pickRow(env, "Wild Leather Vest").stepper.box
+    T.check("also when the other is finished", box:HasFocus() and box.text == "135")
+end)
+
+T.section("an order that opens finished", function()
+    local first = load()
+    both(first)
+    for _ = 1, 50 do first.addon.ProfitOrder:CountCraft(LEGGINGS) end
+    for _ = 1, 20 do first.addon.ProfitOrder:CountCraft(VEST) end
+    local kept = first.addon.ProfitOrder:Get("tailoring")
+    local env = load({ setup = function(e) e.addon.CharStore:Profession("tailoring").profitOrder = kept end })
+    tab(env, SHOPPING)      -- (rows that never had a box)
+    env.window:Refresh()
+    T.check("drawn and drawn again", said(env, FINISHED) and pickRow(env, "Wild Leather Vest") ~= nil)
+    env.requirement = "noAddon"
+    env.addon.Profit:Invalidate()
+    env.window:Refresh()
+    T.eq("no word on why there are no figures", W.plain(env.window.list.rows[1].desc.text), FINISHED)
+end)
+
+T.section("below the cap the switch stays with a finished order", function()
+    local env = load({ below = true })
+    both(env)
+    count(env, LEGGINGS, 50)
+    T.eq("one left", label(env) .. " " .. tostring(switch(env)), "Shopping (1) order")
+    count(env, VEST, 20)
+    T.eq("none left", label(env) .. " " .. tostring(switch(env)), "Shopping order")
+    click(env, "leveling")
+    T.eq("Leveling", switch(env), "leveling")
+    click(env, "order")
+    T.check("and back", said(env, FINISHED))
+end)
+
 T.section("a half-typed number ends with its recipe", function()
     local env = load()
     both(env)
@@ -1082,7 +1149,7 @@ local function CheckLayout(name, env)
     local window, bad = env.window, {}
     local frame = window.frame
     local parts = { { "list box", window.listBox } }
-    for i, box in ipairs(window.orderHead.sums.boxes) do
+    for i, box in ipairs(boxes(env) ~= "hidden" and window.orderHead.sums.boxes or {}) do
         parts[#parts + 1] = { "box " .. i, box.frame }
         if not Whole(box.amount) then bad[#bad + 1] = "sum cut: " .. box.amount.text end
         local inside = box.frame.width - 16
@@ -1285,6 +1352,39 @@ T.section("a recipe that loses money, in the window", function()
         T.check(name .. "folded: still there", row.desc.toggle == "closed" and row.loss.shown)
         env.ui.fire(row.lossHover, "OnClick", "LeftButton")
         T.eq(name .. "a click on the line opens it again", pickRow(env, "Wild Leather Leggings").desc.toggle, "open")
+    end
+end)
+
+T.section("a finished recipe in the window", function()
+    for _, width in ipairs({ 460, 560 }) do
+        local env = load()
+        local window, name = env.window, width .. " wide: "
+        window.frame:SetSize(width, 660)
+        both(env)
+        count(env, LEGGINGS, 50)
+        T.eq(name .. "the label counts what is left", label(env), "Shopping (1)")
+        local row = pickRow(env, "Wild Leather Leggings")
+        T.check(name .. "what it says, in green", row.made.shown and row.made.text == "All 50 made"
+            and row.made.color[2] > row.made.color[1])
+        T.check(name .. "no chevron, no box", not (row.chevron and row.chevron.shown) and not (row.stepper and row.stepper.shown))
+        T.eq(name .. "no materials", material(env, LEGGINGS, "Thick Leather"), nil)
+        T.check(name .. "the vest's stay", material(env, VEST, "Thick Leather") ~= nil and boxes(env) ~= "hidden")
+        T.check(name .. "the total is for one", said(env, "Materials in total|cffb3b3b3  for 1 item|r"))
+        CheckLayout(name .. "nothing overlaps", env)
+        env.ui.fire(row, "OnClick", "LeftButton")
+        T.check(name .. "a click folds nothing", next(window.orderFolds or {}) == nil)
+
+        count(env, VEST, 20)
+        T.eq(name .. "all made: a plain label", label(env), "Shopping")
+        T.eq(name .. "no sums", boxes(env), "hidden")
+        T.check(name .. "the line instead", said(env, FINISHED))
+        T.eq(name .. "no total", TotalNames(env), "")
+        CheckLayout(name .. "all made: nothing overlaps", env)
+        env.ui.fire(pickRow(env, "Wild Leather Leggings").action, "OnClick")
+        T.eq(name .. "Remove", saved(env), VEST .. " x0")
+        T.check(name .. "the other stays, with the line", pickRow(env, "Wild Leather Vest") ~= nil and said(env, FINISHED))
+        env.ui.fire(pickRow(env, "Wild Leather Vest").action, "OnClick")
+        T.eq(name .. "the last one removed", leveling(env), EMPTY)
     end
 end)
 

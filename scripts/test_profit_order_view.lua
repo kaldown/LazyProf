@@ -443,6 +443,162 @@ T.section("one removed, none left", function()
     T.eq("empty: nothing at a merchant", #OV.MerchantRows(order, { priceOf = error }), 0)
 end)
 
+-- Crafts counted ---------------------------------------------------------------------------
+
+-- 50 leggings and 20 vests of which some are made: { left, made } of each.
+local function Counted(leggings, vests)
+    local order = Both()
+    for i, counts in ipairs({ leggings, vests or { 20, 0 } }) do
+        order.picks[i].n, order.picks[i].made = counts[1], counts[2]
+    end
+    return order
+end
+-- The same order without the i-th recipe.
+local function Without(order, i)
+    table.remove(order.picks, i)
+    return order
+end
+-- A value as text, to hold two of them against each other: functions by their kind alone.
+local function Dump(value)
+    if type(value) == "function" then return "function" end
+    if type(value) ~= "table" then return type(value) .. ":" .. tostring(value) end
+    local out = {}
+    for key, entry in pairs(value) do out[#out + 1] = tostring(key) .. "=" .. Dump(entry) end
+    table.sort(out)
+    return "{" .. table.concat(out, ",") .. "}"
+end
+
+T.section("nothing counted: as without the count", function()
+    local data = Drawn(Counted({ 50, 0 }))
+    T.eq("every field", Dump(data), Dump(Drawn(Both())))
+    T.check("no line on what is made", data.picks[1].made == nil and data.finished == nil)
+end)
+
+T.section("some of it made: what is left", function()
+    local data, left = Drawn(Counted({ 38, 12 })), Drawn(Counted({ 38, 0 }))
+    T.eq("the line", Dump(data.picks[1].made), Dump({ text = "12 of 50 made" }))
+    T.eq("none on the other", data.picks[2].made, nil)
+    data.picks[1].made = nil
+    T.eq("all else is that of an order for what is left", Dump(data), Dump(left))
+    T.check("fixture: not that of 50", BoxText(data.cost) ~= BoxText(Drawn(Both()).cost))
+    T.eq("its number", data.picks[1].stepper.value, 38)
+end)
+
+T.section("one recipe finished", function()
+    local data, clicks = Drawn(Counted({ 0, 50 }))
+    local alone = Drawn(Without(Both(), 1))
+    T.eq("the sums are the vests'", Dump(data.cost), Dump(alone.cost))
+    T.eq("so is the total", Dump(data.total), Dump(alone.total))
+    T.eq("and the number for the tab", data.count, 1)
+    T.eq("the vest's row and materials", Dump({ data.picks[2], data.materials[2] }), Dump({ alone.picks[1], alone.materials[1] }))
+    T.eq("no materials of its own", data.materials[1], nil)
+    local row = data.picks[1]
+    row.action.onClick()
+    T.eq("Remove", row.action.text .. " " .. table.concat(clicks, "; "), "Remove remove 10572")
+    row.action = nil
+    T.eq("its row: no more than this", Dump(row), Dump({ kind = "picked", recipeId = LEGGINGS, itemId = 8212,
+        text = "Wild Leather Leggings", color = { 1, 0.82, 0 }, icon = "icon8212", made = { text = "All 50 made", done = true } }))
+    T.eq("finished as the second", Dump(Drawn(Counted({ 50, 0 }, { 0, 20 })).total), Dump(Drawn(Without(Both(), 2)).total))
+end)
+
+T.section("a finished recipe takes and asks for nothing", function()
+    local world = { recipes = { World.recipe(1, 90, 1, { { 51, 1 }, { 60, 2 } }), World.recipe(2, 91, 1, { { 51, 1 }, { 60, 1 } }) },
+        judge = { 1, 2 }, stock = { [60] = 3 }, prices = { [51] = World.market(1000) },
+        facts = { [90] = { sell = 5000, bind = 0 }, [91] = { sell = 5000, bind = 0 }, [60] = { sell = 40, bind = 1 } },
+        names = { [51] = "Hide", [60] = "Soul" } }
+    local _, rows = World.state(world)
+    local order = OrderOf(rows, {}, { 1, 0, "auction" }, { 2, 3 })
+    order.picks[1].made = 9
+    local data = Drawn(order, world)
+    T.eq("the other has all of the stock", data.picks[2].sub, nil)
+    T.eq("one short: its own limit", Drawn(OrderOf(rows, {}, { 2, 4 }), world).picks[1].sub, "only 3 crafts: Soul cannot be bought")
+    order.picks[2].n = 4
+    T.eq("... the same beside a finished one", Drawn(order, world).picks[2].sub, "only 3 crafts: Soul cannot be bought")
+    T.eq("how it was sold does not count", data.cost.boxes[1].caption, "Vendor pays")
+
+    -- both lose at a leather price of 8s: the finished one is not among them
+    local dear = { prices = { [4304] = World.market(800) } }
+    local function Losing(what)
+        for _, note in ipairs(Drawn(what, dear).cost.boxes[3].notes) do
+            if note.label:find("lose", 1, true) then return Bare(note.label) end
+        end
+        return "none"
+    end
+    T.eq("fixture: both lose", Losing(Both()), "2 recipes lose")
+    T.eq("a finished one loses nothing", Losing(Counted({ 0, 50 })), Losing(Without(Both(), 1)))
+end)
+
+T.section("all of it made", function()
+    local data = Drawn(Counted({ 0, 50 }, { 0, 21 }))
+    T.eq("none left", data.count, 0)
+    T.eq("the line", data.finished, "Everything in this order is made.")
+    T.check("no sums, no total, not empty", data.cost == nil and data.total == nil and data.empty == nil)
+    T.eq("the rows stay", #data.picks .. " " .. data.picks[2].made.text, "2 All 21 made")
+    T.eq("no materials", next(data.materials), nil)
+    for _, state in ipairs({ { kind = "noBook", profKey = "leatherworking" }, { kind = "error", message = "boom" } }) do
+        T.eq(state.kind .. ": the same", Drawn(Counted({ 0, 50 }, { 0, 20 }), nil, nil, state).finished, data.finished)
+    end
+end)
+
+T.section("at the merchant with a finished recipe", function()
+    local function Rows(order, prices)
+        local _, _, ctx = Drawn(order, { prices = prices })
+        return Dump(OV.MerchantRows(order, ctx))
+    end
+    local salt = { [8150] = World.fixed(279), [8153] = World.fixed(38) }
+    T.eq("only the other's", Rows(Counted({ 0, 50 }), salt), Rows(Without(Both(), 1), salt))
+    -- (the vest's max price for the vine is the lower one: it no longer holds once the vests are made)
+    local dear = { [8153] = World.fixed(39) }
+    T.eq("fixture: too dear for the vest", Rows(Both(), dear), "{}")
+    T.eq("a finished one's max price is gone", Rows(Counted({ 50, 0 }, { 0, 20 }), dear), Rows(Without(Both(), 2), dear))
+    T.check("... and it is bought", Rows(Counted({ 50, 0 }, { 0, 20 }), dear) ~= "{}")
+    T.eq("all made: nothing", Rows(Counted({ 0, 50 }, { 0, 20 }), salt), "{}")
+end)
+
+T.section("crafting it down", function()
+    local owner = { ProfitEngine = LazyProf.ProfitEngine, ProfitPlan = P, Client = { Now = function() return 1 end } }
+    owner.Utils = { DeepCopy = function(value)
+        local function Copy(v)
+            if type(v) ~= "table" then return v end
+            local out = {}
+            for key, entry in pairs(v) do out[key] = Copy(entry) end
+            return out
+        end
+        return Copy(value)
+    end }
+    local record = {}
+    owner.CharStore = { Profession = function() return record end, Get = function() return { professions = { lw = record } } end }
+    assert(loadfile("Modules/Profit/Order.lua"))("LazyProf", owner)
+    local O = owner.ProfitOrder
+    local pick = Without(Both(), 2).picks[1]
+    T.check("fixture: added", O:Add("lw", pick, { [HIDE] = "make" }))
+
+    local ONE = { [4304] = 16, [8153] = 2, [8171] = 2, [8150] = 2 }   -- one craft, its hides made
+    local stock = { [4304] = 163, [8150] = 18 }
+    local function ToBuy()
+        local units = 0
+        for _, row in ipairs((Drawn(O:Get("lw"), { stock = stock }).total or { rows = {} }).rows) do units = units + row.toBuy end
+        return units
+    end
+    local before, rose = ToBuy(), 0
+    T.eq("at first", before, 50 * 22 - 163 - 18)
+    for craft = 1, 50 do
+        for itemId, n in pairs(ONE) do   -- what is not there is bought first
+            stock[itemId] = math.max(stock[itemId] or 0, n)
+        end
+        local bought = ToBuy()
+        for itemId, n in pairs(ONE) do stock[itemId] = stock[itemId] - n end
+        O:CountCraft(LEGGINGS)
+        local now = ToBuy()
+        if bought > before or now ~= bought then rose = rose + 1 end
+        before = now
+        if craft == 12 then T.eq("after twelve", Drawn(O:Get("lw")).picks[1].made.text, "12 of 50 made") end
+    end
+    T.eq("what is to buy never rises, and a craft does not change it", rose, 0)
+    T.eq("nothing at the end", before, 0)
+    T.eq("all made", Drawn(O:Get("lw")).picks[1].made.text, "All 50 made")
+end)
+
 T.section("a new scan", function()
     local order = Both()
     local data = Drawn(order, { prices = { [4304] = World.market(540) } })

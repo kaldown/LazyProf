@@ -838,6 +838,73 @@ T.section("the shopping order", function()
     T.eq("added: one redraw", redraws, 1)
 end)
 
+T.section("a recipe of the order that is finished", function()
+    local env = load()
+    env.prices = { [8172] = Today(990) }
+    env.addon.Profit:Invalidate()
+    local window, panel, O = env.window, env.window.profitPanel, env.addon.ProfitOrder
+    window:Render()
+    local function craft(n)
+        for _ = 1, n do O:CountCraft(LEGGINGS) end
+        window:Refresh()
+    end
+    typeNumber(env, "50")
+    press(env)
+    O:SetWay("tailoring", LEGGINGS, 8172, "buy")
+    craft(12)
+    T.eq("the number follows what is left", panel.stepper.box.text .. " " .. button(window), "38 In Shopping (off)")
+    T.eq("so does the list", recipeRow(window, "Wild Leather Leggings").desc.suffix, "x38")
+
+    local box = typeNumber(env, "10")
+    craft(1)
+    T.check("typed while he crafts: it stays", box:HasFocus() and box.text == "10" and button(window) == "Set to 10", button(window))
+    typeNumber(env, "50")
+    box:ClearFocus()
+    craft(1)
+    T.eq("not typing any more: it follows again", box.text .. " " .. button(window), "36 In Shopping (off)")
+
+    craft(36)
+    T.eq("finished: the number typed last", box.text .. " " .. button(window), "50 Set to 50")
+    T.eq("no number in the list", recipeRow(window, "Wild Leather Leggings").desc.suffix, nil)
+    T.eq("the order's way", reagent(window, "Cured Thick Hide").desc.switch.way, "buy")
+    env.ui.fire(reagent(window, "Cured Thick Hide").switch.make, "OnClick", "LeftButton")
+    T.eq("a switch is the order's", order(env).picks[1].ways[8172] .. " " .. tostring(window.profitUi.ways[LEGGINGS]), "make nil")
+    env.addon.db.profile.profit.minLeave = 500000
+    window:Render()
+    T.check("shown though Min profit hides it", panel.data and panel.data.id == LEGGINGS)
+    env.addon.db.profile.profit.minLeave = 1000
+    window:Render()
+    choose(env, "Wild Leather Vest")
+    choose(env, "Wild Leather Leggings")
+    T.eq("chosen again: the same", button(window), "Set to 50")
+    typeNumber(env, "10")
+    press(env)
+    local pick = order(env).picks[1]
+    T.eq("put back as left", pick.n .. " left, " .. pick.made .. " made, " .. button(window), "10 left, 50 made, In Shopping (off)")
+
+    -- nothing typed this session
+    craft(10)
+    window.profitUi.last = nil
+    choose(env, "Wild Leather Vest")
+    choose(env, "Wild Leather Leggings")
+    T.eq("no number typed: one", button(window), "Set to 1")
+end)
+
+T.section("a finished recipe sets no max price for another", function()
+    local env = load()
+    local window = env.window
+    local function max() return plain(reagent(window, "Thick Leather").desc.cols[4]) end
+    local alone = max()
+    choose(env, "Wild Leather Vest")
+    press(env)
+    choose(env, "Wild Leather Leggings")
+    T.check("fixture: the vest lowers it", max() ~= alone, max())
+    env.addon.ProfitOrder:CountCraft(VEST)
+    window:Refresh()
+    T.eq("fixture: finished", env.addon.ProfitOrder:Left("tailoring"), 0)
+    T.eq("as without it", max(), alone)
+end)
+
 T.section("make or buy", function()
     local env = load()
     env.prices = { [8172] = Today(990) }

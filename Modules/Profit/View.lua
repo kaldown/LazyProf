@@ -168,7 +168,8 @@
 --                  tooltip = lines | nil }; "update": sold the way this tab sells from now
 --                  on (new max prices alone are taken in the order: ProfitOrderView),
 --       plan = the plan of now, to add or update with, ways = the ways shown, to add with }
---       A recipe in the order shows the order's plan and ways. One whose saved plan no
+--       A recipe in the order shows the order's plan and ways, also a finished one (its
+--       button puts n back as what is left). One whose saved plan no
 --       longer fits the game's recipes is shown as if it were not there.
 local ADDON_NAME, LazyProf = ...
 
@@ -827,7 +828,9 @@ function V.List(state, prefs, ui)
         mode = mode, minLeave = Z, recipeOf = V.RecipeReader(state) }
     local learnUi = LearnUi(state, ui)
     local ordered = {}
-    for _, pick in ipairs(ui.order and ui.order.picks or {}) do ordered[pick.id] = pick.n end
+    for _, pick in ipairs(ui.order and ui.order.picks or {}) do
+        if pick.n > 0 then ordered[pick.id] = pick.n end   -- (0: finished)
+    end
 
     local out, firstId = {}, nil
     local function Recipe(row)
@@ -1694,7 +1697,11 @@ function V.Panel(state, row, ui)
     local saved, others, recipeNames = nil, {}, { [id] = RecipeName(row.recipe) }
     for _, pick in ipairs(order.picks) do
         recipeNames[pick.id] = recipeNames[pick.id] or pick.name
-        if pick.id == id then saved = pick else others[#others + 1] = pick end
+        if pick.id == id then
+            saved = pick
+        elseif pick.n > 0 then   -- (a finished one asks for no max price)
+            others[#others + 1] = pick
+        end
     end
     local changed, unread = false, nil   -- unread: the saved plan could not be checked
     if saved then

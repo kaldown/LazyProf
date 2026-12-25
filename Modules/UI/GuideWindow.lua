@@ -64,7 +64,7 @@
 -- The Shopping tab shows one of two lists (ApplyOrder): the leveling path's,
 -- or the shopping order put together on the Profit tab. At the cap always the
 -- order; below it the one chosen (shoppingView) while the order has recipes.
--- The tab's label carries the number of recipes ordered.
+-- The tab's label carries the number of recipes with crafts left to do.
 -- The Other recipes panel beside the window (Modules/UI/OtherRecipes.lua)
 -- is told of every view drawn (it follows its run, or closes) and closes
 -- when the window closes or takes another profession's path.
@@ -540,7 +540,8 @@ function GuideWindow:ApplyOrder()
     self.orderShown, self.orderSwitchShown, self.orderCount = shown, switch, count
     local index = TabIndex("shopping")
     local label = self.TABS[index].label
-    if count > 0 then label = string.format("%s (%d)", label, count) end
+    local left = count > 0 and LazyProf.ProfitOrder:Left(key) or 0
+    if left > 0 then label = string.format("%s (%d)", label, left) end
     if label ~= (self.shoppingLabel or self.TABS[index].label) then
         self.tabs:SetLabel(index, label)
         self.shoppingLabel = label

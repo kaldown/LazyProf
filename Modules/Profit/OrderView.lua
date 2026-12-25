@@ -25,8 +25,12 @@
 --                 breakdown   "Have" does not say where the units are
 --                 scan        "no scan" stands over the prices, none is marked as older
 --               loading, recipeName: worked out here when absent.
---       data  = { count = number of recipes, empty = text } for an order without recipes, else
---         count
+--       data  = { count = 0, empty = text } for an order without recipes, else
+--         count         recipes with crafts left. Those alone are in the figures: a finished one
+--                       (n = 0) is in no sum, note or table, takes nothing from the stock and
+--                       sets no max price
+--         finished      a text, when every recipe is finished: then there is nothing below but
+--                       `picks`, and `materials` is empty
 --         cost          for CreateSumBoxes (V.Boxes). With a recipe added in auction mode the
 --                       first box reads "Sells for", in blue, with "unsold" under the profit.
 --                       "-" in all three when one recipe has no cost or no sale. Under the
@@ -35,7 +39,11 @@
 --                       them has no known gold cost; none when all their patterns are owned.
 --                       It is in no sum. Under the profit, with more than one recipe, what
 --                       those with a `loss` lose together: "1 recipe loses 30g 84s 80c".
---         picks         a `picked` row for each recipe: { recipeId, itemId, text, color (V.UNLEARNED
+--         picks         a `picked` row for each recipe, in the order's order. A finished one has
+--                       recipeId, itemId, text, color, icon, made = { text = "All 50 made",
+--                       done = true } and action alone. The others: { made = { text =
+--                       "12 of 50 made" } (of those made and left together) | nil before the first
+--                       craft was counted, recipeId, itemId, text, color (V.UNLEARNED
 --                       for a recipe he has not learned), icon, tag =
 --                       "Auction" | nil, info = "Each: cost 73s 50c, AH price 1g 44s", for one
 --                       item (added for a vendor: "vendor pays ..."; both when it was added at
@@ -59,15 +67,16 @@
 --                       of this recipe that changes, new and old), onClick } | nil: only where
 --                       pressing it changes something and the recipe leaves the Min profit of
 --                       now, sold the way it was added }
---         materials     of the i-th pick { titles, rows }: what it is made of, for one
---                       craft and for all of its crafts (V.MaterialTitles, V.Materials)
+--         materials     [i] = of the i-th pick { titles, rows }: what it is made of, for one
+--                       craft and for all that are left (V.MaterialTitles, V.Materials); nil
+--                       for a finished one
 --         total         { titles, titlesSorted, rows }: the one table of what the whole order
 --                       needs, has and leaves to do (V.TotalTitles, V.Totals)
 --         sum           P.Sum over the whole order
 --   OV.MerchantRows(order, ctx) -> { { itemId, name, toBuy }, ... }
 --       what the order still has to buy and a vendor's price counts for, in the order the
 --       recipes need it; not what costs more than its max price in the order, nor for a
---       recipe that is not known any more or changed since it was added. ctx =
+--       recipe that is finished, not known any more or changed since it was added. ctx =
 --       { priceOf, stock, nameOf, recipeOf }: no state, no judgement; without them as above
 --       (no recipeOf: nothing is known of the recipes, all count as saved).
 --
@@ -86,6 +95,7 @@ local GOLD = { 1, 0.82, 0 }
 local LOSS_TIP = "Materials you own count at their price too, not as free: "
     .. "together the materials cost more than this sells for."
 local EMPTY = "Nothing here yet. Add a recipe on the Profit tab."
+local FINISHED = "Everything in this order is made."
 local CHANGED = "recipe changed"
 local GREY = { 0.7, 0.7, 0.7 }
 
@@ -369,62 +379,88 @@ local function Filled(ctx, order, state, byId)
     }, { __index = ctx })
 end
 
+-- The recipes of an order with crafts left to do.
+local function WithCraftsLeft(order)
+    local left = {}
+    for _, pick in ipairs(order.picks) do
+        if pick.n > 0 then left[#left + 1] = pick end
+    end
+    return left
+end
+
+-- What was counted of a recipe, in words; nil before its first craft.
+local function MadeText(pick)
+    local made = pick.made or 0
+    if pick.n == 0 then return { text = "All " .. made .. " made", done = true } end
+    return made > 0 and { text = made .. " of " .. made + pick.n .. " made" } or nil
+end
+
 function OV.Build(order, state, ctx)
-    local count = #order.picks
-    if count == 0 then return { count = 0, empty = EMPTY } end
+    if #order.picks == 0 then return { count = 0, empty = EMPTY } end
 
     local P, V = LazyProf.ProfitPlan, LazyProf.ProfitView
     local byId = RowsById(state)
     ctx = Filled(ctx, order, state, byId)
 
+    -- (summed, noSale, before, toLearn and all of `sum` go by the place in `left`.)
+    local left = WithCraftsLeft(order)
+    local count = #left
     local summed, noSale, crafts, auction = {}, {}, 0, false
-    for i, pick in ipairs(order.picks) do
+    for i, pick in ipairs(left) do
         summed[i] = { plan = pick.plan, n = pick.n, ways = P.WaysOf(pick, order.ways) }
         summed[i].sale, noSale[i] = SaleOf(pick, byId[pick.id], state, ctx)
         crafts, auction = crafts + pick.n, auction or pick.mode == "auction"
     end
     local sum = P.Sum(summed, nil, ctx.stock, ctx.priceOf)
 
-    local picks, before, toLearn = {}, {}, {}
+    local before, toLearn = {}, {}
     local losing = { count = 0, copper = 0 }
-    for i, pick in ipairs(order.picks) do
-        local ways = summed[i].ways
-        local id, output = pick.id, type(pick.plan.out) == "number" and pick.plan.out or nil
+    -- What the row of the i-th recipe with crafts left says besides its name.
+    local function Fill(row, i)
+        local pick, ways, id = left[i], summed[i].ways, row.recipeId
         toLearn[i] = ToLearn(i, pick, ways, sum.crafts, ctx.recipeOf)
-        local first = toLearn[i][1]
-        picks[i] = {
-            kind = "picked", recipeId = id, itemId = output, text = ctx.recipeName(id),
-            color = first and first.id == id and V.UNLEARNED or GOLD,
-            icon = output and ctx.icon and ctx.icon(output) or nil,
-            tag = pick.mode == "auction" and "Auction" or nil,
-            info = EachText(pick, byId[id], summed[i].sale, ways, ctx),
-            learn = LearnTexts(pick, toLearn[i], ctx),
-            sub = Trouble(pick, noSale[i], before, sum, ways, ctx),
-            stepper = { value = pick.n, step = P.Batch(pick.plan, ways),
-                onChange = function(n) if ctx.onCount then ctx.onCount(id, n) end end },
-            action = { text = "Remove", onClick = function() if ctx.onRemove then ctx.onRemove(id) end end },
-        }
+        row.tag = pick.mode == "auction" and "Auction" or nil
+        row.info = EachText(pick, byId[id], summed[i].sale, ways, ctx)
+        row.learn = LearnTexts(pick, toLearn[i], ctx)
+        row.sub = Trouble(pick, noSale[i], before, sum, ways, ctx)
+        row.stepper = { value = pick.n, step = P.Batch(pick.plan, ways),
+            onChange = function(n) if ctx.onCount then ctx.onCount(id, n) end end }
         local changed = noSale[i] == CHANGED
         if summed[i].sale or changed then
             local why
-            picks[i].update, why = UpdateOf(pick, byId[id], changed, ways, state, ctx)
-            if changed then picks[i].sub = ChangedText(picks[i].update, why, pick, byId[id], ctx) end
+            row.update, why = UpdateOf(pick, byId[id], changed, ways, state, ctx)
+            if changed then row.sub = ChangedText(row.update, why, pick, byId[id], ctx) end
         end
         -- (Where something is wrong the orange line says so, and no figure is sure.)
-        if summed[i].sale and not picks[i].sub then
+        if summed[i].sale and not row.sub then
             local loss, lost = LossOf(pick, summed[i].sale, ways, ctx)
             if loss then
-                picks[i].loss = loss
+                row.loss = loss
                 losing.count, losing.copper = losing.count + 1, losing.copper + lost
             end
         end
         before[i] = summed[i]
     end
 
-    local materials = {}
-    for i, pick in ipairs(summed) do
-        materials[i] = { titles = V.MaterialTitles(pick.n), rows = V.Materials(pick, nil, ctx) }
+    local picks, materials, i = {}, {}, 0
+    for place, pick in ipairs(order.picks) do
+        local id, output = pick.id, type(pick.plan.out) == "number" and pick.plan.out or nil
+        local recipe = ctx.recipeOf and ctx.recipeOf(id)
+        picks[place] = {
+            kind = "picked", recipeId = id, itemId = output, text = ctx.recipeName(id),
+            color = recipe and recipe.toLearn and V.UNLEARNED or GOLD,
+            icon = output and ctx.icon and ctx.icon(output) or nil,
+            made = MadeText(pick),
+            action = { text = "Remove", onClick = function() if ctx.onRemove then ctx.onRemove(id) end end },
+        }
+        if pick.n > 0 then
+            i = i + 1
+            Fill(picks[place], i)
+            materials[place] = { titles = V.MaterialTitles(pick.n), rows = V.Materials(summed[i], nil, ctx) }
+        end
     end
+    if count == 0 then return { count = 0, finished = FINISHED, picks = picks, materials = materials } end
+
     local totalTitles, totalSorted = V.TotalTitles(ctx.scan)
     return {
         materials = materials,
@@ -447,12 +483,12 @@ end
 
 function OV.MerchantRows(order, ctx)
     local P, out, nameOf = LazyProf.ProfitPlan, {}, NameReader(ctx)
-    local picks = {}   -- (each with its own ways)
-    for _, pick in ipairs(order.picks) do
+    local left, picks = WithCraftsLeft(order), {}   -- (each with its own ways)
+    for _, pick in ipairs(left) do
         if StillMade(pick, ctx.recipeOf) then picks[#picks + 1] = pick end
     end
-    -- (The max prices are those the table shows: of all recipes.)
-    local walk, maxes = P.Walk(picks, order.ways, ctx.stock), P.Maxes(order.picks, order.ways)
+    -- (The max prices are those the table shows: of all recipes with crafts left.)
+    local walk, maxes = P.Walk(picks, order.ways, ctx.stock), P.Maxes(left, order.ways)
     for _, itemId in ipairs(walk.order) do
         local toBuy = walk.items[itemId].buy
         if toBuy > 0 then

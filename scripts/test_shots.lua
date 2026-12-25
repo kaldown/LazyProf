@@ -813,7 +813,7 @@ local PROFIT_SCENES = "profit,profit-2,profit-folds,profit-cost,profit-auction,p
 local SWITCH_SCENES = "profit,profit-2,profit-folds,profit-cost,profit-auction,profit-search,profit-50,"
     .. "profit-switch,profit-dear," .. MIN_SCENES
 -- The probe's own orders, taken away again.
-local ADDED_SCENES = "order-50,order-two"
+local ADDED_SCENES = "order-50,order-two,order-made"
 local ORDER_SWITCH = ",order-switch"   -- (in the world with a switch)
 
 -- fn() in that world: the hide has a price ready-made too, and the Dear Tunic takes one
@@ -994,7 +994,7 @@ end
 local function spy(env)
     local writes = {}
     local O = env.addon.ProfitOrder
-    for _, name in ipairs({ "Add", "SetCount", "Update", "Remove", "SetWay" }) do
+    for _, name in ipairs({ "Add", "SetCount", "CountCraft", "Update", "Remove", "SetWay" }) do
         local original = O[name]
         O[name] = function(...)
             writes[#writes + 1] = name
@@ -1104,10 +1104,10 @@ T.section("a Buy / Make switch is reported", function()
 end)
 
 -- What was written besides the probe's own orders (which must be gone again; a Buy / Make
--- click in one of them sets its way).
+-- click in one of them sets its way, and crafts are counted in one).
 local function others(writes)
     local out = {}
-    for _, name in ipairs(writes) do if name ~= "Add" and name ~= "SetWay" then out[#out + 1] = name end end
+    for _, name in ipairs(writes) do if name ~= "Add" and name ~= "SetWay" and name ~= "CountCraft" then out[#out + 1] = name end end
     return table.concat(out, ",")
 end
 
@@ -1721,6 +1721,10 @@ T.section("the walk fills an order of its own and takes it away again", function
         T.check("its sums" .. label, fifty:find("\norder sum: Vendor pays | 57g 92s 50c", 1, true) ~= nil, fifty)
         T.check("two recipes" .. label, two:find("| x50 | Each: cost ", 1, true) ~= nil
             and two:find("| x20 | Each: cost ", 1, true) ~= nil, two)
+        local made = scene(run, "order-made") or ""
+        T.check("some made, one finished" .. label, made:find("| x38 | 12 of 50 made | Each: cost ", 1, true) ~= nil
+            and made:find("| All 1 made  [Remove]\n", 1, true) ~= nil, made)
+        T.check("... whose order that is" .. label, made:find("order filled by the probe, taken away after\n", 1, true) ~= nil, made)
         T.check("the report says whose they are" .. label, fifty:find("order filled by the probe, taken away after\n", 1, true) ~= nil)
         T.eq("everything as before" .. label, kept(env), before)
     end

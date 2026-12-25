@@ -2066,6 +2066,33 @@ T.section("a picked row that loses money", function()
     T.check("reused without one: gone", not row.loss.shown and not hover.shown and row.height == height, row.height)
 end)
 
+T.section("a picked row that says what is made", function()
+    local _, _, list = loadRows()
+    local function pick(more)
+        local desc = { kind = "picked", recipeId = 1, text = "Vest", info = "Each: cost 73s", sub = "No price",
+            loss = { text = "Loses 1s.", tooltip = {} }, stepper = { value = 38, step = 1, onChange = function() end } }
+        for key, value in pairs(more) do desc[key] = value end
+        return desc
+    end
+    list:Render({ pick({}) })
+    local row = list.rows[1]
+    local height, top = row.height, function(region) return -region.points[1][5] end
+    T.check("without: hidden", not row.made.shown)
+    list:Render({ pick({ made = { text = "12 of 50 made" } }) })
+    T.check("first under the name, in grey", row.made.shown and row.made.text == "12 of 50 made"
+        and top(row.made) < top(row.info) and top(row.info) < top(row.loss)
+        and row.made.color[1] == 0.7 and row.made.color[2] == 0.7)
+    T.check("the row grows, and it stops at the number", row.height == height + 12 and row.made.width < row.info.width)
+    list:Render({ { kind = "picked", recipeId = 1, text = "Vest", made = { text = "All 50 made", done = true },
+        action = { text = "Remove", onClick = function() end } } })
+    T.eq("done: green", table.concat(row.made.color, " ", 1, 3), "0.25 0.75 0.25")
+    T.check("nothing else but the action", row.action.shown and not row.stepper.shown and not row.info.shown
+        and not row.loss.shown and not row.sub.shown and not (row.chevron and row.chevron.shown))
+    T.check("the row holds it", row.height >= top(row.made) + 12)
+    list:Render({ pick({}) })
+    T.check("reused without: gone", not row.made.shown and row.height == height)
+end)
+
 T.section("a picked row that stands for another recipe", function()
     local _, _, list = loadRows()
     local function pick(id, value)

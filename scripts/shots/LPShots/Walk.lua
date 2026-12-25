@@ -19,9 +19,10 @@
 -- "profit-unlearned" and "order-unlearned"; for "profit-hidden" the buttons "Hide" and
 -- "Show hidden". On the Shopping
 -- tab: the shopping order instead of the leveling list, and for the scenes
--- "order-50", "order-two", "order-switch" and "order-unlearned" an order it fills itself
--- with the add button while the player's own is set aside (not while a merchant is open:
--- the merchant panel buys by the order).
+-- "order-50", "order-two", "order-made", "order-switch" and "order-unlearned" an order it
+-- fills itself with the add button (in "order-made" it counts crafts there as well) while
+-- the player's own is set aside (not while a merchant is open: the merchant panel buys by
+-- the order).
 --
 -- A view of the Profit tab is set up and shot only once the tab has judged all it
 -- shows (the recipes not learned follow the others over some frames). A judgement
@@ -254,6 +255,7 @@ local function RowLine(index, row)
         parts = { Plain(desc.text) .. (IsGrey(row) and " (grey)" or "") }
         if desc.tag then parts[#parts + 1] = Plain(desc.tag) end
         if row.stepper and row.stepper:IsShown() then parts[#parts + 1] = "x" .. Plain(row.stepper.box:GetText()) end
+        if desc.made then parts[#parts + 1] = Plain(desc.made.text) end
         if desc.info then parts[#parts + 1] = Plain(desc.info) end
         if desc.loss then parts[#parts + 1] = Plain(desc.loss.text) end
         for _, line in ipairs(desc.learn or {}) do parts[#parts + 1] = Plain(line.text) end
@@ -1082,6 +1084,18 @@ SCENES[#SCENES + 1] = { name = "order-two", profit = true, setup = function(self
 SCENES[#SCENES + 1] = { name = "order-two-bottom", profit = true,
     setup = function(self) return FillOrder(self, { 50, 20 }, 0) end,
     late = function(self) return ScrollToEnd(self.window) end }
+
+-- The same order after some crafts: 12 of 50 made of the first recipe, the other finished.
+SCENES[#SCENES + 1] = { name = "order-made", profit = true, setup = function(self)
+    local ok, name, why = FillOrder(self, { 50, 1 }, 0)
+    if not ok then return ok, name, why end
+    local window, order = self.window, self.addon.ProfitOrder
+    local picks = order:Get(window:ProfitProfession()).picks
+    for _ = 1, 12 do order:CountCraft(picks[1].id) end
+    order:CountCraft(picks[2].id)
+    window:RenderTab()
+    return true
+end }
 
 -- What the total of the order lists: "<name> <need>, ...".
 local function TotalNeeds(window)

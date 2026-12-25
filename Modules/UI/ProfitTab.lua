@@ -64,9 +64,11 @@
 --            The panel never shows a figure of before (row.old): the state is asked for the
 --            chosen recipe, again when the choice falls on another one here. One not learned
 --            that leaves too little by its new figures stays until the others are of now too
---   n        its number of crafts; the order's number when it was chosen from there
---   last     the number typed last, for a recipe that is not in the order
---   ordered  the order's number of it as drawn last: when that changes, n follows
+--   n        its number of crafts; what the order has left of it when it was chosen from there
+--   last     the number typed last, for a recipe the order has nothing left to make of: one
+--            that is not in it, or is finished
+--   ordered  the order's number of it as drawn last (nil: nothing left): when that changes,
+--            n follows, but not while another number is being typed
 --   ways     [recipe id][itemId] = "buy" | "make" chosen for recipes that are not in the order
 --   folds    { unjudged = true | false }: he opened or closed that fold
 --   search   what stands in the search box. While it has text the list is what it finds
@@ -456,9 +458,17 @@ local function RowById(state, id)
     end
 end
 
+local function InOrder(order, id)
+    for _, pick in ipairs(order.picks) do
+        if pick.id == id then return true end
+    end
+    return false
+end
+
+-- The crafts the order has left of a recipe; nil for none: finished, or not in it.
 local function OrderedNumber(order, id)
     for _, pick in ipairs(order.picks) do
-        if pick.id == id then return pick.n end
+        if pick.id == id and pick.n > 0 then return pick.n end
     end
 end
 
@@ -473,7 +483,7 @@ local function Shown(state, ui, order)
     local row = RowById(state, ui.sel)
     local hidden = state.hidden
     if row and hidden.ids[row.recipe.id] and not hidden.shown then return nil end
-    return row and not row.orderOnly and (View().Listed(row, state) or OrderedNumber(order, row.recipe.id) or Searching(ui)
+    return row and not row.orderOnly and (View().Listed(row, state) or InOrder(order, row.recipe.id) or Searching(ui)
         or state.pending and row.recipe.toLearn) and row or nil
 end
 
@@ -517,13 +527,14 @@ local function FillPanel(self, window, order)
         panel.data = nil
         return
     end
-    local ordered = OrderedNumber(order, ui.sel)
-    if ordered and ordered ~= ui.ordered then ui.n = ordered end
+    local ordered, inOrder = OrderedNumber(order, ui.sel), InOrder(order, ui.sel)
+    local typing = panel.stepper:Typing()
+    if ordered ~= ui.ordered and inOrder and not (typing and typing.touched) then ui.n = ordered or ui.last end
     ui.ordered = ordered
 
     local data = View().Panel(state, row, ProfitTab.LearnInputs(window, window.profitUiKey, {
         -- (A recipe the order has goes by its ways there alone.)
-        n = ui.n, ways = not ordered and ui.ways[ui.sel] or {}, order = order, priceOf = ProfitTab.PriceReader(),
+        n = ui.n, ways = not inOrder and ui.ways[ui.sel] or {}, order = order, priceOf = ProfitTab.PriceReader(),
         found = not View().Listed(row, state),
         houseKey = LazyProf.ProfitPrices:HouseKey(), icon = Icon, recipeOf = View().RecipeReader(state),
         onWay = function(itemId, way) self:OnWay(window, itemId, way) end,

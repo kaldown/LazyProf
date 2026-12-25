@@ -83,6 +83,7 @@ In this order; a view with nothing to show is skipped, and the report says so
 | `order` | The Shopping tab with the shopping order (at the cap that tab is the order anyway; the `shopping*` scenes above show the leveling list below the cap). No line in the report while the order is empty. |
 | `order-50` | An order the walk fills itself with the button "Add 50 to Shopping", for the chosen recipe (the next one that can be added when it cannot). The player's own order is set aside and put back. Skipped while a merchant is open. |
 | `order-two`, `order-two-bottom` | The same with 50 crafts of one recipe and 20 of another, at no Min profit; skipped when fewer than two recipes earn. The end of the list when it scrolls. |
+| `order-made` | An order of two of its own after some crafts: 12 of 50 counted for the first recipe, the second finished ("All 1 made"). Skipped as `order-two` is. |
 | `order-unlearned` | An order the walk fills with 50 crafts of a recipe not learned (the button "Unlearned" turned on for it). Skipped when none can be added, or while a merchant is open. |
 | `order-switch` | The order of two again, and one click on the last recipe's first Buy / Make switch, on the part not in use. The report says what the total listed before and after (`total before:`, `total after:`, with `(WRONG: the same)` when nothing changed) and whether the switch moved. Skipped when no material has a switch. |
 | `probe-panel` | The probe's own panel, after the walk. |
@@ -183,7 +184,7 @@ order. For the `profit-min-*` and `profit-reached` views it types into the Min p
 `profit-switch` it clicks one Buy / Make switch of a recipe that is not in the order,
 for `profit-unlearned` and `order-unlearned` it turns the button "Unlearned" on, for `profit-hidden` it presses "Show hidden" and, with
 nothing hidden, "Hide",
-and for `order-50`, `order-two`, `order-switch` and `order-unlearned` it sets the player's order aside and fills one of its own;
+and for `order-50`, `order-two`, `order-made`, `order-switch` and `order-unlearned` it sets the player's order aside and fills one of its own;
 the amount, the way, the buttons, what is hidden and the order are put back right after, also when the walk is cut short. On the Profit tab it does change, and put back, the chosen recipe, folds, sort, "Sell to"
 (through the tab's own controls), the number of crafts of the session and it opens a price box
 that cannot save; a price half typed before the walk is lost (its box is closed). It also

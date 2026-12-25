@@ -3,7 +3,9 @@
 -- leveling list, its three sums, and in the window's one list the recipes ordered, each
 -- with the table of its materials, and the one total to buy. Thin: every figure and text comes from the
 -- order view (Modules/Profit/OrderView.lua); this file places frames and passes clicks on.
--- Whether the order shows is the window's to say (GuideWindow:ApplyOrder).
+-- Whether the order shows is the window's to say (GuideWindow:ApplyOrder). A finished recipe
+-- is a row with Remove alone; with all of them finished one line stands in the place of the
+-- sums and the total.
 --
 --   OrderTab:Rows(window, profKey)     -> rows for the window's list; fills the sums. Asks
 --                                      Profit:TabState once, for an order with recipes only
@@ -175,7 +177,8 @@ function OrderTab:Rows(window, profKey)
     local head, OV = Head(window), LazyProf.ProfitOrderView
     head.filled = #order.picks > 0
     local recipes = {}
-    for i, pick in ipairs(order.picks) do recipes[i] = pick.id end
+    -- (One that is finished loses its materials: the rows are others from then on.)
+    for i, pick in ipairs(order.picks) do recipes[i] = pick.id .. (pick.n == 0 and " made" or "") end
     recipes = table.concat(recipes, ",")
     if ui.recipes ~= recipes then ui.held = nil end
     ui.recipes = recipes
@@ -187,18 +190,28 @@ function OrderTab:Rows(window, profKey)
     end
 
     local state = LazyProf.Profit:TabState(profKey)
-    local rows = state.kind ~= "ok" and LazyProf.ProfitView.StateRows(state, ProfessionName(profKey)) or {}
     local data = OV.Build(order, state, Context(self, window, profKey, state))
-    head.sums:Fill(data.cost)
+    head.filled = data.cost ~= nil
+    local rows
+    if data.finished then
+        rows = { { kind = "line", text = data.finished, color = TITLE, wrap = true } }
+    else
+        rows = state.kind ~= "ok" and LazyProf.ProfitView.StateRows(state, ProfessionName(profKey)) or {}
+        head.sums:Fill(data.cost)
+    end
     local folds = window.orderFolds or {}
     for i, row in ipairs(data.picks) do
         local id, card = row.recipeId, "item" .. row.recipeId
-        row.card, row.toggle = card, folds[id] and "closed" or "open"
-        row.onClick = function() self:OnFold(window, id) end
-        rows[#rows + 1] = row
         local materials = data.materials[i]
-        if not folds[id] then AddTable(rows, card, TitleRow(materials.titles, nil, "item"), materials.rows) end
+        row.card = card
+        rows[#rows + 1] = row
+        if materials then
+            row.toggle = folds[id] and "closed" or "open"
+            row.onClick = function() self:OnFold(window, id) end
+            if not folds[id] then AddTable(rows, card, TitleRow(materials.titles, nil, "item"), materials.rows) end
+        end
     end
+    if data.finished then return rows end
     rows[#rows + 1] = { kind = "group", text = TEXT.total .. FOR_GREY
         .. (data.count == 1 and "  for 1 item" or "  for all " .. data.count .. " items") .. "|r" }
     PriceBox().AddError(ui, data.total.rows)
@@ -228,7 +241,7 @@ function OrderTab:BeforeRender(window)
     ui.scroll = window.list.frame:GetVerticalScroll()
     PriceBox().Keep(ui, window.list)
     for _, row in ipairs(window.list.rows) do
-        local typing = row.desc.kind == "picked" and row.stepper:Typing()
+        local typing = row.desc.kind == "picked" and row.desc.stepper and row.stepper:Typing()
         if typing then ui.typing = { id = row.desc.recipeId, text = typing } end
     end
 end
@@ -243,7 +256,7 @@ function OrderTab:AfterRender(window)
     ui.typing = nil
     if typing then
         for _, row in ipairs(window.list.rows) do
-            if row.desc.kind == "picked" and row.desc.recipeId == typing.id then
+            if row.desc.kind == "picked" and row.desc.stepper and row.desc.recipeId == typing.id then
                 row.stepper:ResumeTyping(typing.text)
             end
         end
