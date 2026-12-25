@@ -73,6 +73,10 @@ T.section("the tooltip", function()
     T.eq("a name that is not there yet", Lines({ { about = false, lacks = 99 } }),
         "LazyProf: crafted, cost not known (no price for a reagent)")
     T.eq("it cost nothing: no price to list at", Lines(Known(0)), "LazyProf: crafted for 0c")
+    T.eq("under half a copper is not nothing", Lines(Known(0.3)),
+        "LazyProf: crafted for 1c\nList at 1c or more to get that back (5% cut)")
+    T.eq("nor beside a dearer one", Lines(Known(0.3, true), Known(500)),
+        "LazyProf: crafted for about 1c to 5s\nList at 5s 27c or more to get that back (5% cut)")
     T.eq("no lot", Report.Tooltip(nil, NameOf), nil)
 
     -- A sale at the price shown gives the cost back, a copper less does not.
@@ -177,11 +181,15 @@ T.section("the report: the records in words", function()
         vendor = 11585, listing = 320000, listingDays = 0,
         spent = { copper = 580000, about = true, parts = { { item = HIDE, n = 12, copper = 540000.4 }, { item = THREAD, n = 2, copper = 40000 } } } })),
         at .. " crafted 2 x Blue Leggings (2 crafts, counted in the order, to sell at auction): materials about 58g"
-        .. " (12 x Cured Hide 54g, 2 x Rune Thread 4g); at that time: one craft 28g 50s, a vendor pays 1g 15s 85c, the auction price 32g")
+        .. " (12 x Cured Hide 54g, 2 x Rune Thread 4g); at that time: one craft 28g 50s, a vendor pays 1g 15s 85c each, the auction price 32g each")
+    T.eq("several items a craft: what is for a craft and what for one item", Words(Rec("craft", { crafts = 2, units = 10,
+        order = true, sellTo = "vendor", cost = 1000, vendor = 100, listing = 300, listingDays = 1, spent = { copper = 2000, parts = {} } })),
+        at .. " crafted 10 x Blue Leggings (2 crafts, counted in the order, to sell to a vendor): materials 20s"
+        .. "; at that time: one craft 10s, a vendor pays 1s each, the auction price 3s each (1 day old)")
     T.eq("a craft of no order, cost not known", Words(Rec("craft", { crafts = 1, vendor = 0, listing = 5, listingDays = 4,
         spent = { lacks = THREAD, parts = { { item = THREAD, n = 1 } } } })),
         at .. " crafted 1 x Blue Leggings (1 craft): materials not known (no price for Rune Thread; 1 x Rune Thread not known)"
-        .. "; at that time: a vendor pays 0c, the auction price 5c (4 days old)")
+        .. "; at that time: a vendor pays 0c each, the auction price 5c each (4 days old)")
     T.eq("an enchant", Words(Rec("craft", { item = "none", name = "none", units = "none", recipe = 7418, crafts = 1,
         spent = { copper = 100, parts = {} } })), at .. " crafted recipe 7418 (1 craft): materials 1s")
     T.eq("a purchase", Words(Rec("buy", { item = HIDE, name = "Cured Hide", units = 20, paid = 10000, max = 505 })),

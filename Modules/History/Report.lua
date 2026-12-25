@@ -7,7 +7,8 @@
 --   Report.Tooltip(facts, nameOf) -> { line, ... } | nil
 --       facts   HistoryCosts.Of's answer, nil without a crafted unit left (no line then)
 --       nameOf(itemId) -> name | nil
---     Copper is rounded to the nearest one where it is a cost. The price to list at is
+--     Copper is rounded to the nearest one where it is a cost, but a cost over 0 never to
+--     0. The price to list at is
 --     worked out from the exact cost of the dearest unit and rounded up (LowestPrice), so
 --     95% of it is never less than that cost.
 --
@@ -74,7 +75,9 @@ end
 -- "crafted for 28g 40s to 29g 12s", or why that is not known.
 local function CraftedFor(facts, nameOf)
     if not facts.high then return nil, "cost not known (" .. NoPrice(facts.lacks, nameOf) .. ")" end
-    local low, high = Money(facts.low), Money(facts.high)
+    -- (A part of a copper is not nothing.)
+    local function Each(copper) return Money(copper > 0 and math.max(copper, 1) or 0) end
+    local low, high = Each(facts.low), Each(facts.high)
     return "crafted for " .. (facts.about and "about " or "") .. (low == high and high or low .. " to " .. high)
 end
 
@@ -238,8 +241,9 @@ function WORDS.craft(record, nameOf)
         .. "): materials " .. Materials(record.spent, nameOf)
     local then_ = {}
     Add(then_, "one craft ", record.cost)
-    Add(then_, "a vendor pays ", record.vendor)
-    Add(then_, "the auction price ", record.listing, days and days > 0 and " (" .. Plural(days, "day") .. " old)" or "")
+    Add(then_, "a vendor pays ", record.vendor, " each")
+    Add(then_, "the auction price ", record.listing,
+        " each" .. (days and days > 0 and " (" .. Plural(days, "day") .. " old)" or ""))
     return text .. (then_[1] and "; at that time: " .. table.concat(then_, ", ") or "")
 end
 

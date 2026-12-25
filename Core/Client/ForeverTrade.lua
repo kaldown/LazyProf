@@ -1,8 +1,8 @@
 -- Core/Client/ForeverTrade.lua
 -- What the WoW Forever client says of the player's trade, for the history
--- (Modules/History/Recorder.lua), and where a tooltip shows some of it: methods added to the LazyProf.Client that
--- Forever.lua made. It only listens: nothing is sent, bought, posted or
--- changed here.
+-- (Modules/History/Recorder.lua), and where a tooltip shows some of it: methods
+-- added to the LazyProf.Client that Forever.lua made. It only listens: nothing
+-- is sent, bought, posted or changed here.
 --
 --   Client:StartCrafts({ onCast = function(spellId) end,
 --                        onResult = function(itemId, units, operationId) end })
