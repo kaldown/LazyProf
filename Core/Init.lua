@@ -37,6 +37,11 @@ function LazyProf:OnEnable()
         return
     end
 
+    -- The saved history first: what is recorded from here on goes into it
+    if self.History then
+        self.History:Open()
+    end
+
     -- Initialize professions from CraftLib (must happen after all addons loaded)
     if self.Professions then
         self.Professions:Initialize()

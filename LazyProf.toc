@@ -5,7 +5,7 @@
 ## Version: 0.19.0
 ## IconTexture: Interface\AddOns\LazyProf\icon
 ## AddonCompartmentFunc: LazyProf_OnAddonCompartmentClick
-## SavedVariables: LazyProfDB
+## SavedVariables: LazyProfDB, LazyProfHistory
 ## OptionalDeps: TradeSkillMaster, Auctionator, Syndicator, CraftLib
 ## X-License: All Rights Reserved
 ## X-Curse-Project-ID: 1438767
@@ -101,6 +101,8 @@ Modules\Profit\Report.lua
 Modules\Profit\View.lua
 Modules\Profit\OrderView.lua
 Modules\Profit\Profit.lua
+Modules\History\Costs.lua
+Modules\History\Store.lua
 
 # Modules - UI
 Modules\UI\Widgets\PanelShell.lua

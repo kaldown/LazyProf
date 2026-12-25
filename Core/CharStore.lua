@@ -8,6 +8,7 @@
 -- and a realm name is not a stable key on every client (WoW Forever reports a
 -- shard name there). A GUID is stable on all of them.
 --
+--   CharStore:Guid()              this character's GUID; nil very early in loading
 --   CharStore:Get()               this character's table
 --   CharStore:Profession(key)     { target = number|nil, pins = { {from, to, recipeId}, ... },
 --                                   route = the route kept last (ranges like pins, plus `at`,
@@ -40,9 +41,13 @@ end
 -- Used while nothing can be saved yet; dropped as soon as a real table exists.
 local unsaved = nil
 
+function CharStore:Guid()
+    return UnitGUID and UnitGUID("player") or nil
+end
+
 function CharStore:Get()
     local global = LazyProf.db and LazyProf.db.global
-    local guid = UnitGUID and UnitGUID("player")
+    local guid = self:Guid()
     if not (global and guid) then
         unsaved = unsaved or NewCharacter()
         return unsaved
