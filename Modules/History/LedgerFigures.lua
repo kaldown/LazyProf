@@ -9,7 +9,9 @@
 --     A SALE here is an end `sold` whose money was taken. Which mail belongs to which of
 --     several sales (`either`) does not matter to a sum or a middle of all of them.
 -- figures = {
---   since, crafted = units, listed = auctions, up = auctions listed now as far as recorded,
+--   since, crafted = units, listed = auctions, listedLacks, up = auctions listed now as far as recorded,
+--       listedLacks = true: there were more than those `listed`: an end is or can be of none of
+--       them (item.holes), or the game told of a post that is in no record
 --   sold = { units, sales, weekly, uncounted }
 --       uncounted: sales whose mail did not say how many. weekly: units a week since `since`,
 --       nil in the first day
@@ -22,6 +24,8 @@
 --   back = { expired, cancelled, about }
 --       auctions. about: returned mails can be one auction or several (item.open)
 --   backPrices, lost = { copper, unknown, noFee, about }     as the item has them
+--   lostWhy = { which, unrecorded, parts }     why lost deposits are not known: which listing came
+--       back is not known, its deposit was not recorded, or what parts that sold gave back of it
 --   cost = { low, high, mean, ofSold, about, lacks, lacking, crafts }
 --       of one unit: the cheapest and the dearest craft; mean: of the sold ones, with ofSold,
 --       else of all crafts. lacking: how many of the `crafts` have no known cost, and lacks why
@@ -39,11 +43,11 @@
 -- item.buys[i].over = true: one unit cost more than the max price of his order then.
 --
 --   L.Totals(ledger) -> { sold, soldAbout, sales, crafting, craftingAbout, lost, lostAbout,
---                         earned, earnedAbout, noCost = { sales, copper, about, unread, lost },
+--                         earned, earnedAbout, noCost = { sales, copper, about, unread, lost, lostAbout },
 --                         withoutLost, noFee, since }
 --     sums of the figures, so sold - crafting - lost = earned, and that is the sum of the
 --     items' earned. An item without a figure for it is in none of the four; what it lost in
---     deposits is noCost.lost then.
+--     deposits is noCost.lost then (lostAbout: `about` of that one alone).
 --
 --   L.Materials(item) -> { rows = { { item, n, each, copper, about, vendor }, ... }, total,
 --                          about, lacks, basis = "sold" | "all", crafts }
@@ -83,10 +87,7 @@ end
 -- What a sale brought after the cut, without the deposit that came back; true when a
 -- deposit can be in it (a mail without an invoice).
 function L.Brought(e)
-    local price, cut, deposit, received = Num(e.price), Num(e.cut), Num(e.deposit), Num(e.received)
-    if price and cut and cut <= price then return price - cut, false end
-    if received and deposit and deposit <= received then return received - deposit, false end
-    return received, received ~= nil
+    return LazyProf.HistoryReport.Received(e)
 end
 
 -- Seconds an auction was up until it ended; nil when that is not known. A word that came
@@ -149,10 +150,43 @@ local function Cost(item)
     return cost
 end
 
+-- Whether auctions are missing among the listings: see `listedLacks`. More ends without a
+-- listing than are left to be theirs say so as well, where the ties did not look (item.open).
+local function Lacks(item)
+    if item.holes or item.unlisted then return true end
+    local left = {}
+    for _, listing in ipairs(item.listings) do
+        local char = tostring(listing.char)
+        if not listing["end"] then left[char] = (left[char] or 0) + (listing.units == 1 and 1 or math.huge) end
+    end
+    for _, e in ipairs(item.ends) do
+        if not e.listing and not e.covered then
+            local char = tostring(e.char)
+            left[char] = (left[char] or 0) - 1
+            if left[char] < 0 then return true end
+        end
+    end
+    return nil
+end
+
+local function LostWhy(item)
+    local why, untied, unrecorded = {}, item.holes, 0
+    if item.lost.unknown == 0 then return why end
+    for _, e in ipairs(item.ends) do
+        if e.how ~= "sold" then
+            if not e.listing then untied = true
+            elseif not Num(e.listing.deposit) then unrecorded = unrecorded + 1 end
+        end
+    end
+    why.unrecorded = unrecorded > 0 or nil
+    if unrecorded < item.lost.unknown then why[untied and "which" or "parts"] = true end
+    return why
+end
+
 function L.Figures(item, opts)
     local now, lost = opts and Num(opts.now), item.lost
     local figures = { since = Num(item.since), crafted = 0, listed = #item.listings, up = 0, under = 0, over = 0,
-                      backPrices = item.backPrices, lost = lost, cost = Cost(item) }
+                      backPrices = item.backPrices, lost = lost, lostWhy = LostWhy(item), listedLacks = Lacks(item), cost = Cost(item) }
     for _, craft in ipairs(item.crafts) do figures.crafted = figures.crafted + (Num(craft.units) or 0) end
     for _, listing in ipairs(item.listings) do
         if listing.state == "up" then figures.up = figures.up + 1 end
@@ -224,7 +258,7 @@ end
 function L.Totals(ledger)
     local all = { sold = 0, soldAbout = false, sales = 0, crafting = 0, craftingAbout = false, lost = 0, lostAbout = false,
                   earned = 0, earnedAbout = false, withoutLost = 0, noFee = 0,
-                  noCost = { sales = 0, copper = 0, unread = 0, lost = 0, about = false } }
+                  noCost = { sales = 0, copper = 0, unread = 0, lost = 0, about = false, lostAbout = false } }
     for _, id in ipairs(ledger.ids) do
         local figures = L.Figures(ledger.items[id], { now = ledger.now })
         local earned, lost, noCost = figures.earned, Round(figures.lost.copper), all.noCost
@@ -232,11 +266,12 @@ function L.Totals(ledger)
             all.sold, all.sales = all.sold + earned.sold, all.sales + earned.sales
             all.crafting, all.lost = all.crafting + earned.crafting, all.lost + lost
             all.earned = all.earned + earned.copper
+            all.lostAbout = all.lostAbout or figures.lost.about or false
         else
             noCost.lost = noCost.lost + lost
+            noCost.lostAbout = noCost.lostAbout or figures.lost.about or false
         end
         all.soldAbout = all.soldAbout or earned.soldAbout
-        all.lostAbout = all.lostAbout or figures.lost.about or false
         noCost.about = noCost.about or figures.noCost.about
         all.craftingAbout = all.craftingAbout or earned.craftingAbout
         all.earnedAbout = all.earnedAbout or earned.about

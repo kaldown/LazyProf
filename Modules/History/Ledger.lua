@@ -33,6 +33,7 @@
 --              crafts name (record.spent.parts), the oldest first; each: paid for one unit,
 --          got = { [material] = true }: of these the ones a purchase or a craft is recorded of; all
 --              when a record of one can be missing (opts.oldest, or records that could not be placed),
+--          unlisted = true: an `unlisted` record tells of an auction of it that is in no listing,
 --          lost, backPrices, holes, open, capped, lostApart: LedgerTies.lua }
 --
 -- A LISTING is one auction. A `list` record of n units of an item that does not stack is n
@@ -1615,6 +1616,11 @@ local function JudgeItem(run, group)
         JoinReturns(part, char, returns, all, ends, closes, like, stacks, limit, { n = 0, most = most })
         for _, listing in ipairs(all) do L.Cover(listing) end
         L.TieByFacts(item, { key = part.key, char = char, lists = part.lists, listings = all, ends = ends, closes = closes }, run.opts)
+        for _, record in ipairs(char.unlisted) do
+            if (Whole(record.item) or char.auctions[record.auction or 0]) == item.id and not (record.auction and byId[record.auction]) then
+                item.unlisted = true
+            end
+        end
         for _, listing in ipairs(all) do
             Judge(listing, char, closes[listing], run.now)
             item.listings[#item.listings + 1] = listing

@@ -28,7 +28,8 @@
 --                 one of them `line` rows that belong to it (sub = true)
 --         foot    a grey line under the table, or nil }
 --   HV.Views = { { key, text }, ... }   the switch over the table
---   HV.Foot(ledger) -> text             how many records, since when, and those without a place
+--   HV.Foot(ledger, most) -> text       how many records of the `most` that are kept
+--       (History.MOST_RECORDS), since when, and those without a place
 --   HV.Matches(name, search) -> bool
 --
 -- ui = { sel, view, search,             the session's
@@ -43,9 +44,9 @@ local GREY, WHITE, RED, ORANGE = { 0.7, 0.7, 0.7 }, { 1, 1, 1 }, { 1, 0.3, 0.3 }
 local TAN = { 0.85, 0.65, 0.35 }   -- came back: neither a loss nor a mark
 HV.GREY, HV.RED, HV.ORANGE, HV.TAN = GREY, RED, ORANGE, TAN
 
-local MOST = "10,000"   -- records the store keeps (Store.lua)
 local MONTHS = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
 local UNKNOWN = "not known"
+local EARLY = 900   -- seconds a listing may seem to have ended before its time
 
 HV.Views = {
     { key = "listings", text = "Listings" },
@@ -92,7 +93,7 @@ end
 local function Lasted(seconds, long)
     local minutes = math.floor(seconds / 60 + 0.5)
     if minutes < 1 then return long and "under a minute" or "under 1 min" end
-    if minutes < 90 then return long and Plural(minutes, "minute") or minutes .. " min" end
+    if minutes < 60 then return long and Plural(minutes, "minute") or minutes .. " min" end
     local hours = math.floor(seconds / 3600 + 0.5)
     return long and Plural(hours, "hour") or "about " .. hours .. " h"
 end
@@ -148,13 +149,13 @@ function HV.Boxes(totals)
     end
     sale.notes[1] = { text = Plural(totals.sales, "sale") .. ", after the " .. LazyProf.ProfitView.CutPercent() .. "% cut" }
     local since = Day(totals.since)
-    if since then sale.notes[2] = { text = "since " .. since } end
+    if since then profit.notes[1] = { text = "since " .. since } end
 
     local function Foot(text) footnotes[#footnotes + 1] = { text = text, color = GREY } end
     if noCost.sales > 0 then
         local brought = noCost.unread < noCost.sales and " for " .. About(noCost.copper, noCost.about) or ""
         Foot("and " .. Plural(noCost.sales, "sale") .. brought .. " whose cost is not known"
-            .. (noCost.lost > 0 and "; " .. About(noCost.lost, totals.lostAbout) .. " of deposits lost go with them" or ""))
+            .. (noCost.lost > 0 and "; " .. About(noCost.lost, noCost.lostAbout) .. " of deposits lost go with them" or ""))
     end
     if totals.withoutLost > 0 then
         Foot("without " .. Plural(totals.withoutLost, "lost deposit") .. " not known")
@@ -248,7 +249,12 @@ local function Counts(figures, have)
     local function Add(text, color) counts[#counts + 1] = { text = text, color = color or WHITE } end
     local back = figures.back
     Add("Crafted " .. figures.crafted)
-    Add("Listed " .. (figures.listed == 1 and "once" or figures.listed .. " times"))
+    if figures.listed == 0 then
+        Add("Listings not recorded")   -- (An item is in the ledger with a listing or an end.)
+    else
+        Add("Listed " .. (figures.listed == 1 and "once" or figures.listed .. " times")
+            .. (figures.listedLacks and ", as far as recorded" or ""))
+    end
     Add("Sold " .. figures.sold.units .. (figures.sold.uncounted > 0 and " and an unknown number" or ""))
     Add("Came back " .. (back.about and "about " or "") .. back.expired + back.cancelled)
     if have and have.n then Add("Have now " .. have.n .. (have.bagsOnly and " (bags only)" or "")) end
@@ -326,11 +332,19 @@ local function CostFact(cost, ui)
     return text, nil, why, sub
 end
 
+local LOST_WHY = {
+    which = "Which listing came back is not known, so neither is its deposit.",
+    unrecorded = "The deposit of a listing that came back was not recorded.",
+    parts = "How much of its deposit a stack that came back had left is not known.",
+}
+
 local function EarnedFact(figures)
     local earned, lost, noCost, why, without = figures.earned, figures.lost, figures.noCost, {}, {}
     if lost.unknown > 0 then
         without[1] = Plural(lost.unknown, "lost deposit") .. " that " .. (lost.unknown == 1 and "is" or "are") .. " not known"
-        why[#why + 1] = "Which listing came back is not known, so neither is its deposit."
+        for _, one in ipairs({ "which", "unrecorded", "parts" }) do
+            if figures.lostWhy[one] then why[#why + 1] = LOST_WHY[one] end
+        end
     end
     if lost.noFee > 0 then
         without[#without + 1] = Plural(lost.noFee, "cancel fee") .. " that " .. (lost.noFee == 1 and "is" or "are") .. " not known"
@@ -388,7 +402,9 @@ end
 ---------------------------------------------------------------------------
 -- What the mails of a character that can have changed places (`either`) have in common ->
 -- same(e, field): whether this end has that field whichever of them is its own. For sales
--- also "money": all of it.
+-- also "money": all of it; never of one with a listing while another listing, put up before
+-- the mail was taken, has no end: the mail can be that one's, whose own is not there to compare.
+-- (An end without a listing tells of its own mail.)
 local MONEY = { "price", "cut", "deposit", "received", "cost", "costAbout", "units" }
 local function Alike(item)
     local first, differs = {}, {}
@@ -405,7 +421,17 @@ local function Alike(item)
             end
         end
     end
+    local function Another(e)
+        for _, listing in ipairs(item.listings) do
+            if listing ~= e.listing and listing.char == e.char and not listing["end"]
+                and not (listing.at and e.taken and listing.at > e.taken) then
+                return true
+            end
+        end
+        return false
+    end
     return function(e, field)
+        if field == "money" and e.either and e.listing and Another(e) then return false end
         local set = e.either and differs[tostring(e.char) .. "|" .. e.how]
         return not (set and set[field])
     end
@@ -417,7 +443,7 @@ local function SaleLine(same, e)
     if not Ledger().Paid(e) then
         return not e.either and "Its money was not taken from the mailbox yet." or "Which mail was its money is not known."
     end
-    if not same(e, "money") then return "What it earned is not known: the mails of several sales fit it." end
+    if not same(e, "money") then return "What it earned is not known: its mail can be that of another auction." end
     local brought, about = Ledger().Brought(e)
     local cost = type(e.cost) == "number" and e.cost or nil
     if not (brought and cost) then return "What it earned is not known: its cost is not known." end
@@ -431,9 +457,11 @@ local function EndText(e, listing)
     if e.how == "sold" then return "sold" .. (seconds and " after " .. Lasted(seconds) or ""), WHITE end
     local from = listing or e.known
     if e.how == "expired" then
-        -- (It ran its whole time, whenever the game said so.)
-        local hours = from and Ledger().SECONDS[from.duration]
-        return "expired" .. (hours and " after " .. hours / 3600 .. " h" or ""), TAN
+        -- (It ran its whole time, unless the game said earlier that it was over, as at a
+        -- maintenance. A later word only came late.)
+        local whole = from and Ledger().SECONDS[from.duration]
+        if whole and seconds and whole - seconds > EARLY then return "expired after " .. Lasted(seconds), TAN end
+        return "expired" .. (whole and " after " .. whole / 3600 .. " h" or ""), TAN
     end
     local text = seconds and Lasted(seconds):gsub("^about ", "")
     return "cancelled" .. (text and " after " .. text or ""), TAN
@@ -461,7 +489,7 @@ local function Outcome(listing, now, untied)
     end
     if listing.state == "up" then return last and "listed until " .. Moment(last) or "still listed", GREY end
     local text = "ended" .. (last and last <= now and " " .. Moment(last) or "")
-    if untied[listing.char] then
+    if untied[tostring(listing.char)] then
         return text .. ", result not known", GREY, "It may be one of the auctions here whose listing is not known."
     end
     return text .. ", result not read yet", GREY, "Open the mailbox on the character that listed it."
@@ -503,7 +531,7 @@ end
 local function Listings(item, now)
     local entries, untied, same = {}, {}, Alike(item)
     for _, e in ipairs(item.ends) do
-        if not e.listing and not e.covered then untied[e.char] = true end
+        if not e.listing and not e.covered then untied[tostring(e.char)] = true end
     end
 
     ---- the auctions put up, equal ones of a post together
@@ -622,7 +650,8 @@ local function OverLine(item, material)
     if #over == 0 then return nil end
     local lines = {}
     for i, buy in ipairs(over) do
-        lines[i] = (Day(buy.time) or "day not known") .. ": " .. buy.units .. " at " .. Each(buy.each) .. ", max " .. Money(buy.max)
+        -- (Rounded up: a part of a copper over the max must not read as the max.)
+        lines[i] = (Day(buy.time) or "day not known") .. ": " .. buy.units .. " at " .. Each(math.ceil(buy.each)) .. ", max " .. Money(buy.max)
     end
     return SubLine(Colored(Plural(#over, "purchase") .. " over max", ORANGE) .. "  " .. lines[1]
         .. (#over > 1 and ", and " .. #over - 1 .. " more" or ""), GREY, Lines(lines))
@@ -680,10 +709,10 @@ function HV.Panel(ledger, itemId, ui, have)
     return panel
 end
 
-function HV.Foot(ledger)
+function HV.Foot(ledger, most)
     if ledger.records == 0 then return "No records yet." end
     local day, un = Day(ledger.oldest), ledger.unplaced
-    local text = Thousands(ledger.records) .. " of " .. MOST .. " records" .. (day and ", the oldest of " .. day or "")
+    local text = Thousands(ledger.records) .. (most and " of " .. Thousands(most) or "") .. " records" .. (day and ", the oldest of " .. day or "")
     local parts = {}
     local function Add(n, word, rest) if n > 0 then parts[#parts + 1] = Plural(n, word) .. " " .. rest end end
     Add(un.noHouse, "record", "without an auction house")

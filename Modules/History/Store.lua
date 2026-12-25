@@ -23,6 +23,7 @@
 --     The costs are changed with each record and never worked out again from the
 --     records: dropping the oldest records changes no cost.
 --
+--   H.MOST_RECORDS      how many records are kept: the oldest go first
 --   H:Open()            at login (OnEnable): reads the save or makes one. Parts of a
 --                       wrong type are replaced by empty ones, holes in the records
 --                       are closed. A save of a newer version, or with a version that
@@ -67,8 +68,9 @@ local ADDON_NAME, LazyProf = ...
 local H = {}
 LazyProf.History = H
 
+H.MOST_RECORDS = 10000
+
 local VERSION = 1
-local MAX_RECORDS = 10000
 local MAX_PAID = 50                 -- remembered purchases of a character
 local PAID_AGE = 31 * 86400         -- seconds one is remembered
 local NAMES_ITS_ITEM = { craft = true, list = true }
@@ -137,7 +139,7 @@ function H:Add(record)
     record.house = record.house or House()
     local records = saved.records
     records[#records + 1] = record
-    while #records > MAX_RECORDS do table.remove(records, 1) end
+    while #records > H.MOST_RECORDS do table.remove(records, 1) end
     self:Touch()
     return record
 end

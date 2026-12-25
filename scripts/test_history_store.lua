@@ -106,6 +106,7 @@ T.section("the limit", function()
     end
     now = 1000
     T.eq("10000 records", #saved.records, 10000)
+    T.eq("as many as it says", H.MOST_RECORDS, 10000)
     T.check("the first is gone", saved.records[1].item == 2 and saved.records[10000].item == 10001)
     T.eq("the costs are as they were", Dump(saved.costs), costs)
 end)

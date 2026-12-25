@@ -38,6 +38,7 @@
 --   Report.Money(copper), About(copper, about), Time(value), NoPrice(lacks, nameOf)
 --       the words for an amount, one that may be an estimate, a time that can be read (else
 --       nil) and why a cost is not known, for whatever else shows the history.
+--   Report.Received(sale) -> copper | nil, about     what came of it, by the rule of 2.
 local ADDON_NAME, LazyProf = ...
 
 local Report = {}
@@ -130,7 +131,7 @@ end
 local IN_LINE = { craft = "crafted", list = "listed", sold = "sold", expired = "expired", cancelled = "cancelled" }
 
 -- What came of a sale after the cut, without the deposit; true when a deposit may be in it.
-local function Received(record)
+function Report.Received(record)
     local price, cut, received = Num(record.price), Num(record.cut), Num(record.received)
     if price and cut and cut <= price then return price - cut, false end
     local deposit = Num(record.deposit)
@@ -139,7 +140,7 @@ local function Received(record)
 end
 
 local function AddSale(group, record)
-    local received, about = Received(record)
+    local received, about = Report.Received(record)
     local cost = Num(record.cost)
     group.sales = group.sales + 1
     if received then
