@@ -1517,8 +1517,8 @@ end
 ---------------------------------------------------------------------------
 -- An item
 ---------------------------------------------------------------------------
--- Whether a listing is up, over, or ended.
-local function Judge(listing, char, closing, now)
+-- Says which parts of a stack share the mail of another part.
+function L.Cover(listing)
     if listing.ends and #listing.ends > 1 and listing.units then
         local units = 0
         for _, e in ipairs(listing.ends) do units = units + (e.taken and e.units or 0) end
@@ -1526,6 +1526,10 @@ local function Judge(listing, char, closing, now)
             if units >= listing.units and e.how == "sold" and not e.taken then e.covered = true end
         end
     end
+end
+
+-- Whether a listing is up, over, or ended.
+local function Judge(listing, char, closing, now)
     if listing.ends and not closing and listing.units then
         local sold, last = 0, nil
         for _, e in ipairs(listing.ends) do
@@ -1579,6 +1583,7 @@ local function JudgeItem(run, group)
         end
         JoinSales(part, sales, all, ends, soldLast, like, limit, looks)
         JoinReturns(part, char, returns, all, ends, closes, like, stacks, limit, { n = 0, most = most })
+        for _, listing in ipairs(all) do L.Cover(listing) end
         L.TieByFacts(item, { key = part.key, char = char, lists = part.lists, listings = all, ends = ends, closes = closes }, run.opts)
         for _, listing in ipairs(all) do
             Judge(listing, char, closes[listing], run.now)

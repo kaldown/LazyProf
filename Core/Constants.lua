@@ -157,6 +157,7 @@ LazyProf.Constants = {
     HISTORY_MONEY_DELAY = nil,
     -- How far, in seconds, a moment may be off when an end is held against an auction.
     HISTORY_RETURN_SLACK = 900,
-    -- How many steps one search for all ways to tie ends to auctions may take.
+    -- How many steps the searches for all ways to tie ends to auctions may take, all those of one
+    -- character's auctions of an item together.
     HISTORY_JOINT_STEPS = 20000,
 }

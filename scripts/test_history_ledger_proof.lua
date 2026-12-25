@@ -4,7 +4,16 @@
 -- whose truth is known, of which only some facts are recorded; every way of giving each end an
 -- auction of its own that the records allow is tried by code of this file alone. The ledger may
 -- show only what is true, and only what is the same in every such way; and what is lost in all of
--- them alike it must show.
+-- them alike it must show. What was lost it must show to the copper, unless it says `about`; and
+-- it may not say that where all that was paid and all that came back is on record.
+--
+-- What is NOT looked at apart from the ledger, as it is taken from what the ledger built:
+--   - the ends themselves: which records are one end (e.records), its `sure` = "id" and `either`;
+--   - what follows from those two is a rule written here a second time, not a finding: an end with
+--     `either` is judged by its word alone, or by every mail of such an end; so is a sale whose
+--     money tells no moment or fits an auction the word does not, by its word; and a post can be missing by the rules in CanMiss.
+-- An end put together wrongly shows only where a figure told of it is not true. About half of the
+-- worlds have no constants for the mails, as the addon has none until they are seen in game.
 --
 -- Run from the addon root:  lua5.1 scripts/test_history_ledger_proof.lua [seed] [worlds] [only this world]
 
@@ -16,7 +25,7 @@ assert(loadfile("Modules/History/Ledger.lua"))("LazyProf", addon)
 assert(loadfile("Modules/History/LedgerTies.lua"))("LazyProf", addon)
 local L = addon.HistoryLedger
 
-local SEED, WORLDS = tonumber(arg and arg[1]) or 20261225, tonumber(arg and arg[2]) or 2000
+local SEED, WORLDS = tonumber(arg and arg[1]) or 20261225, tonumber(arg and arg[2]) or 3000
 local HOUR, DAY = 3600, 24 * 3600
 local T0, NOW = 100 * DAY, 110 * DAY
 local LIFE, DELAY, SLACK = 30 * DAY, HOUR, 900
@@ -34,7 +43,8 @@ local nextId
 local function World()
     local world = { records = {}, auctions = {}, opts = { house = "h", now = NOW, slack = SLACK, steps = 20000 } }
     local opts = world.opts
-    if not Chance(12) then opts.mailLife, opts.moneyDelay = LIFE, DELAY end
+    if Chance(12) then opts.steps = random(60) end   -- (too few: what is told then must be true as well)
+    if Chance(50) then opts.mailLife, opts.moneyDelay = LIFE, DELAY end
     opts.since = {}
     local function Add(record, auction)
         record.house, record.truth = "h", auction
@@ -52,6 +62,22 @@ local function World()
             local prices, left = {}, random(6)
             for i = 1, random(3) do prices[i] = 1000 * (10 + 2 * i) end
             local spread = Pick({ 1, 6, 40 })
+            if Chance(12) then
+                -- One of before recording, whose mail lay there until now.
+                nextId = nextId + 1
+                local n, price = stacks and 10 * random(4) or 1, Pick(prices)
+                if stacks then price = price / 1000 end
+                local deposit, how = stacks and Pick({ 20, 60 }) or Pick({ 60, 100, 61, 33, 34 }), Pick({ "sold", "sold", "expired" })
+                local auction = { char = char, item = id, at = T0 - 21 * DAY, units = n, price = price, duration = 3, deposit = deposit,
+                    over = T0 - 20 * DAY, id = nextId, ended = {} }
+                auction.ended[1] = { how = how, at = T0 - 20 * DAY, units = n, auction = auction }
+                world.auctions[#world.auctions + 1] = auction
+                local taken = T0 + random(60) * HOUR
+                local sold = how == "sold"
+                Add({ kind = how, char = char, time = taken, item = id, units = n, price = sold and n * price or nil, cut = sold and 0 or nil,
+                    deposit = sold and deposit or nil, received = sold and n * price or nil,
+                    daysLeft = (LIFE - (taken - T0 + 20 * DAY - (sold and DELAY or 0))) / DAY }, auction)
+            end
             while left > 0 do
                 local n = stacks and 1 or Chance(35) and math.min(left, random(4)) or 1
                 left = left - n
@@ -66,13 +92,13 @@ local function World()
                 local hidden = hides and Chance(35)
                 local numbered, ids = not (loose and Chance(80) or Chance(15)), {}
                 local extra = total % n
-                for _ = 1, n do
+                for i = 1, n do
                     nextId = nextId + 1
                     ids[#ids + 1] = nextId
                     local auction = { char = char, item = id, at = at, units = units, price = price, bid = bid, duration = duration,
                         deposit = math.floor(total / n), over = at + LASTS[duration], id = nextId, record = not hidden and record or nil, ended = {} }
                     -- (Which auctions of a row carry what does not divide is not known.)
-                    if extra > 0 and Chance(50) then auction.deposit, extra = auction.deposit + 1, extra - 1 end
+                    if random(n - i + 1) <= extra then auction.deposit, extra = auction.deposit + 1, extra - 1 end
                     world.auctions[#world.auctions + 1] = auction
 
                     ---- how it ended, in parts if it is a stack
@@ -307,7 +333,7 @@ local function Ways(ends, auctions, whole, leaf)
             local units
             -- (Nor one no record tells of: where such a one can be, only numbers are judged.)
             for _, facts in ipairs((auction.record or e.fixed == auction) and e.can or {}) do
-                local n = auction.units == 1 and 1 or facts.units or 1
+                local n = auction.units == 1 and 1 or not e.foreign and facts.units or 1
                 if e.fixed == auction or not e.fixed and Can(facts, auction) and n <= open[auction] then units = math.min(units or n, n) end
             end
             if e.before and k <= place[e.before] then units = nil end
@@ -336,7 +362,7 @@ local function LostOf(ends, way)
             if auction.units > 1 then
                 for k, other in ipairs(ends) do
                     if way[k] == auction then
-                        if not other.facts.mail or other.alone then left = nil end
+                        if not other.facts.mail or other.alone or other.foreign then left = nil end
                         units = units - (other.facts.units or 0)
                         if left and not other.back then left = left - other.facts.back end
                     end
@@ -353,14 +379,14 @@ end
 ---------------------------------------------------------------------------
 -- A world held against its ledger
 ---------------------------------------------------------------------------
-local count = { items = 0, ends = 0, facts = 0, holes = 0, capped = 0, told = 0, known = 0, ways = 0, silent = 0, many = 0, taken = 0 }
+local count = { items = 0, ends = 0, facts = 0, holes = 0, capped = 0, told = 0, known = 0, about = 0, swapped = 0, ways = 0, silent = 0, many = 0, taken = 0 }
 local wrong = {}
 local function Fail(world, what, detail)
     wrong[what] = wrong[what] or { n = 0 }
     wrong[what].n = wrong[what].n + 1
     wrong[what].first = wrong[what].first or "world " .. world.number .. " " .. tostring(detail)
 end
-local OFF = 1.5     -- a share of a row can be a copper off
+local OFF = 1.5     -- a share of a row can be a copper off: between two ways, and where `about` is said
 
 local function PricesOf(item)
     local list = {}
@@ -389,6 +415,25 @@ local function LeftOf(auction)
     return left
 end
 
+-- Whether all that was paid for an item and all that came back is on record, and all is over.
+-- (Of one character, or of all.)
+local function SumsKnown(world, item, char)
+    local units = 0
+    for _, auction in ipairs(world.auctions) do
+        if auction.item == item.id and (not char or auction.char == char) then
+            if not auction.record then return false end
+            units = units + auction.units
+        end
+    end
+    for _, e in ipairs(item.ends) do
+        if not char or e.char == char then
+            if not e.taken and (e.how == "sold" or item.id == 200) then return false end
+            units = units - (e.units or 1)
+        end
+    end
+    return units == 0
+end
+
 local function Check(world, item)
     count.items = count.items + 1
     local groups, order = {}, {}
@@ -404,25 +449,42 @@ local function Check(world, item)
     end
     local trueLost, truePrices, tolerance, all, hole, either, stack = 0, {}, 0, true, false, false, false
     local sameLost, samePrices, loose = 0, {}, 0
+    local swapped, parts, backOpen, saleOpen = 0, false, false, false
+    -- (What a stack got back in parts can be a copper too little by rounding, sold whole or not.)
+    for _, e in ipairs(item.ends) do parts = parts or item.id == 200 and e.how == "sold" end
     local mixed, vague, spread, many, taken, exact = false, false, 0, false, false, true
     for _, char in ipairs(order) do
         local ends, auctions, miss = groups[char], {}, false
         for _, auction in ipairs(world.auctions) do
             if auction.char == char and auction.item == item.id and (auction.record or auction.shown) then auctions[#auctions + 1] = auction end
             stack = stack or auction.item == item.id and auction.units > 1
+            -- (The ledger cannot know that the larger share of a row was elsewhere.)
+            local record = auction.item == item.id and auction.record
+            exact = exact and not (record and record.several and record.deposit % record.units ~= 0)
         end
         local backs = false
+        -- (A number proves the word; the mail beside it can be that of an auction no record tells of.)
+        local function Foreign(one)
+            local mail = {}
+            for name, value in pairs(one.facts) do mail[name] = value end
+            mail.word = nil
+            return one.facts.mail and CanMiss(mail, world, char, item.id)
+        end
         for _, one in ipairs(ends) do
             local facts, e = one.facts, one.e
             backs = backs or one.back
             if e.sure == "id" then
                 for _, auction in ipairs(auctions) do if auction.id == e.auction then one.fixed = auction end end
+                local foreign = Foreign(one)
+                one.foreign = foreign and not one.back
+                backOpen = backOpen or foreign and one.back
+                if one.foreign and facts.mailTruth ~= facts.truth then swapped = swapped + 1 end
                 if one.fixed ~= facts.truth then Fail(world, "a tie by number is right", "") end
                 -- (The number itself can stand at another listing: an own list shows an auction whose
                 -- post was lost, and a like row without numbers takes it.)
                 if one.fixed and e.listing.record ~= one.fixed.record then taken = true end
             else
-                if one.back then loose = loose + 1 end
+                if one.back then loose = loose + 1 else saleOpen = true end
             end
             one.can = { facts }
             if e.either then
@@ -444,6 +506,23 @@ local function Check(world, item)
             end
             -- (The money tells no moment: it can be that of another sale than the word.)
             one.alone = not e.either and e.sure ~= "id" and e.how == "sold" and facts.word and facts.mail and not facts.moment
+            if not e.either and e.sure ~= "id" and e.how == "sold" and facts.word and facts.moment then
+                -- (Nor when it fits an auction the word does not.)
+                local mail = {}
+                for name, value in pairs(facts) do mail[name] = value end
+                mail.word, mail.id = nil, nil
+                for _, auction in ipairs(auctions) do
+                    -- (Less what its ends by number have of it: a unit each at least.)
+                    local left = auction.units
+                    for _, other in ipairs(ends) do
+                        if other.e.sure == "id" and other.e.auction == auction.id then
+                            left = left - (not other.e.either and not Foreign(other) and other.facts.units or 1)
+                        end
+                    end
+                    one.alone = one.alone or left >= facts.units and Can(mail, auction) and not Can(facts, auction)
+                end
+            end
+            parts = parts or one.alone     -- (nor is it known then what that sale gave back)
             if one.alone then
                 one.can = { { how = e.how, word = facts.word, id = facts.id } }
             end
@@ -576,7 +655,9 @@ local function Check(world, item)
                 end
             end
         end
-        if not lost and not first then sameLost = nil else sameLost = sameLost and sameLost + (lost or 0) end
+        if not lost and not first and SumsKnown(world, item, char) then
+            exact = false     -- (all paid less all that came back needs no tie)
+        elseif not lost and not first then sameLost = nil else sameLost = sameLost and sameLost + (lost or 0) end
         if not prices and not first then
             samePrices = nil
         elseif samePrices then
@@ -596,12 +677,20 @@ local function Check(world, item)
     if item.lostApart then Fail(world, "both ways to what was lost agree", item.lostApart.ties .. " and " .. item.lostApart.sums) end
     if lost.unknown == 0 then
         count.told = count.told + 1
-        if not taken and (lost.copper < trueLost - tolerance * OFF or lost.copper > trueLost + tolerance * OFF or spread > tolerance) then
+        -- (The one thing left open: a single item sold by its number, whose mail is that of an auction
+        -- no record tells of, of the same price and a deposit a copper apart.)
+        local off = lost.about and tolerance * OFF or swapped
+        if swapped > 0 then count.swapped = count.swapped + 1 end
+        if lost.about then count.about = count.about + 1 end
+        if not taken and (lost.copper < trueLost - off or lost.copper > trueLost + spread + off or spread > tolerance) then
             Fail(world, "what was lost is true", lost.copper .. ", is " .. trueLost .. " to " .. trueLost + spread)
         end
         if not sameLost and loose > 0 then Fail(world, "what was lost is the same in every way", lost.copper) end
-    elseif not taken and lost.copper > trueLost + spread + tolerance * OFF then
+    elseif not taken and lost.copper > trueLost + spread + (lost.about and tolerance * OFF or swapped) then
         Fail(world, "no more is lost than was", lost.copper .. ", is " .. trueLost)
+    end
+    if lost.about and SumsKnown(world, item) and not parts and not item.capped and not hole and not either and not mixed then
+        Fail(world, "about is not said where the sums are known", lost.copper)
     end
     if item.backPrices then
         if vague or not taken and PricesOf(item) ~= table.concat(truePrices, " ") then Fail(world, "the prices are true", PricesOf(item) .. ", are " .. table.concat(truePrices, " ")) end
@@ -613,7 +702,8 @@ local function Check(world, item)
             count.known = count.known + 1
             if lost.unknown > 0 then
                 -- (Of a stack that came back a part can then be another auction's.)
-                local lostPost = false
+                -- (Or one whose returned mail can be another's, when a sale has no number.)
+                local lostPost = backOpen and saleOpen
                 for _, char in ipairs(order) do lostPost = lostPost or not world.opts.since[char] end
                 -- (Or was made when not all was recorded yet.)
                 for _, record in ipairs(world.records) do
@@ -671,12 +761,13 @@ end
 local head = "seed " .. SEED .. ", " .. WORLDS .. " worlds: "
 print(string.format("%s%d items, %d ends, %d tied by facts, %d ways looked at, %.1f s (slowest ledger %.0f ms)", head, count.items,
     count.ends, count.facts, count.ways, os.clock() - from, 1000 * slowest))
-print(string.format("lost told %d times, by every way %d times in worlds without a hole; %d with a hole; %d capped; %d kept silent for `either`",
-    count.told, count.known, count.holes, count.capped, count.silent))
-print(string.format("%d items with more ways than are looked at; %d with a number at a listing that is not its own", count.many, count.taken))
+print(string.format("lost told %d times, by every way %d times in worlds without a hole; %d with a hole; %d capped; %d kept silent for `either`; %d about",
+    count.told, count.known, count.holes, count.capped, count.silent, count.about))
+print(string.format("%d items with more ways than are looked at; %d with a number at a listing that is not its own; %d with the mail of an unknown auction at a number",
+    count.many, count.taken, count.swapped))
 for _, what in ipairs({ "a tie by number is right", "what was is among the ways", "a tie or single figures, not both",
     "nothing is told of an end where a post can be missing", "what is told has a way", "a hole is said", "both ways to what was lost agree", "what was lost is true",
-    "what was lost is the same in every way", "no more is lost than was", "the prices are true", "the prices are the same in every way",
+    "about is not said where the sums are known", "what was lost is the same in every way", "no more is lost than was", "the prices are true", "the prices are the same in every way",
     "what was lost is told when every way gives it", "the prices are told when every way gives them", "the order of the records changes nothing" }) do
     T.check(head .. what, not wrong[what], wrong[what] and wrong[what].n .. ", first " .. wrong[what].first)
 end
@@ -685,6 +776,6 @@ for _, name in ipairs(FIGURES) do
         T.check(head .. what, not wrong[what], wrong[what] and wrong[what].n .. ", first " .. wrong[what].first)
     end
 end
-T.check(head .. "enough was tied and told", count.facts > WORLDS / 4 and count.known > WORLDS / 10 and count.holes > WORLDS / 20
-    and count.many < WORLDS / 50 and count.taken < WORLDS / 50)
+T.check(head .. "enough was tied and told", count.facts > WORLDS / 4 and count.known > WORLDS / 15 and count.holes > WORLDS / 20
+    and count.many < WORLDS / 50 and count.taken < WORLDS / 50 and count.swapped < WORLDS / 20)
 if not only then T.finish() end

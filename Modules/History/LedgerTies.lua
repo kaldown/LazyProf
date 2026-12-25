@@ -17,16 +17,20 @@
 -- end.known = { price, bid, deposit, at, duration }: of an end without `listing`: what is the
 --     same in every way, as the listing would have it; the rest nil. nil when nothing is. The
 --     deposit can be a copper less than the auction's own (the shares of a row).
--- item.lost = { copper, unknown, noFee }, always there: deposits of the auctions that came back,
+-- item.lost = { copper, unknown, noFee, about }, always there: deposits of the auctions that came back,
 --     and the fees of cancels. copper: what is known. unknown: how many came back whose deposit
 --     is not known and not in it. noFee: how many were cancelled whose fee no record tells.
+--     about = true: a copper or more off is possible: `copper` has shares of a row whose deposit
+--     does not divide, only some of the row came back, and what the others got back is not known
+--     for all (which auctions have the larger shares, no record says). nil: `copper` is exact.
 -- item.backPrices = { { price, n }, ... }, the lowest first: at what price of one unit (the bid,
 --     without a buyout) the auctions that came back were listed. {} when none did, nil when it
 --     is not known for all of them.
 -- item.holes = true: an end without a number can be of an auction no record tells of (Missing), or
 --     two auctions stand in one end (Unseen; one that came back is in lost.unknown then).
 -- item.open = true: a returned mail of a stack can be read as one auction or several.
--- item.capped = true: there were too many ways to look at.
+-- item.capped = true: there were too many ways to look at. What every listing that fits an end
+--     has in common is told all the same.
 --     With any of the three the ends concerned stay as they are; ties by number hold.
 -- item.lostApart = { ties, sums }: the deposits lost by the auctions that came back, and as all
 --     deposits less those that came with the sales, when these differ. nil when they agree or
@@ -35,12 +39,16 @@
 -- A WAY gives every end without a listing one that fits (Fits), each listing used once, a stack
 -- no further than its units. When an end is `either`, the mail it has can be another's: one with a
 -- word of the game is judged by that word alone, one with only a mail by all mails that can have
--- changed places. A sale whose money tells no moment is judged by its word alone too: word and
--- money can be of two sales. The totals are judged as totals: of two auctions at two prices that
+-- changed places. A sale is judged by its word alone too when its money tells no moment, or
+-- fits a listing the word does not: word and money can be of two sales. The totals are judged as totals: of two auctions at two prices that
 -- both came back both deposits are lost, though which mail is whose is not known.
 -- Ends and listings that no way brings together are judged apart from each other.
 -- Of a stack that came back lost is its deposit less what came with the parts sold, known only
--- when its ends hold all its units.
+-- when its ends hold all its units and each mail of a part sold can be of no other auction: a
+-- number proves the word of the game, not the mail that was put beside it. One that came back
+-- whole is taken as that, unless a sale without a listing can be a part of it (PartGone).
+-- Once all of a character's auctions have ended, what was lost is all that was paid less what
+-- the mails of the sales gave back, to the copper; until then it is counted by the shares.
 local ADDON_NAME, LazyProf = ...
 
 local L = LazyProf.HistoryLedger
@@ -132,14 +140,21 @@ end
 ---------------------------------------------------------------------------
 -- Classes of listings
 ---------------------------------------------------------------------------
--- What the ends tied by number leave of a stack: units, and what is known of those that are gone.
-local function Rest(listing)
+-- What the ends it has leave of a stack: units, and what is known of those that are gone.
+-- Own(e, listing): whether the mail of a part that sold can be of no other auction.
+-- odd = true: a part sold, yet no mail of a sale is there while the others hold all units.
+local function Rest(listing, Own)
     local rest = { units = listing.units or HUGE, known = listing.units ~= nil, deposit = 0, closed = false }
+    local covered, paid, foreign, closed = false, false, false, nil
     for _, e in ipairs(listing.ends or {}) do
+        covered, paid = covered or e.covered, paid or not IsBack(e) and e.taken
         if not e.covered then
-            local sure = e.taken and e.units and not e.either
+            local sure
+            if IsBack(e) then sure = e.taken and e.units and not e.either else sure = e.taken and e.units and Own(e, listing) end
             rest.units = rest.units - (sure and e.units or 1)
-            rest.closed = rest.closed or IsBack(e)
+            -- (With `either` the mail of what closed it can be another than the one it has.)
+            if IsBack(e) and not e.either then closed = closed or e end
+            foreign = foreign or not IsBack(e) and e.taken and not sure
             if not sure or not IsBack(e) and not Num(e.deposit) then
                 rest.known = false
             elseif not IsBack(e) then
@@ -147,19 +162,29 @@ local function Rest(listing)
             end
         end
     end
+    -- (And without one a returned mail can be its own that the units of a foreign sale kept away.)
+    rest.closed = closed ~= nil and (closed.taken ~= nil or not foreign)
+    if covered and not paid then rest.known, rest.odd = false, true end
     return rest
+end
+
+-- Of a `list` record of a row: over how many auctions its deposit was shared (as Ledger.lua does),
+-- and whether that left some with a copper more.
+local function Shared(record, listings)
+    local shares = math.max(Num(record.posted) or 0, Num(record.units) or 0, listings)
+    return shares, math.floor(Num(record.deposit) or 0) % shares ~= 0
 end
 
 -- The listings that can still have an end, equal ones together, the first put up first.
 -- class = { listing = one of them, list = all, left = how many, single, low = the lowest deposit,
 --           shares = { [k] = the deposits of the first k }, active = when an own list last had it up,
 --           units, known, deposit, closed (of a stack: Rest) }
-local function Classes(of)
+local function Classes(of, Own)
     local classes, byKey, number = {}, {}, {}
     for i, record in ipairs(of.lists) do number[record] = i end
     for _, listing in ipairs(of.listings) do
         local single = listing.units == 1
-        local rest = not single and Rest(listing)
+        local rest = not single and Rest(listing, Own)
         if single and not listing.ends or rest and rest.units > 0 then
             local shown = listing.auction and not listing.either and of.char.shown[listing.auction]
             local active = shown and shown.status == "active" and shown.last or nil
@@ -241,10 +266,15 @@ end
 ---------------------------------------------------------------------------
 -- What an end is told of its listing.
 local FIGURES = { "price", "bid", "deposit", "at", "duration" }
+local function Figure(class, name)
+    if name == "deposit" then return class.single and class.low or nil end
+    return class.listing and class.listing[name] or nil
+end
 
 -- Goes through the ways of one component = { kinds = { kind }, classes }, a kind = { ends, n, back,
 -- units, deposit, fits = { class } }. Gives { ways = whether there is one, capped, steps, lost
--- (copper | nil), prices ({ [price] = n } | nil) }, and in each kind `class` (the one it always
+-- (copper | nil), backs ({ [class] = how many of it came back | false when ways differ }), prices
+-- ({ [price] = n } | nil) }, and in each kind `class` (the one it always
 -- has | nil) and `known` = { figure = value }. nil: not the same in all ways, or not known.
 local function Search(component, limit)
     local kinds = component.kinds
@@ -263,6 +293,7 @@ local function Search(component, limit)
     -- lost: { low = the sum by the lowest shares, copper = the highest of the sums } | false
     -- prices: { key, count } | false; told[i] = { class, figures } , false where ways differ.
     local lost, prices, told = nil, nil, {}
+    local backs
 
     -- Whether more came back with the parts of a stack than was paid for it: no way at all.
     local function TooMuch()
@@ -291,18 +322,12 @@ local function Search(component, limit)
                     local figures = told[i]
                     if not figures then
                         figures = { class = class }
-                        for _, name in ipairs(FIGURES) do
-                            local value = class.listing and class.listing[name]
-                            if name == "deposit" then value = class.single and class.low end
-                            figures[name] = value or false
-                        end
+                        for _, name in ipairs(FIGURES) do figures[name] = Figure(class, name) or false end
                         told[i] = figures
                     elseif figures.class ~= class then
                         figures.class = false
                         for _, name in ipairs(FIGURES) do
-                            local value = class.listing and class.listing[name]
-                            if name == "deposit" then value = class.single and class.low end
-                            if figures[name] ~= value then figures[name] = false end
+                            if figures[name] ~= Figure(class, name) then figures[name] = false end
                         end
                     end
                     if kind.back then
@@ -321,6 +346,10 @@ local function Search(component, limit)
             alive = alive or figures.class or figures.price or figures.bid or figures.deposit or figures.at or figures.duration
         end
         if component.back then
+            local before = backs
+            backs = backs or back
+            for class, n in pairs(back) do if backs[class] ~= n then backs[class] = false end end
+            for class in pairs(before or {}) do if not back[class] then backs[class] = false end end
             local low, copper, count, list = 0, 0, {}, {}
             for _, class in ipairs(asked) do
                 local n, sum, price = back[class], sums[class], PriceOf(class.listing)
@@ -401,7 +430,28 @@ local function Search(component, limit)
     Next(1, 1, kinds[1].n)
 
     result.steps = steps
-    if result.ways and not result.capped then
+    if result.ways and result.capped then
+        -- (Whatever the other ways are, each end has a listing that fits it.)
+        local count = {}
+        for _, kind in ipairs(kinds) do
+            local first = kind.fits[1].listing
+            local price = first and PriceOf(first)
+            for _, name in ipairs(FIGURES) do
+                local value = Figure(kind.fits[1], name)
+                for _, class in ipairs(kind.fits) do value = Figure(class, name) == value and value or nil end
+                if value then
+                    kind.known = kind.known or {}
+                    kind.known[name] = value
+                end
+            end
+            for _, class in ipairs(kind.fits) do price = class.listing and PriceOf(class.listing) == price and price or nil end
+            if kind.back then
+                if price and count then count[price] = (count[price] or 0) + kind.n else count = nil end
+            end
+        end
+        result.prices = count
+    elseif result.ways then
+        result.backs = backs
         result.lost, result.prices = lost and lost.copper or nil, prices and prices.count or nil
         for i, kind in ipairs(kinds) do
             kind.class = told[i].class or nil
@@ -510,6 +560,17 @@ local function Components(ends, all, classes, Missing, opts, slack)
             local facts = alone and WordFacts(e) or AllFacts(e, opts, slack)
             if Missing(facts) then return nil, "holes" end
             Find(facts, has)
+            if e.how == "sold" and e.at and e.taken and not alone then
+                -- (Nor when the money fits a listing the word does not: that one can have sold unheard.)
+                local paid = {}
+                Find(MailFacts(e, opts, slack), paid)
+                for class in pairs(paid) do alone = alone or not has[class] end
+                if alone then
+                    has, facts = {}, WordFacts(e)
+                    if Missing(facts) then return nil, "holes" end
+                    Find(facts, has)
+                end
+            end
         end
         if looked > FITS then return nil, "capped" end
         local fits, names, stack = {}, {}, false
@@ -573,7 +634,7 @@ local function TieTo(e, listing, closes)
     e.listing, e.sure = listing, "facts"
     listing.ends = listing.ends or {}
     listing.ends[#listing.ends + 1] = e
-    if listing.units == 1 then e.units = 1 end
+    if listing.units == 1 then e.units = 1 else L.Cover(listing) end
     if listing.units == 1 or IsBack(e) then closes[listing] = e end
 end
 
@@ -583,20 +644,32 @@ end
 -- The deposits lost without any tie, once every listing has ended: all of them less those that came
 -- back with sales. nil when not all ended or one is not known.
 local function BySums(listings, ends)
-    local units, copper = 0, 0
+    local units, copper, single = 0, 0, true
     for _, listing in ipairs(listings) do
+        single = single and listing.units == 1
         if not (listing.units and listing.deposit) then return nil end
         units, copper = units + listing.units, copper + listing.deposit
     end
     for _, e in ipairs(ends) do
         if not e.covered then
             local sold = not IsBack(e)
-            if not e.units and not (e.listing and e.listing.units == 1) then return nil end
+            if not e.units and not single and not (e.listing and e.listing.units == 1) then return nil end
             if sold and not (e.taken and Num(e.deposit)) or e.either and e.units ~= 1 then return nil end
             units, copper = units - (e.units or 1), copper - (sold and e.deposit or 0)
         end
     end
     return units == 0 and copper or nil
+end
+
+-- Whether a stack that sold can have done so in parts.
+local function InParts(ends, closes)
+    for _, e in ipairs(ends) do
+        local listing = not IsBack(e) and e.units ~= 1 and (e.listing or NONE)
+        if listing and listing.units ~= 1 and e.units ~= listing.units and not (closes[listing] and IsBack(closes[listing])) then
+            return true
+        end
+    end
+    return false
 end
 
 function L.TieByFacts(item, of, opts)
@@ -605,9 +678,62 @@ function L.TieByFacts(item, of, opts)
     local lost = item.lost or { copper = 0, unknown = 0, noFee = 0 }
     item.lost = lost
     local Missing, Lost = Holes(item, of, opts, slack)
+    local looked = 0
+    local function Alone(e) return not e.either and not Missing(MailFacts(e, opts, slack)) end
+    -- (The mail of one with `either` is this stack's too when no other listing fits it: then it is
+    -- only open which of its parts it is of.)
+    local function Own(e, listing)
+        local facts = MailFacts(e, opts, slack)
+        if Missing(facts) then return false end
+        for _, other in ipairs(e.either and of.listings or {}) do
+            looked = looked + 1
+            if looked > FITS then return false end
+            if other ~= listing and Fits(facts, { listing = other, single = other.units == 1, units = other.units or HUGE,
+                    low = other.deposit }, slack) then
+                return false
+            end
+        end
+        return true
+    end
+    -- Whether a sale without a listing can be a part of a stack whose returned mail can be another
+    -- auction's: then not all of it need have come back.
+    local function PartGone(listing)
+        local open = false
+        for _, e in ipairs(listing.ends) do
+            open = open or IsBack(e) and (e.either or not e.taken or Missing(MailFacts(e, opts, slack)))
+        end
+        if not open then return false end
+        local class = { listing = listing, units = listing.units or HUGE, low = listing.deposit }
+        for _, e in ipairs(of.ends) do
+            if not e.listing and not IsBack(e) then
+                looked = looked + 1
+                -- (By its word and by its mail, as these can be of two sales.)
+                if looked > FITS or e.taken and Fits(MailFacts(e, opts, slack), class, slack)
+                    or not e.taken and Fits(WordFacts(e), class, slack) then
+                    return true
+                end
+            end
+        end
+        return false
+    end
 
     local untied, back, count, priced = {}, 0, {}, true
-    local deposits, unknown = 0, 0
+    local deposits, unknown, about = 0, 0, false
+    local listed, returned = {}, {}   -- of each `list` record: its listings, and how many came back | false
+    for _, listing in ipairs(of.listings) do
+        local record = listing.units == 1 and listing.record
+        if record then listed[record] = (listed[record] or 0) + 1 end
+    end
+    local function Uneven(listing)
+        local record = listing and listing.units == 1 and listing.record
+        if not record then return false end
+        local shares, uneven = Shared(record, listed[record])
+        return uneven, shares ~= listed[record]
+    end
+    local function CameBack(listing, n)
+        local record = listing.units == 1 and listing.record
+        if record then returned[record] = n and returned[record] ~= false and (returned[record] or 0) + n end
+    end
     local function Prices(price, n)
         if price then count[price] = (count[price] or 0) + n else priced = false end
     end
@@ -642,7 +768,7 @@ function L.TieByFacts(item, of, opts)
         if open then
             components, why = nil, "open"
         else
-            components, why = Components(untied, of.ends, Classes(of), Missing, opts, slack)
+            components, why = Components(untied, of.ends, Classes(of, Alone), Missing, opts, slack)
         end
         for _, component in ipairs(components or {}) do
             component.result = Search(component, limit)
@@ -665,7 +791,10 @@ function L.TieByFacts(item, of, opts)
     end
     for _, component in ipairs(components or {}) do
         local result = component.result
-        if result.lost then deposits = deposits + result.lost end
+        if result.lost then
+            deposits = deposits + result.lost
+            for class, n in pairs(result.backs) do CameBack(class.listing, n) end
+        end
         if component.back then
             if result.prices then
                 for price, n in pairs(result.prices) do Prices(price, n) end
@@ -679,7 +808,12 @@ function L.TieByFacts(item, of, opts)
                 if kind.back == isBack then
                     if isBack and not result.lost then
                         local deposit = kind.known and kind.known.deposit
-                        if deposit then deposits = deposits + kind.n * deposit else unknown = unknown + kind.n end
+                        if deposit then
+                            deposits = deposits + kind.n * deposit
+                            for _, class in ipairs(kind.fits) do about = about or Uneven(class.listing) end
+                        else
+                            unknown = unknown + kind.n
+                        end
                     end
                     for _, e in ipairs(kind.ends) do
                         local class = kind.class
@@ -699,8 +833,9 @@ function L.TieByFacts(item, of, opts)
     for _, listing in ipairs(numbered) do
         local copper = listing.deposit
         if listing.units ~= 1 and copper then
-            local rest = Rest(listing)
+            local rest = Rest(listing, Own)
             local known = rest.known and rest.units == 0
+            if rest.odd or PartGone(listing) then known, whole = false, false end
             for _, other in ipairs(listing.ends) do
                 -- (Its mail can be that of an auction no record tells of: neither way knows then.)
                 if Lost(other.taken or HUGE, listing.at) then known, whole = false, false end
@@ -708,27 +843,40 @@ function L.TieByFacts(item, of, opts)
             copper = known and copper - rest.deposit or nil
         end
         if copper then deposits = deposits + copper else unknown = unknown + 1 end
+        if copper then CameBack(listing, 1) end
+    end
+    for record, n in pairs(returned) do
+        local shares, uneven = Shared(record, listed[record])
+        about = about or uneven and n ~= 0 and n ~= shares
     end
 
     ---- the two ways to know what was lost
     -- (Not when the money of a sale can be that of an auction no record tells of, or is not that of
-    -- the listing it is tied to.)
+    -- the listing it is tied to. Of a single item sold by its number only its equal fits.)
     for _, e in ipairs(of.ends) do
         if whole and e.how == "sold" and e.taken then
             local listing, deposit = e.listing, Num(e.deposit)
             local other = listing and listing.units == 1 and listing.deposit and deposit and math.abs(deposit - listing.deposit) > 1
-            whole = not (other or (e.either or e.sure ~= "id") and Missing(MailFacts(e, opts, slack)))
+            whole = not (other or (e.either or e.sure ~= "id" or listing.units ~= 1) and Missing(MailFacts(e, opts, slack)))
         end
     end
     local sums = whole and BySums(of.listings, of.ends)
-    if sums and unknown > 0 then
-        deposits, unknown = sums, 0
-    elseif sums and math.abs(sums - deposits) > #of.ends then
-        -- (Every auction can be a copper off.)
+    -- (The shares are a copper off at most for each auction. Where they are exact they stay: the
+    -- sum also has what a stack that sold in parts got back too little by rounding.)
+    if sums and (unknown > 0 or math.abs(sums - deposits) <= #of.ends) then
+        if back > 0 and (unknown > 0 or about) then
+            deposits, unknown, about = sums, 0, InParts(of.ends, of.closes)
+            for _, listing in ipairs(of.listings) do
+                local uneven, partly = Uneven(listing)
+                about = about or uneven and partly
+            end
+        end
+    elseif sums then
         local apart = item.lostApart or { ties = 0, sums = 0 }
         apart.ties, apart.sums = apart.ties + deposits, apart.sums + sums
         item.lostApart = apart
     end
+    lost.about = lost.about or about or nil
     lost.copper, lost.unknown = lost.copper + deposits, lost.unknown + unknown
 
     ---- the prices of all characters

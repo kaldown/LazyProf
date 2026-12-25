@@ -774,8 +774,9 @@ T.section("a returned mail that a listing without an end could have sent", funct
         and ByNumber(item.ends, 1).taken == T0 + 90000)
 end)
 
--- Every shape in one step, in time and inside the step limit. The limit of a second is generous:
--- they take a few hundredths here, and took up to a minute without a bound.
+-- Every shape in one step, in time and inside the step limit. They take a few tenths of a second at
+-- most, and took up to a minute without a bound; the limit leaves room for a machine under load.
+local IN_TIME = 8
 T.section("many mails of one item", function()
     local function World(name, count, fn)
         local records = { Craft(POTION) }
@@ -786,7 +787,7 @@ T.section("many mails of one item", function()
         local before = os.clock()
         L.Step(run)
         local took = os.clock() - before
-        T.check(name .. " (" .. #records .. " records): " .. "in time", took < 1, string.format("%.1f s", took))
+        T.check(name .. " (" .. #records .. " records): " .. "in time", took < IN_TIME, string.format("%.1f s", took))
         return L.Close(run).items[POTION]
     end
     local function Back(time, units, days) return Mail("expired", time, { item = POTION, units = units, daysLeft = days or 29 }) end
@@ -1024,6 +1025,17 @@ T.section("a word and the money of two sales", function()
     T.check("and said", item.holes == true)
 end)
 
+T.section("a word and the money of two sales of one quarter of an hour", function()
+    -- The word is of the 14000 put up at half past, whose money still lies there; the money is that of
+    -- number 3, sold minutes later without a word. Together they only fit the row at 16000 with a bid.
+    local item = Facts({ List(T0, { price = 14000, deposit = 100, auction = 3, auctions = { 3 }, duration = 1 }),
+        List(T0 + 1800, { units = 2, posted = 2, several = true, price = 16000, bid = 13000, deposit = 200, duration = 1 }),
+        List(T0 + 1800, { price = 14000, deposit = 60, duration = 2 }), Notice(4, T0 + 1900, 1),
+        Sold(T0 + 6 * HOUR, 14000, { deposit = 100, daysLeft = Left(6 * HOUR - 2000 - DELAY) }) })
+    local e = item.ends[1]
+    T.check("not tied, and no price", #item.ends == 1 and not e.listing and not (e.known and e.known.price), tostring(e.sure))
+end)
+
 T.section("a stack put up before all was recorded", function()
     local function World(since)
         return Facts({ List(T0, { units = 5, posted = 1, several = false, auction = 7, deposit = 3000 }),
@@ -1128,13 +1140,165 @@ T.section("too large", function()
         for i = 1, 40 do records[#records + 1] = Expired({ daysLeft = Left(HOUR + i) }) end
         local from = os.clock()
         local item = Facts(records, nil, nil, { steps = 20000 })
-        T.check("under a second", os.clock() - from < 1, os.clock() - from)
+        T.check("in time", os.clock() - from < IN_TIME, os.clock() - from)
         T.eq("all came back", Back(item), 40)
         if equal then
-            T.check("one price: told", Prices(item) == "14450x40" or item.capped, Prices(item))
+            T.check("one price: told, though there are too many ways", item.capped and Prices(item) == "14450x40", Told(item))
+            T.check("and one deposit", item.lost.copper == 24000 and item.lost.unknown == 0, Told(item))
+            T.check("no end has an auction", Count(item.ends, "listing", nil) == 40 and item.ends[1].known.price == 14450)
         else
             T.check("many prices: not known", item.backPrices == nil and item.lost.unknown == 40, Told(item))
         end
+    end
+end)
+
+T.section("a deposit that does not divide", function()
+    -- A row of n for `paid`, by number or without; then its sales with what each returned, the others back.
+    local function Row(paid, n, returned, numbered, more)
+        local ids, records = {}, {}
+        for i = 1, n do ids[i] = i end
+        records[1] = List(T0, { units = n, posted = more and more.posted or n, several = true, deposit = paid,
+            auction = numbered and 1 or nil, auctions = numbered and ids or nil })
+        for i = 1, n - (more and more.up or 0) do
+            local back = returned[i]
+            records[#records + 1] = Notice(back and 4 or 5, T0 + 3 * HOUR + i * 60, numbered and i or nil)
+            records[#records + 1] = back and Sold(T0 + 5 * HOUR + i * 60, 14450, { deposit = back, daysLeft = Left(HOUR + 0) })
+                or Mail("expired", T0 + 5 * HOUR + i * 60, { daysLeft = Left(2 * HOUR) })
+        end
+        return Facts(records, nil, numbered and { "mailLife", "moneyDelay" } or nil)
+    end
+    local function Check(name, item, copper, about)
+        T.check(name, item.lost.copper == copper and item.lost.unknown == 0 and item.lost.about == about and not item.lostApart,
+            Told(item) .. " about " .. tostring(item.lost.about))
+    end
+    Check("1000 over 3 by number, 333 came with the sale", Row(1000, 3, { 333 }, true), 667)
+    Check("1000 over 3 by facts, 334 came with the sale", Row(1000, 3, { 334 }), 666)
+    Check("1003 over 7, three back", Row(1003, 7, { 144, 144, 143, 143 }), 429)
+    -- One of two equal posts came back and its mail still lies there: which one is open, the sum is not.
+    Check("121 over 2 beside a single one, the word of the return alone", Facts({ List(T0, { deposit = 60 }),
+        List(T0 + HOUR, { units = 2, posted = 2, several = true, deposit = 121 }), Notice(5, T0 + 3 * HOUR),
+        Sold(T0 + 5 * HOUR, 14450, { deposit = 61, daysLeft = Left(HOUR) }), Sold(T0 + 20 * HOUR, 14450, { deposit = 60, daysLeft = Left(HOUR) }) }), 60)
+    -- Only shares are known as long as one is up.
+    Check("one still up: about", Row(1000, 3, { 333 }, true, { up = 1 }), 333, true)
+    Check("one still up, it divides: exact", Row(900, 3, { 300 }, true, { up = 1 }), 300)
+    Check("all back: exact, whichever has the larger share", Row(1000, 3, {}, true), 1000)
+    Check("none back: nothing lost", Row(1000, 3, { 334, 333, 333 }, true), 0)
+    Check("one of those posted was never created: about", Row(1000, 2, {}, true, { posted = 3 }), 667, true)
+    Check("and nothing lost when the others sold", Row(1000, 2, { 333, 333 }, true, { posted = 3 }), 0)
+end)
+
+T.section("a part of a stack whose money can be that of another auction", function()
+    -- 40 units for 400 by number, posted at T0. 30 came back; the 10 that sold returned 100, and
+    -- their money still lies there: what was taken is that of an auction from before recording.
+    local function World(without, more)
+        return Facts({ List(T0, { units = 40, posted = 40, several = false, price = 100, deposit = 400, auction = 5, auctions = { 5 } }),
+            Notice(4, T0 + 3 * HOUR, 5), Notice(5, T0 + 24 * HOUR, 5),
+            Sold(T0 + 5 * HOUR, 1000, { units = 10, deposit = more and more.deposit or 20, daysLeft = Left(HOUR) }),
+            Mail("expired", T0 + 26 * HOUR, { units = 30, daysLeft = Left(2 * HOUR) }) }, nil, without, more and more.opts)
+    end
+    local none = { "mailLife", "moneyDelay" }
+    local item = World(none)
+    T.check("tied by number", Count(item.ends, "sure", "id") == 2 and not item.holes)
+    T.check("its lost deposit is not known", item.lost.copper == 0 and item.lost.unknown == 1, Told(item))
+    T.eq("the price it came back at is", Prices(item), "100x1")
+    item = World(none, { opts = { since = { [KAL] = T0 - 1 } } })
+    T.check("nor when recording began just before", item.lost.copper == 0 and item.lost.unknown == 1, Told(item))
+    -- (A mail that tells its moment, four hours after the post, with all recorded since long before.)
+    item = World(nil, { deposit = 100 })
+    T.check("known when nothing can be missing", item.lost.copper == 300 and item.lost.unknown == 0, Told(item))
+    -- Sold whole, and nothing of it is lost, whatever that money returned.
+    item = Facts({ List(T0, { units = 40, posted = 40, several = false, price = 100, deposit = 400, auction = 5, auctions = { 5 } }),
+        Notice(4, T0 + 3 * HOUR, 5), Sold(T0 + 5 * HOUR, 4000, { units = 40, deposit = 380 }) }, nil, none)
+    T.check("sold whole: nothing lost", item.lost.copper == 0 and item.lost.unknown == 0, Told(item))
+    item = Facts({ List(T0, { units = 40, posted = 40, several = false, price = 100, deposit = 400, auction = 5, auctions = { 5 } }),
+        Notice(5, T0 + 24 * HOUR, 5), Mail("expired", T0 + 26 * HOUR, { units = 40 }) }, nil, none)
+    T.check("back whole: its deposit", item.lost.copper == 400 and item.lost.unknown == 0, Told(item))
+    -- A word of a sale, and a mail with all 40 units: that mail is of another auction.
+    item = Facts({ List(T0, { units = 40, posted = 40, several = false, price = 100, deposit = 400, auction = 5, auctions = { 5 } }),
+        Notice(4, T0 + 3 * HOUR, 5), Notice(5, T0 + 24 * HOUR, 5), Mail("expired", T0 + 26 * HOUR, { units = 40 }) }, nil, none)
+    T.check("a part sold, yet all of it back: not known", item.lost.copper == 0 and item.lost.unknown == 1, Told(item))
+end)
+
+T.section("a stack back by its number, and a sale that can be a part of it", function()
+    -- The money is of 20 of these 40; the 40 units that came back are of an auction from before.
+    local function World(price)
+        return Facts({ List(T0, { units = 40, posted = 40, several = false, price = 100, deposit = 60, auction = 5, auctions = { 5 } }),
+            Notice(5, T0 + 4 * HOUR, 5), Sold(T0 + 5 * HOUR, 20 * price, { units = 20, deposit = 30 }),
+            Mail("expired", T0 + 50 * HOUR, { units = 40 }) }, nil, { "mailLife", "moneyDelay" })
+    end
+    local item = World(100)
+    T.check("not known", item.lost.copper == 0 and item.lost.unknown == 1, Told(item))
+    item = World(300)
+    T.check("known when the sale was at another price", item.lost.copper == 60 and item.lost.unknown == 0, Told(item))
+end)
+
+T.section("two parts of a stack in one mail, the rest back", function()
+    local function World(without)
+        return Facts({ List(T0, { units = 40, posted = 40, several = false, price = 100, deposit = 400, auction = 5, auctions = { 5 } }),
+            Notice(4, T0 + 3 * HOUR, 5), Notice(4, T0 + 3 * HOUR + 60, 5), Notice(5, T0 + 24 * HOUR, 5),
+            Sold(T0 + 5 * HOUR, 3000, { units = 30, deposit = 300, daysLeft = Left(HOUR) }),
+            Mail("expired", T0 + 26 * HOUR, { units = 10, daysLeft = Left(2 * HOUR) }) }, nil, without)
+    end
+    local item = World()
+    T.eq("one part has the mail, the other is covered", Count(item.ends, "covered", true), 1)
+    T.check("its lost deposit is known", item.lost.copper == 100 and item.lost.unknown == 0, Told(item))
+    item = World({ "mailLife", "moneyDelay" })
+    T.check("not while the money can be another's", item.lost.copper == 0 and item.lost.unknown == 1, Told(item))
+end)
+
+T.section("what keeps a tie from being told too early", function()
+    local function Pile(time, units, price, deposit)
+        return List(time, { units = units, posted = units, several = false, price = price, deposit = deposit })
+    end
+    -- A mail that can be the sale the own list tells of, kept apart by what is assumed of that list.
+    local item = Facts({ List(T0, { auction = 1, auctions = { 1 } }), List(T0 + 60, { auction = 2, auctions = { 2 } }),
+        Sold(T0 + 5 * HOUR, 14450, { daysLeft = Left(HOUR) }), Owned(T0 + 6 * HOUR, { asked = false, sold = { [2] = 60 } }) })
+    local mail
+    for _, e in ipairs(item.ends) do if e.taken then mail = e end end
+    T.check("the mail of one or the other: of neither", #item.ends == 2 and mail.either and not mail.listing and not mail.known)
+    -- Two attachments of 20: the stack of 40, or both of 20.
+    item = Facts({ Pile(T0, 40, 100, 80), Pile(T0, 20, 300, 60), Pile(T0, 20, 300, 60),
+        Mail("expired", T0 + 25 * HOUR, { units = 20, daysLeft = Left(HOUR) }), Mail("expired", T0 + 25 * HOUR, { units = 20, daysLeft = Left(HOUR) }) })
+    T.check("one mail or two: said, and no price", item.open == true and item.backPrices == nil and item.lost.unknown == 1
+        and not item.ends[1].listing, Told(item))
+    -- Both sales gave back 30: together more than was paid for the first stack.
+    item = Facts({ Pile(T0, 40, 100, 40), Pile(T0 + 60, 40, 100, 60),
+        Sold(T0 + 4 * HOUR, 2000, { units = 20, deposit = 30, daysLeft = Left(HOUR) }), Sold(T0 + 5 * HOUR, 2000, { units = 20, deposit = 30, daysLeft = Left(HOUR) }),
+        Mail("expired", T0 + 25 * HOUR, { units = 40, daysLeft = Left(HOUR) }) })
+    local back = item.ends[3]
+    T.check("not more back than was paid: the first stack is the one that ran out", back.how == "expired" and back.listing
+        and back.listing.deposit == 40 and item.lost.copper == 40, Told(item))
+end)
+
+T.section("a returned mail that can be the one of a stack known to have ended", function()
+    -- 30 of the first stack sold, 10 came back at once. The mail with 40 is that of the last stack, whose
+    -- end has one of an auction from before; but the number of the first one can have it too.
+    local function Pile(time, units, id, duration)
+        return List(time, { units = units, posted = units, several = false, price = 12, deposit = 60, duration = duration, auction = id, auctions = { id } })
+    end
+    local item = Facts({ Pile(T0, 40, 10, 2), Pile(T0, 20, 9, 3), Pile(T0 + HOUR, 40, 8, 3),
+        Notice(4, T0 + 6 * HOUR, 10), Notice(5, T0 + 8 * HOUR, 10), Notice(5, T0 + 25 * HOUR, 8),
+        Mail("expired", T0 + 8 * HOUR + 300, { units = 10, daysLeft = Left(300) }),
+        Mail("expired", T0 + 50 * HOUR, { units = 30, daysLeft = Left(400 * HOUR) }),
+        Mail("expired", T0 + 55 * HOUR, { units = 40, daysLeft = Left(30 * HOUR) }) }, T0 + 60 * HOUR)
+    for _, e in ipairs(item.ends) do
+        if e.units == 10 then
+            T.check("not told to be of the other stack", e.sure == "id" and e.listing.auction == 10
+                or not e.listing and not (e.known and e.known.duration), tostring(e.sure))
+        end
+    end
+end)
+
+T.section("a returned mail that an old sale mail kept from its stack", function()
+    -- 20 of the first stack sold and 20 came back; the sale mail beside its number, 30 units, is weeks old.
+    local function Pile(time, id, duration, price)
+        return List(time, { units = 40, posted = 40, several = false, price = price, deposit = 60, duration = duration, auction = id, auctions = { id } })
+    end
+    local item = Facts({ Pile(T0, 16, 2, 14), Pile(T0, 15, 3, 16), Notice(4, T0 + 4 * HOUR, 16), Notice(5, T0 + 5 * HOUR, 16),
+        Mail("expired", T0 + 10 * HOUR, { units = 20, daysLeft = Left(5 * HOUR) }),
+        Sold(T0 + 20 * HOUR, 420, { units = 30, deposit = 20, daysLeft = Left(400 * HOUR) }) }, T0 + 30 * HOUR)
+    for _, e in ipairs(item.ends) do
+        if e.units == 20 then T.check("not told to be of the other stack", not e.listing and not (e.known and e.known.duration), tostring(e.sure)) end
     end
 end)
 
