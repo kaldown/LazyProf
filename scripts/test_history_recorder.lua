@@ -1582,8 +1582,12 @@ T.section("cancelled", function()
     env.ends.onCancelled(77)
     T.eq("a reload in between: no fee", Facts(env.H:Records()[1]), "{auction=77,kind=ended,via=cancel}")
     env.ends.onCancelled(nil)
-    T.check("a number that cannot be read: a note alone", #env.H:Records() == 1 and not env.noted("failed")
-        and env.noted("not recorded"), env.notes())
+    T.eq("a number that cannot be read: that one was cancelled", Facts(env.H:Records()[2]), "{kind=ended,via=cancel}")
+    env.ends.onCancelAsked(80, 500, LEGGINGS)
+    env.ends.onCancelled(nil)
+    T.eq("again: another one, and no fee of one it may not be", Facts(env.H:Records()[3]), "{kind=ended,via=cancel}")
+    env.ends.onCancelled(80)
+    T.check("whose own answer still finds it", env.H:Records()[4].fee == 500 and not env.noted("failed"), env.notes())
 end)
 
 T.section("expired and notices", function()
@@ -1596,8 +1600,7 @@ T.section("expired and notices", function()
     env.ends.onExpired(88)
     T.eq("expired", Last(), "{auction=88,kind=ended,via=expire}")
     env.ends.onExpired(88)
-    env.ends.onExpired(nil)
-    T.check("twice, and one without a number: no other", #env.H:Records() == 2 and not env.noted("failed"), env.notes())
+    T.eq("twice: no other", #env.H:Records(), 2)
     env.ends.onNotice(4, "Wild Leather Leggings", 91)
     T.eq("a notice of a sale", Last(), "{auction=91,item=8212,kind=ended,name=Wild Leather Leggings,notice=4,via=notice}")
     env.ends.onNotice(4, "Wild Leather Leggings", 91)
@@ -1618,6 +1621,12 @@ T.section("expired and notices", function()
     env.ends.onExpired(88)
     env.ends.onNotice(4, "Wild Leather Leggings", 91)
     T.eq("after a reload: still once", #env.H:Records(), 7)
+
+    env = Setup()
+    env.ends.onExpired(nil)
+    env.ends.onExpired(nil)
+    T.check("one without a number is recorded, and never a repeat", #env.H:Records() == 2
+        and Facts(env.H:Records()[2]) == "{kind=ended,via=expire}" and not env.noted("failed"), env.notes())
 
     -- A stack that sells in parts, and what is left of it runs out: each is a fact.
     env = Setup()
@@ -1707,6 +1716,65 @@ T.section("his list", function()
     env.ends.onOwnedAsked()
     Same()
     T.eq("from then on: still two", #env.of("owned"), 2)
+
+    -- An auction posted between two looks and gone at the second: the list reads the same, and
+    -- is what tells that it is gone.
+    for _, reload in ipairs({ false, true }) do
+        local name = reload and "after a reload: " or ""
+        env = Setup()
+        env.house.onPost(ONE)
+        env.house.onCreated(1)
+        for _ = 1, 10 do
+            env.advance(5)
+            env.ends.onOwnedAsked()
+            Same()
+        end
+        T.eq(name .. "ten looks, no post in between: one", #env.of("owned"), 1)
+        env.house.onPost(ONE)
+        env.house.onCreated(2)
+        env.advance(5)
+        if reload then env = Reload(env) end
+        Same()
+        T.eq(name .. "a post, and the same list without a question: one", #env.of("owned"), 1)
+        env.ends.onOwnedAsked()
+        Same()
+        T.check(name .. "and with one: a second", #env.of("owned") == 2 and env.of("owned")[2].asked == START + 155)
+        env.ends.onOwnedAsked()
+        Same()
+        T.eq(name .. "once", #env.of("owned"), 2)
+    end
+    env.H:Add({ kind = "list", item = LEGGINGS, units = 1, auction = 9, char = "Player-1-OTHER" })
+    env = Reload(env)
+    env.ends.onOwnedAsked()
+    Same()
+    T.eq("a post of another character changes nothing", #env.of("owned"), 2)
+    env = Setup()
+    env.house.onPost(ROW)
+    env.house.onCreated(1)
+    env.ends.onOwnedAsked()
+    Same()
+    env.house.onCreated(2)
+    env.ends.onOwnedAsked()
+    Same()
+    T.eq("another auction of a row is like a post", #env.of("owned"), 2)
+
+    -- A question no list answers.
+    for wait, asked in pairs({ [59] = START + 100, [60] = START + 100, [61] = false }) do
+        env = Setup()
+        env.ends.onOwnedAsked()
+        env.advance(wait)
+        Same()
+        T.eq("the list " .. wait .. " seconds after the question", env.of("owned")[1].asked or false, asked)
+    end
+    env.ends.onOwned({}, 0)
+    T.eq("an old question is not kept for a later list", env.of("owned")[2].asked, nil)
+    env = Setup()
+    env.ends.onOwnedAsked()
+    env.advance(100)
+    env.ends.onOwnedAsked()
+    env.advance(1)
+    Same()
+    T.eq("nor does it stand in the way of a new one", env.of("owned")[1].asked, START + 200)
 
     -- Asked for again before the answer: it can be the answer to the first.
     env = Setup()
