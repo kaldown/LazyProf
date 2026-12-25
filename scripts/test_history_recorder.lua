@@ -1052,13 +1052,17 @@ T.section("posts and their answers", function()
     house.onCreated(601)
     for i = 1, 3 do house.onRow(i, 3) end
     T.eq("created told once for the row: all of it", Records(env), "8212x3@601")
+    env.advance(1)
     house.onPost(B)
     house.onCreated(700)
-    T.eq("whether more would come is not known: none", Records(env), "8212x3@601")
-    env.advance(31)
+    T.eq("counted to its end: the next is sure", Records(env), "8212x3@601 4304x20@700")
+    New()
+    house.onPost(Row)
+    house.onCreated(601)
+    env.advance(5)
     house.onPost(B)
-    house.onCreated(701)
-    T.eq("thirty seconds later it is sure", Records(env), "8212x3@601 4304x20@701")
+    house.onCreated(700)
+    T.eq("a row nobody counts: another could still come", Records(env), "8212x3@601")
     New()
     house.onPost(Row)
     house.onCreated(601)
@@ -1073,6 +1077,126 @@ T.section("posts and their answers", function()
     house.onRow(2, 7)
     house.onRowStopped()
     T.check("a row nobody knows of changes nothing", Records(env) == "4304x20@700" and not env.noted("failed"), env.notes())
+end)
+
+T.section("one answer that never comes, and posting goes on", function()
+    local env, house, start
+    local function New() env = Setup() house = env.house start = env.clock end
+    -- n different posts, one every `gap` seconds, each created after `lag`. Returns how many
+    -- were recorded, how many of them with another's auction, and when the first missing one
+    -- after the last loss was posted: seconds from the start.
+    local function Go(n, gap, lag)
+        local events, base = {}, env.clock
+        for i = 1, n do
+            events[#events + 1] = { at = base + i * gap, i = i }
+            events[#events + 1] = { at = base + i * gap + lag, i = i, created = true }
+        end
+        table.sort(events, function(a, b)
+            if a.at ~= b.at then return a.at < b.at end
+            return a.i < b.i
+        end)
+        for _, event in ipairs(events) do
+            env.advance(event.at - env.clock)
+            if event.created then house.onCreated(1000 + event.i)
+            else house.onPost({ item = LEATHER, name = "Thick Leather", units = 1, price = event.i, duration = 2 }) end
+        end
+        local got, wrong, lost = {}, 0, 0
+        for _, record in ipairs(env.H:Records()) do
+            if record.item == LEATHER then
+                got[record.price] = true
+                if record.auction ~= 1000 + record.price then wrong = wrong + 1 end
+            end
+        end
+        local count = 0
+        for i = 1, n do
+            if got[i] then count = count + 1 else lost = base + i * gap - start end
+        end
+        return count, wrong, lost
+    end
+    local A = { item = LEGGINGS, name = "Wild Leather Leggings", units = 1, price = 14450, duration = 2 }
+    local Row = { item = LEGGINGS, name = "Wild Leather Leggings", units = 3, price = 14450, duration = 2, several = true }
+
+    New()
+    house.onPost(A)
+    local count, wrong, lost = Go(20, 5, 1)
+    T.check("a post without an answer: the rest from thirty seconds on", count >= 15 and wrong == 0 and lost < 30,
+        count .. " recorded, " .. wrong .. " wrong, last lost at " .. lost)
+    for _, gap in ipairs({ 5, 20 }) do
+        New()
+        house.onPost(Row)
+        house.onCreated(1)
+        for i = 1, 3 do house.onRow(i, 3) end
+        count, wrong = Go(20, gap, 1)
+        T.check("a row counted to its end, created told once, " .. gap .. " s apart: all", count == 20 and wrong == 0, count .. "")
+        New()
+        house.onPost(Row)
+        house.onCreated(1)
+        count, wrong, lost = Go(20, gap, 1)
+        T.check("a row that is not counted, " .. gap .. " s apart: the rest from thirty seconds on",
+            count >= 14 and wrong == 0 and lost < 30, count .. ", " .. lost)
+    end
+    New()
+    house.onPost(nil, "no item there")
+    house.onCreated(1)
+    count, wrong, lost = Go(20, 5, 1)
+    T.check("one that cannot be read, answered: the rest", count >= 19 and wrong == 0, count .. ", " .. lost)
+    New()
+    house.onPost(nil, "no item there")
+    count, wrong, lost = Go(20, 5, 1)
+    T.check("and not answered: from thirty seconds on", count >= 15 and wrong == 0 and lost < 30, count .. ", " .. lost)
+    New()
+    house.onPost(A)
+    house.onAsked()
+    count, wrong = Go(20, 5, 1)
+    T.check("one declined: all", count == 20 and wrong == 0, count .. "")
+
+    -- Every answer comes after the next post: looks alike, but the answers are all others'.
+    for _, lag in ipairs({ 1.5, 2.5, 3.5 }) do
+        New()
+        count, wrong = Go(60, 1, lag)
+        T.check("answers " .. lag .. " s late, a post a second: none with another's auction", wrong == 0, wrong .. " of " .. count)
+        house.onPost(A)
+        house.onCreated(2)
+        local records = env.H:Records()
+        T.check("all answered: the next is sure", #records == count + 1 and records[#records].auction == 2, #records .. "")
+    end
+    -- Two posts made during a row, their answers late: the question to one of them does not
+    -- end the waiting for the other's.
+    New()
+    local function Thick(price) return { item = LEATHER, name = "Thick Leather", units = 1, price = price, duration = 2 } end
+    house.onPost(Row)
+    house.onPost(A)
+    house.onCreated(1)
+    house.onRow(1, 3)
+    house.onPost(Thick(5))
+    for i = 2, 3 do
+        house.onCreated(i)
+        house.onRow(i, 3)
+    end
+    env.advance(0.2)
+    house.onAsked()
+    env.advance(0.2)
+    house.onPost(Thick(6))
+    house.onCreated(4)
+    T.eq("two answers missing, one a question: the other is not taken for the next post's", #env.H:Records(), 0)
+    New()
+    house.onPost(Row)
+    house.onPost(A)
+    house.onCreated(1)
+    house.onRowStopped()
+    env.advance(1)
+    house.onPost(Thick(6))
+    house.onCreated(2)
+    T.eq("nor does the end of the row", #env.H:Records(), 0)
+    -- The question to a later post does not take away the one on its way.
+    New()
+    house.onPost(A)
+    env.advance(1)
+    house.onAsked()
+    house.onPost(Row)
+    house.onPost({ item = LEATHER, name = "Thick Leather", units = 1, price = 5, duration = 2 })
+    house.onCreated(3)
+    T.eq("its late answer is not taken for the next post's", #env.H:Records(), 0)
 end)
 
 T.section("the price at the purchase", function()
@@ -1153,6 +1277,39 @@ T.section("the price at the purchase", function()
     Shrink({ 20, 20, 5 })
     T.eq("a purchase nothing is known of: its rest takes no other's price", env.H:TakePaid(LEATHER, 25), 100)
     T.check("and nothing goes into the costs", env.H:Costs()[LEATHER] == nil)
+    -- The same, and between its stacks something else happens in the mailbox.
+    local function Rest(second)
+        local mail = Won({})
+        mail.items = { [2] = second and { item = LEATHER, n = second } or nil, [3] = { item = LEATHER, n = 5 } }
+        return mail
+    end
+    for name, between in pairs({
+        ["a new mail above it"] = function() env.mails = { Won({ 7 }), Rest(20) } return 2 end,
+        ["another mail taken"] = function()
+            env.mails = { Won({ 7 }), Rest(20) }
+            env.take(1, 1)
+            env.mails = { Rest(20) }
+            env.inbox()
+            return 1
+        end,
+    }) do
+        env = Setup()
+        env.house.onPaid(Paid(25, 100))
+        env.mails = { Won({ 20, 20, 5 }) }
+        env.inbox()
+        env.take(1, 1)
+        env.mails = { Rest(20) }
+        env.inbox()
+        local index = between()
+        env.inbox()
+        env.take(index, 2)
+        env.mails[index] = Rest()
+        env.inbox()
+        T.check(name .. ": the stack is recorded", Bought():find("20 for nil", 1, true)
+            and #env.H:Records() > 1, Bought())
+        T.check(name .. ": its rest still takes no other's price", env.H:Costs()[LEATHER] == nil
+            and env.H:TakePaid(LEATHER, 25) == 100, Bought())
+    end
     -- Some of it taken, a reload, and a purchase as large as the rest: not known which.
     env = Setup()
     env.house.onPaid(Paid(45, 9000))

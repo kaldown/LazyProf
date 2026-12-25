@@ -75,8 +75,8 @@
 --     A price of the invoice uses up the remembered purchase, that of the same total first.
 --     Limit: a single item won by a bid, in a mail without a readable invoice, can take the
 --     price of an earlier buyout of the same item whose mail was not taken yet. So can the
---     rest of a purchase nothing is known of, begun before a reload, when the subject does
---     not say the units and the earlier one was of just as many.
+--     rest of a purchase nothing is known of, when its first stacks were taken before a
+--     reload, the subject does not say the units and the earlier one was of just as many.
 --     max: the max price of one unit in his shopping orders of that moment, the lowest of
 --     the recipes with crafts left; absent when one of them has none, or none needs it.
 --     Purchases of one item at one price a unit and with one max, at most 10 minutes
@@ -92,12 +92,20 @@
 --     created (all that were posted while it does not count them), each an auction of its
 --     own; absent when the row stopped, or another row was posted, before that was known.
 --     An answer of the game does not say which post it is to. So a post waits until it was
---     created, asked back ("are you sure"; confirming is a post again) or refused, 30 seconds
---     at most, and an auction is recorded only while all that waits is the same. When two
---     different posts wait nothing is recorded, nor for what is posted until both have their
---     answers. An auction created without a post is no record.
---     Limit: after a row for which "created" came less often than units were created, a post
---     within 30 seconds is not recorded: another one could still come.
+--     created, asked back ("are you sure"; confirming is a post again) or refused, and an
+--     auction is recorded only while all that waits is the same. An auction created without
+--     a post is no record.
+--     What is lost by that: when an answer never comes, or comes after the next post, no
+--     listing is recorded until every answer has come, or else until 30 seconds after the
+--     post it is missing for and 4 seconds after the last post it could be for instead. (So
+--     while less than 4 seconds are between his posts, it goes on.) A row waits for one
+--     answer a unit, until the game has counted it to its end or stopped it; without a
+--     count, 30 seconds from its last sure answer. A post that could not be read: until 4
+--     seconds after its last answer.
+--     Limit: when answers come more than 4 seconds after their posts and later posts are
+--     made in between, one can be taken for that of a later post: a listing with another
+--     one's auction id, or one that was not created. That is so only after the
+--     30 seconds, or when "created" comes for a row that was already counted to its end.
 --   (and time, char, house: History:Add; time is when it was taken.) daysLeft: of the mail,
 --   as the game gives it. Prices are copper and may be a fraction in `paid`.
 --   Nobody's name but the item's is in a record or a note.
@@ -109,6 +117,8 @@ LazyProf.Recorder = R
 local MAX_NOTES = 40
 local SAME_RECORD = 600   -- seconds between two crafts, or two purchases, of one record
 local POST_WAITS = 30     -- seconds a post waits for its auction to be created
+local ANSWER_TIME = 4     -- seconds after which a post is taken for answered, when it is only
+                          -- not known whether the answer that came was its own
 local FLUSH_AFTER = 1.1   -- a little over the second HistoryCrafts waits for a result
 
 local notes = {}
@@ -121,7 +131,8 @@ local purchases = nil     -- his `buy` records of the last 10 minutes, the oldes
 local waiting = {}        -- the posts without an answer, the oldest first (see OnPost)
 local row = nil           -- the last post of several units, as in `waiting`
 local answered = nil      -- the last question or refusal without a post: { at, what }
-local opened = nil        -- the purchase mail looked at last: { index, key, there, of }
+local opened = {}         -- the purchase mails he took a part of, the last one last:
+                          -- { { index, key, there, of }, ... } (see Opened)
 local latest = {}         -- [recipe id] = its record that may still grow, or false
 
 ---------------------------------------------------------------------------
@@ -387,15 +398,24 @@ end
 
 -- The mail this take is out of, across all takes of it: every take reads it again, and it
 -- holds less each time. It is the same mail when it is in the same place, looks the same and
--- holds just what the recorded takes left of it.
+-- holds just what the recorded takes left of it. In another place it may be the same or not:
+-- then it only keeps that nothing was found for its first units (in doubt no price).
 --   there = { [item] = units not recorded yet }
 --   of = { [item] = its remembered purchase, false when none was found for its first units }
 local function Opened(take)
-    local there = There(take.mail)
-    if not (opened and opened.index == take.index and opened.key == take.mail.key and SameUnits(opened.there, there)) then
-        opened = { index = take.index, key = take.mail.key, there = there, of = {} }
+    local there, of = There(take.mail), {}
+    for i = #opened, 1, -1 do
+        local mail = opened[i]
+        if not next(mail.there) then
+            table.remove(opened, i)
+        elseif mail.key == take.mail.key and SameUnits(mail.there, there) then
+            if mail.index == take.index then return mail end
+            for item, paid in pairs(mail.of) do if paid == false then of[item] = false end end
+        end
     end
-    return opened
+    local mail = { index = take.index, key = take.mail.key, there = there, of = of }
+    opened[#opened + 1] = mail
+    return mail
 end
 
 -- What the purchase itself cost for these units, or nil. They are used up by asking.
@@ -527,18 +547,36 @@ local function SamePost(post, other)
         and post.bid == other.bid and post.duration == other.duration
 end
 
--- waiting = { { post | nil when it cannot be read, posted = when, at = when it was last heard
---               of, left = how many times "created" may still come for it, seen = how many
---               times it came, count = units created as the game counts a row, record,
---               doubt = true: an answer before may have been this one's }, ... }
+-- waiting = { { post | nil when it cannot be read, posted = when,
+--               at = when it was posted, surely answered or counted last,
+--               latest = when the last post was made whose answer may be the missing one,
+--               left = how many times "created" may still come for it, seen = how many times
+--               it surely came, count = units created as the game counts a row, record,
+--               done = when no answer had to come any more (a row at its end, an answered
+--               post that cannot be read), doubt = true: an answer may have been its }, ... }
+-- There are as many as answers are missing. Which ones they are is not always known: then
+-- the oldest stay, and `latest` says how new the missing one can be.
+
+local function Over(wait)
+    local now = GetTime()
+    if wait.done and (wait.seen > 0 or wait.doubt) then
+        -- (The last answer of a row can come with its last count.)
+        if wait.post and not wait.doubt then return now > wait.done end
+        return now > wait.latest + ANSWER_TIME
+    end
+    return now > wait.at + POST_WAITS and now > wait.latest + ANSWER_TIME
+end
 
 -- Gives up the posts nothing was heard of for too long.
 local function DropOld()
     for i = #waiting, 1, -1 do
         local wait = waiting[i]
-        if GetTime() - wait.at > POST_WAITS then
+        if Over(wait) then
             table.remove(waiting, i)
-            if wait.post and not wait.record then R:Note("listing not recorded: no answer came: " .. PostText(wait.post)) end
+            if wait.post and not wait.record then
+                R:Note("listing not recorded: " .. (wait.doubt and "its answer is not known for sure: " or "no answer came: ")
+                    .. PostText(wait.post))
+            end
         end
     end
 end
@@ -551,8 +589,12 @@ local function Certain()
     return true
 end
 
-local function Doubt()
-    for _, wait in ipairs(waiting) do wait.doubt = true end
+-- An answer was taken for this post's, but may have been that of any other one that waits.
+local function Doubt(answeredPost)
+    for _, wait in ipairs(waiting) do
+        wait.doubt = true
+        wait.latest = math.max(wait.latest, answeredPost and answeredPost.latest or 0)
+    end
 end
 
 function R:OnPost(post, why)
@@ -561,10 +603,16 @@ function R:OnPost(post, why)
     local asked = answered
     answered = nil
     if asked and asked.at == GetTime() then
-        -- The question came out of the posting call itself, before the call was told of.
+        -- The question came out of the posting call itself, before the call was told of. The
+        -- one it was taken for still waits.
+        if asked.wait then
+            if asked.wait.left <= 0 then table.insert(waiting, asked.place, asked.wait) end
+            asked.wait.left, asked.wait.doubt = asked.left, true
+        end
         return self:Note("listing not recorded: " .. asked.what)
     end
-    local wait = { post = post, posted = GetTime(), at = GetTime(), seen = 0,
+    local now = GetTime()
+    local wait = { post = post, posted = now, at = now, latest = now, seen = 0,
                    left = not post and math.huge or post.several and post.units or 1 }
     waiting[#waiting + 1] = wait
     if not post or post.several then
@@ -586,15 +634,23 @@ function R:OnAnswer(what)
     local certain, now, found = Certain(), GetTime(), nil
     for i, wait in ipairs(waiting) do
         -- The one posted in this very frame; else the last when all are the same, or the one
-        -- the least is expected of (then more is expected than can come, never less).
+        -- the least is expected of (then more is expected than can come, never less), the
+        -- last of those.
         if not wait.record then
             local best = waiting[found]
-            if not best or wait.posted == now or best.posted ~= now and (certain or wait.left < best.left) then found = i end
+            if not best or wait.posted == now or best.posted ~= now and (certain or wait.left <= best.left) then found = i end
         end
     end
-    if not found or waiting[found].posted ~= now then answered = { at = now, what = what } end
-    local wait = found and table.remove(waiting, found)
-    if not certain or answered then Doubt() end
+    local left = found and waiting[found].left
+    local inCall = not found or waiting[found].posted ~= now
+    local wait = waiting[found]
+    if wait then
+        -- (A row can stand for the answers of several posts.)
+        wait.left = certain and 0 or wait.left - 1
+        if wait.left <= 0 then table.remove(waiting, found) end
+    end
+    if inCall then answered = { at = now, what = what, wait = wait, place = found, left = left } end
+    if not certain or inCall then Doubt(wait) end
     self:Note(what .. (wait and wait.post and certain and ": " .. PostText(wait.post) or ""))
 end
 
@@ -606,6 +662,7 @@ end
 function R:OnRow(count, total)
     if not (row and row.post.units == total) then return end
     row.count, row.at = count, GetTime()
+    if count >= total then row.done = GetTime() end
     CountRow(row)
 end
 
@@ -617,7 +674,9 @@ function R:OnRowStopped()
         if not wait.count then wait.record.units = nil end
         CountRow(wait)
     end
-    wait.left = (wait.count or wait.seen) - wait.seen
+    wait.done = GetTime()
+    -- (In doubt it can stand for the answers of other posts.)
+    if not wait.doubt then wait.left = (wait.count or wait.seen) - wait.seen end
     for i = #waiting, 1, -1 do
         if waiting[i] == wait and wait.left <= 0 then table.remove(waiting, i) end
     end
@@ -629,10 +688,17 @@ function R:OnCreated(auctionId)
     local what, wait = "auction " .. tostring(auctionId), waiting[1]
     if not wait then return self:Note(what .. " not recorded: no post is known for it") end
     local certain = Certain()
-    wait.seen, wait.left, wait.at = wait.seen + 1, wait.left - 1, GetTime()
-    if wait.left <= 0 then table.remove(waiting, 1) end
-    if not certain then
-        Doubt()
+    -- Not sure: the last one goes. When the answer of the oldest never comes, that is right,
+    -- and the oldest is over in its time; else its `latest` keeps the last one in mind.
+    local place = certain and 1 or #waiting
+    wait = waiting[place]
+    wait.left = wait.left - 1
+    if not wait.post then wait.done, wait.latest = GetTime(), GetTime() end
+    if wait.left <= 0 then table.remove(waiting, place) end
+    if certain then
+        wait.seen, wait.at = wait.seen + 1, GetTime()
+    else
+        Doubt(wait)
         return self:Note(what .. " not recorded: more than one post waited, it is not known which it is")
     end
     if not wait.post then return self:Note(what .. " not recorded: its post cannot be read") end
