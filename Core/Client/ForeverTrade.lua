@@ -1,6 +1,6 @@
 -- Core/Client/ForeverTrade.lua
 -- What the WoW Forever client says of the player's trade, for the history
--- (Modules/History/Recorder.lua): methods added to the LazyProf.Client that
+-- (Modules/History/Recorder.lua), and where a tooltip shows some of it: methods added to the LazyProf.Client that
 -- Forever.lua made. It only listens: nothing is sent, bought, posted or
 -- changed here.
 --
@@ -18,6 +18,9 @@
 --                          onRow = function(count, total) end, onRowStopped = function() end,
 --                          onPaid = function(paid) end })
 --                                  what is put up at the auction house and what a purchase cost
+--   Client:StartItemTooltip(function(itemId) return { text, ... } | nil end)
+--                                  lines of our own at the end of an item's tooltip, asked for
+--                                  each time one is shown
 --
 -- Every Start... answers the list of the events and functions it asked for and this
 -- client does not know ({}: none): what they would tell is not told, the rest works.
@@ -504,4 +507,28 @@ function Client:StartAuctions(callbacks)
         end,
     }, missing, "C_AuctionHouse")
     return missing
+end
+
+-- Item tooltips -----------------------------------------------------------------
+
+-- TooltipDataProcessor.AddTooltipPostCall(type, func): func(tooltip, data) after the client
+-- has filled a tooltip of that type, and before it is shown in its new size
+-- (Blizzard_SharedXMLGame/Tooltip/TooltipDataHandler.lua:199, :298-300). It is called for
+-- every tooltip there is, so also for the comparisons beside one: only the two a player
+-- hovers or opens from a link get lines (as in Blizzard_PTRFeedback_Tooltips.lua:87-92).
+-- data.id is the item (TooltipUtil.lua:9-37, GetDisplayedItem). Whatever fails,
+-- the tooltip stays as it was.
+-- Verify in game: that the lines stand at the auction house too.
+function Client:StartItemTooltip(linesOf)
+    local function Extend(tooltip, data)
+        if tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip then return end
+        if issecretvalue and issecretvalue(data) then return end
+        local itemId = Number(data.id)
+        if not itemId or itemId <= 0 then return end
+        for _, text in ipairs(linesOf(itemId) or {}) do tooltip:AddLine(text, 1, 1, 1) end
+    end
+    local ok = pcall(function()
+        TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(...) pcall(Extend, ...) end)
+    end)
+    return ok and {} or { "TooltipDataProcessor.AddTooltipPostCall" }
 end

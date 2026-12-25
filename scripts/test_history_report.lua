@@ -1,0 +1,320 @@
+-- scripts/test_history_report.lua
+--
+-- What is shown of the history: the lines in an item's tooltip, the report of
+-- /lp diag sales, and the texts of a settings reset. The real costs and save; fake: the
+-- client adapter and the window the report is shown in.
+--
+-- Run from the addon root:  lua5.1 scripts/test_history_report.lua
+
+package.path = "./?.lua;" .. package.path
+local harness = require("scripts.lib.harness")
+local T = require("scripts.lib.check").new()
+
+local LEGGINGS, HIDE, THREAD, BOOTS = 8212, 8172, 14341, 8197
+local NAMES = { [LEGGINGS] = "Blue Leggings", [HIDE] = "Cured Hide", [THREAD] = "Rune Thread", [BOOTS] = "Red Boots" }
+local HOUSE, DAY = "eu-pvp Horde", 86400
+local NOW = 1766600000
+
+local function NameOf(id) return NAMES[id] end
+
+local function Setup()
+    harness.stubWow({ interface = 16001, camelot = true })
+    _G.date = os.date
+    local addon = harness.loadLazyProf({ "Core/Constants.lua", "Core/Utils.lua", "Core/Config.lua", "Core/CharStore.lua",
+        "Modules/Profit/Book.lua", "Modules/Profit/View.lua",
+        "Modules/History/Costs.lua", "Modules/History/Store.lua", "Modules/History/Crafts.lua",
+        "Modules/History/Takes.lua", "Modules/History/Recorder.lua", "Modules/History/Report.lua", "Core/Init.lua" })
+    addon.ClientFamily = "forever"
+    local env = { addon = addon, printed = {}, names = NAMES }
+    addon.Client = {
+        Now = function() return NOW end,
+        AuctionHouseKey = function() return HOUSE end,
+        GetItemInfo = function(_, id) return env.names[id] end,
+        StartItemTooltip = function(_, linesOf) env.linesOf = linesOf return env.missing end,
+    }
+    addon.Print = function(_, text) env.printed[#env.printed + 1] = text end
+    addon.ShowDiagnosticOutput = function(_, text) env.text = text end
+    addon.Recalculate = function() end
+    _G.LazyProfHistory = nil
+    addon.History:Open()
+    return env
+end
+
+local addon = Setup().addon
+local Report, C = addon.HistoryReport, addon.HistoryCosts
+
+local function Join(lines) return lines and table.concat(lines, "\n") end
+local function Known(copper, about) return { { copper = copper, about = about or false } } end
+local function Has(text, line) return ("\n" .. text .. "\n"):find("\n" .. line .. "\n", 1, true) ~= nil end
+
+---------------------------------------------------------------------------
+T.section("the tooltip", function()
+    local function Lines(...)
+        local state = {}
+        for _, uses in ipairs({ ... }) do C.Craft(state, LEGGINGS, 1, uses) end
+        return Join(Report.Tooltip(C.Of(state, LEGGINGS), NameOf))
+    end
+    T.eq("one cost", Lines(Known(290000)),
+        "LazyProf: crafted for 29g\nList at 30g 52s 64c or more to get that back (5% cut)")
+    T.eq("an estimate", Lines(Known(290000, true)),
+        "LazyProf: crafted for about 29g\nList at 30g 52s 64c or more to get that back (5% cut)")
+    T.eq("two costs: the dearer one is what it lists at", Lines(Known(291200), Known(284000)),
+        "LazyProf: crafted for 28g 40s to 29g 12s\nList at 30g 65s 27c or more to get that back (5% cut)")
+    T.eq("two costs, one an estimate", Lines(Known(291200, true), Known(284000)),
+        "LazyProf: crafted for about 28g 40s to 29g 12s\nList at 30g 65s 27c or more to get that back (5% cut)")
+    T.eq("two costs that read the same are one", Lines(Known(1000.2), Known(1000.4)),
+        "LazyProf: crafted for 10s\nList at 10s 54c or more to get that back (5% cut)")
+    T.eq("a reagent without a price", Lines({ { about = false, lacks = THREAD } }),
+        "LazyProf: crafted, cost not known (no price for Rune Thread)")
+    T.eq("one lot of two: no figure", Lines(Known(290000), { { about = false, lacks = THREAD } }),
+        "LazyProf: crafted, cost not known (no price for Rune Thread)")
+    T.eq("not known which", Lines({ { about = false, lacks = true } }),
+        "LazyProf: crafted, cost not known (no price for a reagent)")
+    T.eq("a name that is not there yet", Lines({ { about = false, lacks = 99 } }),
+        "LazyProf: crafted, cost not known (no price for a reagent)")
+    T.eq("it cost nothing: no price to list at", Lines(Known(0)), "LazyProf: crafted for 0c")
+    T.eq("no lot", Report.Tooltip(nil, NameOf), nil)
+
+    -- A sale at the price shown gives the cost back, a copper less does not.
+    local bad
+    for copper = 1, 3000 do
+        local each = copper * 7 / 3
+        local price = C.LowestPrice(each)
+        if price * 0.95 < each - 1e-4 or (price - 1) * 0.95 >= each then bad = bad or each end
+    end
+    T.eq("never a price that loses, never one too high", bad, nil)
+end)
+
+---------------------------------------------------------------------------
+local function Sales(records, costs, notes, opts)
+    opts = opts or {}
+    opts.now, opts.nameOf = opts.now or NOW, opts.nameOf or NameOf
+    if opts.house == nil then opts.house = HOUSE end
+    return Join(Report.Sales(records, costs or {}, notes or {}, opts))
+end
+
+local function Rec(kind, fields)
+    local record = { kind = kind, time = NOW, char = "Player-1", house = HOUSE, item = LEGGINGS,
+                     name = "Blue Leggings", units = 1 }
+    for k, v in pairs(fields or {}) do
+        if v == "none" then record[k] = nil else record[k] = v end
+    end
+    return record
+end
+local function Sold(fields)
+    local record = Rec("sold", { price = 320000, cut = 16000, deposit = 1500, received = 305500, cost = 290000, costAbout = false })
+    for k, v in pairs(fields or {}) do
+        if v == "none" then record[k] = nil else record[k] = v end
+    end
+    return record
+end
+
+T.section("the report: its head", function()
+    local text = Sales({})
+    T.eq("nothing", text:match("^[^\n]*"), "sales: nothing recorded yet.")
+    T.check("the house", Has(text, "auction house: eu-pvp Horde"))
+    T.check("and no event", Has(text, "nothing yet"))
+    T.check("no empty lists", not text:find("records ==", 1, true) and not text:find("Items", 1, true))
+    T.check("a house not known", Has(Sales({}, nil, nil, { house = false }), "auction house: not known, so no cost is kept"))
+    text = Sales({}, nil, { "10:00:00 cast 1" }, { reason = "The saved history is from a newer version of LazyProf." })
+    T.eq("why it is not written", text:match("^[^\n]*"), "sales: The saved history is from a newer version of LazyProf.")
+    T.check("it does not say that nothing is recorded", not text:find("nothing recorded", 1, true))
+    T.check("the events are still there", Has(text, "10:00:00 cast 1"))
+
+    text = Sales({ Rec("craft", { time = NOW - 5 * DAY }), Rec("buy", { time = NOW - 7 * DAY }), Sold() })
+    T.eq("records and the oldest day", text:match("^[^\n]*"),
+        "sales: 3 records since " .. os.date("%Y-%m-%d", NOW - 7 * DAY) .. " (7 days)")
+    T.eq("one", Sales({ Sold() }):match("^[^\n]*"), "sales: 1 record since " .. os.date("%Y-%m-%d", NOW) .. " (0 days)")
+end)
+
+T.section("the report: a line an item", function()
+    T.check("sold: after the cut, without the deposit", Has(Sales({ Sold() }), "Blue Leggings: sold 1 for 30g 40s (earned 1g 40s)"))
+    local records = { Rec("craft", { units = 12, crafts = 12 }), Rec("list", { units = 12 }) }
+    for i = 1, 7 do records[#records + 1] = Sold({ price = 40000, cut = 2000, cost = 36000, received = 38000, deposit = 0 }) end
+    records[#records + 1] = Rec("expired", { units = 3 })
+    records[#records + 1] = Rec("cancelled", { units = 2 })
+    T.check("every part", Has(Sales(records),
+        "Blue Leggings: crafted 12, listed 12, sold 7 for 26g 60s (earned 1g 40s), expired 3, cancelled 2"))
+    T.check("a loss is a figure too", Has(Sales({ Sold({ cost = 320050 }) }), "Blue Leggings: sold 1 for 30g 40s (earned -1g 60s 50c)"))
+    T.check("an estimated cost", Has(Sales({ Sold({ costAbout = true }) }), "Blue Leggings: sold 1 for 30g 40s (earned about 1g 40s)"))
+    T.check("no cost", Has(Sales({ Sold({ cost = "none" }) }), "Blue Leggings: sold 1 for 30g 40s (earned not known)"))
+    T.check("one of two", Has(Sales({ Sold(), Sold({ cost = "none" }) }),
+        "Blue Leggings: sold 2 for 60g 80s (earned 1g 40s, not known for 1 sale)"))
+    T.check("no invoice: the deposit can be in it", Has(Sales({ Sold({ price = "none", cut = "none", deposit = "none" }) }),
+        "Blue Leggings: sold 1 for about 30g 55s (earned about 1g 55s)"))
+    T.check("units not known", Has(Sales({ Sold({ units = "none", cost = "none" }), Sold({ units = 2, cost = "none" }),
+        Rec("list", { units = "none" }) }),
+        "Blue Leggings: listed an unknown number, sold 2 and an unknown number for 60g 80s (earned not known)"))
+    T.check("only bought: no line", not Has(Sales({ Rec("buy", { item = HIDE, name = "Cured Hide", paid = 5 }) }), "Cured Hide:"))
+    T.check("nothing for a craft without an item", Sales({ Rec("craft", { item = "none", name = "none", units = "none", recipe = 7418 }) })
+        :find("== Items you crafted or put up (0) ==", 1, true) ~= nil)
+
+    -- A sale of which only the name is known.
+    T.check("goes to the one item of that name", Has(Sales({ Rec("list"), Sold({ item = "none", cost = "none" }) }),
+        "Blue Leggings: listed 1, sold 1 for 30g 40s (earned not known)"))
+    local text = Sales({ Rec("list"), Rec("list", { item = 77 }), Sold({ item = "none", cost = "none" }) })
+    T.check("two items of that name: a line of its own", Has(text, "Blue Leggings: sold 1 for 30g 40s (earned not known)")
+        and Has(text, "Blue Leggings: listed 1"))
+    text = Sales({ Rec("craft"), Rec("craft", { house = "eu-pvp Alliance", units = 3 }), Rec("craft", { house = "none", units = 4 }) })
+    T.check("another house has lines of its own", Has(text, "Blue Leggings: crafted 1")
+        and Has(text, "Blue Leggings (eu-pvp Alliance): crafted 3") and Has(text, "Blue Leggings (auction house not known): crafted 4"))
+
+    -- What is left, as the tooltip counts it.
+    local costs = {}
+    C.Craft(costs, LEGGINGS, 2, Known(568000))
+    C.Craft(costs, LEGGINGS, 1, Known(291200, true))
+    C.Craft(costs, BOOTS, 1, { { lacks = THREAD } })
+    text = Sales({ Rec("craft", { units = 3 }), Rec("craft", { item = BOOTS, name = "Red Boots" }) }, costs)
+    T.check("what is left and its cost", Has(text, "Blue Leggings: crafted 3\n  not sold or used yet, as far as recorded: 3, crafted for about 28g 40s to 29g 12s"))
+    T.check("its cost not known", Has(text, "Red Boots: crafted 1\n  not sold or used yet, as far as recorded: 1, cost not known (no price for Rune Thread)"))
+    T.check("by name", text:find("Blue Leggings:", 1, true) < text:find("Red Boots:", 1, true))
+end)
+
+T.section("the report: the records in words", function()
+    local at = os.date("%Y-%m-%d %H:%M", NOW)
+    local function Words(record) return Sales({ record }):match("oldest first%) ==\n([^\n]*)") end
+    T.eq("a craft of the order", Words(Rec("craft", { crafts = 2, units = 2, order = true, sellTo = "auction", cost = 285000,
+        vendor = 11585, listing = 320000, listingDays = 0,
+        spent = { copper = 580000, about = true, parts = { { item = HIDE, n = 12, copper = 540000.4 }, { item = THREAD, n = 2, copper = 40000 } } } })),
+        at .. " crafted 2 x Blue Leggings (2 crafts, counted in the order, to sell at auction): materials about 58g"
+        .. " (12 x Cured Hide 54g, 2 x Rune Thread 4g); at that time: one craft 28g 50s, a vendor pays 1g 15s 85c, the auction price 32g")
+    T.eq("a craft of no order, cost not known", Words(Rec("craft", { crafts = 1, vendor = 0, listing = 5, listingDays = 4,
+        spent = { lacks = THREAD, parts = { { item = THREAD, n = 1 } } } })),
+        at .. " crafted 1 x Blue Leggings (1 craft): materials not known (no price for Rune Thread; 1 x Rune Thread not known)"
+        .. "; at that time: a vendor pays 0c, the auction price 5c (4 days old)")
+    T.eq("an enchant", Words(Rec("craft", { item = "none", name = "none", units = "none", recipe = 7418, crafts = 1,
+        spent = { copper = 100, parts = {} } })), at .. " crafted recipe 7418 (1 craft): materials 1s")
+    T.eq("a purchase", Words(Rec("buy", { item = HIDE, name = "Cured Hide", units = 20, paid = 10000, max = 505 })),
+        at .. " bought 20 x Cured Hide for 1g, max price 5s 5c")
+    T.eq("a purchase without a price", Words(Rec("buy", { units = 1 })), at .. " bought 1 x Blue Leggings, price not known")
+    T.eq("a listing", Words(Rec("list", { units = 3, price = 320000, bid = 300000, duration = 2, deposit = 1500, auction = 55 })),
+        at .. " listed 3 x Blue Leggings at 32g each, bid 30g, duration 2 of 3, deposit 15s, auction 55")
+    T.eq("a listing with a bid alone, units not known", Words(Rec("list", { units = "none", bid = 300000 })),
+        at .. " listed Blue Leggings (units not known), bid 30g")
+    T.eq("a sale", Words(Sold()), at .. " sold 1 x Blue Leggings for 32g, cut 1g 60s, deposit back 15s, received 30g 55s; cost 29g")
+    T.eq("a sale without an invoice", Words(Sold({ price = "none", cut = "none", deposit = "none", cost = "none" })),
+        at .. " sold 1 x Blue Leggings, received 30g 55s; cost not known")
+    T.eq("expired", Words(Rec("expired", { units = 2 })), at .. " expired: 2 x Blue Leggings")
+    T.eq("cancelled", Words(Rec("cancelled")), at .. " cancelled: 1 x Blue Leggings")
+    T.eq("a name from the item", Words(Rec("expired", { name = "none" })), at .. " expired: 1 x Blue Leggings")
+    T.eq("a kind of another version", Words(Rec("vendor")), at .. " vendor: 1 x Blue Leggings")
+
+    local records = {}
+    for i = 1, 45 do records[i] = Rec("expired", { units = i }) end
+    local text = Sales(records)
+    T.check("the last 40", Has(text, "== The last 40 records (oldest first) ==") and Has(text, at .. " expired: 6 x Blue Leggings")
+        and not Has(text, at .. " expired: 5 x Blue Leggings") and Has(text, at .. " expired: 45 x Blue Leggings"))
+end)
+
+T.section("the report: damaged records", function()
+    local records = {}
+    for _, bad in ipairs({ "x", -1, 0 / 0, math.huge, {}, false }) do
+        for _, kind in ipairs({ "craft", "buy", "list", "sold", "expired" }) do
+            local record = { kind = kind }
+            for _, key in ipairs({ "time", "house", "item", "name", "units", "crafts", "recipe", "order", "sellTo", "cost", "vendor",
+                "listing", "listingDays", "spent", "price", "bid", "duration", "deposit", "auction", "cut", "received", "paid",
+                "max", "costAbout" }) do record[key] = bad end
+            records[#records + 1] = record
+        end
+        records[#records + 1] = Rec("craft", { spent = { copper = bad, lacks = bad, parts = { bad, { item = bad, n = bad, copper = bad } } } })
+    end
+    local ok, text = pcall(Sales, records, { [LEGGINGS] = { lots = "x" } })
+    T.check("no error", ok, text)
+    T.check("nothing unreadable in it", ok and not text:find("nan", 1, true) and not text:find("inf", 1, true)
+        and not text:find("table: ", 1, true), text)
+end)
+
+---------------------------------------------------------------------------
+T.section("the command", function()
+    local env = Setup()
+    local addon = env.addon
+    addon:SlashCommand("diag sales")
+    T.check("shown to copy", env.text and env.text:match("^sales: nothing recorded yet%.\n") ~= nil, env.text)
+    T.eq("and said", env.printed[1], "diag sales: output ready - copy it from the window that opened.")
+
+    addon.History:Add({ kind = "craft", item = LEGGINGS, units = 1, crafts = 1 })
+    C = addon.HistoryCosts
+    C.Craft(addon.History:Costs(), LEGGINGS, 1, Known(290000))
+    addon.Recorder:Note("a cast")
+    addon:SlashCommand("diag sales")
+    T.check("records, costs and events", env.text:find("Blue Leggings: crafted 1\n  not sold or used yet, as far as recorded: 1, crafted for 29g\n", 1, true)
+        and env.text:find(" a cast", 1, true), env.text)
+
+    _G.LazyProfHistory = { version = 2, records = {} }
+    addon.History:Open()
+    addon:SlashCommand("diag sales")
+    T.check("a newer save: why, first", env.text:match("^sales: The saved history is from a newer version") ~= nil, env.text)
+
+    addon.HistoryReport.Sales = function() error("broken") end
+    addon:SlashCommand("diag sales")
+    T.check("an error is text to paste", env.text:find("SECTION ERROR: sales: ", 1, true) and env.text:find("broken", 1, true), env.text)
+
+    local HELP = "Diagnostics: /lp diag sales - what you crafted, listed and sold, as LazyProf recorded it."
+    env.printed = {}
+    addon:SlashCommand("diag")
+    T.check("the help names it", Has(Join(env.printed), HELP))
+    addon.ClientFamily, env.printed, env.text = "classic", {}, nil
+    addon:SlashCommand("diag")
+    T.check("on Forever alone", not Has(Join(env.printed), HELP))
+    env.printed = {}
+    addon:SlashCommand("diag sales")
+    T.check("Classic has none", env.text == nil and env.printed[1] == "diag sales is not available on this client")
+end)
+
+T.section("the tooltip of the game", function()
+    local env = Setup()
+    local addon = env.addon
+    addon:StartItemTooltip()
+    local costs = addon.History:Costs()
+    addon.HistoryCosts.Craft(costs, LEGGINGS, 1, Known(290000))
+    T.eq("the lines of the item", Join(env.linesOf(LEGGINGS)),
+        "LazyProf: crafted for 29g\nList at 30g 52s 64c or more to get that back (5% cut)")
+    T.eq("none for another", env.linesOf(HIDE), nil)
+    -- Hovers come often: the records are not gone through.
+    addon.History.Records = function() error("the records were read") end
+    T.check("the records are not read", env.linesOf(LEGGINGS) ~= nil)
+    costs[LEGGINGS] = "x"
+    T.eq("a damaged item", env.linesOf(LEGGINGS), nil)
+    T.eq("no note of any of it", #addon.Recorder:Notes(), 0)
+    addon.History.Costs = function() error("broken") end
+    T.eq("a failure: no line", env.linesOf(LEGGINGS), nil)
+    env.linesOf(LEGGINGS)
+    T.check("noted once", #addon.Recorder:Notes() == 1 and addon.Recorder:Notes()[1]:find("tooltip", 1, true))
+
+    env = Setup()
+    _G.LazyProfHistory = { version = 2, costs = { [HOUSE] = { [LEGGINGS] = { lots = { { n = 1, each = 5 } } } } } }
+    env.addon.History:Open()
+    env.missing = { "TooltipDataProcessor" }
+    env.addon:StartItemTooltip()
+    T.eq("a save that is not read: no line", env.linesOf(LEGGINGS), nil)
+    T.check("a client without it: noted", env.addon.Recorder:Notes()[1]:find("does not know TooltipDataProcessor", 1, true))
+end)
+
+T.section("the reset", function()
+    local KEPT = "Not cleared: the history of what you crafted, bought and sold."
+    local found = {}
+    local function Look(options)
+        for key, option in pairs(options) do
+            if type(option) == "table" then
+                if key == "resetDB" then found = option end
+                Look(option.args or {})
+            end
+        end
+    end
+    local addon = Setup().addon
+    local registered
+    _G.LibStub = function() return { RegisterOptionsTable = function(_, _, options) registered = options end,
+        AddToBlizOptions = function() end } end
+    addon:SetupConfig()
+    Look(type(registered) == "function" and registered().args or registered.args)
+    T.check("the message", addon.RESET_MESSAGE:find(KEPT, 1, true))
+    T.check("the option", found.desc and found.desc:find(KEPT, 1, true))
+    T.check("the question", found.confirmText and found.confirmText:find(KEPT, 1, true))
+end)
+
+T.section("the toc", function()
+    local toc = assert(io.open("LazyProf.toc")):read("*a"):gsub("\r", "")
+    T.check("loads the report after the recorder", toc:find("Modules\\History\\Recorder.lua\nModules\\History\\Report.lua\n", 1, true))
+end)
+
+T.finish()

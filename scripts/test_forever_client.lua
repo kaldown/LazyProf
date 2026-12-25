@@ -210,7 +210,7 @@ local SURFACE = { "IsOpen", "AnchorFrame", "PanelOffsetX", "GetLine", "NoDataPro
                   "BagContents", "IsSelfFoundCharacter", "Now", "RunStockDiagnostic",
                   "KnowsSpell", "ItemTooltipText", "ColorblindMode", "AuctionHouseKey",
                   "RecipeBook", "RecipeCount", "RecipeCooldown", "ItemFacts", "BuildString",
-                  "StartCrafts", "StartLogout", "StartMail", "StartAuctions" }
+                  "StartCrafts", "StartLogout", "StartMail", "StartAuctions", "StartItemTooltip" }
 
 -- Names of the functions an adapter installs.
 local function methodNames(client)
@@ -1340,6 +1340,66 @@ section("recipe book", function()
     C_TradeSkillUI.GetRecipeSchematic, C_TradeSkillUI.GetRecipeCooldown = nil, nil
     C_TradeSkillUI.GetRecipeRequirements = nil
     _G.GetSpellBaseCooldown, _G.debugprofilestop = nil, nil
+end)
+
+-- ===========================================================================
+-- Item tooltips (ForeverTrade.lua): lines of our own at the end
+-- ===========================================================================
+section("item tooltip", function()
+    local p = "item tooltip: "
+    local SECRET = {}
+    local saved = { _G.issecretvalue, _G.TooltipDataProcessor, _G.Enum, _G.GameTooltip, _G.ItemRefTooltip }
+    _G.issecretvalue = function(value) return value == SECRET end
+    local function tooltip()
+        local tip = { lines = {} }
+        function tip:AddLine(text) self.lines[#self.lines + 1] = text end
+        return tip
+    end
+    _G.GameTooltip, _G.ItemRefTooltip = tooltip(), tooltip()
+    local comparison = tooltip()
+    local addon = loadAdapter(16001)
+    local calls = {}
+    _G.Enum = setmetatable({ TooltipDataType = { Item = 0 } }, { __index = saved[3] })
+    _G.TooltipDataProcessor = { AddTooltipPostCall = function(kind, fn) calls[#calls + 1] = { kind, fn } end }
+    local asked, answer = {}, { "one", "two" }
+    local missing = addon.Client:StartItemTooltip(function(itemId)
+        asked[#asked + 1] = itemId
+        if answer == "error" then error("broken") end
+        return answer
+    end)
+    check(p .. "one call, for items", #missing == 0 and #calls == 1 and calls[1][1] == 0)
+    local show = calls[1][2]
+    show(_G.GameTooltip, { id = 8212 })
+    check(p .. "the lines, in order", table.concat(_G.GameTooltip.lines, ",") == "one,two" and asked[1] == 8212)
+    show(_G.ItemRefTooltip, { id = 8212 })
+    check(p .. "in the window of a link too", #_G.ItemRefTooltip.lines == 2)
+    show(comparison, { id = 8212 })
+    check(p .. "none in another tooltip", #comparison.lines == 0 and #asked == 2)
+
+    _G.GameTooltip.lines, asked = {}, {}
+    local noAccess = setmetatable({}, { __index = function() error("no access") end })
+    for _, data in ipairs({ { id = SECRET }, {}, { id = "8212" }, { id = 0 }, SECRET, noAccess }) do
+        check(p .. "an id that cannot be read: no error", pcall(show, _G.GameTooltip, data))
+    end
+    check(p .. "no data: no error", pcall(show, _G.GameTooltip, nil))
+    check(p .. "nothing asked, no line", #asked == 0 and #_G.GameTooltip.lines == 0)
+    answer = nil
+    show(_G.GameTooltip, { id = 8212 })
+    answer = "error"
+    check(p .. "a failure stays out of the tooltip", pcall(show, _G.GameTooltip, { id = 8212 }))
+    check(p .. "no line of either", #asked == 2 and #_G.GameTooltip.lines == 0)
+
+    for _, gone in ipairs({ "TooltipDataProcessor", "Enum" }) do
+        local kept = _G[gone]
+        _G[gone] = nil
+        local ok, off = pcall(addon.Client.StartItemTooltip, addon.Client, function() end)
+        check(p .. "without " .. gone .. ": named, no error", ok and #off == 1, off)
+        _G[gone] = kept
+    end
+    calls = {}
+    loadAdapter(11508).Client:StartItemTooltip(function() end)
+    check(p .. "Classic adds nothing", #calls == 0)
+    _G.issecretvalue, _G.TooltipDataProcessor, _G.Enum, _G.GameTooltip, _G.ItemRefTooltip = unpack(saved, 1, 5)
 end)
 
 -- ===========================================================================

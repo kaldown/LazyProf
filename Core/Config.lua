@@ -98,11 +98,12 @@ LazyProf.defaults = {
 
 -- What the player is told after a reset ("Reset All Settings" below and
 -- /lp reset, LazyProf:ResetSettings in Core/Init.lua): what went with the
--- settings.
+-- settings, and what did not: the history is a save of its own.
+local RESET_KEEPS = "Not cleared: the history of what you crafted, bought and sold."
 LazyProf.RESET_MESSAGE = "Settings reset to defaults. Also cleared: the vendor prices and trainers LazyProf has seen; "
     .. "every character's targets, chosen recipes, remembered routes, green recipe answers, and craft-or-buy choices; "
     .. "your own auction prices; the recipe lists read for the Profit tab and the recipes hidden there; "
-    .. "window positions; the known recipes (read again when you open each profession)."
+    .. "window positions; the known recipes (read again when you open each profession). " .. RESET_KEEPS
 
 -- The stock options say "Requires: Syndicator" and are greyed out while it
 -- is missing. Asked when the options are shown: Syndicator may load after
@@ -578,7 +579,7 @@ LazyProf.options = {
                            "targets, chosen recipes, remembered routes, green recipe answers and craft-or-buy " ..
                            "choices, your own auction prices, the recipe lists read for the Profit tab and the recipes hidden there, " ..
                            "window positions and the known recipes " ..
-                           "(read again when you open each profession).\n\n" ..
+                           "(read again when you open each profession). " .. RESET_KEEPS .. "\n\n" ..
                            "Same as /lp reset",
                     type = "execute",
                     order = 91,
@@ -588,7 +589,7 @@ LazyProf.options = {
                                   "targets, chosen recipes, remembered routes, green recipe answers and craft-or-buy " ..
                                   "choices, your own auction prices, the recipe lists read for the Profit tab and the recipes hidden there, " ..
                                   "window positions and the known recipes " ..
-                                  "(read again when you open each profession).",
+                                  "(read again when you open each profession). " .. RESET_KEEPS,
                     func = function()
                         LazyProf:ResetSettings()
                         LazyProf:Print(LazyProf.RESET_MESSAGE)

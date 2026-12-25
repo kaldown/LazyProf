@@ -524,6 +524,9 @@ end
 function Client:StartAuctions(_callbacks)
 end
 
+function Client:StartItemTooltip(_linesOf)
+end
+
 -- Item tooltips are read on WoW Forever only (/lp diag spec); the owner plays
 -- that client, and the Classic tooltip scan is not worth its code here.
 function Client:ItemTooltipText(_itemId)

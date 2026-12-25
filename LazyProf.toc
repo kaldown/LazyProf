@@ -107,6 +107,7 @@ Modules\History\Store.lua
 Modules\History\Crafts.lua
 Modules\History\Takes.lua
 Modules\History\Recorder.lua
+Modules\History\Report.lua
 
 # Modules - UI
 Modules\UI\Widgets\PanelShell.lua

@@ -102,6 +102,27 @@ function LazyProf:OnEnable()
     if self.Recorder then
         local ok, err = pcall(self.Recorder.Start, self.Recorder)
         if not ok then self:Debug("professions", "history: the recorder did not start: " .. tostring(err)) end
+        ok, err = pcall(self.StartItemTooltip, self)
+        if not ok then self:Debug("professions", "history: no lines in tooltips: " .. tostring(err)) end
+    end
+end
+
+-- What an item was crafted for, in its tooltip (HistoryReport.Tooltip). Asked at every
+-- hover, so it looks at the costs of that one item and never at the records.
+function LazyProf:StartItemTooltip()
+    local function nameOf(itemId) return (self.Client:GetItemInfo(itemId)) end
+    local failed = false
+    local missing = self.Client:StartItemTooltip(function(itemId)
+        local ok, lines = pcall(function()
+            return self.HistoryReport.Tooltip(self.HistoryCosts.Of(self.History:Costs(), itemId), nameOf)
+        end)
+        if ok then return lines end
+        -- (Once: the notes hold 40 lines, and it would fail at every hover.)
+        if not failed then self.Recorder:Note("the tooltip of item " .. itemId .. " failed: " .. tostring(lines)) end
+        failed = true
+    end)
+    for _, name in ipairs(missing or {}) do
+        self.Recorder:Note("this client does not know " .. name .. ": no lines in item tooltips")
     end
 end
 
@@ -205,6 +226,7 @@ function LazyProf:SlashCommand(input)
         if self.ClientFamily == "forever" then
             self:Print("Diagnostics: /lp diag forever - dumps client facts and adapter results to a copyable window.")
             self:Print("Diagnostics: /lp diag profit [auction] [x<N>] [<amount>] - your learned recipes judged for profit, with the most to pay per reagent.")
+            self:Print("Diagnostics: /lp diag sales - what you crafted, listed and sold, as LazyProf recorded it.")
         else
             self:Print("Diagnostics: /lp diag learned - dumps learned-recipe detection state to a copyable window.")
         end
@@ -229,7 +251,9 @@ function LazyProf:SlashCommand(input)
         self:RunLearnedDiagnostic()
     elseif cmd == "diag forever" and self.ClientFamily == "forever" then
         self:RunLearnedDiagnostic("forever")
-    elseif cmd == "diag learned" or cmd == "diag forever" then
+    elseif cmd == "diag sales" and self.ClientFamily == "forever" then
+        self:RunSalesDiagnostic()
+    elseif cmd == "diag learned" or cmd == "diag forever" or cmd == "diag sales" then
         self:Print(cmd .. " is not available on this client")
     elseif self.configRegistered then
         LibStub("AceConfigDialog-3.0"):Open("LazyProf")
@@ -241,7 +265,7 @@ end
 -- /lp reset and "Reset All Settings": every setting goes back to its default,
 -- and with the settings the rest of what the database holds (vendor prices,
 -- trainers, the characters' targets, craft-or-buy choices and answers about
--- green recipes). Then what is shown is planned and drawn again (Recalculate
+-- green recipes). The history is a save of its own and stays. Then what is shown is planned and drawn again (Recalculate
 -- drops the frame's scan, which was made under the old settings).
 function LazyProf:ResetSettings()
     self.db:ResetDB()
@@ -1012,6 +1036,24 @@ function LazyProf:RunSpecDiagnostic()
 
     self:Print("diag spec: output ready - copy it from the window that opened.")
     self:ShowDiagnosticOutput(table.concat(out, "\n"))
+end
+
+-- /lp diag sales: the history of crafts, purchases, listings and sales, and what the
+-- game said of them this session (Modules/History/Report.lua). Read-only. An error is
+-- shown as text to paste.
+function LazyProf:RunSalesDiagnostic()
+    local ok, lines = pcall(function()
+        local H = self.History
+        local _, reason = H:Writable()
+        return self.HistoryReport.Sales(H:Records(), H:Costs(), self.Recorder:Notes(), {
+            now = self.Client:Now(), house = self.Client:AuctionHouseKey(false), reason = reason,
+            nameOf = function(itemId) return (self.Client:GetItemInfo(itemId)) end,
+        })
+    end)
+    if not ok then lines = { "diag sales", "SECTION ERROR: sales: " .. tostring(lines) } end
+
+    self:Print("diag sales: output ready - copy it from the window that opened.")
+    self:ShowDiagnosticOutput(table.concat(lines, "\n"))
 end
 
 -- Debug pipeline primitive (used by /lp diag commands). A copyable popup modeled

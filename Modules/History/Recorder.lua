@@ -104,8 +104,10 @@
 --     seconds after its last answer.
 --     Limit: when answers come more than 4 seconds after their posts and later posts are
 --     made in between, one can be taken for that of a later post: a listing with another
---     one's auction id, or one that was not created. That is so only after the
---     30 seconds, or when "created" comes for a row that was already counted to its end.
+--     one's auction id, or one that was not created. That is so only after the 30 seconds.
+--     Another limit, which needs no slow answer: when "created" for a unit of a row comes
+--     after the row was counted to its end, and something was posted in between, it is taken
+--     for the answer to that post.
 --   (and time, char, house: History:Add; time is when it was taken.) daysLeft: of the mail,
 --   as the game gives it. Prices are copper and may be a fraction in `paid`.
 --   Nobody's name but the item's is in a record or a note.
