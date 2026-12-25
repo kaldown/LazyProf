@@ -259,6 +259,51 @@ T.section("a mail whose key changes while its take waits", function()
     T.eq("and no second", #log:Update(Inbox({})), 0)
 end)
 
+T.section("a key changes while another mail goes", function()
+    -- Both sales are asked for, a first; b goes, a gets its late invoice and is still there.
+    -- `between`: the invoice was there when b was asked for; else it comes with the update.
+    for name, between in pairs({ ["with the update"] = false, ["between the takes"] = true }) do
+        local log = Takes.New()
+        log:Take(Take({ Sold("a"), Sold("b") }, 1, "money"), 0)
+        log:Take(Take({ Sold(between and "a, invoice" or "a"), Sold("b") }, 2, "money"), 0.1)
+        local count = 0
+        local function Count(done)
+            for _, take in ipairs(done) do if take.mail.key:sub(1, 1) == "a" then count = count + 1 end end
+        end
+        Count(log:Update(Inbox({ Sold("a, invoice") })))
+        T.eq(name .. ": a is not counted while it holds its money", count, 0)
+        log:Failed()
+        log:Take(Take({ Sold("a, invoice") }, 1, "money"), 1)
+        Count(log:Update(Inbox({})))
+        T.eq(name .. ": refused, taken again, given: a once", count, 1)
+    end
+    -- One may have changed when two new ones came; what goes later is not in doubt.
+    local log, mails = Takes.New(), { Sold("a"), Sold("a"), Sold("b") }
+    log:Take(Take(mails, 1, "money"), 0)
+    mails = { Sold("a"), Sold("b"), Sold("new"), Sold("new") }
+    log:Take(Take(mails, 2, "money"), 0.1)
+    T.eq("one of two in doubt: the other counts", #log:Update(Inbox({ mails[3], mails[4] })), 2)
+
+    -- A change is in doubt once, however often the inbox is looked at after it.
+    log, mails = Takes.New(), { Sold("a"), Sold("a"), Sold("b") }
+    log:Take(Take(mails, 3, "money"), 0)
+    mails = { Sold("a, invoice"), mails[2], mails[3] }
+    log:Take(Take(mails, 2, "money"), 0.1)
+    log:Take(Take(mails, 1, "money"), 0.2)
+    T.eq("one change, three looks: the two that went", #log:Update(Inbox({ mails[1] })), 2)
+
+    -- A key that changes into that of a mail which was seen gone before: in doubt too.
+    log = Takes.New()
+    log:Take(Take({ Sold("a"), Sold("a, invoice"), Sold("b") }, 1, "money"), 0)
+    log:Take(Take({ Sold("a"), Sold("b") }, 2, "money"), 0.1)
+    T.eq("changed into the key of one gone before: none", #log:Update(Inbox({ Sold("a, invoice"), Sold("b") })), 0)
+
+    -- Of three equal ones two go and one changes: two.
+    log, mails = Takes.New(), Many(3, Sold)
+    for index = 1, 3 do log:Take(Take(mails, index, "money"), 0) end
+    T.eq("two gone, one changed: two", #log:Update(Inbox({ Sold("changed") })), 2)
+end)
+
 T.section("a mail that cannot be read any more", function()
     local log, mails = Takes.New(), { Mail("read"), Sold("a"), Sold("b") }
     log:Take(Take(mails, 2, "money"), 0)
@@ -297,7 +342,10 @@ T.section("nothing waits", function()
     T.eq("one look for one call", read, 50)
 end)
 
-T.section("random mailboxes", function()
+-- changing: the keys change too (once each), and more updates are lost. Which of two mails
+-- went can then not always be told, so what counts is held against what left of each slot in
+-- all; else against each kind of mail.
+for _, changing in ipairs({ false, true }) do T.section("random mailboxes" .. (changing and ", changing keys" or ""), function()
     local seed = 7
     local function Random(n)
         seed = (seed * 16807) % 2147483647
@@ -311,9 +359,10 @@ T.section("random mailboxes", function()
             for slot = 1, Random(3) do slots[slot] = Random(20) end
             mails[i] = Mail("k" .. Random(3), slots)
         end
+        local function Name(key, slot) return (changing and "any" or key) .. "/" .. slot end
         local function Count(done)
             for _, take in ipairs(done) do
-                local name = take.mail.key .. "/" .. take.slot
+                local name = Name(take.mail.key, take.slot)
                 seen[name] = (seen[name] or 0) + 1
                 counted = counted + 1
             end
@@ -343,11 +392,11 @@ T.section("random mailboxes", function()
                         if slot ~= take.slot then left.slots[slot] = units end
                     end
                     for _, other in ipairs(asked) do if other.mail == take.mail then other.mail = left end end
-                    local name = left.key .. "/" .. take.slot
+                    local name = Name(left.key, take.slot)
                     truth[name] = (truth[name] or 0) + 1
                     given = given + 1
                     if next(left.slots) or Random(4) == 1 then mails[at] = left else table.remove(mails, at) end
-                    if Random(8) > 1 then Count(log:Update(Inbox(mails))) end
+                    if Random(8) > (changing and 3 or 1) then Count(log:Update(Inbox(mails))) end
                 end
             elseif what == 9 and index and not next(mails[index].slots) then
                 table.remove(mails, index)
@@ -356,6 +405,9 @@ T.section("random mailboxes", function()
                 table.insert(mails, Random(2) == 1 and 1 or #mails + 1, Mail("k" .. Random(3), { [1] = 1 }))
                 -- (The game need not tell of it at once.)
                 if Random(2) == 1 then Count(log:Update(Inbox(mails))) end
+            elseif what == 10 and changing and index and #mails[index].key == 2 then
+                mails[index].key = mails[index].key .. ", invoice"
+                if Random(2) == 1 then Count(log:Update(Inbox(mails))) end
             end
             for name, n in pairs(seen) do
                 if n > (truth[name] or 0) then wrong = wrong or "run " .. run .. ": " .. name .. " " .. n end
@@ -363,7 +415,7 @@ T.section("random mailboxes", function()
         end
     end
     T.eq("nothing counted that was not given out", wrong, nil)
-    T.check("most of what was given out counts", counted > 0.6 * given, counted .. " of " .. given)
-end)
+    T.check("most of what was given out counts", counted > (changing and 0.4 or 0.6) * given, counted .. " of " .. given)
+end) end
 
 T.finish()
