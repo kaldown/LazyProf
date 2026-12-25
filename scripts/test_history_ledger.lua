@@ -330,6 +330,65 @@ T.section("one mail, three attachments", function()
     T.eq("another moment is another mail", #Item({ stack, Back(), Back(), Back(T0 + 90001) }, T0 + 100000, POTION).ends, 2)
 end)
 
+T.section("attachments after a long history", function()
+    local function Stack(time, units, id)
+        return List(time, { item = POTION, several = false, posted = units, units = units, auction = id, auctions = { id } })
+    end
+    local function Back(units) return Mail("cancelled", T0 + 9000, { item = POTION, units = units, daysLeft = 29.25 }) end
+    local function World(more)
+        local records = { Stack(T0, 20, 1), Stack(T0 + 1, 20, 2), Stack(T0 + 2, 20, 3), Stack(T0 + 3, 100, 4) }
+        for _, record in ipairs(more) do records[#records + 1] = record end
+        return Item(records, T0 + 10000, POTION)
+    end
+    local item = World({ Back(20), Back(20), Back(10) })
+    T.check("one attachment is no post of its own: one mail", #item.ends == 1 and item.ends[1].units == 50)
+    local cancel = Ended("cancel", T0 + 8000, { auction = 4, item = POTION })
+    item = World({ cancel, Back(20), Back(20), Back(10) })
+    T.check("tied, with all that came back", #item.ends == 1 and item.ends[1].units == 50
+        and item.ends[1].listing == ByNumber(item.listings, 4))
+    item = World({ cancel, Back(20), Back(20) })
+    T.check("each as large as a post, but the larger stack is known to have ended", #item.ends == 1 and item.ends[1].units == 40)
+    T.eq("nothing known to have ended: posts of their own", #World({ Back(20), Back(20) }).ends, 2)
+    T.eq("a post is that of one attachment only", #World({ Back(20), Back(20), Back(20), Back(20) }).ends, 1)
+    item = World({ Ended("cancel", T0 + 8000, { auction = 1 }), Ended("cancel", T0 + 8001, { auction = 2 }), cancel, Back(20), Back(20) })
+    T.check("two small ones known to have ended as well: theirs", #item.ends == 3 and Count(item.ends, "units", 20) == 2)
+end)
+
+T.section("a mail taken before the list still showed it sold", function()
+    local a, b = List(T0, { auction = 1, auctions = { 1 } }), List(T0, { auction = 2, auctions = { 2 } })
+    local mail, owned = Sold(T0 + 5000, 14450, { cost = 6000 }), Owned(T0 + 9000, { asked = false, sold = { [2] = 60 } })
+    local item = Item({ a, b, mail, owned }, T0 + 10000)
+    T.check("two sales", #item.ends == 2 and Count(item.ends, "how", "sold") == 2)
+    T.check("the other one has no price yet", ByNumber(item.ends, 2).price == nil and ByNumber(item.ends, 2).cost == nil)
+    item = Item({ b, mail, owned }, T0 + 10000)
+    T.check("so without a record of the first", #item.ends == 2 and ByNumber(item.ends, 2).taken == nil)
+    item = Item({ b, owned, Sold(T0 + 9000, 14450) }, T0 + 10000)
+    T.check("taken after it: its own", #item.ends == 1 and item.ends[1].price == 14450)
+end)
+
+T.section("a mail of another price than the rows an id can be of", function()
+    local function World(price)
+        return Item({ List(T0, { units = 2, auction = 1, price = 100 }), List(T0 + 10, { units = 2, auction = 11, price = 100 }),
+                      Owned(T0 + 100, { up = { [1] = 1, [2] = 1, [11] = 1 }, other = { Row(2, { buyout = 100 }) } }),
+                      Notice(4, T0 + 200, 2), List(T0, { price = 300, auction = 30, auctions = { 30 } }), Sold(T0 + 5000, price) })
+    end
+    local item = World(300)
+    T.check("two sales", #item.ends == 2 and ByNumber(item.ends, 2).price == nil)
+    item = World(100)
+    T.check("at their price it is one, still not tied", #item.ends == 1 and item.ends[1].price == 100 and item.ends[1].listing == nil)
+end)
+
+T.section("parts of a stack in one mail", function()
+    local function World(units)
+        return Item({ List(T0, { units = 40, price = 50, several = false, posted = 40, auction = 9, auctions = { 9 } }),
+                      Notice(4, T0 + 100, 9), Notice(4, T0 + 200, 9), Notice(4, T0 + 300, 9), Sold(T0 + 5000, 50 * units, { units = units, buyers = false }) })
+    end
+    local item = World(40)
+    T.check("three sold, two of them covered by the mail of the third", #item.ends == 3 and Count(item.ends, "covered", true) == 2
+        and Count(item.ends, "units", 40) == 1 and item.listings[1].state == "ended")
+    T.eq("not while units are missing", Count(World(30).ends, "covered", true), 0)
+end)
+
 T.section("not read yet", function()
     local function State(age, records)
         records = records or {}
