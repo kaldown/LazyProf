@@ -5,8 +5,14 @@
 --
 --   _G.LazyProfHistory = { version = 1,
 --       records = { record, ... },        -- the oldest first, at most 10000
---       costs = { [house] = state } }     -- what items cost him, per auction house
+--       costs = { [house] = state },      -- what items cost him, per auction house
 --                                            (state: Modules/History/Costs.lua)
+--       paid = { [char] = { { item, units, total = copper for all, time, left | nil }, ... } } }
+--                                         -- what was paid at the auction house, the oldest
+--                                            first, until the mail with the items is taken.
+--                                            left: units not taken yet, once some are. Made
+--                                            at the first purchase; at most 50 a character,
+--                                            none older than 31 days (a mail lives 30)
 --   record = { kind = "craft" | "buy" | "list" | "sold" | "expired" | "cancelled",
 --              time = server time, char = GUID, house = auction house key | nil,
 --              item = itemId | nil, name = the item's name | nil, units, ... }
@@ -27,6 +33,12 @@
 --   H:Records()         the readable records, the oldest first; others stay in the save
 --   H:Costs(house)      the cost state of that house, or of the player's own when nil;
 --                       a table nobody saves while not writable or without a house
+--   H:NotePaid(paid)    remembers a purchase of this character: { item, units, total }.
+--                       Returns whether it did
+--   H:TakePaid(itemId, units, n) -> total | nil
+--                       what this character paid for a purchase of this many units, all
+--                       together; the newest first, one begun before it. n: how many of them
+--                       are taken now (nil: all); each unit is given out once
 --   H:Id(name)          the item of that name, from his `craft` and `list` records, else
 --                       from the saved recipe books (the output of the recipe of that
 --                       name: a book has no item names); nil when none or two fit
@@ -37,6 +49,8 @@ LazyProf.History = H
 
 local VERSION = 1
 local MAX_RECORDS = 10000
+local MAX_PAID = 50                 -- remembered purchases of a character
+local PAID_AGE = 31 * 86400         -- seconds one is remembered
 local NAMES_ITS_ITEM = { craft = true, list = true }
 
 local saved = nil                               -- the save while it can be written
@@ -119,6 +133,57 @@ function H:Costs(house)
     if not house then return {} end
     if type(saved.costs[house]) ~= "table" then saved.costs[house] = {} end
     return saved.costs[house]
+end
+
+local function Amount(value) return type(value) == "number" and value > 0 and value < math.huge end
+
+-- The remembered purchases of this character that can be read and are not too old, as a list
+-- of its own (the entries are those of the save).
+local function Purchases(char)
+    local kept, now = {}, LazyProf.Client:Now()
+    local list = type(saved.paid) == "table" and saved.paid[char]
+    if type(list) ~= "table" then return kept end
+    CloseHoles(list)
+    for _, paid in ipairs(list) do
+        if type(paid) == "table" and Amount(paid.item) and Amount(paid.units) and Amount(paid.total)
+                and Amount(paid.time) and now - paid.time <= PAID_AGE and (paid.left == nil or Amount(paid.left)) then
+            kept[#kept + 1] = paid
+        end
+    end
+    return kept
+end
+
+function H:NotePaid(paid)
+    local char = saved and LazyProf.CharStore:Guid()
+    if not (char and type(paid) == "table" and Amount(paid.item) and Amount(paid.units) and Amount(paid.total)) then
+        return false
+    end
+    local list = Purchases(char)
+    list[#list + 1] = { item = paid.item, units = paid.units, total = paid.total, time = LazyProf.Client:Now() }
+    while #list > MAX_PAID do table.remove(list, 1) end
+    if type(saved.paid) ~= "table" then saved.paid = {} end
+    saved.paid[char] = list
+    return true
+end
+
+function H:TakePaid(itemId, units, n)
+    local char = saved and LazyProf.CharStore:Guid()
+    if not char then return nil end
+    n = n or units
+    local list, found = Purchases(char), nil
+    for i = #list, 1, -1 do
+        local paid = list[i]
+        if paid.item == itemId and paid.units == units and (paid.left or units) >= n
+                and (not found or paid.left and not list[found].left) then
+            found = i
+        end
+    end
+    if not found then return nil end
+    local paid = list[found]
+    paid.left = (paid.left or units) - n
+    if paid.left <= 0 then table.remove(list, found) end
+    saved.paid[char] = list
+    return paid.total
 end
 
 local function Table(value) return type(value) == "table" and value or {} end

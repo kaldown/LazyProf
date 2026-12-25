@@ -210,7 +210,7 @@ local SURFACE = { "IsOpen", "AnchorFrame", "PanelOffsetX", "GetLine", "NoDataPro
                   "BagContents", "IsSelfFoundCharacter", "Now", "RunStockDiagnostic",
                   "KnowsSpell", "ItemTooltipText", "ColorblindMode", "AuctionHouseKey",
                   "RecipeBook", "RecipeCount", "RecipeCooldown", "ItemFacts", "BuildString",
-                  "StartCrafts", "StartLogout", "StartMail" }
+                  "StartCrafts", "StartLogout", "StartMail", "StartAuctions" }
 
 -- Names of the functions an adapter installs.
 local function methodNames(client)
@@ -1668,6 +1668,215 @@ section("mail", function()
     end
     unknown, frames, hooks = nil, {}, {}
     loadAdapter(11508).Client:StartMail(callbacks)
+    check(p .. "Classic listens to nothing", #frames == 0 and next(hooks) == nil)
+    for _, name in ipairs(NAMES) do _G[name] = saved[name] end
+end)
+
+-- ===========================================================================
+-- 8. The auction house (ForeverTrade.lua): what is listed, what a purchase cost
+-- ===========================================================================
+section("auctions", function()
+    local p = "auctions: "
+    local SECRET = {}
+    local NAMES = { "issecretvalue", "CreateFrame", "hooksecurefunc", "C_AuctionHouse", "C_Item" }
+    local saved = {}
+    for _, name in ipairs(NAMES) do saved[name] = _G[name] end
+
+    local frames, hooks, unknown = {}, {}, nil
+    _G.issecretvalue = function(value) return value == SECRET end
+    _G.CreateFrame = function()
+        local frame = { events = {} }
+        function frame:RegisterEvent(event)
+            if event == unknown then error("unknown event " .. event) end
+            self.events[event] = true
+        end
+        function frame:SetScript(name, fn) self[name] = fn end
+        frames[#frames + 1] = frame
+        return frame
+    end
+    -- Nothing but the deposit and an auction's facts is ever asked of the auction house.
+    local deposits, auctions = {}, {}
+    local deposit = function() return 120 end
+    local house = {
+        CalculateItemDeposit = function(...) deposits[#deposits + 1] = { "item", ... } return deposit() end,
+        CalculateCommodityDeposit = function(...) deposits[#deposits + 1] = { "commodity", ... } return deposit() end,
+        GetAuctionInfoByID = function(id) return auctions[id] end,
+    }
+    _G.C_AuctionHouse = setmetatable({}, { __index = function(_, name)
+        return house[name] or error("the auction house was asked for " .. name)
+    end })
+    _G.hooksecurefunc = function(where, name, fn)
+        if where ~= _G.C_AuctionHouse then error("hooked somewhere else") end
+        if name == unknown then error("no function " .. name) end
+        hooks[name] = fn
+    end
+    -- An item location: { id, name }.
+    _G.C_Item = {
+        GetItemID = function(location) return location.id or error("no item there") end,
+        GetItemName = function(location) return location.name end,
+        GetItemInfo = function(id) if id == 4304 then return "Thick Leather" end end,
+    }
+
+    local posts, created, paids = {}, {}, {}
+    local callbacks = {
+        onPost = function(post, why) posts[#posts + 1] = { post = post, why = why } end,
+        onCreated = function(...) created[#created + 1] = { ... } end,
+        onPaid = function(paid) paids[#paids + 1] = paid end,
+    }
+    local addon = loadAdapter(16001)
+    local missing = addon.Client:StartAuctions(callbacks)
+    check(p .. "nothing is missing", type(missing) == "table" and #missing == 0)
+    local frame = frames[1]
+    check(p .. "its events", #frames == 1 and sortedKeys(frame.events) == "AUCTION_HOUSE_AUCTION_CREATED,"
+        .. "AUCTION_HOUSE_PURCHASE_COMPLETED,COMMODITY_PRICE_UNAVAILABLE,COMMODITY_PRICE_UPDATED,"
+        .. "COMMODITY_PURCHASE_FAILED,COMMODITY_PURCHASE_SUCCEEDED", sortedKeys(frame.events))
+    check(p .. "its hooks", sortedKeys(hooks) == "ConfirmCommoditiesPurchase,ConfirmPostCommodity,ConfirmPostItem,"
+        .. "PlaceBid,PostCommodity,PostItem,StartCommoditiesPurchase", sortedKeys(hooks))
+
+    local LEGGINGS, LEATHER = { id = 8212, name = "Wild Leather Leggings" }, { id = 4304 }
+    local function last() return posts[#posts].post end
+
+    hooks.PostItem(LEGGINGS, 2, 3, 12000, 14450)
+    local post = last()
+    check(p .. "an item: which, how many, for how long", #posts == 1 and post.item == 8212
+        and post.name == "Wild Leather Leggings" and post.units == 3 and post.duration == 2)
+    check(p .. "its prices for one", post.price == 14450 and post.bid == 12000)
+    check(p .. "its deposit, asked with the location", post.deposit == 120 and #deposits == 1 and deposits[1][1] == "item"
+        and deposits[1][2] == LEGGINGS and deposits[1][3] == 2 and deposits[1][4] == 3)
+    hooks.PostItem(LEGGINGS, 1, 1, 12000, nil)
+    check(p .. "a bid alone is no price", last().bid == 12000 and last().price == nil)
+    hooks.PostItem(LEGGINGS, 1, 1, 0, 14450)
+    check(p .. "a bid of nothing is none", last().bid == nil and last().price == 14450)
+    hooks.PostCommodity(LEATHER, 3, 200, 350)
+    post = last()
+    check(p .. "a material: its price for one, no bid", post.item == 4304 and post.units == 200 and post.price == 350
+        and post.bid == nil and post.duration == 3)
+    check(p .. "its name by its id when the place gives none", post.name == "Thick Leather")
+    check(p .. "its deposit, asked with the id", post.deposit == 120 and deposits[#deposits][1] == "commodity"
+        and deposits[#deposits][2] == 4304)
+    local before = #posts
+    hooks.ConfirmPostItem(LEGGINGS, 2, 3, 12000, 14450)
+    check(p .. "an item confirmed", #posts == before + 1 and last().item == 8212 and last().price == 14450 and last().bid == 12000)
+    hooks.ConfirmPostCommodity(LEATHER, 3, 200, 351)
+    check(p .. "a material confirmed", #posts == before + 2 and last().item == 4304 and last().price == 351)
+
+    for name, answer in pairs({
+        ["fails"] = function() error("no deposit") end, ["says nothing"] = function() end,
+        ["is secret"] = function() return SECRET end, ["is no number"] = function() return "120" end,
+    }) do
+        deposit = answer
+        hooks.PostItem(LEGGINGS, 2, 1, nil, 14450)
+        check(p .. "a deposit that " .. name .. ": no field, the rest stands", last().deposit == nil and last().price == 14450)
+    end
+    deposit = function() return 0 end
+    hooks.PostItem(LEGGINGS, 2, 1, nil, 14450)
+    check(p .. "a deposit of nothing is one", last().deposit == 0)
+    _G.C_Item.GetItemName = function() return SECRET end
+    hooks.PostItem({ id = 999 }, 2, 1, nil, 14450)
+    check(p .. "no name: none", last().item == 999 and last().name == nil)
+
+    -- Told all the same: it takes the place of the one before.
+    for name, args in pairs({
+        ["a place without an item"] = { {}, 2, 1, nil, 5 }, ["no place"] = { nil, 2, 1, nil, 5 },
+        ["a secret item"] = { { id = SECRET }, 2, 1, nil, 5 }, ["a secret number"] = { LEGGINGS, 2, SECRET, nil, 5 },
+        ["no number"] = { LEGGINGS, 2, nil, nil, 5 }, ["a secret price"] = { LEGGINGS, 2, 1, 3, SECRET },
+        ["a secret bid"] = { LEGGINGS, 2, 1, SECRET, 5 }, ["a price of another kind"] = { LEGGINGS, 2, 1, nil, "5" },
+    }) do
+        before = #posts
+        local ok = pcall(hooks.PostItem, unpack(args, 1, 5))
+        check(p .. name .. ": a post without facts, and why", ok and #posts == before + 1 and last() == nil
+            and type(posts[#posts].why) == "string")
+    end
+
+    frame:OnEvent("AUCTION_HOUSE_AUCTION_CREATED", 77)
+    check(p .. "created", #created == 1 and created[1][1] == 77)
+    frame:OnEvent("AUCTION_HOUSE_AUCTION_CREATED", SECRET)
+    check(p .. "created, its id not readable", #created == 2 and created[2][1] == nil)
+
+    -- Materials.
+    local function quote(one, all) frame:OnEvent("COMMODITY_PRICE_UPDATED", one, all) end
+    local function succeeded() frame:OnEvent("COMMODITY_PURCHASE_SUCCEEDED") end
+    hooks.StartCommoditiesPurchase(4304, 20)
+    quote(5000, 100000)
+    hooks.ConfirmCommoditiesPurchase(4304, 20)
+    check(p .. "confirmed: nothing is paid yet", #paids == 0)
+    succeeded()
+    check(p .. "succeeded: the quoted total", #paids == 1 and paids[1].item == 4304 and paids[1].units == 20
+        and paids[1].total == 100000)
+    succeeded()
+    check(p .. "once", #paids == 1)
+    quote(5000, 100000)
+    hooks.ConfirmCommoditiesPurchase(4304, 20)
+    frame:OnEvent("COMMODITY_PURCHASE_FAILED")
+    succeeded()
+    check(p .. "failed: none", #paids == 1)
+    hooks.ConfirmCommoditiesPurchase(4304, 20)
+    succeeded()
+    check(p .. "no quote since: none", #paids == 1)
+    quote(5000, 100000)
+    hooks.StartCommoditiesPurchase(8153, 2)
+    hooks.ConfirmCommoditiesPurchase(8153, 2)
+    succeeded()
+    check(p .. "the quote of the purchase before is not that of this one", #paids == 1)
+    quote(5000, 100000)
+    frame:OnEvent("COMMODITY_PRICE_UNAVAILABLE")
+    hooks.ConfirmCommoditiesPurchase(4304, 20)
+    succeeded()
+    check(p .. "a price that is gone: none", #paids == 1)
+    quote(5000, 100000)
+    hooks.ConfirmCommoditiesPurchase(4304, 20)
+    quote(5500, 110000)
+    hooks.ConfirmCommoditiesPurchase(4304, 20)
+    succeeded()
+    check(p .. "dearer meanwhile and confirmed again: the last total", #paids == 2 and paids[2].total == 110000)
+    for _, bad in ipairs({ SECRET, 0, "100000" }) do
+        quote(5000, 100000)
+        quote(5000, bad)
+        hooks.ConfirmCommoditiesPurchase(4304, 20)
+        succeeded()
+    end
+    quote(5000, 100000)
+    hooks.ConfirmCommoditiesPurchase(4304, SECRET)
+    succeeded()
+    check(p .. "what cannot be read: none", #paids == 2)
+
+    -- Single items.
+    auctions[5] = { itemKey = { itemID = 8212 }, buyoutAmount = 14450, minBid = 10000 }
+    auctions[6] = { itemKey = { itemID = 8212 }, minBid = 10000 }
+    auctions[7] = { itemKey = { itemID = 8212 }, buyoutAmount = SECRET }
+    auctions[8] = SECRET
+    local function completed(id) frame:OnEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", id) end
+    hooks.PlaceBid(5, 14450)
+    completed(6)
+    check(p .. "another auction completed: none", #paids == 2)
+    completed(5)
+    check(p .. "bought out: one, at that price", #paids == 3 and paids[3].item == 8212 and paids[3].units == 1
+        and paids[3].total == 14450)
+    completed(5)
+    check(p .. "once too", #paids == 3)
+    hooks.PlaceBid(5, 14449)
+    completed(5)
+    hooks.PlaceBid(5, 14450)
+    hooks.PlaceBid(5, 14000)
+    completed(5)
+    check(p .. "a bid under the buyout: none", #paids == 3)
+    for _, id in ipairs({ 6, 7, 8, 9 }) do
+        local ok = pcall(hooks.PlaceBid, id, 14450)
+        completed(id)
+        check(p .. "auction " .. id .. " does not say its buyout: none, no error", ok and #paids == 3)
+    end
+    local ok = pcall(hooks.PlaceBid, SECRET, 14450) and pcall(hooks.PlaceBid, 5, SECRET)
+        and pcall(completed, SECRET) and pcall(completed, nil)
+    check(p .. "nor one that cannot be read", ok and #paids == 3)
+
+    for name, as in pairs({ COMMODITY_PRICE_UPDATED = "COMMODITY_PRICE_UPDATED", PostItem = "C_AuctionHouse.PostItem" }) do
+        frames, hooks, unknown = {}, {}, name
+        local fine, off = pcall(addon.Client.StartAuctions, addon.Client, callbacks)
+        check(p .. name .. " missing: named, the rest works", fine and #off == 1 and off[1] == as
+            and hooks.PostCommodity ~= nil and frames[1].events.AUCTION_HOUSE_AUCTION_CREATED)
+    end
+    unknown, frames, hooks = nil, {}, {}
+    loadAdapter(11508).Client:StartAuctions(callbacks)
     check(p .. "Classic listens to nothing", #frames == 0 and next(hooks) == nil)
     for _, name in ipairs(NAMES) do _G[name] = saved[name] end
 end)

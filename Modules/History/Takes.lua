@@ -49,6 +49,10 @@
 -- And an inbox told shorter than it is for a moment: what waits counts then. When the inbox
 -- is back and the same thing is asked for again, it counts a second time once it is given,
 -- whether the first asking was refused or is still under way.
+-- And a mail that cannot be read for one look while its key changes: a take of it can count
+-- though it still holds its thing, and a second time when the take is then refused and
+-- repeated. (That needs a mail that could be read before, an invoice that comes late, an
+-- update that was lost and a refusal, all at once.)
 local ADDON_NAME, LazyProf = ...
 
 local Takes = {}

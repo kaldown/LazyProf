@@ -13,6 +13,9 @@
 --                      onFailed = function() end, onClosed = function() end,
 --                      onSkip = function(why) end | nil })
 --                                  what is taken out of mail of the auction house
+--   Client:StartAuctions({ onPost = function(post, why) end, onCreated = function(auctionId) end,
+--                          onPaid = function(paid) end })
+--                                  what is put up at the auction house and what a purchase cost
 --
 -- Every Start... answers the list of the events and functions it asked for and this
 -- client does not know ({}: none): what they would tell is not told, the rest works.
@@ -57,10 +60,16 @@ end
 
 -- Calls hooks[name] after each call of the client's function of that name, whoever
 -- makes it, with the same arguments; a function the client does not have goes into
--- `missing`.
-local function Hook(hooks, missing)
+-- `missing`. where: the name of the table the functions are in, or nil for global ones.
+local function Hook(hooks, missing, where)
     for name, fn in pairs(hooks) do
-        if not pcall(hooksecurefunc, name, fn) then missing[#missing + 1] = name end
+        local ok
+        if where then
+            ok = pcall(hooksecurefunc, _G[where], name, fn)
+        else
+            ok = pcall(hooksecurefunc, name, fn)
+        end
+        if not ok then missing[#missing + 1] = (where and where .. "." or "") .. name end
     end
 end
 
@@ -322,5 +331,143 @@ function Client:StartMail(callbacks)
         TakeInboxItem = function(index, slot) Took(index, Number(slot)) end,
         AutoLootMailItem = function(index) Took(index, nil, true) end,
     }, missing)
+    return missing
+end
+
+-- The auction house -------------------------------------------------------------
+
+-- post = { item, name | nil, units, price | nil = the buyout, bid | nil = both copper for ONE
+--          unit, duration = 1 | 2 | 3 | nil, deposit | nil = copper for all units }: he asked
+--          to put this up. nil and why: he did, but it cannot be read; it still takes the
+--          place of a post before it.
+-- onCreated(auctionId | nil): an auction of his was created. The event does not say of what:
+--          the one who listens brings it together with the last post.
+-- paid = { item, units, total = copper for all units }: a purchase the game has confirmed.
+--
+-- Everything here is documented in Blizzard_APIDocumentationGenerated/
+-- AuctionHouseDocumentation.lua (AHD below).
+
+-- A price in copper; none for 0 (Blizzard's sell frame makes nil of it as well,
+-- Blizzard_AuctionHouseUI/Shared/Blizzard_AuctionHouseItemSellFrame.lua:443-456).
+local function Price(value)
+    value = Want(value, "number")
+    return value and value > 0 and value or nil
+end
+
+-- What a posting call was made with. Raises when the item is not there or a value cannot
+-- be read: a listing without its buyout would read as one with a bid alone.
+--   location: an item location; C_Item.GetItemID and GetItemName take it
+--   (ItemDocumentation.lua:551, :831).
+local function ReadPost(location, duration, quantity, bid, buyout)
+    local item, units = Units(C_Item.GetItemID(location)), Units(quantity)
+    if not (item and units) then error("no item or no number of units", 0) end
+    local post = { item = item, units = units, price = Price(buyout), bid = Price(bid) }
+    duration = Units(duration)
+    post.duration = duration and duration <= 3 and duration or nil
+    -- (The name of this very item, as it can have a suffix; else that of its kind.)
+    for _, read in ipairs({ function() return C_Item.GetItemName(location) end,
+                            function() return (Client:GetItemInfo(item)) end }) do
+        local ok, name = pcall(function() return Want(read(), "string") end)
+        if ok and name and name ~= "" then
+            post.name = name
+            break
+        end
+    end
+    return post
+end
+
+-- The buyout and item of an auction, or nil: { itemKey = { itemID }, buyoutAmount | nil }
+-- (AHD:132-145, :1580-1591). Raises when it cannot be read.
+local function ReadBuyout(auctionId)
+    local info = Want(C_AuctionHouse.GetAuctionInfoByID(auctionId), "table")
+    if info then return Units(Want(info.itemKey, "table").itemID), Price(info.buyoutAmount) end
+end
+
+-- Posting. PostItem(location, duration, quantity, bid | nil, buyout | nil) and
+-- PostCommodity(location, duration, quantity, unitPrice) (AHD:864-901), all prices for one
+-- unit (the sell frame multiplies them by the quantity, ...ItemSellFrame.lua:437-441).
+-- When the game asks back, the same arguments come once more with ConfirmPostItem /
+-- ConfirmPostCommodity (AHD:94-121; ...ItemSellFrame.lua:505-511); a question that is
+-- declined brings nothing.
+--   AUCTION_HOUSE_AUCTION_CREATED (auctionID; AHD:1114): not used by Blizzard's own window
+--   but for a line in the chat.
+-- The deposit is asked for here, the only thing that is: neither call nor event has it.
+-- CalculateItemDeposit(location, duration, quantity), CalculateCommodityDeposit(itemID,
+-- duration, quantity) (AHD:11-43), for all units.
+--
+-- Buying. A material: StartCommoditiesPurchase(itemID, quantity) asks for the price,
+-- COMMODITY_PRICE_UPDATED (one, all units; AHD:1363) says it, ConfirmCommoditiesPurchase(
+-- itemID, quantity) buys at it, COMMODITY_PURCHASE_SUCCEEDED or _FAILED answers without
+-- saying what (Blizzard_AuctionHouseBuyDialog.lua:139-166, :263). A dearer price in between
+-- is confirmed once more. The last total before the confirming counts.
+-- A single item: PlaceBid(auctionID, amount) with its buyout (AHD:852;
+-- Blizzard_AuctionHouseFrame.lua:10-22), answered by AUCTION_HOUSE_PURCHASE_COMPLETED
+-- (auctionID; AHD:1219). A smaller amount is a bid: nothing is bought by it.
+function Client:StartAuctions(callbacks)
+    -- calculate(post, location, duration, quantity): asks for the deposit.
+    local function Posted(calculate, location, duration, quantity, bid, buyout)
+        local ok, post = pcall(ReadPost, location, duration, quantity, bid, buyout)
+        if not ok then return callbacks.onPost(nil, "it cannot be read: " .. tostring(post)) end
+        if post.duration then
+            local asked, deposit = pcall(calculate, post, location)
+            post.deposit = asked and Number(deposit) or nil
+        end
+        callbacks.onPost(post)
+    end
+    local function Item(...)
+        Posted(function(post, location)
+            return C_AuctionHouse.CalculateItemDeposit(location, post.duration, post.units)
+        end, ...)
+    end
+    local function Commodity(location, duration, quantity, unitPrice)
+        Posted(function(post)
+            return C_AuctionHouse.CalculateCommodityDeposit(post.item, post.duration, post.units)
+        end, location, duration, quantity, nil, unitPrice)
+    end
+
+    local quote        -- the last total the game named, copper
+    local confirmed    -- the purchase of a material that waits for its answer (as `paid`)
+    local buyouts = {} -- [auction id] = the purchase that waits for its answer (as `paid`)
+
+    local missing = Listen({ { "AUCTION_HOUSE_AUCTION_CREATED" }, { "COMMODITY_PRICE_UPDATED" },
+        { "COMMODITY_PRICE_UNAVAILABLE" }, { "COMMODITY_PURCHASE_SUCCEEDED" }, { "COMMODITY_PURCHASE_FAILED" },
+        { "AUCTION_HOUSE_PURCHASE_COMPLETED" } },
+    function(_, event, ...)
+        local first, second = ...
+        local paid
+        if event == "AUCTION_HOUSE_AUCTION_CREATED" then
+            return callbacks.onCreated(Number(first))
+        elseif event == "COMMODITY_PRICE_UPDATED" then
+            quote = Number(second)
+        elseif event == "COMMODITY_PRICE_UNAVAILABLE" then
+            quote = nil
+        elseif event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
+            local id = Number(first)
+            if id then paid, buyouts[id] = buyouts[id], nil end
+        else
+            if event == "COMMODITY_PURCHASE_SUCCEEDED" then paid = confirmed end
+            quote, confirmed = nil, nil
+        end
+        if paid then callbacks.onPaid(paid) end
+    end)
+    Hook({
+        PostItem = Item,
+        ConfirmPostItem = Item,
+        PostCommodity = Commodity,
+        ConfirmPostCommodity = Commodity,
+        -- (Its price is still to come: the last one was for something else.)
+        StartCommoditiesPurchase = function() quote = nil end,
+        ConfirmCommoditiesPurchase = function(itemId, quantity)
+            local item, units = Number(itemId), Number(quantity)
+            confirmed = item and units and units > 0 and quote and quote > 0
+                and { item = item, units = units, total = quote } or nil
+        end,
+        PlaceBid = function(auctionId, amount)
+            local id, total = Number(auctionId), Number(amount)
+            if not id then return end
+            local ok, item, buyout = pcall(ReadBuyout, id)
+            buyouts[id] = ok and item and buyout and buyout == total and { item = item, units = 1, total = total } or nil
+        end,
+    }, missing, "C_AuctionHouse")
     return missing
 end

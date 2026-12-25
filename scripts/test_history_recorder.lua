@@ -1,7 +1,8 @@
 -- scripts/test_history_recorder.lua
 --
 -- The recorder of the history: what a finished craft does to the shopping order and
--- what is kept of it, and what is kept of the auction house's mail. The real order, plan, prices, recipe book, costs and save; fakes:
+-- what is kept of it, and what is kept of the auction house: its mail,
+-- listings and purchases. The real order, plan, prices, recipe book, costs and save; fakes:
 -- the client adapter, the auction addon, the clock and the window.
 --
 -- Run from the addon root:  lua5.1 scripts/test_history_recorder.lua
@@ -63,6 +64,7 @@ local function Setup(missing)
         end,
         StartLogout = function(_, onLogout) env.logout = onLogout end,
         StartMail = function(_, callbacks) env.mailbox = callbacks end,
+        StartAuctions = function(_, callbacks) env.house = callbacks end,
         Now = function() return START + math.floor(env.clock) end,
         AuctionHouseKey = function() return "eu-pvp Horde" end,
         BuildString = function() return BUILD end,
@@ -840,6 +842,134 @@ T.section("no name of another player", function()
     local found = env.notes():find("Buyerella") ~= nil
     for _, value in pairs(env.H:Records()[1]) do found = found or tostring(value):find("Buyerella") ~= nil end
     T.check("in no record and no note", not found, env.notes())
+end)
+
+---------------------------------------------------------------------------
+T.section("listed", function()
+    local function Post(fields)
+        local post = { item = LEGGINGS, name = "Wild Leather Leggings", units = 1, price = 14450, duration = 2, deposit = 600 }
+        for key, value in pairs(fields or {}) do post[key] = value end
+        return post
+    end
+    local env = Setup()
+    env.house.onPost(Post({ units = 3, bid = 12000 }))
+    T.eq("posted: nothing yet", #env.H:Records(), 0)
+    env.house.onCreated(77)
+    local record = env.H:Records()[1]
+    T.check("created: which, how many", #env.H:Records() == 1 and record.kind == "list" and record.item == LEGGINGS
+        and record.name == "Wild Leather Leggings" and record.units == 3)
+    T.check("prices, how long, deposit, auction", record.price == 14450 and record.bid == 12000 and record.duration == 2
+        and record.deposit == 600 and record.auction == 77)
+    T.check("when, who, where", record.time == START + 100 and record.char == "Player-1-TEST0001" and record.house == "eu-pvp Horde")
+    T.check("noted", env.noted("price 14450") and env.noted("auction 77"), env.notes())
+    env.house.onCreated(78)
+    T.check("created without a post: none, and noted", #env.H:Records() == 1 and env.noted("auction 78 not recorded"), env.notes())
+    T.eq("its item is known by its name now", env.H:Id("Wild Leather Leggings"), LEGGINGS)
+
+    env.house.onPost(Post())
+    env.advance(40)
+    env.house.onPost(Post())
+    env.house.onCreated(79)
+    T.check("asked back, confirmed late: one", #env.H:Records() == 2 and env.H:Records()[2].auction == 79)
+    T.check("the first call is not told as a listing that was lost", not env.noted("another was posted"), env.notes())
+
+    env.house.onPost(Post({ price = 100 }))
+    env.house.onPost(Post({ item = LEATHER, name = "Thick Leather", units = 20, price = 350 }))
+    env.house.onCreated(80)
+    env.house.onCreated(81)
+    record = env.H:Records()[3]
+    T.check("declined, then another: that one alone, at its price", #env.H:Records() == 3 and record.item == LEATHER
+        and record.units == 20 and record.price == 350 and record.auction == 80)
+    T.check("the declined one is noted", env.noted("another was posted"), env.notes())
+
+    env.house.onPost(Post())
+    env.house.onPost(nil, "no item there")
+    env.house.onCreated(82)
+    T.check("a post that cannot be read takes the place too: none", #env.H:Records() == 3 and env.noted("no item there"), env.notes())
+    env.house.onPost(Post())
+    env.advance(30)
+    env.house.onCreated(83)
+    T.eq("thirty seconds: still", #env.H:Records(), 4)
+    env.house.onPost(Post())
+    env.advance(30.5)
+    env.house.onCreated(84)
+    T.check("longer: none", #env.H:Records() == 4 and env.noted("auction 84 not recorded"), env.notes())
+    env.house.onCreated(85)
+    T.eq("and it is gone", #env.H:Records(), 4)
+
+    local bid = Post({ bid = 12000 })
+    bid.price, bid.deposit, bid.name = nil, nil, nil
+    env.house.onPost(bid)
+    env.house.onCreated(nil)
+    record = env.H:Records()[5]
+    T.check("a bid only: no price; what is not known is absent", record.bid == 12000 and record.price == nil
+        and record.deposit == nil and record.auction == nil and record.name == nil)
+
+    env = Setup()
+    _G.LazyProfHistory = { version = 99 }
+    env.H:Open()
+    env.house.onPost(Post())
+    env.house.onCreated(86)
+    T.check("a history of a newer version: nothing, and a note", _G.LazyProfHistory.records == nil and env.noted("newer version"))
+    env = Setup()
+    env.H.Add = function() error("boom") end
+    env.house.onPost(Post())
+    T.check("a failure raises nothing, and is noted", pcall(env.house.onCreated, 87) and env.noted("boom"), env.notes())
+end)
+
+T.section("the price at the purchase", function()
+    local function Paid(units, total) return { item = LEATHER, units = units, total = total } end
+    local env = Setup()
+    env.house.onPaid(Paid(20, 7000))
+    T.check("a purchase alone is no record, no cost", #env.H:Records() == 0 and env.H:Costs()[LEATHER] == nil
+        and env.noted("total 7000"), env.notes())
+    local record = env.empty(WonMail(LEATHER, "Thick Leather", { 20 }, nil, 20))
+    T.check("a mail without an invoice: what was paid", record.units == 20 and record.paid == 7000, record.paid)
+    T.check("it counts for the crafts", env.H:Costs()[LEATHER].bought.copper == 7000 and env.H:Costs()[LEATHER].bought.n == 20)
+    T.check("a note says where from", env.noted("the price at the purchase"), env.notes())
+    record = env.empty(WonMail(LEATHER, "Thick Leather", { 20 }, nil, 20))
+    T.check("used once", #env.H:Records() == 2 and record.paid == nil and env.H:Costs()[LEATHER].bought.n == 20)
+
+    env = Setup()
+    for _ = 1, 2 do env.house.onPaid(Paid(20, 7000)) end
+    for _ = 1, 2 do record = env.empty(WonMail(LEATHER, "Thick Leather", { 20 })) end
+    T.check("no units in the subject: those of the attachment; two at one price are one record", #env.H:Records() == 1
+        and record.units == 40 and record.paid == 14000)
+
+    -- One purchase in one mail of several stacks.
+    for name, units in pairs({ ["the subject's units"] = 45, ["the attachments' units"] = false }) do
+        env = Setup()
+        env.house.onPaid(Paid(45, 9000))
+        record = env.empty(WonMail(LEATHER, "Thick Leather", { 20, 20, 5 }, nil, units or nil))
+        T.check(name .. ": each stack its share, the whole price once", #env.H:Records() == 1 and record.units == 45
+            and math.abs(record.paid - 9000) < 0.001, record.paid)
+        T.eq(name .. ": none left", env.H:TakePaid(LEATHER, 45), nil)
+    end
+
+    env = Setup()
+    env.house.onPaid(Paid(20, 7000))
+    record = env.empty(WonMail(LEATHER, "Thick Leather", { 20 }, 6000, 20))
+    T.eq("an invoice goes first", record.paid, 6000)
+    record = env.empty(WonMail(LEATHER, "Thick Leather", { 20 }, nil, 20))
+    T.eq("and uses up what was remembered", record.paid, nil)
+    env = Setup()
+    env.house.onPaid(Paid(45, 9000))
+    env.house.onPaid(Paid(45, 9500))
+    env.empty(WonMail(LEATHER, "Thick Leather", { 20, 20, 5 }, 9500, 45))
+    T.check("one invoice of three stacks uses up one", env.H:TakePaid(LEATHER, 45) == 9000 and env.H:TakePaid(LEATHER, 45) == nil)
+
+    env = Setup()
+    env.house.onPaid(Paid(20, 7000))
+    record = env.empty(WonMail(LEATHER, "Thick Leather", { 19 }, nil, 19))
+    T.eq("other units: no price", record.paid, nil)
+    record = env.empty(Mail({ type = "expired", name = "Thick Leather", items = { [1] = { item = LEATHER, n = 20 } } }))
+    T.check("what came back takes none", record.paid == nil and env.H:TakePaid(LEATHER, 20) == 7000)
+
+    env = Setup()
+    _G.LazyProfHistory = { version = 99 }
+    env.H:Open()
+    env.house.onPaid(Paid(20, 7000))
+    T.check("a history of a newer version: untouched, noted", _G.LazyProfHistory.paid == nil and env.noted("not remembered"), env.notes())
 end)
 
 T.section("what the client does not know", function()

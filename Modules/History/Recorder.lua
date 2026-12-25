@@ -11,6 +11,10 @@
 --                        all = true: every craft that waits, as at a logout or reload
 --   R:OnTake(take), R:OnInbox(inbox)   something was asked for in the mailbox; the inbox
 --                        changed (both as Core/Client/ForeverTrade.lua describes them)
+--   R:OnPost(post, why), R:OnCreated(auctionId)   something was put up at the auction house;
+--                        an auction of his was created (both as ForeverTrade.lua has them)
+--   R:OnPaid(paid)       a purchase there went through: its price waits in the save for the
+--                        mail (History:NotePaid)
 --   R:Note(text)         adds to the notes of this session, with the time of day
 --   R:Notes() -> list    the last 40 notes as text, the oldest first; not to be changed
 --
@@ -63,8 +67,10 @@
 --     is in it; both absent when that is not known for every one of them.
 -- { kind = "buy", item, name, units, paid, max, last, daysLeft }
 --     units of one attachment. paid: their share of the price of the mail; they go into
---     the costs with it. Absent, and nothing into the costs, when the invoice does not say
---     price and units, or says fewer units than the mail holds.
+--     the costs with it. When the invoice does not say price and units, or says fewer units
+--     than the mail holds: their share of what the purchase itself cost, matched by item and
+--     units (those of the subject, else of all attachments). Neither: absent, and nothing
+--     into the costs. A price of the invoice uses up the remembered one, by the same match.
 --     max: the max price of one unit in his shopping orders of that moment, the lowest of
 --     the recipes with crafts left; absent when one of them has none, or none needs it.
 --     Purchases of one item at one price a unit and with one max, at most 10 minutes
@@ -72,6 +78,17 @@
 --     daysLeft of the first). Those without `paid` are not put together.
 -- { kind = "expired" | "cancelled", item, name, units, daysLeft }
 --     one attachment that came back. The costs stay as they are: he has it again.
+-- A listing, one record for each auction the game says was created, with the values of the
+-- last posting call before it:
+-- { kind = "list", item, name, units, price, bid, duration = 1 | 2 | 3, deposit, auction }
+--     price: the buyout, absent when it has only a bid; both for one unit. deposit: for all
+--     units. auction: its id. One post waits at a time and each call takes its place, so one
+--     declined when the game asks back is not recorded; it waits 30 seconds at most. An
+--     auction created without a post is no record.
+--     Limits: the event does not say what was created, so when something is posted before
+--     the answer to the post before it came, that answer is taken for the later one's, and the
+--     second answer for none. Several units of an item that does not stack can be created one
+--     by one: one record with all units, at the first.
 --   (and time, char, house: History:Add; time is when it was taken.) daysLeft: of the mail,
 --   as the game gives it. Prices are copper and may be a fraction in `paid`.
 --   Nobody's name but the item's is in a record or a note.
@@ -82,6 +99,7 @@ LazyProf.Recorder = R
 
 local MAX_NOTES = 40
 local SAME_RECORD = 600   -- seconds between two crafts, or two purchases, of one record
+local POST_WAITS = 30     -- seconds a post waits for its auction to be created
 local FLUSH_AFTER = 1.1   -- a little over the second HistoryCrafts waits for a result
 
 local notes = {}
@@ -91,6 +109,7 @@ local flushPending = false
 local captured = {}       -- [profKey] = true: its book was looked at for an unknown spell
 local purchases = nil     -- his `buy` records of the last 10 minutes, the oldest first; nil
                           -- until the first purchase of the session
+local posted = nil        -- the post that waits: { post, at }
 local latest = {}         -- [recipe id] = its record that may still grow, or false
 
 ---------------------------------------------------------------------------
@@ -341,10 +360,23 @@ local function SamePurchase(bought, open)
     end
 end
 
+-- What the purchase itself cost for these units, or nil. It is used up by asking.
+local function PaidThen(mail, attached)
+    local there = 0
+    for _, other in pairs(mail.items) do
+        if other.item == attached.item then there = there + other.n end
+    end
+    local units = mail.units and mail.units >= there and mail.units or there
+    local total = LazyProf.History:TakePaid(attached.item, units, attached.n)
+    return total and total * attached.n / units
+end
+
 local function RecordBuy(mail, attached)
     local H, now = LazyProf.History, LazyProf.Client:Now()
+    local told, known = PaidFor(mail, attached.n), Guard("the price at the purchase", PaidThen, mail, attached)
+    local how = known and not told and "the price at the purchase" or nil
     local bought = { kind = "buy", item = attached.item, name = mail.name, units = attached.n,
-                     paid = PaidFor(mail, attached.n), max = Guard("the max price", MaxPrice, attached.item),
+                     paid = told or known, max = Guard("the max price", MaxPrice, attached.item),
                      time = now, last = now, daysLeft = mail.daysLeft }
     local open = OpenPurchases(now)
     if bought.paid then
@@ -352,11 +384,11 @@ local function RecordBuy(mail, attached)
         local record = SamePurchase(bought, open)
         if record then
             record.units, record.paid, record.last = record.units + bought.units, record.paid + bought.paid, now
-            return bought, "put to the purchase before"
+            return bought, (how and how .. ", " or "") .. "put to the purchase before"
         end
     end
     open[#open + 1] = H:Add(bought)
-    return bought
+    return bought, how
 end
 
 local function RecordSale(mail)
@@ -431,6 +463,55 @@ end
 local function OnSkip(why)
     local text, last = "mail not looked at: " .. why, notes[#notes]
     if not (last and last:sub(-#text) == text) then R:Note(text) end
+end
+
+---------------------------------------------------------------------------
+-- The auction house
+---------------------------------------------------------------------------
+local POST_VALUES = { "item", "name", "units", "price", "bid", "duration", "deposit" }
+
+local function PostText(post)
+    local text = {}
+    for _, key in ipairs(POST_VALUES) do
+        if post[key] ~= nil then text[#text + 1] = key .. " " .. tostring(post[key]) end
+    end
+    return table.concat(text, ", ")
+end
+
+-- Whether the second call is the first one confirmed.
+local function SamePost(post, other)
+    return post.item == other.item and post.units == other.units and post.price == other.price
+        and post.bid == other.bid and post.duration == other.duration
+end
+
+function R:OnPost(post, why)
+    local before = posted and posted.post
+    posted = post and { post = post, at = GetTime() } or nil
+    if before and not (post and SamePost(before, post)) then
+        self:Note("listing not recorded: " .. PostText(before) .. ": another was posted before it was created")
+    end
+    self:Note(post and "posted: " .. PostText(post) or "a post is not looked at: " .. tostring(why))
+end
+
+function R:OnCreated(auctionId)
+    local waiting, what = posted, "auction " .. tostring(auctionId)
+    posted = nil
+    if not waiting then return self:Note(what .. " not recorded: no post is known for it") end
+    if GetTime() - waiting.at > POST_WAITS then
+        return self:Note(what .. " not recorded: the last post is too long ago: " .. PostText(waiting.post))
+    end
+    local writable, reason = LazyProf.History:Writable()
+    if not writable then return self:Note(what .. " not recorded: " .. reason) end
+    local record = { kind = "list", auction = auctionId }
+    for _, key in ipairs(POST_VALUES) do record[key] = waiting.post[key] end
+    LazyProf.History:Add(record)
+    self:Note(what .. " recorded: " .. PostText(record))
+end
+
+function R:OnPaid(paid)
+    local kept = LazyProf.History:NotePaid(paid)
+    self:Note("purchase: item " .. paid.item .. ", units " .. paid.units .. ", total " .. paid.total
+        .. (kept and ", remembered for its mail" or ", not remembered: the history cannot be written"))
 end
 
 ---------------------------------------------------------------------------
@@ -512,6 +593,11 @@ function R:Start()
         onFailed = function() NoteDropped(takes:Failed(), "the game refused it") end,
         onClosed = function() NoteDropped(takes:Close(), "the mailbox was closed before the inbox showed it") end,
         onSkip = OnSkip,
+    })
+    Listen("StartAuctions", {
+        onPost = function(post, why) Guard("a post", R.OnPost, R, post, why) end,
+        onCreated = function(auctionId) Guard("keeping the listing", R.OnCreated, R, auctionId) end,
+        onPaid = function(paid) Guard("a purchase", R.OnPaid, R, paid) end,
     })
     -- What waits for its result would be lost with the session: counted in the order, but
     -- its materials still held and its items without a cost.

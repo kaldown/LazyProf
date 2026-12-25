@@ -216,6 +216,89 @@ T.section("which item a name means", function()
 end)
 
 ---------------------------------------------------------------------------
+T.section("what was paid, until its mail comes", function()
+    local function Paid(item, units, total) return { item = item, units = units, total = total } end
+    now, guid = 5000000, "Player-1-0000AAAA"
+    local saved = Open(nil)
+    T.eq("nothing remembered: nothing", H:TakePaid(4304, 20), nil)
+    T.eq("and no field is made", saved.paid, nil)
+    H:NotePaid(Paid(4304, 20, 6000))
+    T.eq("another number of units", H:TakePaid(4304, 19), nil)
+    T.eq("another item", H:TakePaid(4305, 20), nil)
+    Open(saved)
+    T.eq("the total, also after a reload", H:TakePaid(4304, 20), 6000)
+    T.eq("once", H:TakePaid(4304, 20), nil)
+
+    H:NotePaid(Paid(4304, 20, 6000))
+    now = now + 5
+    H:NotePaid(Paid(4304, 20, 7000))
+    H:NotePaid(Paid(8153, 1, 28))
+    T.eq("the newest first", H:TakePaid(4304, 20), 7000)
+    guid = "Player-1-0000BBBB"
+    T.eq("another character has his own", H:TakePaid(4304, 20), nil)
+    H:NotePaid(Paid(4304, 20, 9000))
+    guid = "Player-1-0000AAAA"
+    T.eq("and takes none of this one's", H:TakePaid(4304, 20), 6000)
+
+    -- In parts: the units of one mail come in several stacks.
+    H:NotePaid(Paid(4304, 45, 9000))
+    T.eq("a part: the total of all", H:TakePaid(4304, 45, 20), 9000)
+    H:NotePaid(Paid(4304, 45, 4500))
+    T.eq("one begun goes before a newer one", H:TakePaid(4304, 45, 20), 9000)
+    T.eq("no more than is left of it: the other", H:TakePaid(4304, 45, 20), 4500)
+    T.eq("both begun: the newer", H:TakePaid(4304, 45, 20), 4500)
+    T.eq("to its last part", H:TakePaid(4304, 45, 5), 4500)
+    T.eq("then the first's", H:TakePaid(4304, 45, 5), 9000)
+    T.eq("and none", H:TakePaid(4304, 45, 5), nil)
+
+    -- 50 kept, 31 days.
+    saved = Open(nil)
+    for i = 1, 51 do H:NotePaid(Paid(i, 1, i * 10)) end
+    T.check("50 are kept, the oldest goes", H:TakePaid(1, 1) == nil and H:TakePaid(2, 1) == 20 and H:TakePaid(51, 1) == 510)
+    saved = Open(nil)
+    H:NotePaid(Paid(4304, 20, 6000))
+    H:NotePaid(Paid(8153, 1, 28))
+    now = now + 31 * 86400
+    T.eq("31 days", H:TakePaid(4304, 20), 6000)
+    now = now + 1
+    T.eq("no longer", H:TakePaid(8153, 1), nil)
+    H:NotePaid(Paid(4304, 20, 6000))
+    T.eq("what is too old leaves the save", #saved.paid[guid], 1)
+
+    -- What is no purchase.
+    saved = Open(nil)
+    for _, bad in ipairs({ "text", {}, Paid(4304, 0, 5), Paid(4304, 1, 0), Paid("4304", 1, 5), Paid(4304, 1, 0 / 0),
+                           Paid(4304, 1, math.huge) }) do
+        T.eq("refused", H:NotePaid(bad), false)
+    end
+    T.eq("none makes the field", saved.paid, nil)
+    local mine = guid
+    guid = nil
+    T.check("no character: nothing", H:NotePaid(Paid(4304, 1, 5)) == false and H:TakePaid(4304, 1) == nil and saved.paid == nil)
+    guid = mine
+
+    -- Damaged.
+    for name, damaged in pairs({ ["the field"] = 5, ["the character's"] = { [guid] = "x" } }) do
+        saved = Open({ version = 1, paid = damaged })
+        T.eq(name .. " of a wrong type: nothing", H:TakePaid(4304, 20), nil)
+        T.check(name .. ": goes on", H:NotePaid(Paid(4304, 20, 6000)) == true and H:TakePaid(4304, 20) == 6000)
+    end
+    local good = { item = 4304, units = 20, total = 6000, time = now }
+    local list = { "x", { item = 4304, units = 20, total = "much", time = now }, { item = 4304, units = 20, total = 5 },
+        { item = 4304, units = 20, total = 5, time = now, left = "x" }, { item = 4304, units = 20, total = 5, time = now, left = 0 } }
+    list[7] = good
+    Open({ version = 1, paid = { [guid] = list, other = 7 } })
+    T.check("damaged ones are passed over, holes too", H:TakePaid(4304, 20) == 6000 and H:TakePaid(4304, 20) == nil)
+
+    local newer = { version = 2, paid = { [guid] = { good } } }
+    local before = Dump(newer)
+    Open(newer)
+    T.check("a newer save: unused", H:TakePaid(4304, 20) == nil and H:NotePaid(Paid(4304, 1, 5)) == false)
+    T.eq("and untouched", Dump(newer), before)
+    now = 1000
+end)
+
+---------------------------------------------------------------------------
 T.section("the addon", function()
     assert(loadfile("Core/Init.lua"))("LazyProf", LazyProf)
     LazyProf.Recalculate = function() end
