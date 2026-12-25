@@ -524,6 +524,9 @@ end
 function Client:StartAuctions(_callbacks)
 end
 
+function Client:StartAuctionEnds(_callbacks)
+end
+
 function Client:StartItemTooltip(_linesOf)
 end
 

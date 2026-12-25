@@ -196,7 +196,7 @@ section("selection", function()
                          "StartTrainer", "TrainerInfo", "TrainerServices", "RunTrainerDiagnostic",
                          "BagContents", "IsSelfFoundCharacter", "Now", "RunStockDiagnostic",
                   "KnowsSpell", "ItemTooltipText", "ColorblindMode", "AuctionHouseKey", "StartCrafts", "StartLogout",
-                  "StartMail", "StartAuctions", "StartItemTooltip" }) do
+                  "StartMail", "StartAuctions", "StartAuctionEnds", "StartItemTooltip" }) do
         check(p .. "Client:" .. m .. " exists", type(classic.Client[m]) == "function")
     end
 end)
