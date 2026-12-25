@@ -128,10 +128,13 @@ With the extra `sales` the text of `/lp diag sales` follows under `== diag sales
 
 ## Sales reports without a walk
 
-A character without a profession has no LazyProf window to walk. There the panel shows beside the
-list of professions that LazyProf's minimap button opens (left click): its button 1 reads
-"Keep the sales report" and keeps the text of `/lp diag sales` of that character at once, with what
-the game said this session; button 2 reloads, then `make get`. No screenshot is taken.
+A character without a profession has no profession window, so nothing to walk. The panel is
+also there for everything LazyProf's minimap button leads to (left click): the list of professions,
+and the planning view that a click on a profession opens (the list closes then; the panel moves
+beside the planning view and keeps the step it is at). There its button 1 reads "Keep the sales
+report" and keeps the text of `/lp diag sales` of that character at once, with what the game said
+this session; button 2 reloads, then `make get`. No screenshot is taken, a planning view is not
+walked.
 
 At every logout and reload the probe keeps the text of `/lp diag sales` of the character played
 (the last six characters, `LPShotsDB.sales`). A character without a profession, such as one that

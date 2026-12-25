@@ -7,9 +7,10 @@
 --
 -- LPShots enabled in the addon list is all it needs: the panel shows while
 -- the LazyProf window is open beside a profession window and goes with it.
--- A character without a profession has no such window: there the panel shows
--- beside the list of professions that LazyProf's minimap button opens, and
--- button 1 keeps the sales report ("/lp diag sales") instead of walking. A
+-- Everything LazyProf's minimap button leads to has the panel as well: the list
+-- of professions, and the planning view a click in it opens. There button 1
+-- keeps the sales report ("/lp diag sales") instead of walking; this is how a
+-- character without a profession reports. A
 -- line in the chat after login says that it is loaded. A switch in LazyProf's
 -- options (Debug, "Screenshot panel") turns it off; the switch is kept in the
 -- probe's own saved table and is put into the options from here: LazyProf
@@ -97,7 +98,7 @@ end
 local function Start(mode)
     SetStep("Step 1 of 2: press 1", YELLOW, Panel.walkButton)
     Panel.walkButton:SetText(mode == "report" and REPORT_TEXT or WALK_TEXT)
-    status:SetText(mode == "report" and "No profession window here: 1 keeps what LazyProf recorded of sales."
+    status:SetText(mode == "report" and "No profession window open: 1 keeps what LazyProf recorded of sales."
         or "Keep the mouse off the LazyProf window until the sound says it is done.")
 end
 
@@ -113,50 +114,61 @@ local function Enabled()
     return not (type(_G.LPShotsDB) == "table" and _G.LPShotsDB.panelOff)
 end
 
--- The LazyProf window is open beside a profession window.
-local function WindowOpen()
-    local addon = Addon()
-    local window = addon and addon.GuideWindow
-    return window ~= nil and window.frame ~= nil and window.frame:IsShown() and window.mode == "live"
-end
-
--- The list of professions (LazyProf's minimap button) is open.
-local function ListOpen()
-    local browser = Addon() and Addon().ProfessionBrowser
-    return browser ~= nil and browser.frame ~= nil and browser.frame:IsShown()
-end
-
--- What the panel is for now: "walk", "report", or nil when it has no place.
-local function Mode()
-    if WindowOpen() then return "walk" end
-    if ListOpen() then return "report" end
+-- The LazyProf window when it is shown, in any of its modes.
+local function ShownWindow()
+    local window = Addon() and Addon().GuideWindow
+    if window ~= nil and window.frame ~= nil and window.frame:IsShown() then return window end
     return nil
 end
 
--- Beside the window's bottom right corner (recipe details opens at its top
--- right), or left of the list of professions, unless the player dragged the
--- panel somewhere.
-local function Place(mode)
+-- The list of professions (LazyProf's minimap button) when it is shown.
+local function ShownList()
+    local browser = Addon() and Addon().ProfessionBrowser
+    if browser ~= nil and browser.frame ~= nil and browser.frame:IsShown() then return browser.frame end
+    return nil
+end
+
+-- What the panel is for now, and the frame it stands beside; nil when nothing of
+-- LazyProf is shown.
+--   "walk"    the LazyProf window beside a profession window
+--   "report"  everything the minimap button leads to: the list of professions, and the
+--             planning view a click in it opens (the list closes then). Button 1 keeps
+--             the sales report there; a planning view is not walked.
+local function Mode()
+    local window = ShownWindow()
+    if window and window.mode == "live" then return "walk", window.frame end
+    if window then return "report", window.frame end
+    local list = ShownList()
+    if list then return "report", list end
+    return nil
+end
+
+-- Beside the window's bottom right corner (recipe details opens at its top right), or
+-- left of the list of professions, unless the player dragged the panel somewhere.
+local function Place(mode, anchor)
     if Panel.moved then return end
-    local addon = Addon()
     frame:ClearAllPoints()
-    if mode == "report" then
-        frame:SetPoint("TOPRIGHT", addon.ProfessionBrowser.frame, "TOPLEFT", -8, 0)
+    if mode == "report" and anchor == ShownList() then
+        frame:SetPoint("TOPRIGHT", anchor, "TOPLEFT", -8, 0)
     else
-        frame:SetPoint("BOTTOMLEFT", addon.GuideWindow.frame, "BOTTOMRIGHT", 8, 0)
+        frame:SetPoint("BOTTOMLEFT", anchor, "BOTTOMRIGHT", 8, 0)
     end
 end
 
 local function Refresh()
-    local mode = Mode()
+    local mode, anchor = Mode()
     local show = Enabled() and mode ~= nil and not walking and not inCombat
-    if show and mode ~= Panel.mode then
-        -- Another kind of view than the last one: its own first step.
-        Panel.mode = mode
-        Start(mode)
-        Place(mode)
-    elseif show and not frame:IsShown() then
-        Place(mode)
+    if show then
+        if mode ~= Panel.mode then
+            -- Another kind of view than the last one: its own first step. The same kind
+            -- (the list, then the planning view) keeps the step it is at.
+            Panel.mode = mode
+            Start(mode)
+        end
+        if anchor ~= Panel.anchor or not frame:IsShown() then
+            Panel.anchor = anchor
+            Place(mode, anchor)
+        end
     end
     frame:SetShown(show)
 end
@@ -303,7 +315,7 @@ frame:SetScript("OnEvent", function(_, event)
             C_Timer.After(3, function()
                 ChatLine(Enabled()
                     and "LPShots is on: open a profession, its panel comes at the bottom right of the LazyProf window. "
-                        .. "Without a profession: LazyProf's minimap button, the panel comes beside its list."
+                        .. "Without one: LazyProf's minimap button, the panel comes beside what it opens."
                     or "LPShots: the panel is switched off (LazyProf options, Debug, Screenshot panel).")
             end)
         end

@@ -652,13 +652,17 @@ T.section("options that cannot take the switch do not cost the panel", function(
     T.check("shown", env.ns.Panel.frame:IsShown())
 end)
 
-T.section("the panel does not show over planning", function()
+T.section("beside a planning view the panel keeps the sales report, it does not walk", function()
     local env, panel = withPanel()
     env.playerSkill = 143
     env.open = false
     env.window:OpenPlanning("tailoring")
     T.check("the planning view is shown", env.window.frame:IsShown() and env.window.mode == "planning")
-    T.check("the panel is not", not panel.frame:IsShown())
+    T.check("the panel is shown", panel.frame:IsShown())
+    T.check("button 1 keeps the report", tostring(panel.walkButton:GetText()):find("sales report", 1, true) ~= nil,
+        panel.walkButton:GetText())
+    env.ui.fire(panel.walkButton, "OnClick", "LeftButton")
+    T.check("no walk", not env.walk.running)
 end)
 
 T.section("the panel: two numbered buttons, and it says which one is next", function()
@@ -2245,10 +2249,28 @@ T.section("a character without a profession: the panel beside the list of profes
     T.check("button 2 is the marked one", panel.next == panel.reloadButton)
     T.check("the status says what was kept", tostring(panel.status:GetText()):find("2 lines", 1, true) ~= nil, panel.status:GetText())
     T.check("the report waits to be fetched", _G.LPShotsDB.awaitingGet == true)
+    -- A profession chosen in the list: the list closes, the planning view opens. The panel
+    -- stays, at the step it was at.
+    env.playerSkill, env.open = 143, false
+    env.window:OpenPlanning("tailoring")
+    env.addon.ProfessionBrowser:Hide()
+    T.check("fixture: planning shown, the list gone", env.window.frame:IsShown() and env.window.mode == "planning"
+        and not list:IsShown())
+    T.check("the panel stays beside the planning view", panel.frame:IsShown())
+    T.check("still the report's button", tostring(panel.walkButton:GetText()):find("sales report", 1, true) ~= nil)
+    T.check("still at step 2", panel.next == panel.reloadButton, panel.step:GetText())
     env.ui.fire(panel.reloadButton, "OnClick", "LeftButton")
     T.check("button 2 reloads", env.reloaded)
+    env.window.frame:Hide()
+    T.check("it goes when nothing of LazyProf is shown", not panel.frame:IsShown())
+    -- The other order: the profession chosen first, button 1 pressed beside the planning view.
+    env.addon.ProfessionBrowser:Show()
+    env.window:OpenPlanning("tailoring")
     env.addon.ProfessionBrowser:Hide()
-    T.check("it goes with the list", not panel.frame:IsShown())
+    _G.LPShotsDB.sales = nil
+    env.ui.fire(panel.walkButton, "OnClick", "LeftButton")
+    T.check("kept from beside the planning view too", _G.LPShotsDB.sales.Seller ~= nil and not env.walk.running)
+    env.window.frame:Hide()
 
     -- A profession window open: the walk again, from its first step.
     live(env)
