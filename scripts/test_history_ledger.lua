@@ -1,0 +1,421 @@
+-- scripts/test_history_ledger.lua
+--
+-- The ledger: which auctions there were and how each ended, put together from the
+-- records of the history.
+--
+-- Run from the addon root:  lua5.1 scripts/test_history_ledger.lua
+
+package.path = "./?.lua;" .. package.path
+local T = require("scripts.lib.check").new()
+
+-- Loaded bare: nothing of the game and no constants are there.
+local addon = {}
+assert(loadfile("Modules/History/Ledger.lua"))("LazyProf", addon)
+local L = addon.HistoryLedger
+
+local HOUSE, KAL, ALT = "eu-pvp Horde", "Player-1", "Player-2"
+local LEGGINGS, POTION, HAT = 8212, 3928, 4048
+local T0 = 1000000
+local HOUR = 3600
+
+---------------------------------------------------------------------------
+-- Records
+---------------------------------------------------------------------------
+local function Rec(kind, time, fields)
+    local record = { kind = kind, time = time, char = KAL, house = HOUSE }
+    for key, value in pairs(fields or {}) do record[key] = value end
+    return record
+end
+local function Craft(item, time) return Rec("craft", time or T0, { item = item, units = 1, crafts = 1 }) end
+local function List(time, fields)
+    local record = Rec("list", time, { item = LEGGINGS, units = 1, price = 14450, duration = 3, deposit = 600 })
+    for key, value in pairs(fields or {}) do record[key] = value end
+    return record
+end
+local function Mail(kind, time, fields)
+    local record = Rec(kind, time, { item = LEGGINGS, units = 1, daysLeft = 29.5 })
+    for key, value in pairs(fields or {}) do record[key] = value end
+    return record
+end
+local function Sold(time, price, fields)
+    local record = Mail("sold", time, { price = price, cut = price * 0.05, deposit = 600, received = price * 0.95 + 600 })
+    for key, value in pairs(fields or {}) do record[key] = value end
+    return record
+end
+local function Ended(via, time, fields)
+    local record = Rec("ended", time, { via = via })
+    for key, value in pairs(fields or {}) do record[key] = value end
+    return record
+end
+local function Notice(kind, time, auction, fields)
+    local record = Ended("notice", time, { notice = kind, auction = auction, item = LEGGINGS })
+    for key, value in pairs(fields or {}) do record[key] = value end
+    return record
+end
+local function Owned(time, fields)
+    local record = Rec("owned", time, { asked = time, up = {}, sold = {}, other = {} })
+    for key, value in pairs(fields or {}) do record[key] = value end
+    return record
+end
+local function Row(auction, fields)
+    local row = { auction = auction, item = LEGGINGS, units = 1, buyout = 14450, status = "active" }
+    for key, value in pairs(fields or {}) do row[key] = value end
+    return row
+end
+
+local function Copy(value)
+    if type(value) ~= "table" then return value end
+    local copy = {}
+    for key, inner in pairs(value) do copy[key] = Copy(inner) end
+    return copy
+end
+local function Same(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+    for key, value in pairs(a) do if not Same(value, b[key]) then return false end end
+    for key in pairs(b) do if a[key] == nil then return false end end
+    return true
+end
+
+-- The ledger of the records at `now` (by default an hour after T0). Every build also proves
+-- that the records are left as they were.
+local function Build(records, now, opts)
+    opts = opts or {}
+    opts.house, opts.now = opts.house or HOUSE, now or T0 + HOUR
+    local before = Copy(records)
+    local ledger = L.Build(records, opts)
+    if not Same(before, records) then T.check("the records are not changed", false) end
+    return ledger
+end
+-- The item of a world, with a craft of it added.
+local function Item(records, now, item)
+    table.insert(records, 1, Craft(item or LEGGINGS))
+    return Build(records, now).items[item or LEGGINGS]
+end
+local function Count(list, key, value)
+    local n = 0
+    for _, entry in ipairs(list) do if entry[key] == value then n = n + 1 end end
+    return n
+end
+local function ByNumber(list, auction)
+    for _, entry in ipairs(list) do if entry.auction == auction then return entry end end
+end
+
+---------------------------------------------------------------------------
+T.section("a row", function()
+    local record = List(T0, { units = 5, deposit = 3000, bid = 9000, auction = 501, auctions = { 501, 502, 503, 504, 505 },
+                              cost = { low = 5000, high = 7000 }, listing = 15000, listingDays = 1 })
+    local item = Item({ record })
+    T.eq("five listings", #item.listings, 5)
+    T.eq("of one unit each", Count(item.listings, "units", 1), 5)
+    T.eq("a fifth of the deposit each", Count(item.listings, "deposit", 600), 5)
+    for i, listing in ipairs(item.listings) do T.eq("its own number", listing.auction, 500 + i) end
+    local first = item.listings[1]
+    T.check("what the record says", first.char == KAL and first.at == T0 and first.price == 14450 and first.bid == 9000
+        and first.duration == 3 and first.record == record and first.cost == record.cost
+        and first.market == 15000 and first.marketDays == 1)
+    T.eq("up", Count(item.listings, "state", "up"), 5)
+
+    item = Item({ List(T0, { item = POTION, units = 40, price = 50, deposit = 100, auction = 77, auctions = { 77 } }) }, nil, POTION)
+    T.eq("a commodity post: one listing", #item.listings, 1)
+    T.check("of all units, with the whole deposit", item.listings[1].units == 40 and item.listings[1].deposit == 100)
+
+    item = Item({ List(T0, { units = 3, auction = 501, auctions = { 501, 502 }, deposit = 1800 }) })
+    T.check("a number that could not be read: three all the same", #item.listings == 3 and item.listings[3].auction == nil)
+end)
+
+T.section("a row of today", function()
+    local list = List(T0, { units = 5, auction = 501, deposit = 3000 })
+    local up, other = { [501] = 80000 }, {}
+    for id = 502, 505 do
+        up[id] = 80000
+        other[#other + 1] = Row(id)
+    end
+    local item = Item({ list, Owned(T0 + 100, { up = up, other = other }) })
+    T.eq("five listings, not nine", #item.listings, 5)
+    for id = 501, 505 do T.check("number " .. id .. " is one of the row", (ByNumber(item.listings, id) or {}).record == list) end
+
+    up[600] = 80000
+    other[5] = Row(600, { buyout = 20000, bid = 11 })
+    item = Item({ list, Owned(T0 + 100, { up = up, other = other }), Owned(T0 + 200, { up = up, other = other }) })
+    T.eq("another price: a sixth, also when it is seen twice", #item.listings, 6)
+    local own = ByNumber(item.listings, 600)
+    T.check("of its own, with what the list says", own.record == nil and own.at == nil and own.price == 20000 and own.bid == 11
+        and own.units == 1 and own.deposit == nil and own.seen == T0 + 100 and own.state == "up")
+
+    item = Item({ list, Owned(T0 + 30 * HOUR, { up = { [502] = 100 }, other = { Row(502) } }) }, T0 + 30 * HOUR)
+    T.eq("seen when the row was long over: not of it", #item.listings, 6)
+
+    item = Item({ List(T0, { units = 2, auction = 501 }), List(T0 + 10, { units = 2, auction = 511 }),
+                  Owned(T0 + 100, { up = { [501] = 1, [502] = 1, [511] = 1 }, other = { Row(502) } }),
+                  Notice(4, T0 + 200, 502) })
+    T.eq("two equal rows it can be of: still four listings", #item.listings, 4)
+    T.check("which of them it is, nobody knows: the end is not tied", #item.ends == 1 and item.ends[1].auction == 502
+        and item.ends[1].listing == nil and item.ends[1].sure == nil)
+    T.eq("but one of them is not up any more", Count(item.listings, "state", "over"), 1)
+
+    item = Item({ List(T0, { auction = 501, auctions = { 501 } }), Owned(T0 + 100, { other = { Row(501, { status = 7 }) } }) })
+    T.eq("a row with another status that a record names: no second listing", #item.listings, 1)
+end)
+
+T.section("an alt whose listings no record knows", function()
+    local item = Item({ Owned(T0, { char = ALT, up = { [1] = 7200, [2] = 7200 },
+                                    other = { Row(1), Row(2, { units = 20, buyout = 100 }) } }) })
+    T.eq("listings of their own", Count(item.listings, "char", ALT), 2)
+    T.check("a stack: whether its price is for one or for all is not known", ByNumber(item.listings, 2).units == 20
+        and ByNumber(item.listings, 2).price == nil)
+    T.eq("no end", #item.ends, 0)
+end)
+
+T.section("by number", function()
+    local list = List(T0, { auction = 77, auctions = { 77 } })
+    local cancel = Ended("cancel", T0 + 500, { auction = 77, fee = 1200, item = LEGGINGS })
+    local item = Item({ list, cancel, Mail("cancelled", T0 + 900) })
+    local e = item.ends[1]
+    T.eq("one end", #item.ends, 1)
+    T.check("cancelled, for a fee", e.how == "cancelled" and e.fee == 1200)
+    T.check("tied for sure", e.listing == item.listings[1] and e.sure == "id" and e.auction == 77)
+    T.check("both moments", e.at == T0 + 500 and e.taken == T0 + 900 and e.daysLeft == 29.5)
+    T.check("the listing knows it", item.listings[1]["end"] == e and item.listings[1].state == "ended")
+
+    item = Item({ list, cancel })
+    T.check("without the mail it came back too", #item.ends == 1 and item.ends[1].how == "cancelled" and item.ends[1].taken == nil)
+    T.check("one unit", item.ends[1].units == 1)
+
+    item = Item({ list, cancel, Notice(1, T0 + 500, nil, { item = false }), Mail("cancelled", T0 + 900) })
+    T.eq("the game's word without number or name: the same one", #item.ends, 1)
+    T.eq("and nothing that could not be placed", Build({ Craft(LEGGINGS), list, cancel,
+        Notice(1, T0 + 500, nil, { item = false }) }).unplaced.noItem, 0)
+
+    item = Item({ list, Ended("expire", T0 + 500, { auction = 77 }), Notice(5, T0 + 501), Mail("expired", T0 + 900) })
+    T.check("an event with the number, a notice without, a mail: one end", #item.ends == 1 and item.ends[1].how == "expired"
+        and item.ends[1].at == T0 + 500 and item.ends[1].listing == item.listings[1])
+
+    item = Item({ list, cancel, Mail("cancelled", T0 + 400) })
+    T.eq("a mail taken before it ended is another one's", #item.ends, 2)
+    item = Item({ list, cancel, Mail("expired", T0 + 900) })
+    T.eq("so is one that says something else", #item.ends, 2)
+    item = Item({ list, cancel, Mail("cancelled", T0 + 900, { char = ALT }) })
+    T.eq("and one of another character", #item.ends, 2)
+
+    item = Item({ list, Ended("cancel", T0 + 500) })
+    T.eq("a cancel nobody knows more of ends nothing", #item.ends, 0)
+end)
+
+T.section("several notices of one auction", function()
+    local single = List(T0, { auction = 91, auctions = { 91 } })
+    local item = Item({ single, Notice(4, T0 + 100, 91), Notice(4, T0 + 200, 91), Notice(5, T0 + 300, 91) })
+    T.check("a single item: one end, the first moment", #item.ends == 1 and item.ends[1].how == "sold" and item.ends[1].at == T0 + 100)
+
+    local stack = List(T0, { units = 40, price = 50, auction = 91, auctions = { 91 } })
+    local records = { stack, Notice(4, T0 + 100, 91), Notice(4, T0 + 200, 91),
+                      Sold(T0 + 1000, 500, { units = 10 }), Sold(T0 + 1001, 1000, { units = 20 }) }
+    item = Item(records)
+    T.check("a stack: each is a part sold", #item.ends == 2 and #item.listings[1].ends == 2)
+    T.eq("with its units", item.ends[1].units + item.ends[2].units, 30)
+    T.check("the rest is still up", item.listings[1].state == "up" and item.listings[1]["end"] == nil)
+    table.remove(records, 1)
+    records[#records + 1] = Notice(5, T0 + 300, 91)
+    records[#records + 1] = Mail("expired", T0 + 1002, { units = 10 })
+    item = Item(records)
+    T.check("the rest came back", #item.ends == 3 and item.listings[1].state == "ended"
+        and item.listings[1]["end"].how == "expired" and item.listings[1]["end"].units == 10)
+
+    item = Item({ stack, Notice(4, T0 + 100, 91), Sold(T0 + 1000, 2000, { units = 40 }) })
+    T.check("all of it sold: ended", item.listings[1].state == "ended" and item.listings[1]["end"] == item.ends[1])
+    item = Item({ stack, Notice(4, T0 + 100, 91), Notice(4, T0 + 200, 91),
+                  Sold(T0 + 1000, 1500, { units = 30 }), Sold(T0 + 1001, 1500, { units = 30 }) })
+    T.check("never more units than were put up", Count(item.ends, "units", 30) == 2 and #item.ends == 3
+        and Count(item.listings[1].ends, "units", 30) == 1)
+end)
+
+T.section("sold by the list", function()
+    local list = List(T0, { auction = 91, auctions = { 91 } })
+    local owned = Owned(T0 + 300, { sold = { [91] = 60 } })
+    local item = Item({ list, owned })
+    local e = item.ends[1]
+    T.check("an end without a price", #item.ends == 1 and e.how == "sold" and e.price == nil and e.at == nil and e.taken == nil)
+    T.check("tied", e.listing == item.listings[1] and e.sure == "id")
+
+    local mail = Sold(T0 + 2000, 14450, { cost = 6000, costAbout = true, from = { { craft = 3, n = 1 } }, buyers = false })
+    item = Item({ list, owned, mail })
+    e = item.ends[1]
+    T.check("its mail joins it", #item.ends == 1 and e.price == 14450 and e.taken == T0 + 2000 and e.listing == item.listings[1])
+    T.check("with all it says", e.cut == mail.cut and e.deposit == 600 and e.received == mail.received and e.cost == 6000
+        and e.costAbout == true and e.from == mail.from and e.buyers == false and e.either == nil)
+    T.eq("a mail of another price does not", #Item({ list, owned, Sold(T0 + 2000, 9000) }).ends, 2)
+    T.eq("one without an invoice does", #Item({ list, owned, Mail("sold", T0 + 2000) }).ends, 1)
+    T.eq("a notice without a number is the same sale", #Item({ list, Notice(4, T0 + 200), owned, mail }).ends, 1)
+
+    local bids = List(T0, { bid = 5000, auction = 92, auctions = { 92 } })
+    item = Item({ bids, Notice(4, T0 + 100, 92), Sold(T0 + 2000, 7000) })
+    T.check("a bid between the two prices fits", #item.ends == 1 and item.ends[1].price == 7000)
+    T.eq("one under the lowest does not", #Item({ bids, Notice(4, T0 + 100, 92), Sold(T0 + 2000, 4000) }).ends, 2)
+
+    -- The mail at 14450 fits both ends, the one at 7000 only the auction with a bid.
+    item = Item({ bids, list, Notice(4, T0 + 100, 92), Notice(4, T0 + 200, 91), Sold(T0 + 2000, 14450), Sold(T0 + 2001, 7000) })
+    T.check("every mail finds its end", #item.ends == 2 and ByNumber(item.ends, 91).price == 14450
+        and ByNumber(item.ends, 92).price == 7000)
+    T.check("that a mail fitted more than one is said", ByNumber(item.ends, 91).either == true)
+end)
+
+T.section("one mail, three attachments", function()
+    local function Back(time) return Mail("expired", time or T0 + 90000, { item = POTION, daysLeft = 29.25 }) end
+    local stack = List(T0, { item = POTION, units = 3, auction = 77, auctions = { 77 } })
+    local item = Item({ stack, Back(), Back(), Back() }, T0 + 100000, POTION)
+    T.check("a listing of three: one came back", #item.ends == 1 and item.ends[1].units == 3 and item.ends[1].how == "expired")
+    T.eq("no tie without a number", item.ends[1].listing, nil)
+    item = Item({ stack, Ended("expire", T0 + 86400, { auction = 77 }), Back(), Back(), Back() }, T0 + 100000, POTION)
+    T.check("nor a second end with one", #item.ends == 1 and item.ends[1].units == 3 and item.ends[1].listing == item.listings[1])
+    T.eq("no such listing: three", #Item({ Back(), Back(), Back() }, nil, POTION).ends, 3)
+    T.eq("a row of three: three", #Item({ List(T0, { item = POTION, units = 3, auctions = { 1, 2, 3 } }), Back(), Back(), Back() },
+        T0 + 100000, POTION).ends, 3)
+    T.eq("another moment is another mail", #Item({ stack, Back(), Back(), Back(T0 + 90001) }, T0 + 100000, POTION).ends, 2)
+end)
+
+T.section("not read yet", function()
+    local function State(age, records)
+        records = records or {}
+        table.insert(records, 1, List(T0, { auction = 5, auctions = { 5 } }))
+        return Item(records, T0 + age).listings[1].state
+    end
+    T.eq("30 hours old, for 24", State(30 * HOUR), "over")
+    T.eq("3 hours old", State(3 * HOUR), "up")
+    T.eq("for 2 hours, 3 old", Item({ List(T0, { duration = 1 }) }, T0 + 3 * HOUR).listings[1].state, "over")
+    T.eq("for 8 hours, 7 old", Item({ List(T0, { duration = 2 }) }, T0 + 7 * HOUR).listings[1].state, "up")
+    T.eq("seen up in the newest list", State(25 * HOUR, { Owned(T0 + 24.5 * HOUR, { up = { [5] = HOUR } }) }), "up")
+    T.eq("but its time is over since", State(26 * HOUR, { Owned(T0 + 24.5 * HOUR, { up = { [5] = HOUR } }) }), "over")
+    T.eq("not in a complete list any more", State(3 * HOUR, { Owned(T0 + 2 * HOUR) }), "over")
+    T.eq("a list nobody knows the question of proves nothing", State(3 * HOUR, { Owned(T0 + 2 * HOUR, { asked = false }) }), "up")
+    T.eq("nor one with unread rows", State(3 * HOUR, { Owned(T0 + 2 * HOUR, { unread = 1 }) }), "up")
+    T.eq("nor one asked for before it was posted", State(3 * HOUR, { Owned(T0 + 5, { asked = T0 - 5 }) }), "up")
+    T.eq("nor one of another character", State(3 * HOUR, { Owned(T0 + 2 * HOUR, { char = ALT }) }), "up")
+end)
+
+T.section("holes", function()
+    local records = {
+        Craft(LEGGINGS), List(T0, { name = "Wild Leather Leggings" }),
+        List(T0, { units = false }),
+        Sold(T0 + 10, 14450, { item = false, name = "Wild Leather Leggings" }),
+        Mail("sold", T0 + 20),
+        Ended("expire", T0 + 30),
+        Sold(T0 + 40, 14450, { house = false }),
+        Sold(T0 + 50, 14450, { daysLeft = false }),
+        Sold(T0 + 60, 14450, { item = false, name = "Nobody knows it" }),
+    }
+    for _, record in ipairs(records) do
+        for key, value in pairs(record) do if value == false then record[key] = nil end end
+    end
+    local ledger = Build(records)
+    local item = ledger.items[LEGGINGS]
+    T.eq("without an auction house", ledger.unplaced.noHouse, 1)
+    T.eq("without an item: the end and the unknown name", ledger.unplaced.noItem, 2)
+    T.eq("a mail without a date", ledger.unplaced.noDate, 1)
+    T.eq("the sales count all the same", Count(item.ends, "how", "sold"), 3)
+    T.check("units not known: one listing", #item.listings == 2 and item.listings[2].units == nil and item.listings[2].deposit == nil)
+    T.eq("the name", item.name, "Wild Leather Leggings")
+    T.eq("since its first record", item.since, T0)
+    T.check("records and the oldest", ledger.records == #records and ledger.oldest == T0)
+    T.eq("two items of one name: neither", Build({ Craft(HAT), List(T0, { name = "Hat", item = HAT }),
+        List(T0, { name = "Hat" }), Sold(T0, 5, { item = false, name = "Hat" }) }).unplaced.noItem, 1)
+
+    -- Every field of every kind, one at a time, gone or of a wrong kind.
+    local whole = { Craft(LEGGINGS), List(T0, { auction = 1, auctions = { 1, 2 }, units = 2, name = "a" }),
+        List(T0, { auction = 3, units = 9, bid = 5 }), Notice(4, T0 + 5, 1, { name = "a" }), Ended("cancel", T0 + 5, { auction = 3, fee = 3 }),
+        Owned(T0 + 9, { up = { [2] = 5 }, sold = { [1] = false }, other = { Row(8), Row(9, { units = 5 }) } }),
+        Sold(T0 + 90, 14450, { name = "a" }), Mail("expired", T0 + 90), Mail("cancelled", T0 + 91), Rec("buy", T0, { item = HAT }),
+        Rec("unlisted", T0, { why = "unread" }), Rec("something new", T0) }
+    local broken = {}
+    for i, record in ipairs(whole) do
+        for key in pairs(record) do
+            for _, bad in ipairs({ "nil", "x", -1, 0, 0.5, 0 / 0, math.huge, 1e9, true, {}, { "x", { "x" }, false } }) do
+                local world = Copy(whole)
+                if bad == "nil" then world[i][key] = nil else world[i][key] = bad end
+                local ok, err = pcall(L.Build, world, { house = HOUSE, now = T0 + HOUR })
+                if not ok then broken[#broken + 1] = i .. "." .. key .. "=" .. tostring(bad) .. ": " .. tostring(err) end
+            end
+        end
+    end
+    T.check("no damaged field raises", #broken == 0, broken[1])
+    T.check("nor records that are none, nor an empty history", pcall(L.Build, { 5, "x", false, {}, { kind = 3 } }, { house = HOUSE, now = T0 })
+        and #L.Build({}, { house = HOUSE, now = T0 }).ids == 0 and #L.Build({}, {}).ids == 0)
+end)
+
+T.section("only crafted and put up", function()
+    local ledger = Build({ Craft(HAT), List(T0, { item = POTION }), Rec("buy", T0, { item = 4304, units = 5, paid = 100 }),
+                           Craft(LEGGINGS), Sold(T0 + 5, 100) })
+    T.check("one in the list: the one crafted and sold", #ledger.ids == 1 and ledger.ids[1] == LEGGINGS)
+    T.check("nothing of the others", ledger.items[HAT] == nil and ledger.items[POTION] == nil and ledger.items[4304] == nil)
+    T.check("its crafts, and room for the purchases", #ledger.items[LEGGINGS].crafts == 1 and #ledger.items[LEGGINGS].buys == 0)
+end)
+
+T.section("another auction house", function()
+    local other = List(T0, { house = "eu-pvp Alliance", auction = 9 })
+    local ledger = Build({ Craft(LEGGINGS), List(T0), other, Sold(T0 + 5, 14450, { house = "eu-pvp Alliance" }) })
+    T.check("not in this ledger", #ledger.items[LEGGINGS].listings == 1 and #ledger.items[LEGGINGS].ends == 0)
+    T.eq("and not one that could not be placed", ledger.unplaced.noHouse, 0)
+end)
+
+-- Random trade with everything heard, some of it more than once: each auction has one end,
+-- each mail and each word is in one end, and no listing sold more than it had.
+T.section("everything once", function()
+    math.randomseed(7)
+    local wrong, joined = {}, 0
+    for world = 1, 300 do
+        local records, id, ended, want = { Craft(LEGGINGS) }, 0, {}, 0
+        local listed = 0
+        for _ = 1, math.random(1, 6) do
+            local at, n, price = T0 + math.random(0, 50) * 60, math.random(1, 4), 1000 * math.random(3, 5)
+            local ids = {}
+            for i = 1, n do
+                id = id + 1
+                ids[i] = id
+                listed = listed + 1
+                local over = at + math.random(1, 20) * 100
+                local how = math.random(4)
+                if how < 4 then
+                    want = want + 1
+                    local kind = ({ "sold", "expired", "cancelled" })[how]
+                    if how == 1 and math.random(2) == 1 then
+                        ended[#ended + 1] = Owned(over, { asked = false, sold = { [id] = 5 } })
+                    else
+                        ended[#ended + 1] = how == 3 and Ended("cancel", over, { auction = id }) or Notice(how == 1 and 4 or 5, over, id)
+                    end
+                    if how == 2 then ended[#ended + 1] = Ended("expire", over + 1, { auction = id }) end
+                    if math.random(3) > 1 then
+                        joined = joined + 1
+                        local taken = over + math.random(1, 9000)
+                        ended[#ended + 1] = how == 1 and Sold(taken, price) or Mail(kind, taken, { daysLeft = 29 + math.random() })
+                    end
+                end
+            end
+            records[#records + 1] = List(at, { units = n, price = price, auction = ids[1], auctions = ids })
+        end
+        for _, record in ipairs(ended) do records[#records + 1] = record end
+        local item = Build(records, T0 + HOUR).items[LEGGINGS]
+        local has, twice = {}, false
+        for _, e in ipairs(item.ends) do
+            for _, record in ipairs(e.records) do
+                twice = twice or has[record] and record.kind ~= "owned"
+                has[record] = true
+            end
+        end
+        local all = true
+        for _, record in ipairs(ended) do all = all and has[record] end
+        if #item.ends ~= want or #item.listings ~= listed or twice or not all then
+            wrong[#wrong + 1] = world .. ": " .. #item.ends .. " ends for " .. want
+        end
+    end
+    T.check("300 worlds, " .. joined .. " mails", #wrong == 0, wrong[1])
+end)
+
+T.section("item by item", function()
+    local records = { Craft(LEGGINGS), List(T0), Craft(HAT), List(T0, { item = HAT }) }
+    local opts = { house = HOUSE, now = T0 + 5 }
+    local run = L.Open(records, opts)
+    T.eq("one is done", L.Step(run), false)
+    T.eq("both are", L.Step(run), true)
+    T.eq("again: nothing happens", L.Step(run), true)
+    T.check("the same as in one go", #L.Close(run).ids == 2 and Same(L.Close(run), L.Build(records, opts)))
+end)
+
+T.finish()
