@@ -18,6 +18,8 @@ local PROBE = "scripts/shots/LPShots/"
 -- panel as in game. opts.panel: load the probe's panel too. opts.details:
 -- the real recipe details panel instead of the suite's stand-in.
 -- opts.noOtherRecipes: a LazyProf build without the Other recipes panel.
+-- The walk runs every scene and every extra here; opts.asShipped: those the
+-- probe is set to (Walk.RUN, Walk.EXTRAS).
 local function setup(opts)
     opts = opts or {}
     local files = {}
@@ -65,6 +67,10 @@ local function setup(opts)
         assert(loadfile(PROBE .. "Panel.lua"))("LPShots", env.ns)
     end
     env.walk = env.ns.Walk
+    if not opts.asShipped then
+        env.walk.RUN = { "*" }
+        for name in pairs(env.walk.EXTRAS or {}) do env.walk.EXTRAS[name] = true end
+    end
     return env
 end
 
@@ -762,8 +768,8 @@ local PSTOCK = { [4304] = 100, [8150] = 18 }
 
 -- A walk environment with the Profit tab on. atCap: Tailoring 300 of 300 (Crafts is
 -- not there); else 150 of 300.
-local function profitEnv(atCap, noWindow)
-    local env = setup({ profit = true })
+local function profitEnv(atCap, noWindow, asShipped)
+    local env = setup({ profit = true, asShipped = asShipped })
     local addon = env.addon
     addon.Client.GetLine = function() return "tailoring", atCap and 300 or 150, 300 end
     addon.db.profile.profit = { minLeave = 1000, mode = "vendor", sort = "profit" }
@@ -1930,6 +1936,92 @@ T.section("a player who sells at auction gets the vendor scene, not a skipped on
     T.check("no profit-auction", list:find("profit-auction", 1, true) == nil, list)
     T.check("the report says vendor", (scene(_G.LPShotsDB.run, "profit-vendor") or ""):find("sell to=vendor", 1, true) ~= nil)
     T.eq("auction is back", env.addon.db.profile.profit.mode, "auction")
+end)
+
+-- What a walk runs -------------------------------------------------------------------
+
+-- The scenes a report names, shot or skipped, in order and with commas.
+local function named(run)
+    local out = {}
+    for _, line in ipairs(run.lines) do
+        local name = line:match("^== %d+ (.-) ==$") or line:match("^([%w%-]+): skipped")
+        if name then out[#out + 1] = name end
+    end
+    return table.concat(out, ",")
+end
+
+-- Profit and the judging times ready to be reported, for a look at the extras.
+local function withExtras(env)
+    env.addon.Profit.RunDiagnostic = function() env.addon:ShowDiagnosticOutput("the profit text") end
+    local now = 0
+    _G.debugprofilestop = function() now = now + 1 return now end
+end
+
+T.section("a walk runs only the scenes asked for", function()
+    local env = profitEnv(true, false, true)
+    withExtras(env)
+    addOrder(env, "profit")
+    local before, status = kept(env), {}
+    env.walk:Start({ onStatus = function(text) status[#status + 1] = text end })
+    T.check("the walk ends", drive(env))
+    local run = _G.LPShotsDB.run
+    T.eq("the scenes shot", names(run), "as-found,profit-hidden,order,order-made")
+    T.eq("no line names another scene but the history's", (named(run):gsub(",history[%w%-]*", "")),
+        "as-found,profit-hidden,order,order-made")
+    local head = run.lines[4] or ""
+    T.check("the head says what runs", head:find("^runs: as%-found, profit%-hidden, order, order%-made, history%* %(%d+ of %d+ scenes%); extras: ") ~= nil,
+        head)
+    local runs, all = head:match("%((%d+) of (%d+) scenes%)")
+    T.check("fewer than there are", tonumber(runs) and tonumber(runs) >= 4 and tonumber(runs) < 10 and tonumber(all) > 30, head)
+    T.check("the progress counts what runs", status[1] == "as-found (1 of " .. tostring(runs) .. ")", status[1])
+    local text = report(run)
+    T.check("no profit report", text:find("== diag profit ==", 1, true) == nil)
+    T.check("no judging times", text:find("judging times", 1, true) == nil and text:find("button off", 1, true) == nil)
+    T.eq("everything as before", kept(env), before)
+    _G.debugprofilestop = nil
+end)
+
+T.section("scenes by the start of their name, and by the name they are declared with", function()
+    local env = setup()
+    live(env)
+    env.walk.RUN = { "crafts-open-*", "shopping" }
+    for name in pairs(env.walk.EXTRAS) do env.walk.EXTRAS[name] = false end
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    T.eq("those that start like it, and the exact one alone", named(_G.LPShotsDB.run),
+        "crafts-open-1,crafts-open-2,crafts-open-3,shopping")
+    T.check("the head", report(_G.LPShotsDB.run):find("\nruns: crafts-open-*, shopping (4 of ", 1, true) ~= nil, report(_G.LPShotsDB.run))
+    T.check("no extras", report(_G.LPShotsDB.run):find(" scenes); extras: none\n", 1, true) ~= nil)
+
+    env = profitEnv(true)
+    env.addon.db.profile.profit.mode = "auction"
+    env.window:Render()
+    env.walk.RUN = { "profit-auction" }
+    env.walk:Start({})
+    T.check("a renamed scene: the walk ends", drive(env))
+    T.eq("shot under its other name", named(_G.LPShotsDB.run), "profit-vendor")
+
+    env.walk.RUN = { "profit-vendor" }
+    env.walk:Start({})
+    T.check("no scene at all: the walk ends", drive(env))
+    T.eq("the other name asks for nothing", named(_G.LPShotsDB.run), "")
+end)
+
+T.section("the extras one by one", function()
+    for name, head in pairs({ profit = "== diag profit ==", times = "== judging times ==" }) do
+        local env = profitEnv(true)
+        withExtras(env)
+        env.walk.RUN = { "as-found" }
+        for other in pairs(env.walk.EXTRAS) do env.walk.EXTRAS[other] = other == name end
+        env.walk:Start({})
+        T.check("the walk ends", drive(env))
+        local text = report(_G.LPShotsDB.run)
+        T.check(name .. " is there", text:find(head, 1, true) ~= nil, text)
+        T.check(name .. " is named in the head", text:find("; extras: " .. name .. "\n", 1, true) ~= nil)
+        local _, blocks = text:gsub("\n== %a[%a ]* ==", "")
+        T.eq(name .. " alone", blocks, 1)
+        _G.debugprofilestop = nil
+    end
 end)
 
 T.section("green recipes in the report", function()

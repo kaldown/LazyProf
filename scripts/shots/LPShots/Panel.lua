@@ -91,7 +91,7 @@ end
 
 local function Start()
     SetStep("Step 1 of 2: press 1", YELLOW, Panel.walkButton)
-    status:SetText("Keep the mouse off the LazyProf window while it walks (half a minute).")
+    status:SetText("Keep the mouse off the LazyProf window until the sound says it is done.")
 end
 
 -- Showing and hiding ------------------------------------------------------------

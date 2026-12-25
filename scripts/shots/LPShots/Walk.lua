@@ -35,7 +35,8 @@
 -- selling, the search or a size, nor on the Profit tab a price of the player's
 -- own, nor anything in the player's own shopping order.
 --
--- After the last scene the text of "/lp diag profit" goes into the report.
+-- A walk runs the scenes Walk.RUN names, no other; after the last one the reports
+-- switched on in Walk.EXTRAS are added. The report's head says which these were.
 --
 -- When it ends (or is stopped by combat) it puts back what it changed. The
 -- saved settings and the choice of tab go first, each written directly and
@@ -518,6 +519,33 @@ local function Hover(self, pick)
     end
     return false
 end
+
+-- What a walk runs: names of scenes, exact or the start of one ending in "*". The name a
+-- scene is declared with counts, also where its setup gives it another. A scene that is not
+-- named is not set up and not mentioned in the report. Name a group again when that part of
+-- the window changes. Not run now, because they were looked at and settled:
+--
+--   crafts*, recipe-details, other-recipes, shopping*
+--       the leveling window: seen 2026-12-01 (v0.13.0, v0.13.1), unchanged since
+--   profit, profit-2, profit-folds, profit-cost, profit-auction, profit-search, profit-50,
+--   profit-switch, profit-dear, profit-reached, profit-price-box, profit-bottom
+--       the Profit tab's list and panel: seen 2026-12-22 to 2026-12-25 (v0.15.0 to v0.19.0)
+--   profit-min-*
+--       typing into Min profit: seen, and the keys timed, 2026-12-22
+--   profit-unlearned, order-unlearned
+--       recipes not learned: seen 2026-12-24 (v0.17.0)
+--   order-50, order-two, order-two-bottom, order-switch
+--       orders the probe fills itself: seen 2026-12-23 and 2026-12-24
+--
+-- Run now: as-found; profit-hidden (faded rows, not seen in game yet); order (the player's
+-- own, now with what is made of it); order-made (not seen in game yet); history*.
+Walk.RUN = { "as-found", "profit-hidden", "order", "order-made", "history*" }
+
+-- What is added to the report after the last scene:
+--   times    how long the Profit tab takes to judge: measured 2026-12-24 (37 to 42 ms)
+--   profit   the text of "/lp diag profit": most of a report's size
+Walk.EXTRAS = { times = false, profit = false }
+local EXTRAS = { "times", "profit" }   -- in the order they are written
 
 -- Each scene sets its view up and says whether there is something to shoot.
 -- `late` (optional) runs once the view has settled and may still say no.
@@ -1517,6 +1545,31 @@ local function Restore(self)
     end)
 end
 
+-- The scenes of this walk, by Walk.RUN.
+local function Asked()
+    local out = {}
+    for _, scene in ipairs(SCENES) do
+        for _, pattern in ipairs(Walk.RUN) do
+            local start = pattern:match("^(.*)%*$")
+            if scene.name == pattern or (start and scene.name:sub(1, #start) == start) then
+                out[#out + 1] = scene
+                break
+            end
+        end
+    end
+    return out
+end
+
+-- The report's line about what this walk runs.
+local function AskedLine(self)
+    local extras = {}
+    for _, name in ipairs(EXTRAS) do
+        if Walk.EXTRAS[name] then extras[#extras + 1] = name end
+    end
+    return string.format("runs: %s (%d of %d scenes); extras: %s", table.concat(Walk.RUN, ", "),
+        #self.scenes, #SCENES, #extras > 0 and table.concat(extras, ", ") or "none")
+end
+
 -- The text of "/lp diag profit" at the player's own settings: taken from the
 -- command itself, whose window and chat line stay away meanwhile.
 local function ProfitReport(self)
@@ -1581,13 +1634,18 @@ local function JudgingTimes(self)
     window:Refresh()
 end
 
+local EXTRA_REPORTS = { times = JudgingTimes, profit = ProfitReport }
+
 local function Finish(self, why)
     if not self.running then return end
     self.running = false
     self.waiting, self.shot = nil, nil
     local ok, err = pcall(Restore, self)
     if not ok then Add(self, "restore failed:", tostring(err)) end
-    if why then Add(self, "stopped: " .. why) else pcall(JudgingTimes, self) ProfitReport(self) end
+    if why then Add(self, "stopped: " .. why) end
+    for _, name in ipairs(EXTRAS) do
+        if not why and Walk.EXTRAS[name] then pcall(EXTRA_REPORTS[name], self) end
+    end
     local taken, bad = 0, 0
     for _, shot in ipairs(self.run.shots) do
         taken = taken + 1
@@ -1690,7 +1748,7 @@ local function Try(self, scene)
         Skipped(self, scene, ok, show, why)
         return false
     end
-    Status(self, string.format("%s (%d of %d)", scene.name, self.at, #SCENES))
+    Status(self, string.format("%s (%d of %d)", scene.name, self.at, #self.scenes))
     local run = self.run
     local function Settled()
         if not scene.late then
@@ -1719,7 +1777,7 @@ Next = function(self)
     if not self.running then return end
     while true do
         self.at = self.at + 1
-        local scene = SCENES[self.at]
+        local scene = self.scenes[self.at]
         if not scene then
             Finish(self)
             return
@@ -1797,6 +1855,7 @@ function Walk:Start(opts)
     self.waiting, self.shot, self.sceneLines, self.orderAside = nil, nil, nil, nil
     self.hiddenAside = nil
     self.gaveUp = false
+    self.scenes = Asked()
     self.run = { lines = {}, shots = {} }
 
     local version, build, _, toc = "?", "?", nil, "?"
@@ -1806,6 +1865,7 @@ function Walk:Start(opts)
     Add(self, string.format("client: %s build %s interface %s", tostring(version), tostring(build), tostring(toc)))
     Add(self, string.format("screen: %dx%d, UI scale %s", screenW, screenH,
         tostring(UIParent and UIParent.GetEffectiveScale and UIParent:GetEffectiveScale() or "?")))
+    Add(self, AskedLine(self))
 
     if not WindowShown(window) then
         local profKey = PickProfession(addon, window)
