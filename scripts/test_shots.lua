@@ -1965,7 +1965,7 @@ T.section("a walk runs only the scenes asked for", function()
     env.walk:Start({ onStatus = function(text) status[#status + 1] = text end })
     T.check("the walk ends", drive(env))
     local run = _G.LPShotsDB.run
-    T.eq("the scenes shot", names(run), "as-found,profit-hidden,order,order-made")
+    T.eq("the scenes shot", names(run), "as-found,profit-hidden,order,order-made")   -- (no history here)
     T.eq("no line names another scene but the history's", (named(run):gsub(",history[%w%-]*", "")),
         "as-found,profit-hidden,order,order-made")
     local head = run.lines[4] or ""
@@ -2022,6 +2022,198 @@ T.section("the extras one by one", function()
         T.eq(name .. " alone", blocks, 1)
         _G.debugprofilestop = nil
     end
+end)
+
+-- The history ------------------------------------------------------------------------
+
+-- A history whose costs are `state`, and a tooltip whose lines can be read: an item's name,
+-- then, as LazyProf adds it in game, a block for an item with crafted units left.
+local function withHistory(env, state)
+    local addon, tip = env.addon, env.ui.tooltip
+    assert(loadfile("Modules/History/Costs.lua"))("LazyProf", addon)
+    addon.History = { Costs = function() return state end }
+    addon.Client.GetItemInfo = function(_, id) return "Item " .. id end
+    env.links = {}
+    function tip:SetHyperlink(link)
+        env.links[#env.links + 1] = link
+        self.lines = {}
+        local id = tonumber(link:match("^item:(%d+)$"))
+        self:AddLine("Item " .. id)
+        if env.loaded == false then return end
+        local facts = addon.HistoryCosts.Of(state, id)
+        if facts then
+            self:AddLine(" ")
+            self:AddLine("LazyProf")
+            self:AddDoubleLine("Crafted for", facts.low and (facts.low .. "c") or "not known")
+        end
+    end
+    function tip:NumLines()
+        for i, line in ipairs(self.lines) do
+            _G["GameTooltipTextLeft" .. i] = { GetText = function() return line.text end }
+            _G["GameTooltipTextRight" .. i] = { GetText = function() return line.right end,
+                IsShown = function() return line.right ~= nil end }
+        end
+        return #self.lines
+    end
+end
+
+T.section("the tooltip of an item with crafted units left", function()
+    local env = setup({ asShipped = true })
+    withHistory(env, { [77] = { lots = { { n = 2, each = 1200.4, at = 500 }, { n = 1, each = 1500, about = true, at = 900 } } } })
+    live(env)
+    _G.date = function(format, at) return at and "at " .. at or "113026_181500" end
+    local tab = env.window.tab
+    env.walk:Start({})
+    T.check("the walk ends", drive(env, function(n)
+        if n == 2 then
+            env.tipShown, env.tipOwner, env.tipAnchor = env.ui.tooltip.shown, env.ui.tooltip.owner, env.ui.tooltip.anchor
+            env.tipPoint = env.ui.tooltip.points[1]
+        end
+        return "ok"
+    end))
+    local run = _G.LPShotsDB.run
+    T.eq("the scene is shot", names(run), "as-found,history-tooltip")
+    local text = scene(run, "history-tooltip") or ""
+    T.check("the item", text:find("item: 77 Item 77\n", 1, true) == 1, text)
+    T.check("its costs", text:find("\ncosts: 3 crafted left, low 1200, high 1500, about yes, lacks no, last at 900\nblock: yes\n", 1, true) ~= nil, text)
+    T.check("the lines of the tooltip", text:find("\ntooltip:\n    Item 77\n     \n    LazyProf\n    Crafted for  ||  1200.4c\n", 1, true) ~= nil, text)
+    local _, times = text:gsub("Crafted for", "")
+    T.eq("each line once", times, 1)
+    T.check("it is shown for the screenshot", env.tipShown == true)
+    T.check("beside the window, not over it", env.tipOwner == env.window.frame and env.tipAnchor == "ANCHOR_NONE"
+        and env.tipPoint and env.tipPoint[1] == "TOPLEFT" and env.tipPoint[2] == env.window.frame and env.tipPoint[3] == "TOPRIGHT")
+    T.eq("asked for again once its data can be there", table.concat(env.links, ","), "item:77,item:77")
+    T.check("hidden after the walk", not env.ui.tooltip.shown)
+    T.eq("the tab as it was", env.window.tab, tab)
+end)
+
+T.section("which item's tooltip it is, and what is not known of it", function()
+    local function walked(state, loaded)
+        local env = setup()
+        env.walk.RUN = { "history-tooltip" }
+        withHistory(env, state)
+        env.loaded = loaded
+        live(env)
+        env.walk:Start({})
+        T.check("the walk ends", drive(env))
+        return report(_G.LPShotsDB.run)
+    end
+    local function lot(at, lacks) return { n = 1, each = not lacks and 10 or nil, lacks = lacks, at = at } end
+    local text = walked({ [5] = { lots = { lot() } }, [9] = { lots = { lot(20) } }, [8] = { lots = { lot(20) } }, [7] = { lots = { lot(10) } } })
+    T.check("the newest, the lower id of two", text:find("\nitem: 8 ", 1, true) ~= nil, text)
+    text = walked({ [6] = { lots = { lot(nil, 4234) } }, [5] = { lots = { lot(nil, 4234) } }, [3] = { bought = { n = 1, copper = 5 } } })
+    T.check("without a time: the lower id; an item only bought is none", text:find("\nitem: 5 ", 1, true) ~= nil, text)
+    T.check("what is not known is said", text:find("low not known, high not known, about no, lacks 4234, last not known\n", 1, true) ~= nil, text)
+    text = walked({ [6] = { lots = { lot(nil, true) } } })
+    T.check("a material not known", text:find("lacks yes, ", 1, true) ~= nil, text)
+    text = walked({ [6] = { lots = { lot(1) } } }, false)
+    T.check("no block in the tooltip: said", text:find("\nblock: no\n", 1, true) ~= nil, text)
+    text = walked({ [3] = { bought = { n = 1, copper = 5 } } })
+    T.check("nothing crafted: skipped, and why",
+        text:find("\nhistory-tooltip: skipped (no crafted item with a recorded cost is left)\n", 1, true) ~= nil, text)
+
+    local env = setup()
+    env.walk.RUN = { "history-tooltip" }
+    live(env)
+    env.walk:Start({})
+    drive(env)
+    text = report(_G.LPShotsDB.run)
+    T.check("a build without the history", text:find("\nhistory-tooltip: skipped (no history in this build)\n", 1, true) ~= nil, text)
+end)
+
+-- The sales report in the addon: what the command does.
+local function withSales(env, fn)
+    env.addon.RunSalesDiagnostic = fn or function(self)
+        self:Print("diag sales: output ready")
+        self:ShowDiagnosticOutput("diag sales\nItem 77: crafted 3")
+    end
+    env.addon.ShowDiagnosticOutput = function() env.popup = true end
+end
+
+T.section("the sales report is part of the walk's report", function()
+    local env = setup({ asShipped = true })
+    withSales(env)
+    live(env)
+    local show, say = env.addon.ShowDiagnosticOutput, env.addon.Print
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local text = report(_G.LPShotsDB.run)
+    T.check("its text", text:find("\n== diag sales ==\ndiag sales\nItem 77: crafted 3\n", 1, true) ~= nil, text)
+    T.check("named in the head", text:find("; extras: sales\n", 1, true) ~= nil, text)
+    T.check("no window opened, nothing said", not env.popup and env.printed == nil)
+    T.check("both functions are back", env.addon.ShowDiagnosticOutput == show and env.addon.Print == say)
+
+    env = setup({ asShipped = true })
+    live(env)
+    env.walk:Start({})
+    drive(env)
+    T.check("a build without it: no such part", report(_G.LPShotsDB.run):find("diag sales", 1, true) == nil)
+end)
+
+T.section("a logout keeps the character's sales report, without a walk", function()
+    local function login(env, name, at)
+        _G.UnitName = function() return name end
+        _G.date = function() return at end
+        env.ui.event("PLAYER_LOGIN")
+    end
+    local env = setup()
+    withSales(env)
+    env.ui.event("PLAYER_LOGOUT")
+    T.check("nothing before the login", _G.LPShotsDB == nil or _G.LPShotsDB.sales == nil)
+    login(env, "Seller", "2026-12-25 20:00:00")
+    -- (LazyProf's own recorder listens since before: it has written by then.)
+    env.ui.event("PLAYER_LOGOUT")
+    local kept = _G.LPShotsDB.sales.Seller
+    T.eq("when", kept.at, "2026-12-25 20:00:00")
+    T.eq("what", table.concat(kept.lines, "/"), "diag sales/Item 77: crafted 3")
+    T.check("no window opened, nothing said", not env.popup and env.printed == nil)
+
+    -- Six characters at most: the oldest goes.
+    local sales = {}
+    for i = 1, 6 do sales["Char" .. i] = { at = "2026-12-0" .. i .. " 10:00:00", lines = {} } end
+    sales.Char4.at = "2026-11-01 10:00:00"
+    local run = { lines = { "a walk" }, shots = {} }
+    env = setup({ saved = { sales = sales, run = run } })
+    withSales(env)
+    login(env, "Seller", "2026-12-25 21:00:00")
+    env.ui.event("PLAYER_LOGOUT")
+    local count = 0
+    for _ in pairs(_G.LPShotsDB.sales) do count = count + 1 end
+    T.eq("six", count, 6)
+    T.check("the oldest is gone, the new one there", _G.LPShotsDB.sales.Char4 == nil and _G.LPShotsDB.sales.Seller ~= nil)
+    T.check("the last walk is kept", _G.LPShotsDB.run == run)
+
+    env = setup()
+    withSales(env, function() error("boom") end)
+    login(env, "Seller", "2026-12-25 22:00:00")
+    env.ui.event("PLAYER_LOGOUT")
+    T.check("a failing report: its error is kept",
+        tostring(_G.LPShotsDB.sales.Seller.lines[1]):find("^failed: .*boom") ~= nil, _G.LPShotsDB.sales.Seller.lines[1])
+
+    for label, change in pairs({
+        ["no LazyProf"] = function() _G.LazyProf = nil end,
+        ["LazyProf did not start"] = function(e) e.addon.dependencyCheckFailed = true end,
+        ["an older LazyProf"] = function(e) e.addon.RunSalesDiagnostic = nil end,
+        ["no name"] = function() _G.UnitName = function() return nil end end,
+    }) do
+        env = setup()
+        withSales(env)
+        login(env, "Seller", "2026-12-25 23:00:00")
+        change(env)
+        T.check(label .. ": no error", pcall(env.ui.event, "PLAYER_LOGOUT"))
+        T.check(label .. ": nothing kept", _G.LPShotsDB == nil or _G.LPShotsDB.sales == nil)
+    end
+
+    -- In the middle of a walk: stopped and put back first.
+    env = setup()
+    withSales(env)
+    login(env, "Seller", "2026-12-25 23:30:00")
+    live(env)
+    env.walk:Start({})
+    env.ui.event("PLAYER_LOGOUT")
+    T.check("the walk is stopped", report(_G.LPShotsDB.run):find("stopped: logout", 1, true) ~= nil)
+    T.check("and the sales are kept", _G.LPShotsDB.sales.Seller ~= nil)
+    _G.UnitName = nil
 end)
 
 T.section("green recipes in the report", function()

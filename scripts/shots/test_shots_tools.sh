@@ -111,6 +111,36 @@ mkdir "$TMP/empty"
 echo 'LPShotsDB = { }' > "$TMP/empty/LPShots.lua"
 lua5.1 "$REPO/scripts/shots/report.lua" "$TMP/empty" > "$TMP/report2.out" 2>&1
 check "a saved file without a run is an error" test $? -ne 0
+check "it writes no sales" test ! -e "$TMP/empty/sales.txt"
+check "a run without kept sales writes none" test ! -e "$OUT/sales.txt"
+
+# The sales reports kept at a logout: with a run, and alone.
+SALES='["sales"] = {
+    ["Main"] = { ["at"] = "2026-12-25 19:00:00", ["lines"] = { "main line" } },
+    ["Seller"] = { ["at"] = "2026-12-25 20:00:00", ["lines"] = { "diag sales", "sold 3" } },
+    ["Damaged"] = true,
+},'
+mkdir "$TMP/both"
+{ sed '$d' "$TMP/run.lua"; echo "$SALES }"; } > "$TMP/both/LPShots.lua"
+lua5.1 "$REPO/scripts/shots/report.lua" "$TMP/both" > "$TMP/report4.out" 2>&1
+check "a run and sales: succeeds" test $? -eq 0
+check "a run and sales: the report" has "$TMP/both/report.txt" "7x Vest"
+printf '%s\n' "== diag sales: Seller, saved 2026-12-25 20:00:00 ==" "diag sales" "sold 3" "" \
+    "== diag sales: Main, saved 2026-12-25 19:00:00 ==" "main line" > "$TMP/sales.want"
+check "sales.txt: per character, the newest first" cmp "$TMP/sales.want" "$TMP/both/sales.txt"
+SALES_EX="$TMP/exchange-sales"
+mkdir -p "$SALES_EX/inbox/get-20261225-200500"
+echo "LPShotsDB = { $SALES }" > "$SALES_EX/inbox/get-20261225-200500/LPShots.lua"
+EXCHANGE_DIR="$SALES_EX" run report > "$TMP/report5.out" 2>&1
+check "sales alone: shots.sh report succeeds" test $? -eq 0
+check "sales alone: it says so" has "$TMP/report5.out" "no walk"
+check "sales alone: sales.txt" cmp "$TMP/sales.want" "$SALES_EX/inbox/get-20261225-200500/sales.txt"
+check "sales alone: nothing to crop" has "$TMP/report5.out" "no screenshots listed: nothing to crop"
+check "sales alone: no crops" test ! -e "$SALES_EX/inbox/get-20261225-200500/cropped"
+rm "$SALES_EX/inbox/get-20261225-200500/sales.txt"
+EXCHANGE_DIR="$SALES_EX" TOPIC="alt sales" run file > "$TMP/file5.out" 2>&1
+check "sales alone: file succeeds" test $? -eq 0
+check "sales alone: filed with sales.txt" test -f "$SALES_EX/ui/2026-12-25-alt-sales/sales.txt"
 echo 'os.execute("touch '"$TMP"'/pwned")' > "$TMP/empty/LPShots.lua"
 lua5.1 "$REPO/scripts/shots/report.lua" "$TMP/empty" > /dev/null 2>&1
 check "the saved file cannot run commands" test ! -e "$TMP/pwned"
