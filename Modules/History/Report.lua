@@ -4,9 +4,11 @@
 -- recorded and one figure, the lowest price that gives a cost back; it warns of nothing
 -- and judges nothing. (Shown by Core/Init.lua: StartItemTooltip, RunSalesDiagnostic.)
 --
---   Report.Tooltip(facts, nameOf) -> { line, ... } | nil
+--   Report.Tooltip(facts, nameOf, bound) -> { line, ... } | nil
 --       facts   HistoryCosts.Of's answer, nil without a crafted unit left (no line then)
 --       nameOf(itemId) -> name | nil
+--       bound   the item cannot be put up at auction (it binds when picked up): its cost
+--               alone, no price to list at
 --     Copper is rounded to the nearest one where it is a cost, but a cost over 0 never to
 --     0. The price to list at is
 --     worked out from the exact cost of the dearest unit and rounded up (LowestPrice), so
@@ -84,13 +86,13 @@ end
 ---------------------------------------------------------------------------
 -- The tooltip
 ---------------------------------------------------------------------------
-function Report.Tooltip(facts, nameOf)
+function Report.Tooltip(facts, nameOf, bound)
     if not facts then return nil end
     local cost, unknown = CraftedFor(facts, nameOf)
     if not cost then return { "LazyProf: crafted, " .. unknown } end
     local lines = { "LazyProf: " .. cost }
     local price = LazyProf.HistoryCosts.LowestPrice(facts.high)
-    if price > 0 then
+    if price > 0 and not bound then
         lines[2] = "List at " .. Money(price) .. " or more to get that back ("
             .. LazyProf.ProfitView.CutPercent() .. "% cut)"
     end

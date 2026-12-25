@@ -21,7 +21,7 @@ local function Setup()
     harness.stubWow({ interface = 16001, camelot = true })
     _G.date = os.date
     local addon = harness.loadLazyProf({ "Core/Constants.lua", "Core/Utils.lua", "Core/Config.lua", "Core/CharStore.lua",
-        "Modules/Profit/Book.lua", "Modules/Profit/View.lua",
+        "Modules/Profit/Book.lua", "Modules/Profit/Items.lua", "Modules/Profit/View.lua",
         "Modules/History/Costs.lua", "Modules/History/Store.lua", "Modules/History/Crafts.lua",
         "Modules/History/Takes.lua", "Modules/History/Recorder.lua", "Modules/History/Report.lua", "Core/Init.lua" })
     addon.ClientFamily = "forever"
@@ -30,6 +30,7 @@ local function Setup()
         Now = function() return NOW end,
         AuctionHouseKey = function() return HOUSE end,
         GetItemInfo = function(_, id) return env.names[id] end,
+        ItemFacts = function(_, id) return env.facts and env.facts[id] end,
         StartItemTooltip = function(_, linesOf) env.linesOf = linesOf return env.missing end,
     }
     addon.Print = function(_, text) env.printed[#env.printed + 1] = text end
@@ -78,6 +79,8 @@ T.section("the tooltip", function()
     T.eq("nor beside a dearer one", Lines(Known(0.3, true), Known(500)),
         "LazyProf: crafted for about 1c to 5s\nList at 5s 27c or more to get that back (5% cut)")
     T.eq("no lot", Report.Tooltip(nil, NameOf), nil)
+    T.eq("one that cannot be put up: its cost alone",
+        Join(Report.Tooltip({ n = 1, low = 290000, high = 290000, about = false }, NameOf, true)), "LazyProf: crafted for 29g")
 
     -- A sale at the price shown gives the cost back, a copper less does not.
     local bad
@@ -278,6 +281,11 @@ T.section("the tooltip of the game", function()
     T.eq("the lines of the item", Join(env.linesOf(LEGGINGS)),
         "LazyProf: crafted for 29g\nList at 30g 52s 64c or more to get that back (5% cut)")
     T.eq("none for another", env.linesOf(HIDE), nil)
+    env.facts = { [LEGGINGS] = { sell = 1, bind = 2 } }
+    T.eq("bound when worn: it can be listed", #env.linesOf(LEGGINGS), 2)
+    env.facts = { [LEGGINGS] = { sell = 1, bind = 1 } }
+    T.eq("bound when picked up: no price to list at", Join(env.linesOf(LEGGINGS)), "LazyProf: crafted for 29g")
+    env.facts = nil
     -- Hovers come often: the records are not gone through.
     addon.History.Records = function() error("the records were read") end
     T.check("the records are not read", env.linesOf(LEGGINGS) ~= nil)

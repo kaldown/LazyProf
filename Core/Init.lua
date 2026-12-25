@@ -114,7 +114,9 @@ function LazyProf:StartItemTooltip()
     local failed = false
     local missing = self.Client:StartItemTooltip(function(itemId)
         local ok, lines = pcall(function()
-            return self.HistoryReport.Tooltip(self.HistoryCosts.Of(self.History:Costs(), itemId), nameOf)
+            local facts = self.HistoryCosts.Of(self.History:Costs(), itemId)
+            if not facts then return nil end
+            return self.HistoryReport.Tooltip(facts, nameOf, self.ProfitItems.Bound(self.Client:ItemFacts(itemId)))
         end)
         if ok then return lines end
         -- (Once: the notes hold 40 lines, and it would fail at every hover.)
