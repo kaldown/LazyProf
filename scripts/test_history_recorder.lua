@@ -31,8 +31,9 @@ end
 -- A started recorder with a saved Leatherworking book and an open history; nothing
 -- ordered. env.cast(id) and env.result(item, units, operation) are what the client says,
 -- env.advance(seconds) lets time pass, env.logout() is the client leaving.
--- `missing`: the events the client is said not to know.
-local function Setup(missing)
+-- `missing`: the events the client is said not to know; `endsMissing`: those of how an
+-- auction ends, "all" for a client without that method.
+local function Setup(missing, endsMissing)
     harness.stubWow({ interface = 16001, camelot = true })
     local addon = harness.loadLazyProf({
         "Core/Constants.lua", "Core/Utils.lua", "Core/Config.lua", "Core/CharStore.lua",
@@ -64,9 +65,10 @@ local function Setup(missing)
         end,
         StartLogout = function(_, onLogout) env.logout = onLogout end,
         StartMail = function(_, callbacks) env.mailbox = callbacks end,
-        StartAuctions = function(_, callbacks) env.house = callbacks end,
+        StartAuctions = function(_, callbacks) env.house = callbacks return {} end,
+        StartAuctionEnds = function(_, callbacks) env.ends = callbacks return endsMissing or {} end,
         Now = function() return START + math.floor(env.clock) end,
-        AuctionHouseKey = function() return "eu-pvp Horde" end,
+        AuctionHouseKey = function(_, atAuctionHouse) return atAuctionHouse and env.ah or "eu-pvp Horde" end,
         BuildString = function() return BUILD end,
         GetItemInfo = function(_, id) return env.names[id] end,
         ItemFacts = function(_, id) return env.facts[id] or { sell = 0, bind = 0 } end,
@@ -80,6 +82,8 @@ local function Setup(missing)
             return { key = env.line, count = 1, recipes = Copy(env.window), cooldownCalls = {} }
         end,
     }
+    env.ah = "eu-pvp Neutral"
+    if endsMissing == "all" then addon.Client.StartAuctionEnds = nil end
     _G.Auctionator = { API = { v1 = {
         GetAuctionPriceByItemID = function(_, id)
             if env.broken then error("the price addon is broken") end
@@ -137,6 +141,21 @@ local function Setup(missing)
             if note:find(text, 1, true) then return true end
         end
         return false
+    end
+    -- The records of one kind; env.kept(): all but those of a listing that was not kept.
+    function env.of(kind)
+        local list = {}
+        for _, record in ipairs(env.H:Records()) do
+            if record.kind == kind then list[#list + 1] = record end
+        end
+        return list
+    end
+    function env.kept()
+        local list = {}
+        for _, record in ipairs(env.H:Records()) do
+            if record.kind ~= "unlisted" then list[#list + 1] = record end
+        end
+        return list
     end
     -- The mailbox: env.mails are the mails in it, as the adapter reads them. env.take(index,
     -- slot) asks for something, env.gone(index) gives the mail out and tells of it,
@@ -986,24 +1005,24 @@ T.section("listed", function()
     end
     local env = Setup()
     env.house.onPost(Post({ units = 3, bid = 12000 }))
-    T.eq("posted: nothing yet", #env.H:Records(), 0)
+    T.eq("posted: nothing yet", #env.kept(), 0)
     env.house.onCreated(77)
-    local record = env.H:Records()[1]
-    T.check("created: which, how many", #env.H:Records() == 1 and record.kind == "list" and record.item == LEGGINGS
+    local record = env.kept()[1]
+    T.check("created: which, how many", #env.kept() == 1 and record.kind == "list" and record.item == LEGGINGS
         and record.name == "Wild Leather Leggings" and record.units == 3)
     T.check("prices, how long, deposit, auction", record.price == 14450 and record.bid == 12000 and record.duration == 2
         and record.deposit == 600 and record.auction == 77)
     T.check("when, who, where", record.time == START + 100 and record.char == "Player-1-TEST0001" and record.house == "eu-pvp Horde")
     T.check("noted", env.noted("price 14450") and env.noted("auction 77"), env.notes())
     env.house.onCreated(78)
-    T.check("created without a post: none, and noted", #env.H:Records() == 1 and env.noted("auction 78 not recorded"), env.notes())
+    T.check("created without a post: none, and noted", #env.kept() == 1 and env.noted("auction 78 not recorded"), env.notes())
     T.eq("its item is known by its name now", env.H:Id("Wild Leather Leggings"), LEGGINGS)
 
     env.house.onPost(Post())
     env.advance(40)
     env.house.onPost(Post())
     env.house.onCreated(79)
-    T.check("asked back, confirmed late: one", #env.H:Records() == 2 and env.H:Records()[2].auction == 79)
+    T.check("asked back, confirmed late: one", #env.kept() == 2 and env.kept()[2].auction == 79)
     T.check("the first call is not told as a listing that was lost", not env.noted("another was posted"), env.notes())
 
     env.house.onPost(Post({ price = 100 }))
@@ -1011,32 +1030,32 @@ T.section("listed", function()
     env.house.onPost(Post({ item = LEATHER, name = "Thick Leather", units = 20, price = 350 }))
     env.house.onCreated(80)
     env.house.onCreated(81)
-    record = env.H:Records()[3]
-    T.check("declined, then another: that one alone, at its price", #env.H:Records() == 3 and record.item == LEATHER
+    record = env.kept()[3]
+    T.check("declined, then another: that one alone, at its price", #env.kept() == 3 and record.item == LEATHER
         and record.units == 20 and record.price == 350 and record.auction == 80)
     T.check("the declined one is noted", env.noted("asked back"), env.notes())
 
     env.house.onPost(Post())
     env.house.onPost(nil, "no item there")
     env.house.onCreated(82)
-    T.check("a post that cannot be read counts too: none", #env.H:Records() == 3 and env.noted("no item there"), env.notes())
+    T.check("a post that cannot be read counts too: none", #env.kept() == 3 and env.noted("no item there"), env.notes())
     env.advance(31)
     env.house.onPost(Post())
     env.advance(30)
     env.house.onCreated(83)
-    T.eq("thirty seconds: still", #env.H:Records(), 4)
+    T.eq("thirty seconds: still", #env.kept(), 4)
     env.house.onPost(Post())
     env.advance(30.5)
     env.house.onCreated(84)
-    T.check("longer: none", #env.H:Records() == 4 and env.noted("auction 84 not recorded"), env.notes())
+    T.check("longer: none", #env.kept() == 4 and env.noted("auction 84 not recorded"), env.notes())
     env.house.onCreated(85)
-    T.eq("and it is gone", #env.H:Records(), 4)
+    T.eq("and it is gone", #env.kept(), 4)
 
     local bid = Post({ bid = 12000 })
     bid.price, bid.deposit, bid.name = nil, nil, nil
     env.house.onPost(bid)
     env.house.onCreated(nil)
-    record = env.H:Records()[5]
+    record = env.kept()[5]
     T.check("a bid only: no price; what is not known is absent", record.bid == 12000 and record.price == nil
         and record.deposit == nil and record.auction == nil and record.name == nil)
 
@@ -1058,7 +1077,7 @@ T.section("posts and their answers", function()
     local C = { item = SALT, name = "Refined Deeprock Salt", units = 3, price = 279, duration = 2 }
     local function Records(env)
         local list = {}
-        for _, record in ipairs(env.H:Records()) do
+        for _, record in ipairs(env.kept()) do
             list[#list + 1] = record.item .. "x" .. tostring(record.units) .. "@" .. tostring(record.auction)
         end
         return table.concat(list, " ")
@@ -1234,7 +1253,7 @@ T.section("one answer that never comes, and posting goes on", function()
             else house.onPost({ item = LEATHER, name = "Thick Leather", units = 1, price = event.i, duration = 2 }) end
         end
         local got, wrong, lost = {}, 0, 0
-        for _, record in ipairs(env.H:Records()) do
+        for _, record in ipairs(env.kept()) do
             if record.item == LEATHER then
                 got[record.price] = true
                 if record.auction ~= 1000 + record.price then wrong = wrong + 1 end
@@ -1290,7 +1309,7 @@ T.section("one answer that never comes, and posting goes on", function()
         T.check("answers " .. lag .. " s late, a post a second: none with another's auction", wrong == 0, wrong .. " of " .. count)
         house.onPost(A)
         house.onCreated(2)
-        local records = env.H:Records()
+        local records = env.kept()
         T.check("all answered: the next is sure", #records == count + 1 and records[#records].auction == 2, #records .. "")
     end
     -- Two posts made during a row, their answers late: the question to one of them does not
@@ -1311,7 +1330,7 @@ T.section("one answer that never comes, and posting goes on", function()
     env.advance(0.2)
     house.onPost(Thick(6))
     house.onCreated(4)
-    T.eq("two answers missing, one a question: the other is not taken for the next post's", #env.H:Records(), 0)
+    T.eq("two answers missing, one a question: the other is not taken for the next post's", #env.kept(), 0)
     New()
     house.onPost(Row)
     house.onPost(A)
@@ -1320,7 +1339,7 @@ T.section("one answer that never comes, and posting goes on", function()
     env.advance(1)
     house.onPost(Thick(6))
     house.onCreated(2)
-    T.eq("nor does the end of the row", #env.H:Records(), 0)
+    T.eq("nor does the end of the row", #env.kept(), 0)
     -- The question to a later post does not take away the one on its way.
     New()
     house.onPost(A)
@@ -1329,7 +1348,373 @@ T.section("one answer that never comes, and posting goes on", function()
     house.onPost(Row)
     house.onPost({ item = LEATHER, name = "Thick Leather", units = 1, price = 5, duration = 2 })
     house.onCreated(3)
-    T.eq("its late answer is not taken for the next post's", #env.H:Records(), 0)
+    T.eq("its late answer is not taken for the next post's", #env.kept(), 0)
+end)
+
+---------------------------------------------------------------------------
+-- What of the auction house is kept beside that.
+local ME = "Player-1-TEST0001"
+local ROW = { item = LEGGINGS, name = "Wild Leather Leggings", units = 3, price = 14450, duration = 2, deposit = 1800, several = true }
+local ONE = { item = LEGGINGS, name = "Wild Leather Leggings", units = 1, price = 14450, duration = 2 }
+local OTHER = { item = LEATHER, name = "Thick Leather", units = 20, price = 350, duration = 2 }
+
+-- The value as text, the keys in order: { a = 1 } and { a = 1 } read the same.
+local function Text(value)
+    if type(value) ~= "table" then return tostring(value) end
+    local keys, parts = {}, {}
+    for key in pairs(value) do keys[#keys + 1] = key end
+    table.sort(keys, function(a, b)
+        if type(a) == type(b) then return a < b end
+        return type(a) == "number"
+    end)
+    for _, key in ipairs(keys) do parts[#parts + 1] = tostring(key) .. "=" .. Text(value[key]) end
+    return "{" .. table.concat(parts, ",") .. "}"
+end
+-- The record without when, who and where.
+local function Facts(record)
+    local facts = Copy(record)
+    if facts then facts.time, facts.char, facts.house = nil, nil, nil end
+    return Text(facts)
+end
+
+-- The same save in a new session.
+local function Reload(env)
+    local save, clock = _G.LazyProfHistory, env.clock
+    env = Setup()
+    env.clock, _G.LazyProfHistory = clock, save
+    env.H:Open()
+    return env
+end
+
+T.section("a row keeps every number", function()
+    local env = Setup()
+    env.house.onPost(ROW)
+    env.house.onCreated(501)
+    local stamp = env.H:Stamp()
+    env.house.onCreated(502)
+    T.check("a number added is a change of the records", env.H:Stamp() ~= stamp)
+    env.house.onCreated(503)
+    local record = env.of("list")[1]
+    T.eq("one record", #env.H:Records(), 1)
+    T.eq("all three, in order", Text(record.auctions), "{1=501,2=502,3=503}")
+    T.eq("the first stands alone too", record.auction, 501)
+    T.check("the auctioneer's house beside his own", record.ah == "eu-pvp Neutral" and record.house == "eu-pvp Horde", record.ah)
+    T.check("the auction price of then, as a craft has it", record.listing == 14450 and record.listingDays == 0)
+
+    env = Setup()
+    env.age[LEGGINGS] = 2
+    env.house.onPost(ONE)
+    env.ah = "eu-pvp Horde"
+    env.house.onCreated(504)
+    record = env.of("list")[1]
+    T.eq("a single one", Text(record.auctions), "{1=504}")
+    T.eq("the house of the moment it was posted", record.ah, "eu-pvp Neutral")
+    T.eq("how old the price is", record.listingDays, 2)
+    env.auction[LEGGINGS] = nil
+    env.addon.ProfitPrices:BeginRun()
+    env.house.onPost(ONE)
+    env.house.onCreated(505)
+    record = env.of("list")[2]
+    T.check("no price known: none", record.listing == nil and record.listingDays == nil)
+
+    env = Setup()
+    env.house.onPost(ROW)
+    env.house.onCreated(nil)
+    env.house.onCreated(507)
+    env.house.onCreated(nil)
+    record = env.of("list")[1]
+    T.check("a number that cannot be read is left out", record.auction == nil and Text(record.auctions) == "{1=507}", Text(record.auctions))
+    env = Setup()
+    env.house.onPost(ONE)
+    env.house.onCreated(nil)
+    T.eq("none at all: no list of them", env.of("list")[1].auctions, nil)
+end)
+
+T.section("what it had cost", function()
+    local env = Setup()
+    env.C.Craft(env.H:Costs(), LEGGINGS, 1, { { copper = 5000, about = false } })
+    env.C.Craft(env.H:Costs(), LEGGINGS, 1, { { copper = 7000, about = true } })
+    env.house.onPost(ONE)
+    env.house.onCreated(1)
+    T.eq("the cheapest and the dearest", Text(env.of("list")[1].cost), "{about=true,high=7000,low=5000}")
+    env.C.Craft(env.H:Costs(), LEGGINGS, 1, { { about = false, lacks = SALT } })
+    env.house.onPost(ONE)
+    env.house.onCreated(2)
+    T.eq("one of them without a price: none", env.of("list")[2].cost, nil)
+    env.house.onPost(OTHER)
+    env.house.onCreated(3)
+    T.eq("never crafted: none", env.of("list")[3].cost, nil)
+    env.C.Of = function() error("boom") end
+    env.house.onPost(OTHER)
+    env.house.onCreated(4)
+    T.check("a cost that fails: the listing all the same", env.of("list")[4].auction == 4 and env.noted("boom"), env.notes())
+end)
+
+T.section("a listing that could not be kept", function()
+    local env
+    local function Lost()
+        local list = {}
+        for i, record in ipairs(env.of("unlisted")) do list[i] = Facts(record) end
+        return table.concat(list, " ")
+    end
+    env = Setup()
+    env.house.onPost(OTHER)
+    env.advance(31)
+    env.house.onPost(ONE)
+    T.eq("no answer: what was posted", Lost(), "{item=4304,kind=unlisted,units=20,why=answer}")
+    local record = env.of("unlisted")[1]
+    T.check("at the moment it was posted, by him", record.time == START + 100 and record.char == ME
+        and record.house == "eu-pvp Horde", record.time)
+
+    env = Setup()
+    env.house.onPost(nil, "no item there")
+    T.eq("a post that cannot be read: the moment alone", Lost(), "{kind=unlisted,why=unread}")
+    env.house.onCreated(8)
+    T.eq("its auction", Lost(), "{kind=unlisted,why=unread} {auction=8,kind=unlisted,why=unreadable}")
+    env.advance(31)
+    env.house.onPost(ONE)
+    T.eq("answered: nothing more when it is over", #env.of("unlisted"), 2)
+    env = Setup()
+    env.house.onPost(nil, "no item there")
+    env.advance(31)
+    env.house.onPost(ONE)
+    T.eq("and one never answered", Lost(), "{kind=unlisted,why=unread} {kind=unlisted,why=answer}")
+
+    env = Setup()
+    env.house.onCreated(9)
+    T.eq("an auction without a post", Lost(), "{auction=9,kind=unlisted,why=nopost}")
+    env.house.onCreated(nil)
+    T.eq("also without its number", Lost(), "{auction=9,kind=unlisted,why=nopost} {kind=unlisted,why=nopost}")
+
+    env = Setup()
+    env.house.onPost(ONE)
+    env.advance(1)
+    env.house.onPost(OTHER)
+    env.house.onCreated(10)
+    T.eq("not known which", Lost(), "{auction=10,kind=unlisted,why=which}")
+
+    env = Setup()
+    env.house.onPost(ONE)
+    env.house.onAsked()
+    env.house.onPost(ONE)
+    env.house.onRefused()
+    env.house.onAsked()
+    env.house.onPost(ONE)
+    env.advance(1)
+    env.house.onRefused()
+    env.house.onPost(nil, "no item there")
+    env.advance(40)
+    env.house.onPost(ONE)
+    env.house.onCreated(11)
+    T.eq("asked back or refused, also within the call: none", Lost(), "")
+    T.eq("and the next is a listing", #env.of("list"), 1)
+
+    env = Setup()
+    env.house.onPost(ONE)
+    env.house.onCreated(12)
+    env.house.onPost(OTHER)
+    env.advance(2)
+    env.logout()
+    T.eq("one still without an answer at a logout", Lost(), "{item=4304,kind=unlisted,units=20,why=answer}")
+
+    env = Setup()
+    _G.LazyProfHistory = { version = 99 }
+    env.H:Open()
+    env.house.onCreated(13)
+    T.check("a history of a newer version: untouched", _G.LazyProfHistory.records == nil and not env.noted("failed"), env.notes())
+    env = Setup()
+    local add = env.H.Add
+    env.H.Add = function(self, record)
+        if record.kind == "unlisted" then error("boom") end
+        return add(self, record)
+    end
+    env.house.onPost(OTHER)
+    env.advance(31)
+    env.house.onPost(ONE)
+    env.house.onCreated(14)
+    T.check("one that fails is noted and does not stop the next", env.noted("boom") and #env.of("list") == 1, env.notes())
+end)
+
+T.section("cancelled", function()
+    local env = Setup()
+    env.ends.onCancelAsked(77, 1200, LEGGINGS)
+    env.advance(9)
+    T.eq("asked: nothing yet", #env.H:Records(), 0)
+    env.ends.onCancelled(77)
+    T.eq("done: with its fee", Facts(env.H:Records()[1]), "{auction=77,fee=1200,item=8212,kind=ended,via=cancel}")
+    T.check("when, who", env.H:Records()[1].time == START + 109 and env.H:Records()[1].char == ME)
+    env.ends.onCancelled(77)
+    env.advance(20)
+    T.eq("told twice: one", #env.H:Records(), 1)
+    T.check("noted with its values", env.noted("auction 77") and env.noted("fee 1200") and not env.noted("no answer"), env.notes())
+    env = Reload(env)
+    env.ends.onCancelled(77)
+    T.eq("also after a reload", #env.H:Records(), 1)
+    env.ends.onCancelled(78)
+    T.eq("not asked by him here: no fee", Facts(env.H:Records()[2]), "{auction=78,kind=ended,via=cancel}")
+
+    env = Setup()
+    env.ends.onCancelAsked(77, 0, nil)
+    env.ends.onCancelled(77)
+    T.eq("a fee of nothing is a fee", Facts(env.H:Records()[1]), "{auction=77,fee=0,kind=ended,via=cancel}")
+    env.ends.onCancelAsked(79, nil, LEGGINGS)
+    env.ends.onCancelled(79)
+    T.eq("a fee not known, the item known", Facts(env.H:Records()[2]), "{auction=79,item=8212,kind=ended,via=cancel}")
+
+    env = Setup()
+    env.ends.onCancelAsked(77, 1200, LEGGINGS)
+    env.advance(11)
+    T.check("no answer: no record, a note", #env.H:Records() == 0 and env.noted("cancel of auction 77"), env.notes())
+    env.ends.onCancelled(77)
+    T.eq("a fee is not kept longer", Facts(env.H:Records()[1]), "{auction=77,kind=ended,via=cancel}")
+
+    env = Setup()
+    env.ends.onCancelAsked(77, 1200, LEGGINGS)
+    env.advance(6)
+    env.ends.onCancelAsked(77, 1300, LEGGINGS)
+    env.advance(6)
+    env.ends.onCancelled(77)
+    T.eq("asked again: ten seconds from then", env.H:Records()[1].fee, 1300)
+
+    env = Setup()
+    env.ends.onCancelAsked(77, 1200, LEGGINGS)
+    env = Reload(env)
+    env.ends.onCancelled(77)
+    T.eq("a reload in between: no fee", Facts(env.H:Records()[1]), "{auction=77,kind=ended,via=cancel}")
+    env.ends.onCancelled(nil)
+    T.check("a number that cannot be read: a note alone", #env.H:Records() == 1 and not env.noted("failed")
+        and env.noted("not recorded"), env.notes())
+end)
+
+T.section("expired and notices", function()
+    local env = Setup()
+    env.H:Add({ kind = "list", item = LEGGINGS, name = "Wild Leather Leggings", units = 1 })
+    local function Last()
+        local records = env.H:Records()
+        return Facts(records[#records])
+    end
+    env.ends.onExpired(88)
+    T.eq("expired", Last(), "{auction=88,kind=ended,via=expire}")
+    env.ends.onExpired(88)
+    env.ends.onExpired(nil)
+    T.check("twice, and one without a number: no other", #env.H:Records() == 2 and not env.noted("failed"), env.notes())
+    env.ends.onNotice(4, "Wild Leather Leggings", 91)
+    T.eq("a notice of a sale", Last(), "{auction=91,item=8212,kind=ended,name=Wild Leather Leggings,notice=4,via=notice}")
+    env.ends.onNotice(4, "Wild Leather Leggings", 91)
+    T.eq("the same again: one", #env.H:Records(), 3)
+    env.ends.onNotice(5, "Wild Leather Leggings", 88)
+    T.eq("a notice beside the event is a fact of its own", Last(),
+        "{auction=88,item=8212,kind=ended,name=Wild Leather Leggings,notice=5,via=notice}")
+    env.ends.onNotice(5, "Blue Hat", nil)
+    T.eq("without a number, of an item nobody knows", Last(), "{kind=ended,name=Blue Hat,notice=5,via=notice}")
+    env.ends.onNotice(5, "Blue Hat", nil)
+    T.eq("those cannot be told apart: each is one", #env.H:Records(), 6)
+    env.ends.onNotice(1, nil, 92)
+    T.eq("without a text", Last(), "{auction=92,kind=ended,notice=1,via=notice}")
+    for _, kind in ipairs({ 0, 2, 3, 9 }) do env.ends.onNotice(kind, "Blue Hat", 93) end
+    env.ends.onNotice(nil, "Blue Hat", 94)
+    T.check("other kinds: no record, a note", #env.H:Records() == 7 and env.noted("auction 94") and not env.noted("failed"), env.notes())
+    env = Reload(env)
+    env.ends.onExpired(88)
+    env.ends.onNotice(4, "Wild Leather Leggings", 91)
+    T.eq("after a reload: still once", #env.H:Records(), 7)
+end)
+
+T.section("his list", function()
+    local env = Setup()
+    for i, post in ipairs({ ONE, ONE, OTHER }) do
+        env.house.onPost(post)
+        env.house.onCreated(500 + i)
+    end
+    local function Row(auction, status, left, more)
+        local row = { auction = auction, item = LEGGINGS, status = status, units = 1, left = left, bid = 11, buyout = 14450,
+                      bidder = "Buyerella" }
+        for key, value in pairs(more or {}) do row[key] = value end
+        return row
+    end
+    local function Rows() return { Row(501, "active", 3600), Row(502, "active", 7200), Row(503, "sold", 60), Row(900, "active", 50) } end
+    env.ends.onOwnedAsked()
+    env.advance(2)
+    env.ends.onOwned(Rows(), 0)
+    local record = env.of("owned")[1]
+    T.eq("one record, as the list has it", Facts(record), "{asked=1000100,kind=owned,other={1={auction=900,bid=11,buyout=14450,"
+        .. "item=8212,left=50,status=active,units=1}},sold={503=60},up={501=3600,502=7200,900=50}}")
+    T.check("seen when it came, by him", record.time == START + 102 and record.char == ME)
+    T.check("noted: rows and how many are recorded", env.noted("4 rows, 3 of them recorded"), env.notes())
+    T.check("nobody's name", not (Text(env.H:Records()) .. env.notes()):find("Buyerella"))
+
+    local again = Rows()
+    again[1].left = 3000
+    env.ends.onOwnedAsked()
+    env.ends.onOwned(again, 0)
+    T.eq("the same list later: no second", #env.of("owned"), 1)
+    again[1].status = "sold"
+    env.ends.onOwned(again, 0)
+    T.check("one of them sold: a second, not known when asked for", #env.of("owned") == 2 and env.of("owned")[2].asked == nil
+        and Text(env.of("owned")[2].sold) == "{501=3000,503=60}", Facts(env.of("owned")[2]))
+    env = Reload(env)
+    env.ends.onOwnedAsked()
+    env.ends.onOwned(again, 0)
+    T.eq("after a reload: no third", #env.of("owned"), 2)
+    env.ends.onOwned(again, 2)
+    T.check("rows that cannot be read: another list, and how many", #env.of("owned") == 3 and env.of("owned")[3].unread == 2)
+    env.ends.onOwned({}, 0)
+    T.eq("an empty one is one too", Facts(env.of("owned")[4]), "{kind=owned,other={},sold={},up={}}")
+
+    env.ends.onOwned({ Row(501, 7, 5), Row(502, "active"), Row(901) }, 0)
+    record = env.of("owned")[5]
+    T.eq("no seconds told: it is up all the same", Text(record.up), "{502=false}")
+    T.check("another status: as it came, whoever listed it", #record.other == 2 and record.other[1].auction == 501
+        and record.other[1].status == 7 and record.other[2].auction == 901 and record.other[2].status == nil, Facts(record))
+
+    -- Asked for again before the answer: it can be the answer to the first.
+    env = Setup()
+    env.ends.onOwnedAsked()
+    env.advance(5)
+    env.ends.onOwnedAsked()
+    env.ends.onOwned({ Row(1, "active", 5) }, 0)
+    T.eq("two questions, one answer: the first", env.of("owned")[1].asked, START + 100)
+
+    -- What another character listed is not this one's.
+    env = Setup()
+    env.H:Add({ kind = "list", item = LEGGINGS, units = 1, auction = 1, char = "Player-1-OTHER" })
+    env.H:Add({ kind = "list", item = LEGGINGS, units = 1, auction = 2 })
+    env.ends.onOwned({ Row(1, "active", 5), Row(2, "active", 5) }, 0)
+    record = env.of("owned")[1]
+    T.check("only his own records count, also those of before", #record.other == 1 and record.other[1].auction == 1, Facts(record))
+end)
+
+T.section("the invoice of a sale", function()
+    local env = Setup()
+    local mail = SoldMail()
+    mail.buyout, mail.delay, mail.buyers, mail.invoice = 14450, 3600, false, true
+    local record = env.empty(mail)
+    T.check("buyout, delay, more than one buyer", record.buyout == 14450 and record.delay == 3600 and record.buyers == false)
+    T.check("noted, with the days left", env.noted("days left 29.5") and env.noted("buyout 14450") and env.noted("delay 3600"), env.notes())
+    record = env.empty(SoldMail())
+    T.check("not told: absent", record.buyout == nil and record.delay == nil and record.buyers == nil)
+    mail = WonMail(LEATHER, "Thick Leather", { 20 }, 7000, 20)
+    mail.buyout, mail.delay, mail.buyers = 7000, 0, false
+    record = env.empty(mail)
+    T.check("a purchase has none of them", record.kind == "buy" and record.buyout == nil and record.delay == nil and record.buyers == nil)
+end)
+
+T.section("since when all is recorded", function()
+    local env = Setup()
+    T.eq("the first start", env.H:Since(ME), START + 100)
+    env.advance(50)
+    env.R:Start()
+    T.eq("not the second", env.H:Since(ME), START + 100)
+    env = Setup(nil, { "AUCTION_CANCELED" })
+    T.check("an event that is missing: not", env.H:Since(ME) == nil and env.noted("AUCTION_CANCELED"), env.notes())
+    env.addon.Client.StartAuctionEnds = function() return {} end
+    env.addon.Client.StartAuctions = function() error("no frame") end
+    env.R:Start()
+    T.eq("a listener that fails: not", env.H:Since(ME), nil)
+    -- (As the other clients answer.)
+    env.addon.Client.StartAuctions = function() end
+    env.R:Start()
+    T.eq("a client that listens to nothing: not", env.H:Since(ME), nil)
 end)
 
 T.section("the price at the purchase", function()
@@ -1519,6 +1904,15 @@ T.section("what the client does not know", function()
     env.logout = nil
     T.check("one listener that fails is noted and stops no other", pcall(env.R.Start, env.R) and env.noted("no frame")
         and env.logout ~= nil, env.notes())
+
+    env = Setup(nil, "all")
+    T.check("a client that does not tell how auctions end: noted", env.noted("StartAuctionEnds failed"), env.notes())
+    env.craft(LEGGINGS_ID, LEGGINGS)
+    env.empty(SoldMail())
+    env.house.onPost(ONE)
+    env.house.onCreated(5)
+    T.check("crafts, mail and listings are recorded", #env.of("craft") == 1 and #env.of("sold") == 1 and #env.of("list") == 1)
+    T.eq("but not from when on all is", env.H:Since(ME), nil)
 end)
 
 T.section("the notes", function()
@@ -1535,9 +1929,9 @@ T.section("the notes", function()
     env.result(LEGGINGS, 4, 9)
     env.advance(3)
     T.check("a part that came too late", env.noted("4 of item 8212 not used"), env.notes())
-    for i = 1, 60 do env.R:Note("event " .. i) end
+    for i = 1, 100 do env.R:Note("event " .. i) end
     local notes = env.R:Notes()
-    T.check("the last 40", #notes == 40 and notes[40]:find("event 60", 1, true) and notes[1]:find("event 21", 1, true),
+    T.check("the last 80", #notes == 80 and notes[80]:find("event 100", 1, true) and notes[1]:find("event 21", 1, true),
         notes[1])
 end)
 

@@ -15,7 +15,8 @@
 --                                            none older than 31 days (a mail lives 30)
 --       serial = the last id given to a craft record | nil,
 --       since = { [char] = the moment from which on all of his trade is recorded } | nil
---   record = { kind = "craft" | "buy" | "list" | "sold" | "expired" | "cancelled",
+--   record = { kind = "craft" | "buy" | "list" | "unlisted" | "ended" | "owned" | "sold" |
+--                     "expired" | "cancelled",
 --              time = server time, char = GUID, house = auction house key | nil,
 --              item = itemId | nil, name = the item's name | nil, units, ... }
 --     Never the name of another player. What is not known is an absent field.

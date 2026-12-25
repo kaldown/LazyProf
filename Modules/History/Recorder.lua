@@ -14,10 +14,13 @@
 --   R:OnPost(post, why)  something was put up at the auction house. Its answers:
 --                        R:OnCreated(auctionId), R:OnAnswer(what) (asked back, refused),
 --                        R:OnRow(count, total), R:OnRowStopped() (as ForeverTrade.lua has them)
+--   R:OnCancelAsked(auctionId, fee, itemId), R:OnCancelled(auctionId), R:OnExpired(auctionId),
+--   R:OnNotice(kind, text, auctionId)   how an auction of his ended (as ForeverTrade.lua has them)
+--   R:OnOwnedAsked(), R:OnOwned(rows, unread)   the list of his own auctions
 --   R:OnPaid(paid)       a purchase there went through: its price waits in the save for the
 --                        mail (History:NotePaid)
 --   R:Note(text)         adds to the notes of this session, with the time of day
---   R:Notes() -> list    the last 40 notes as text, the oldest first; not to be changed
+--   R:Notes() -> list    the last 80 notes as text, the oldest first; not to be changed
 --
 -- A craft, step by step:
 --   1. At once, when the spell is a recipe of a saved book: the order counts it by the
@@ -61,7 +64,7 @@
 -- Mail of the auction house, one record for each thing really taken out of it (what was
 -- only asked for waits: HistoryTakes). In doubt there is no record.
 -- { kind = "sold", name, item, units, price, cut, deposit, received, cost, costAbout, from,
---   daysLeft }
+--   daysLeft, buyout, delay, buyers }
 --     the money of a sale. price: of all units, before the cut. received: what the mail
 --     held (price - cut + deposit). An invoice without a count is of one unit. Without an
 --     invoice price, cut and deposit are absent, and units too when the subject does not
@@ -72,6 +75,8 @@
 --     is in it; both absent when that is not known for every one of them.
 --     from = { { craft = id of a craft record, n = units }, ... }: the crafts they came from, as
 --     far as that is known, so it can name fewer units than were sold; absent without any.
+--     buyout, delay: the invoice's, as they come. buyers = false: it names no buyer, so there
+--     were several; absent else.
 -- { kind = "buy", item, name, units, paid, max, last, daysLeft }
 --     units of one attachment. paid: their share of the price of the mail; they go into
 --     the costs with it. When the invoice does not say price and units, or says fewer units
@@ -91,9 +96,15 @@
 -- { kind = "expired" | "cancelled", item, name, units, daysLeft }
 --     one attachment that came back. The costs stay as they are: he has it again.
 -- A listing, one record for each post the game says an auction was created of:
--- { kind = "list", item, name, units, price, bid, duration = 1 | 2 | 3, deposit, auction }
+-- { kind = "list", item, name, units, price, bid, duration = 1 | 2 | 3, deposit, auction,
+--   auctions = { id, ... }, ah, listing, listingDays, cost = { low, high, about } }
 --     price: the buyout, absent when it has only a bid; both for one unit. deposit: for all
 --     units that were posted. auction: its id, the first one of a row.
+--     auctions: the ids of all of a row in the order they came, those that could be read;
+--     absent in records of before it was. ah: the auctioneer's house when it was posted
+--     (`house` is his own). listing, listingDays: as in `craft`, at that moment. cost: what one
+--     of his crafted units of the item had cost him then, the cheapest and the dearest (about:
+--     an estimate is in it); absent without one, or when the cost of any is not known.
 --     units: of several units of an item that does not stack, as many as the game says were
 --     created (all that were posted while it does not count them), each an auction of its
 --     own; absent when the row stopped, or another row was posted, before that was known.
@@ -114,6 +125,37 @@
 --     Another limit, which needs no slow answer: when "created" for a unit of a row comes
 --     after the row was counted to its end, and something was posted in between, it is taken
 --     for the answer to that post.
+-- { kind = "unlisted", why, item, units, auction }
+--     something was put up, or an auction created, that no `list` record tells of. item, units,
+--     auction: where known. One lost auction can leave two of them. why =
+--       "answer"      no answer came for sure: time is when it was posted
+--       "unread"      a post that cannot be read
+--       "nopost"      created, and no post is known for it
+--       "which"       created, and more than one post waited
+--       "unreadable"  created, and its post cannot be read
+--     A post the game asked back or refused leaves none, but for one that cannot be read.
+-- What the game said of an auction that was there, as it said it. What follows from it is not
+-- worked out here, and nothing is brought together with a listing or a mail:
+-- { kind = "ended", via = "cancel" | "expire" | "notice", auction, item, name, fee, notice }
+--     cancel: it was cancelled; fee = copper on top of the deposit, and item, both only when he
+--     asked for it in this session at most 10 seconds before and the game told them.
+--     expire: it ran out. notice: the game's message, notice = its kind (1 removed, 4 sold,
+--     5 expired; no others are kept), name = its text as it came, item by that name as for a
+--     sale. auction is absent only in a notice without one.
+--     The same via and auction is recorded once. (So of a stack that sells in parts, or sells
+--     in part and then expires, only the first notice is.)
+-- { kind = "owned", asked, up = { [id] = left }, sold = { [id] = left }, unread,
+--   other = { { auction, item, units, bid, buyout, left, status }, ... } }
+--     the complete list of his auctions when the game showed it. up: all that are active, sold:
+--     all that are sold, whoever has a record of them; left = seconds as the list has them,
+--     false when it does not say. other: those among them no `list` record of this character
+--     names, with what the list says; also any with another status (as it came), which are in
+--     neither up nor sold, even when a record names them.
+--     asked: when the game was asked for it. Asked again before an answer: the first time, as
+--     the list may be the answer to that. Absent when no question is known for it.
+--     unread: rows that could not be read, absent for none; an auction that is not in the list
+--     may be one of them.
+--     Written when ids, status or unread differ from the last one of this character.
 --   (and time, char, house: History:Add; time is when it was taken.) daysLeft: of the mail,
 --   as the game gives it. Prices are copper and may be a fraction in `paid`.
 --   Nobody's name but the item's is in a record or a note.
@@ -122,11 +164,13 @@ local ADDON_NAME, LazyProf = ...
 local R = {}
 LazyProf.Recorder = R
 
-local MAX_NOTES = 40
+local MAX_NOTES = 80
 local SAME_RECORD = 600   -- seconds between two crafts, or two purchases, of one record
 local POST_WAITS = 30     -- seconds a post waits for its auction to be created
 local ANSWER_TIME = 4     -- seconds after which a post is taken for answered, when it is only
                           -- not known whether the answer that came was its own
+local CANCEL_WAITS = 10   -- seconds a cancel he asked for waits until the game says it is done
+local NOTICES = { [1] = true, [4] = true, [5] = true }   -- the kinds that are an auction's end
 local FLUSH_AFTER = 1.1   -- a little over the second HistoryCrafts waits for a result
 
 local notes = {}
@@ -142,6 +186,9 @@ local answered = nil      -- the last question or refusal without a post: { at, 
 local opened = {}         -- the purchase mails he took a part of, the last one last:
                           -- { { index, key, there, of }, ... } (see Opened)
 local latest = {}         -- [recipe id] = its record that may still grow, or false
+local asks = {}           -- [auction id] = { fee, item }: a cancel he asked for
+local ownedAsked = nil    -- when his list was asked for, while no answer came
+local index = nil         -- what this character's records hold (see Index)
 
 ---------------------------------------------------------------------------
 -- Notes
@@ -153,6 +200,12 @@ end
 
 function R:Notes()
     return notes
+end
+
+-- Notes what can come again and again, but not twice in a row.
+local function NoteOnce(text)
+    local last = notes[#notes]
+    if not (last and last:sub(-#text) == text) then R:Note(text) end
 end
 
 -- fn(...); an error becomes a note and the answer nil.
@@ -424,17 +477,18 @@ local function SamePurchase(bought, open)
     end
 end
 
+-- Whether both tables hold the same values.
+local function Equal(one, other)
+    for key, value in pairs(one) do if other[key] ~= value then return false end end
+    for key in pairs(other) do if one[key] == nil then return false end end
+    return true
+end
+
 -- Units of each item in the mail.
 local function There(mail)
     local there = {}
     for _, attached in pairs(mail.items) do there[attached.item] = (there[attached.item] or 0) + attached.n end
     return there
-end
-
-local function SameUnits(there, other)
-    for item, n in pairs(there) do if other[item] ~= n then return false end end
-    for item in pairs(other) do if not there[item] then return false end end
-    return true
 end
 
 -- The mail this take is out of, across all takes of it: every take reads it again, and it
@@ -449,7 +503,7 @@ local function Opened(take)
         local mail = opened[i]
         if not next(mail.there) then
             table.remove(opened, i)
-        elseif mail.key == take.mail.key and SameUnits(mail.there, there) then
+        elseif mail.key == take.mail.key and Equal(mail.there, there) then
             if mail.index == take.index then return mail end
             for item, paid in pairs(mail.of) do if paid == false then of[item] = false end end
         end
@@ -500,7 +554,7 @@ local function RecordSale(mail)
     local H = LazyProf.History
     local sold = { kind = "sold", name = mail.name, item = mail.name and H:Id(mail.name), units = mail.units,
                    price = mail.bid, cut = mail.cut, deposit = mail.deposit, received = mail.money,
-                   daysLeft = mail.daysLeft }
+                   daysLeft = mail.daysLeft, buyout = mail.buyout, delay = mail.delay, buyers = mail.buyers }
     local how
     if sold.item and sold.units then
         local left = LazyProf.HistoryCosts.Leave(H:Costs(), sold.item, sold.units)
@@ -541,6 +595,10 @@ local function RecordTake(take)
     for _, key in ipairs(VALUES) do
         if record[key] then text[#text + 1] = key .. " " .. record[key] end
     end
+    if mail.daysLeft then text[#text + 1] = "days left " .. mail.daysLeft end
+    if mail.buyout then text[#text + 1] = "buyout " .. mail.buyout end
+    if mail.delay then text[#text + 1] = "delay " .. mail.delay end
+    if record.buyers == false then text[#text + 1] = "several buyers" end
     if mail.invoice then text[#text + 1] = "count " .. tostring(mail.count) end
     text[#text + 1] = how
     R:Note(table.concat(text, ", "))
@@ -568,8 +626,7 @@ end
 
 -- Something was taken that is not for the history: noted, but not again and again.
 local function OnSkip(why)
-    local text, last = "mail not looked at: " .. why, notes[#notes]
-    if not (last and last:sub(-#text) == text) then R:Note(text) end
+    NoteOnce("mail not looked at: " .. why)
 end
 
 ---------------------------------------------------------------------------
@@ -590,7 +647,58 @@ local function SamePost(post, other)
         and post.bid == other.bid and post.duration == other.duration
 end
 
+-- What this character's records say of auctions, read from the save once a session and kept
+-- up from then on: { listed = { [auction id] = true } of the `list` records, ended = { [via and
+-- auction id] = true }, holds = what the last `owned` record holds (Holds) | nil }.
+local function Table(value) return type(value) == "table" and value or {} end
+
+-- { [auction id] = status, unread = n }: two lists that hold the same are the same list.
+local function Holds(owned)
+    local holds = { unread = Sound(owned.unread) and owned.unread or 0 }
+    for id in pairs(Table(owned.up)) do holds[id] = "active" end
+    for id in pairs(Table(owned.sold)) do holds[id] = "sold" end
+    for _, other in ipairs(Table(owned.other)) do
+        local id = Table(other).auction
+        if Sound(id) then holds[id] = other.status or "not known" end
+    end
+    return holds
+end
+
+local function Index()
+    if index then return index end
+    local found, char = { listed = {}, ended = {} }, LazyProf.CharStore:Guid()
+    for _, record in ipairs(LazyProf.History:Records()) do
+        if record.char ~= char then
+            -- (Another character's.)
+        elseif record.kind == "list" then
+            if Sound(record.auction) then found.listed[record.auction] = true end
+            for _, id in ipairs(Table(record.auctions)) do
+                if Sound(id) then found.listed[id] = true end
+            end
+        elseif record.kind == "ended" and record.auction then
+            found.ended[tostring(record.via) .. " " .. tostring(record.auction)] = true
+        elseif record.kind == "owned" then
+            found.holds = Holds(record)
+        end
+    end
+    index = found
+    return index
+end
+
+-- Keeps that a listing was lost. facts = { item, units, auction, time }, what is known.
+local function Unlisted(why, facts)
+    facts.kind, facts.why = "unlisted", why
+    Guard("keeping that a listing was lost", LazyProf.History.Add, LazyProf.History, facts)
+end
+
+-- What one of his crafted units of the item cost him, as the header says.
+local function CostOfNow(itemId)
+    local of = LazyProf.HistoryCosts.Of(LazyProf.History:Costs(), itemId)
+    if of and of.low and not of.lacks then return { low = of.low, high = of.high, about = of.about } end
+end
+
 -- waiting = { { post | nil when it cannot be read, posted = when,
+--               time = the same as server time, ah = the auctioneer's house then,
 --               at = when it was posted, surely answered or counted last,
 --               latest = when the last post was made whose answer may be the missing one,
 --               left = how many times "created" may still come for it, seen = how many times
@@ -610,13 +718,16 @@ local function Over(wait)
     return now > wait.at + POST_WAITS and now > wait.latest + ANSWER_TIME
 end
 
--- Gives up the posts nothing was heard of for too long.
-local function DropOld()
+-- Gives up the posts nothing was heard of for too long; all = true: every one that waits.
+local function DropOld(all)
     for i = #waiting, 1, -1 do
         local wait = waiting[i]
-        if Over(wait) then
+        if all or Over(wait) then
             table.remove(waiting, i)
-            if wait.post and not wait.record then
+            if not wait.post and wait.seen == 0 then
+                Unlisted("answer", { time = wait.time })
+            elseif wait.post and not wait.record then
+                Unlisted("answer", { item = wait.post.item, units = wait.post.units, time = wait.time })
                 R:Note("listing not recorded: " .. (wait.doubt and "its answer is not known for sure: " or "no answer came: ")
                     .. PostText(wait.post))
             end
@@ -654,8 +765,10 @@ function R:OnPost(post, why)
         end
         return self:Note("listing not recorded: " .. asked.what)
     end
+    if not post then Unlisted("unread", {}) end
     local now = GetTime()
-    local wait = { post = post, posted = now, at = now, latest = now, seen = 0,
+    local wait = { post = post, time = LazyProf.Client:Now(), ah = LazyProf.Client:AuctionHouseKey(true), posted = now,
+                   at = now, latest = now, seen = 0,
                    left = not post and math.huge or post.several and post.units or 1 }
     waiting[#waiting + 1] = wait
     if not post or post.several then
@@ -737,7 +850,10 @@ end
 function R:OnCreated(auctionId)
     DropOld()
     local what, wait = "auction " .. tostring(auctionId), waiting[1]
-    if not wait then return self:Note(what .. " not recorded: no post is known for it") end
+    if not wait then
+        Unlisted("nopost", { auction = auctionId })
+        return self:Note(what .. " not recorded: no post is known for it")
+    end
     local certain = Certain()
     -- Not sure: the last one goes. When the answer of the oldest never comes, that is right,
     -- and the oldest is over in its time; else its `latest` keeps the last one in mind.
@@ -750,20 +866,110 @@ function R:OnCreated(auctionId)
         wait.seen, wait.at = wait.seen + 1, GetTime()
     else
         Doubt(wait)
+        Unlisted("which", { auction = auctionId })
         return self:Note(what .. " not recorded: more than one post waited, it is not known which it is")
     end
-    if not wait.post then return self:Note(what .. " not recorded: its post cannot be read") end
+    if not wait.post then
+        Unlisted("unreadable", { auction = auctionId })
+        return self:Note(what .. " not recorded: its post cannot be read")
+    end
     if wait.record then
+        if auctionId then
+            wait.record.auctions = wait.record.auctions or {}
+            table.insert(wait.record.auctions, auctionId)
+            LazyProf.History:Touch()
+            Index().listed[auctionId] = true
+        end
         CountRow(wait)
         return self:Note(what .. " belongs to the listing before")
     end
     local writable, reason = LazyProf.History:Writable()
     if not writable then return self:Note(what .. " not recorded: " .. reason) end
-    local record = { kind = "list", auction = auctionId }
+    local record = { kind = "list", auction = auctionId, auctions = auctionId and { auctionId }, ah = wait.ah }
     for _, key in ipairs(POST_VALUES) do record[key] = wait.post[key] end
+    record.listing, record.listingDays = Guard("the auction price", Listing, record.item)
+    record.cost = Guard("what it had cost", CostOfNow, record.item)
     wait.record = LazyProf.History:Add(record)
     CountRow(wait)
+    if auctionId then Index().listed[auctionId] = true end
     self:Note(what .. " recorded: " .. PostText(record))
+end
+
+-- Keeps that an auction ended, once; what: it in words, with its values.
+local function Ended(record, what)
+    record.kind = "ended"
+    local writable, reason = LazyProf.History:Writable()
+    if not writable then return R:Note(what .. " not recorded: " .. reason) end
+    local key, ended = record.auction and record.via .. " " .. record.auction, Index().ended
+    if key and ended[key] then return R:Note(what .. " not recorded: it is already") end
+    LazyProf.History:Add(record)
+    if key then ended[key] = true end
+    R:Note(what .. " recorded")
+end
+
+-- ", <word> <value>" when there is one.
+local function With(word, value) return value ~= nil and ", " .. word .. " " .. tostring(value) or "" end
+
+function R:OnCancelAsked(auctionId, fee, itemId)
+    local ask = { fee = fee, item = itemId }
+    asks[auctionId] = ask
+    self:Note("cancel of auction " .. auctionId .. " asked for" .. With("fee", fee) .. With("item", itemId))
+    C_Timer.After(CANCEL_WAITS, function()
+        -- (Another one can have taken its place.)
+        if asks[auctionId] ~= ask then return end
+        asks[auctionId] = nil
+        R:Note("cancel of auction " .. auctionId .. ": no answer came")
+    end)
+end
+
+function R:OnCancelled(auctionId)
+    if not auctionId then return self:Note("cancelled: not recorded, its auction cannot be read") end
+    local ask = asks[auctionId] or {}
+    asks[auctionId] = nil
+    Ended({ via = "cancel", auction = auctionId, fee = ask.fee, item = ask.item },
+        "cancelled: auction " .. auctionId .. With("fee", ask.fee) .. With("item", ask.item))
+end
+
+function R:OnExpired(auctionId)
+    if not auctionId then return self:Note("expired: not recorded, its auction cannot be read") end
+    Ended({ via = "expire", auction = auctionId }, "expired: auction " .. auctionId)
+end
+
+function R:OnNotice(kind, text, auctionId)
+    local what = "notice " .. tostring(kind) .. ": " .. tostring(text) .. ", auction " .. tostring(auctionId)
+    if not (kind and NOTICES[kind]) then return self:Note(what .. " not recorded: not an auction's end") end
+    Ended({ via = "notice", notice = kind, auction = auctionId, name = text,
+            item = text and LazyProf.History:Id(text) }, what)
+end
+
+function R:OnOwnedAsked()
+    ownedAsked = ownedAsked or LazyProf.Client:Now()
+end
+
+function R:OnOwned(rows, unread)
+    local record = { kind = "owned", asked = ownedAsked, up = {}, sold = {}, other = {},
+                     unread = unread and unread > 0 and unread or nil }
+    ownedAsked = nil
+    local known, recorded = Index().listed, 0
+    for _, row in ipairs(rows) do
+        local id = row.auction
+        local list = row.status == "active" and record.up or row.status == "sold" and record.sold or nil
+        if list then list[id] = row.left or false end
+        if known[id] then recorded = recorded + 1 end
+        if not (list and known[id]) then
+            record.other[#record.other + 1] = { auction = id, item = row.item, units = row.units, bid = row.bid,
+                                                buyout = row.buyout, left = row.left, status = row.status }
+        end
+    end
+    local what = "own auctions: " .. #rows .. " rows, " .. recorded .. " of them recorded"
+        .. With("not read", record.unread) .. With("asked for at", record.asked and date("%H:%M:%S", record.asked))
+    local writable, reason = LazyProf.History:Writable()
+    if not writable then return NoteOnce(what .. ", not kept: " .. reason) end
+    local holds = Holds(record)
+    if Index().holds and Equal(holds, Index().holds) then return NoteOnce(what .. ", the same as before") end
+    LazyProf.History:Add(record)
+    Index().holds = holds
+    self:Note(what .. ", kept")
 end
 
 function R:OnPaid(paid)
@@ -832,12 +1038,14 @@ function R:Flush(all)
 end
 
 -- Starts one listener of the adapter; one that fails, or an event the client does not know,
--- is noted and leaves the others working.
+-- is noted and leaves the others working. Returns whether it listens to all it should (a client
+-- that listens to nothing answers no list).
 local function Listen(method, ...)
     local missing = Guard(method, LazyProf.Client[method], LazyProf.Client, ...)
     for _, event in ipairs(missing or {}) do
         R:Note("this client does not know " .. event .. ": nothing of it is recorded")
     end
+    return missing ~= nil and #missing == 0
 end
 
 function R:Start()
@@ -852,7 +1060,7 @@ function R:Start()
         onClosed = function() NoteDropped(takes:Close(), "the mailbox was closed before the inbox showed it") end,
         onSkip = OnSkip,
     })
-    Listen("StartAuctions", {
+    local auctions = Listen("StartAuctions", {
         onPost = function(post, why) Guard("a post", R.OnPost, R, post, why) end,
         onCreated = function(auctionId) Guard("keeping the listing", R.OnCreated, R, auctionId) end,
         onAsked = function() Guard("a question", R.OnAnswer, R, "the game asked back") end,
@@ -861,7 +1069,20 @@ function R:Start()
         onRowStopped = function() Guard("a row's end", R.OnRowStopped, R) end,
         onPaid = function(paid) Guard("a purchase", R.OnPaid, R, paid) end,
     })
+    local ends = Listen("StartAuctionEnds", {
+        onCancelAsked = function(...) Guard("a cancel", R.OnCancelAsked, R, ...) end,
+        onCancelled = function(auctionId) Guard("a cancelled auction", R.OnCancelled, R, auctionId) end,
+        onExpired = function(auctionId) Guard("an expired auction", R.OnExpired, R, auctionId) end,
+        onNotice = function(...) Guard("a notice", R.OnNotice, R, ...) end,
+        onOwnedAsked = function() Guard("the question for his auctions", R.OnOwnedAsked, R) end,
+        onOwned = function(rows, unread) Guard("his auctions", R.OnOwned, R, rows, unread) end,
+    })
+    if auctions and ends then Guard("since when all is recorded", LazyProf.History.MarkSince, LazyProf.History) end
     -- What waits for its result would be lost with the session: counted in the order, but
-    -- its materials still held and its items without a cost.
-    Listen("StartLogout", function() R:Flush(true) end)
+    -- its materials still held and its items without a cost. And no answer comes any more for a
+    -- post that waits.
+    Listen("StartLogout", function()
+        R:Flush(true)
+        Guard("the posts that wait", DropOld, true)
+    end)
 end

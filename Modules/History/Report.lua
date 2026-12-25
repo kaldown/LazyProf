@@ -21,7 +21,10 @@
 --       notes    Recorder:Notes()
 --       opts = { now = server time, house = auction house key | nil, nameOf,
 --                reason = why the history cannot be written | nil }
---     1. How many records, since when, and whose auction house's costs are meant.
+--     1. How many records, since when, and whose auction house's costs are meant. The most
+--        days a mail of a sale, an expired and a cancelled auction had left when it was taken,
+--        which shows how long such a mail lives; only once a record of today's kind is there,
+--        so the report of an older save is as it was.
 --     2. A line for each item he crafted or put up, by name; an item only bought has none.
 --        Records of another auction house make lines of their own, which name it. A record
 --        that has a name alone counts for the item of that name when there is just one.
@@ -31,6 +34,10 @@
 --        The line under it: the units still in the costs, as the tooltip tells of them.
 --     3. The last 40 records in words. 4. The notes of this session as they are.
 --   A value a damaged save has wrong counts as one that is absent.
+--
+--   Report.Money(copper), About(copper, about), Time(value), NoPrice(lacks, nameOf)
+--       the words for an amount, one that may be an estimate, a time that can be read (else
+--       nil) and why a cost is not known, for whatever else shows the history.
 local ADDON_NAME, LazyProf = ...
 
 local Report = {}
@@ -74,6 +81,8 @@ end
 local function NoPrice(lacks, nameOf)
     return "no price for " .. (Num(lacks) and Str(nameOf(lacks)) or "a reagent")
 end
+
+Report.Money, Report.About, Report.Time, Report.NoPrice = Money, About, Time, NoPrice
 
 -- "28g 40s to 29g 12s"; nil when the cost is not known.
 local function Cost(facts)
@@ -217,10 +226,14 @@ end
 ---------------------------------------------------------------------------
 -- A record in words
 ---------------------------------------------------------------------------
+local function NameOfRecord(record, nameOf)
+    local item = Num(record.item)
+    return Str(record.name) or item and (Str(nameOf(item)) or "item " .. item)
+end
+
 -- "2 x Blue Leggings", "Blue Leggings (units not known)"
 local function What(record, nameOf)
-    local item, units = Num(record.item), Num(record.units)
-    local name = Str(record.name) or item and (Str(nameOf(item)) or "item " .. item)
+    local units, name = Num(record.units), NameOfRecord(record, nameOf)
     if not name then
         local recipe = Num(record.recipe)
         return recipe and "recipe " .. recipe or "something without a name"
@@ -235,10 +248,12 @@ end
 
 local SELL_TO = { auction = ", to sell at auction", vendor = ", to sell to a vendor" }
 
+local function Table(value) return type(value) == "table" and value or {} end
+
 local function Materials(spent, nameOf)
-    spent = type(spent) == "table" and spent or {}
+    spent = Table(spent)
     local parts = {}
-    for _, part in ipairs(type(spent.parts) == "table" and spent.parts or {}) do
+    for _, part in ipairs(Table(spent.parts)) do
         if type(part) == "table" and Num(part.n) then
             local item, copper = Num(part.item), Num(part.copper)
             parts[#parts + 1] = part.n .. " x " .. (item and (Str(nameOf(item)) or "item " .. item) or "an unknown item")
@@ -274,12 +289,17 @@ function WORDS.buy(record, nameOf)
 end
 
 function WORDS.list(record, nameOf)
-    local parts, duration, auction = {}, Num(record.duration), Num(record.auction)
+    local parts, duration, auction, ids = {}, Num(record.duration), Num(record.auction), {}
+    for _, id in ipairs(Table(record.auctions)) do ids[#ids + 1] = Num(id) end
     Add(parts, " at ", record.price, " each")
     Add(parts, ", bid ", record.bid)
     if duration then parts[#parts + 1] = ", duration " .. duration .. " of 3" end
     Add(parts, ", deposit ", record.deposit)
-    if auction then parts[#parts + 1] = ", auction " .. auction end
+    if ids[2] then
+        parts[#parts + 1] = ", auctions " .. table.concat(ids, ", ")
+    elseif auction or ids[1] then
+        parts[#parts + 1] = ", auction " .. (auction or ids[1])
+    end
     return "listed " .. What(record, nameOf) .. table.concat(parts)
 end
 
@@ -291,6 +311,37 @@ function WORDS.sold(record, nameOf)
     Add(parts, ", received ", record.received)
     return "sold " .. What(record, nameOf) .. table.concat(parts)
         .. (cost and "; cost " .. About(cost, record.costAbout == true) or "; cost not known")
+end
+
+local ENDED = { cancel = "cancelled", expire = "expired" }
+local NOTICE = { "a removal", [4] = "a sale", [5] = "an expiry" }
+
+function WORDS.ended(record, nameOf)
+    local auction, name = Num(record.auction), NameOfRecord(record, nameOf)
+    local parts = { (ENDED[record.via] or "notice of " .. (NOTICE[record.notice] or "an unknown kind"))
+        .. ": auction " .. (auction or "not known") }
+    Add(parts, ", fee ", record.fee)
+    if name then parts[#parts + 1] = ", " .. name end
+    return table.concat(parts)
+end
+
+local WHY = { answer = "no sure answer came", unread = "the post could not be read", nopost = "no post is known for it",
+              which = "more than one post waited", unreadable = "its post could not be read" }
+
+function WORDS.unlisted(record, nameOf)
+    local auction, parts = Num(record.auction), {}
+    if auction then parts[1] = "auction " .. auction end
+    if Num(record.item) then parts[#parts + 1] = What(record, nameOf) end
+    return "listing not recorded (" .. (WHY[record.why] or "not known why") .. ")"
+        .. (parts[1] and ": " .. table.concat(parts, ", ") or "")
+end
+
+function WORDS.owned(record)
+    local up, sold, unread = 0, 0, Num(record.unread)
+    for _ in pairs(Table(record.up)) do up = up + 1 end
+    for _ in pairs(Table(record.sold)) do sold = sold + 1 end
+    return "own auctions seen: " .. up .. " up, " .. sold .. " sold, " .. #Table(record.other) .. " not recorded"
+        .. (unread and ", " .. unread .. " not read" or "") .. (Time(record.asked) and "" or ", not known when asked for")
 end
 
 local function Words(record, nameOf)
@@ -314,6 +365,29 @@ local function Head(records, opts)
         .. " (" .. Plural(math.max(0, math.floor((opts.now - oldest) / DAY)), "day") .. ")" or "")
 end
 
+-- Whether an older version could not have written the record.
+local NEW_KINDS = { ended = true, unlisted = true, owned = true }
+local function IsNew(record)
+    return NEW_KINDS[record.kind] or (record.id or record.auctions or record.ah or record.buyout or record.delay
+        or record.buyers) ~= nil
+end
+
+-- "largest days left seen: sold 29.5, ..."; nil when no record is of today's kind.
+local function DaysLeft(records)
+    local most, new = {}, false
+    for _, record in ipairs(records) do
+        local days = Num(record.daysLeft)
+        if days and days > (most[record.kind] or -1) then most[record.kind] = days end
+        new = new or IsNew(record)
+    end
+    if not new then return nil end
+    local parts = {}
+    for i, kind in ipairs({ "sold", "expired", "cancelled" }) do
+        parts[i] = kind .. " " .. (most[kind] and math.floor(most[kind] * 10000 + 0.5) / 10000 or "not seen")
+    end
+    return "largest days left seen: " .. table.concat(parts, ", ")
+end
+
 function Report.Sales(records, costs, notes, opts)
     local house = opts.house or nil
     opts = { now = opts.now, house = house, nameOf = opts.nameOf, reason = opts.reason }
@@ -321,6 +395,7 @@ function Report.Sales(records, costs, notes, opts)
     local function add(line) lines[#lines + 1] = line end
 
     if records[1] then
+        lines[#lines + 1] = DaysLeft(records)
         local items = {}
         for _, group in ipairs(Groups(records, opts)) do
             local line = ItemLine(group)
@@ -342,7 +417,8 @@ function Report.Sales(records, costs, notes, opts)
     end
 
     add("")
-    add("== What the game said this session (the last 40, oldest first) ==")
+    -- (The recorder keeps 80; older reports said 40, and so does one that has no more.)
+    add("== What the game said this session (the last " .. math.max(40, #notes) .. ", oldest first) ==")
     if not notes[1] then add("nothing yet") end
     for _, note in ipairs(notes) do add(note) end
     return lines
