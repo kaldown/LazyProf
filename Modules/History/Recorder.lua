@@ -28,7 +28,9 @@
 --      it becomes a record or part of one.
 -- Every step is guarded: what fails is noted and stops neither the count nor the rest.
 --
--- record = { kind = "craft", recipe = recipe id, crafts = n,
+-- record = { kind = "craft", id, recipe = recipe id, crafts = n,
+--                                         id: its own number (History:NextId); the lots of its
+--                                         items carry it. Absent in records of before it was,
 --            item, name, units            what they gave, all crafts together,
 --            time, last                   server time of the first and the last craft,
 --            order = true, sellTo = "vendor" | "auction", cost
@@ -38,9 +40,10 @@
 --            vendor                       what a vendor pays for one item (0: nothing),
 --            listing, listingDays         the auction price of one item before the cut, and
 --                                         how old it is,
---            spent = { copper, about, lacks, parts = { { item, n, copper }, ... } } }
+--            spent = { copper, about, lacks, parts = { { item, n, copper, from }, ... } } }
 --                                         what the reagents of all of them cost him, and each
---                                         reagent (copper, about, lacks: HistoryCosts)
+--                                         reagent (copper, about, lacks, and from = the crafts
+--                                         made ones came from: HistoryCosts)
 --   (and char, house: History:Add.) What is not known is an absent field.
 --   Crafts of one recipe with at most 10 minutes between them are one record, also over a
 --   reload; crafts an order counted are not put together with others. cost, vendor and
@@ -57,7 +60,8 @@
 --
 -- Mail of the auction house, one record for each thing really taken out of it (what was
 -- only asked for waits: HistoryTakes). In doubt there is no record.
--- { kind = "sold", name, item, units, price, cut, deposit, received, cost, costAbout, daysLeft }
+-- { kind = "sold", name, item, units, price, cut, deposit, received, cost, costAbout, from,
+--   daysLeft }
 --     the money of a sale. price: of all units, before the cut. received: what the mail
 --     held (price - cut + deposit). An invoice without a count is of one unit. Without an
 --     invoice price, cut and deposit are absent, and units too when the subject does not
@@ -66,6 +70,8 @@
 --     With item and units they leave the costs, the oldest first (HistoryCosts.Leave).
 --     cost: what ALL the units had cost him, costAbout (true | false) whether an estimate
 --     is in it; both absent when that is not known for every one of them.
+--     from = { { craft = id of a craft record, n = units }, ... }: the crafts they came from, as
+--     far as that is known, so it can name fewer units than were sold; absent without any.
 -- { kind = "buy", item, name, units, paid, max, last, daysLeft }
 --     units of one attachment. paid: their share of the price of the mail; they go into
 --     the costs with it. When the invoice does not say price and units, or says fewer units
@@ -227,8 +233,8 @@ local function Listing(itemId)
 end
 
 -- Moves the craft through the costs: its reagents out, its items in.
--- made: what OnCast put into the log.
-local function Spend(made, units)
+-- made: what OnCast put into the log; id: of the record the craft is kept in.
+local function Spend(made, units, id)
     local C, costs = LazyProf.HistoryCosts, LazyProf.History:Costs()
     local recipe, uses, parts = made.recipe, {}, {}
     for _, reagent in ipairs(made.current and recipe.reagents or {}) do
@@ -236,7 +242,7 @@ local function Spend(made, units)
         if type(n) == "number" and n >= 1 then
             local use = C.Use(costs, itemId, n, Guard("the price of item " .. itemId, PriceOfNow, itemId))
             uses[#uses + 1] = use
-            parts[#parts + 1] = { item = itemId, n = n, copper = use.copper }
+            parts[#parts + 1] = { item = itemId, n = n, copper = use.copper, from = use.from }
         end
     end
     local total
@@ -244,7 +250,7 @@ local function Spend(made, units)
         total = { about = false, lacks = true }
     else
         local keeps = made.output and not recipe.odd
-        total = C.Craft(costs, made.output, keeps and units or nil, uses, made.time)
+        total = C.Craft(costs, made.output, keeps and units or nil, uses, made.time, id)
     end
     return { copper = total.copper, about = total.about, lacks = total.lacks, parts = parts }
 end
@@ -256,6 +262,15 @@ end
 local function Sound(value) return type(value) == "number" and value >= 0 and value < math.huge end
 local function SoundOrNil(value) return value == nil or Sound(value) end
 
+local function SoundFrom(from)
+    if from == nil then return true end
+    if type(from) ~= "table" then return false end
+    for _, craft in ipairs(from) do
+        if not (type(craft) == "table" and Sound(craft.craft) and Sound(craft.n)) then return false end
+    end
+    return true
+end
+
 local function CanGrow(record)
     local spent = record.spent
     if not (Sound(record.crafts) and Sound(record.last) and SoundOrNil(record.units)
@@ -264,7 +279,9 @@ local function CanGrow(record)
         return false
     end
     for _, part in ipairs(spent.parts) do
-        if not (type(part) == "table" and Sound(part.n) and SoundOrNil(part.copper)) then return false end
+        if not (type(part) == "table" and Sound(part.n) and SoundOrNil(part.copper) and SoundFrom(part.from)) then
+            return false
+        end
     end
     return true
 end
@@ -293,6 +310,19 @@ end
 -- a + b, not known when one of them is not.
 local function Plus(a, b) return a and b and a + b or nil end
 
+-- The crafts of both lists, each once with all its units; either can be nil.
+local function AddFrom(all, from)
+    if not all then return from end
+    for _, craft in ipairs(from or {}) do
+        local same
+        for _, other in ipairs(all) do
+            if other.craft == craft.craft then same = other end
+        end
+        if same then same.n = same.n + craft.n else all[#all + 1] = craft end
+    end
+    return all
+end
+
 local function AddSpent(all, spent)
     all.copper = Plus(all.copper, spent.copper)
     all.lacks = all.lacks or spent.lacks
@@ -304,6 +334,7 @@ local function AddSpent(all, spent)
         end
         if same then
             same.n, same.copper = same.n + part.n, Plus(same.copper, part.copper)
+            same.from = AddFrom(same.from, part.from)
         else
             all.parts[#all.parts + 1] = part
         end
@@ -316,13 +347,17 @@ local function Record(craft)
     if not writable then return R:Note("craft " .. made.id .. " not recorded: " .. reason) end
 
     local item, pick = made.output, made.pick
-    local spent = Spend(made, units)
+    -- (The id first: the lot the costs get carries it.)
     local record = Running(made)
+    local id = record and Sound(record.id) and record.id or H:NextId()
+    local spent = Spend(made, units, id)
     if record then
+        record.id = id
         record.crafts, record.units, record.last = record.crafts + 1, Plus(record.units, units), made.time
         AddSpent(record.spent, spent)
+        H:Touch()
     else
-        record = { kind = "craft", recipe = made.id, crafts = 1, item = item, units = units,
+        record = { kind = "craft", id = id, recipe = made.id, crafts = 1, item = item, units = units,
                    time = made.time, last = made.time, spent = spent }
         if pick then
             record.order, record.sellTo = true, pick.mode
@@ -334,7 +369,10 @@ local function Record(craft)
         end
         latest[made.id] = H:Add(record)
     end
-    if item and not record.name then record.name = Guard("the item's name", ItemName, item) end
+    if item and not record.name then
+        record.name = Guard("the item's name", ItemName, item)
+        if record.name then H:Touch() end
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -450,6 +488,7 @@ local function RecordBuy(mail, attached, from)
         local record = SamePurchase(bought, open)
         if record then
             record.units, record.paid, record.last = record.units + bought.units, record.paid + bought.paid, now
+            H:Touch()
             return bought, (how and how .. ", " or "") .. "put to the purchase before"
         end
     end
@@ -465,6 +504,7 @@ local function RecordSale(mail)
     local how
     if sold.item and sold.units then
         local left = LazyProf.HistoryCosts.Leave(H:Costs(), sold.item, sold.units)
+        sold.from = left.from
         if left.n < sold.units then
             how = "cost known for " .. left.n .. " of " .. sold.units
         elseif left.copper then
@@ -622,7 +662,10 @@ function R:OnPost(post, why)
         -- While a row goes on it is not known whose the next counts are.
         for _, other in ipairs(waiting) do
             if other == row and (row.count or 0) < row.post.units then
-                if row.record then row.record.units = nil end
+                if row.record then
+                    row.record.units = nil
+                    LazyProf.History:Touch()
+                end
                 row, wait.doubt = nil, true
                 return
             end
@@ -659,7 +702,9 @@ end
 
 -- As many units as were created, as far as the game counts them.
 local function CountRow(wait)
-    if wait.count and wait.record then wait.record.units = math.max(wait.count, wait.seen) end
+    if not (wait.count and wait.record) then return end
+    wait.record.units = math.max(wait.count, wait.seen)
+    LazyProf.History:Touch()
 end
 
 function R:OnRow(count, total)
@@ -674,7 +719,10 @@ function R:OnRowStopped()
     row = nil
     if not wait then return end
     if wait.record then
-        if not wait.count then wait.record.units = nil end
+        if not wait.count then
+            wait.record.units = nil
+            LazyProf.History:Touch()
+        end
         CountRow(wait)
     end
     wait.done = GetTime()

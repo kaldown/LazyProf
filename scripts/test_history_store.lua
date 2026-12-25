@@ -178,6 +178,82 @@ T.section("a save of a newer version", function()
 end)
 
 ---------------------------------------------------------------------------
+T.section("the number of a craft", function()
+    local saved = Open(nil)
+    T.check("1, then 2", H:NextId() == 1 and H:NextId() == 2)
+    Open(saved)
+    T.eq("goes on after a reload", H:NextId(), 3)
+    T.eq("the last one is saved", saved.serial, 3)
+
+    local function Damaged(serial)
+        return { version = 1, serial = serial, costs = {}, records = { { kind = "craft", id = 4 }, { kind = "craft", id = 9 },
+            { kind = "craft" }, { kind = "craft", id = "x" }, { kind = "craft", id = 1 / 0 }, { kind = "list", id = 50 }, "text" } }
+    end
+    Open(Damaged("x"))
+    T.check("a damaged one: above every craft there is", H:NextId() == 10 and H:NextId() == 11)
+    for _, bad in ipairs({ 0 / 0, 1 / 0, -3, 1.5 }) do
+        Open(Damaged(bad))
+        T.eq("also " .. tostring(bad), H:NextId(), 10)
+    end
+    Open(Damaged(nil))
+    T.eq("none yet: too", H:NextId(), 10)
+
+    local newer = { version = 2, serial = 5 }
+    Open(newer)
+    T.check("a newer save gives none and is untouched", H:NextId() == nil and newer.serial == 5)
+end)
+
+T.section("whether something changed", function()
+    local saved = Open(nil)
+    local before = H:Stamp()
+    H:Records() H:Costs() H:Id("x") H:NextId() H:Add("no record")
+    T.eq("reading changes nothing", H:Stamp(), before)
+    H:Add({ kind = "buy" })
+    local added = H:Stamp()
+    T.check("a record does", type(added) == "number" and added ~= before)
+    H:Touch()
+    T.check("so does a record changed in place", H:Stamp() ~= added and H:Stamp() ~= before)
+    T.eq("it is not saved", Dump(saved), Dump({ version = 1, serial = 1, records = saved.records, costs = saved.costs }))
+end)
+
+T.section("since when all is recorded", function()
+    local saved = Open(nil)
+    T.check("not yet", H:Since(guid) == nil and saved.since == nil)
+    now = 2000
+    H:MarkSince()
+    now = 3000
+    H:MarkSince()
+    T.eq("written once", H:Since(guid), 2000)
+    Open(saved)
+    T.eq("read after a reload", H:Since(guid), 2000)
+    T.check("another character has none", H:Since("Player-1-0000BBBB") == nil and H:Since(nil) == nil)
+    local mine = guid
+    guid = "Player-1-0000BBBB"
+    H:MarkSince()
+    T.check("but his own", H:Since(guid) == 3000 and H:Since(mine) == 2000)
+    guid = nil
+    H:MarkSince()
+    guid = mine
+
+    for name, since in pairs({ ["the field"] = 5, ["the moment"] = { [guid] = "x" } }) do
+        Open({ version = 1, since = since })
+        T.eq(name .. " damaged: none", H:Since(guid), nil)
+        H:MarkSince()
+        T.eq(name .. " damaged: written anew", H:Since(guid), 3000)
+    end
+    local newer = { version = 2, since = { [guid] = 7 } }
+    Open(newer)
+    H:MarkSince()
+    T.check("a newer save: unread, untouched", H:Since(guid) == nil and newer.since[guid] == 7)
+
+    local record = { kind = "craft", id = 12 }
+    saved = Open({ version = 1, serial = 12, since = { [guid] = 7 }, records = { record }, costs = {} })
+    T.check("a save with both opens as it is", H:Writable() and saved.version == 1 and saved.serial == 12
+        and H:Since(guid) == 7 and H:Records()[1] == record)
+    now = 1000
+end)
+
+---------------------------------------------------------------------------
 T.section("which item a name means", function()
     Open(nil)
     LazyProf.db.global.profitBooks = {

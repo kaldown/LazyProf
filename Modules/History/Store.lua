@@ -13,6 +13,8 @@
 --                                            left: units not taken yet, once some are. Made
 --                                            at the first purchase; at most 50 a character,
 --                                            none older than 31 days (a mail lives 30)
+--       serial = the last id given to a craft record | nil,
+--       since = { [char] = the moment from which on all of his trade is recorded } | nil
 --   record = { kind = "craft" | "buy" | "list" | "sold" | "expired" | "cancelled",
 --              time = server time, char = GUID, house = auction house key | nil,
 --              item = itemId | nil, name = the item's name | nil, units, ... }
@@ -30,6 +32,14 @@
 --                       change it later, in place); time, char and house are filled in
 --                       where the caller left them out. nil: not writable, or no
 --                       table with a `kind`
+--   H:Touch()           to be called after changing a saved record in place
+--   H:Stamp()           a number that is another one after every Add and Touch, to know
+--                       whether the records changed. Of this session, not saved
+--   H:NextId()          the next id for a craft record, counted up in the save; nil when not
+--                       writable. Without a readable count: above the highest id of the
+--                       `craft` records
+--   H:MarkSince()       writes the moment of now as this character's `since`, once
+--   H:Since(guid)       that moment, or nil
 --   H:Records()         the readable records, the oldest first; others stay in the save
 --   H:Costs(house)      the cost state of that house, or of the player's own when nil;
 --                       a table nobody saves while not writable or without a house
@@ -64,6 +74,7 @@ local NAMES_ITS_ITEM = { craft = true, list = true }
 
 local saved = nil                               -- the save while it can be written
 local reason = "The history is not loaded yet."  -- why it cannot be
+local stamp = 0                                 -- how often the records changed this session
 
 -- Moves the records together where an index is missing, in the order of the indexes.
 local function CloseHoles(records)
@@ -126,8 +137,12 @@ function H:Add(record)
     local records = saved.records
     records[#records + 1] = record
     while #records > MAX_RECORDS do table.remove(records, 1) end
+    self:Touch()
     return record
 end
+
+function H:Touch() stamp = stamp + 1 end
+function H:Stamp() return stamp end
 
 function H:Records()
     local list = {}
@@ -135,6 +150,35 @@ function H:Records()
         if Readable(record) then list[#list + 1] = record end
     end
     return list
+end
+
+local function Count(value)
+    return type(value) == "number" and value >= 0 and value < math.huge and value == math.floor(value)
+end
+
+function H:NextId()
+    if not saved then return nil end
+    if not Count(saved.serial) then
+        saved.serial = 0
+        for _, record in ipairs(self:Records()) do
+            if record.kind == "craft" and Count(record.id) then saved.serial = math.max(saved.serial, record.id) end
+        end
+    end
+    saved.serial = saved.serial + 1
+    return saved.serial
+end
+
+function H:Since(guid)
+    local since = saved and saved.since
+    local moment = guid and type(since) == "table" and since[guid]
+    return type(moment) == "number" and moment or nil
+end
+
+function H:MarkSince()
+    local guid = saved and LazyProf.CharStore:Guid()
+    if not guid or self:Since(guid) then return end
+    if type(saved.since) ~= "table" then saved.since = {} end
+    saved.since[guid] = LazyProf.Client:Now()
 end
 
 function H:Costs(house)

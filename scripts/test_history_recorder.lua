@@ -624,6 +624,132 @@ T.section("sold", function()
         and record.name == "Wild Leather Leggings" and env.C.Of(env.H:Costs(), LEGGINGS).n == 1)
 end)
 
+T.section("a craft's number", function()
+    -- "craft x units, ..." of a `from`; nil without one.
+    local function From(from)
+        if not from then return nil end
+        local out = {}
+        for i, part in ipairs(from) do out[i] = part.craft .. "x" .. part.n end
+        return table.concat(out, ", ")
+    end
+    local env = Setup()
+    local record = env.craft(LEGGINGS_ID, LEGGINGS)
+    T.eq("a craft has one", record.id, 1)
+    env.craft(LEGGINGS_ID, LEGGINGS)
+    env.craft(LEGGINGS_ID, LEGGINGS)
+    local lots = env.H:Costs()[LEGGINGS].lots
+    T.check("three in ten minutes: one record, one number, one lot", #env.H:Records() == 1 and record.crafts == 3
+        and record.id == 1 and #lots == 1 and lots[1].n == 3 and lots[1].craft == 1)
+    T.eq("no number is used up by it", _G.LazyProfHistory.serial, 1)
+
+    env = Setup()
+    env.craft(LEGGINGS_ID, LEGGINGS)
+    env.advance(660)
+    T.eq("eleven minutes later: the next number", env.craft(LEGGINGS_ID, LEGGINGS).id, 2)
+    record = env.empty(SoldMail(2))
+    T.check("two sold of two sessions: both named, the cost too", From(record.from) == "1x1, 2x1"
+        and record.cost == 2 * (5600 + 56 + 1980), From(record.from))
+    env.advance(660)
+    env.craft(LEGGINGS_ID, LEGGINGS)
+    record = env.empty(SoldMail(3))
+    T.check("covered in part: those that are, and no cost", From(record.from) == "3x1" and record.units == 3
+        and record.cost == nil, From(record.from))
+    T.eq("none covered: none named", env.empty(SoldMail()).from, nil)
+
+    -- A hide he made goes into the leggings.
+    env = Setup()
+    env.craft(HIDE_ID, HIDE)
+    env.craft(HIDE_ID, HIDE)
+    env.advance(400)
+    record = env.craft(LEGGINGS_ID, LEGGINGS)
+    local parts = record.spent.parts
+    T.check("a made material says its craft", record.id == 2 and parts[3].item == HIDE and From(parts[3].from) == "1x2",
+        From(parts[3].from))
+    T.eq("a bought one does not", parts[1].from, nil)
+    env.craft(LEGGINGS_ID, LEGGINGS)
+    T.check("still there after a craft of bought ones", record.crafts == 2 and parts[3].n == 4 and From(parts[3].from) == "1x2")
+    env.advance(300)
+    env.craft(HIDE_ID, HIDE)
+    env.craft(HIDE_ID, HIDE)
+    env.craft(LEGGINGS_ID, LEGGINGS)
+    T.check("hides of a later session are added", record.crafts == 3 and From(parts[3].from) == "1x2, 3x2", From(parts[3].from))
+    env.craft(HIDE_ID, HIDE)
+    env.craft(LEGGINGS_ID, LEGGINGS)
+    T.check("one more of the same: its units go up", record.crafts == 4 and From(parts[3].from) == "1x2, 3x3", From(parts[3].from))
+
+    -- Bought first, made later.
+    env = Setup()
+    record = env.craft(LEGGINGS_ID, LEGGINGS)
+    env.craft(HIDE_ID, HIDE)
+    env.craft(LEGGINGS_ID, LEGGINGS)
+    T.check("made ones after bought ones: named", record.crafts == 2 and From(record.spent.parts[3].from) == "2x1",
+        From(record.spent.parts[3].from))
+
+    -- A record from before crafts had numbers, which still goes on after the reload.
+    env = Setup()
+    env.craft(LEGGINGS_ID, LEGGINGS)
+    local save, clock = _G.LazyProfHistory, env.clock
+    save.serial, save.records[1].id, save.costs["eu-pvp Horde"][LEGGINGS].lots[1].craft = nil, nil, nil
+    env = Setup()
+    env.clock = clock
+    _G.LazyProfHistory = save
+    env.H:Open()
+    record = env.craft(LEGGINGS_ID, LEGGINGS)
+    T.check("one without a number gets it when it goes on", #save.records == 1 and record.crafts == 2 and record.id == 1)
+    T.eq("its old unit stays without", From(env.empty(SoldMail(2)).from), "1x1")
+
+    for name, from in pairs({ text = "x", ["no units"] = { { craft = 1 } }, ["no craft"] = { { n = 1 } }, ["no part"] = { 5 } }) do
+        env = Setup()
+        env.craft(LEGGINGS_ID, LEGGINGS)
+        save, clock = _G.LazyProfHistory, env.clock
+        save.records[1].spent.parts[3].from = from
+        env = Setup()
+        env.clock = clock
+        _G.LazyProfHistory = save
+        env.H:Open()
+        env.craft(HIDE_ID, HIDE)
+        record = env.craft(LEGGINGS_ID, LEGGINGS)
+        T.check("damaged, " .. name .. ": a record of its own", #save.records == 3 and record.crafts == 1
+            and not env.noted("failed"), env.notes())
+    end
+end)
+
+T.section("a record changed in place is told", function()
+    local env = Setup()
+    local last
+    local function Moved()
+        local before = last
+        last = env.H:Stamp()
+        return last ~= before
+    end
+    env.craft(LEGGINGS_ID, LEGGINGS)
+    Moved()
+    env.craft(LEGGINGS_ID, LEGGINGS)
+    T.check("a craft put to the one before", #env.H:Records() == 1 and Moved())
+    env.empty(WonMail(LEATHER, "Thick Leather", { 20 }, 6000, 20))
+    Moved()
+    env.empty(WonMail(LEATHER, "Thick Leather", { 20 }, 6000, 20))
+    T.check("a purchase put to the one before", #env.H:Records() == 2 and Moved())
+
+    local post = { item = LEGGINGS, name = "Wild Leather Leggings", units = 3, price = 14450, duration = 2, several = true }
+    env.house.onPost(post)
+    env.house.onCreated(1)
+    Moved()
+    env.house.onRow(2, 3)
+    T.check("the units of a row counted", env.H:Records()[3].units == 2 and Moved())
+    env.house.onPost(post)
+    T.check("a row another one cut short", env.H:Records()[3].units == nil and Moved())
+
+    env = Setup()
+    env.house.onPost(post)
+    env.house.onCreated(1)
+    Moved()
+    env.house.onRowStopped()
+    T.check("a row that stopped", env.H:Records()[1].units == nil and Moved())
+    env.house.onAsked()
+    T.check("nothing changed: nothing told", not Moved())
+end)
+
 T.section("bought", function()
     local env = Setup()
     env.order(50)

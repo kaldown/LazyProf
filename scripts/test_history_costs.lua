@@ -27,6 +27,14 @@ local function Lots(s, item)
     return table.concat(out, "; ")
 end
 
+-- "craft x units, ..." of what an answer says the units came from; nil when it says nothing.
+local function From(answer)
+    if not answer.from then return nil end
+    local out = {}
+    for i, part in ipairs(answer.from) do out[i] = part.craft .. "x" .. part.n end
+    return table.concat(out, ", ")
+end
+
 ---------------------------------------------------------------------------
 T.section("what was bought", function()
     local s = {}
@@ -180,6 +188,56 @@ T.section("when it was crafted", function()
         s = { [HIDE] = { bought = { n = 0, copper = 0 }, lots = { { n = 1, each = 5, about = false, at = bad } } } }
         T.check("a damaged time: the lot stays, without it", C.Of(s, HIDE).low == 5 and C.Of(s, HIDE).last == nil)
     end
+end)
+
+T.section("lots carry their craft", function()
+    local s = {}
+    C.Craft(s, HIDE, 2, { Paid(200) }, 1000, 7)
+    C.Craft(s, HIDE, 2, { Paid(200) }, 2000, 8)
+    T.check("two crafts at one cost: two lots", Lots(s, HIDE) == "2x100; 2x100" and s[HIDE].lots[1].craft == 7
+        and s[HIDE].lots[2].craft == 8, Lots(s, HIDE))
+    local sale = C.Leave(s, HIDE, 3)
+    T.eq("a sale names both, the oldest first", From(sale), "7x2, 8x1")
+    T.check("and has its cost as before", sale.copper == 300 and sale.n == 3)
+    T.eq("a use names what it took", From(C.Use(s, HIDE, 1, {})), "8x1")
+    T.eq("nothing is left", next(s), nil)
+
+    C.Craft(s, HIDE, 2, { Paid(200) }, 1000, 7)
+    C.Craft(s, HIDE, 2, { Paid(200) }, 2000, 7)
+    T.eq("the same craft at the same cost: one lot", Lots(s, HIDE), "4x100")
+    C.Craft(s, HIDE, 1, { Paid(150) }, 3000, 7)
+    C.Craft(s, HIDE, 1, { Paid(100) }, 4000, 8)
+    C.Craft(s, HIDE, 1, { Paid(150) }, 5000, 7)
+    T.eq("a craft is named once, however many lots it left", From(C.Leave(s, HIDE, 7)), "7x6, 8x1")
+
+    -- A lot saved before crafts had numbers.
+    s = { [HIDE] = { bought = { n = 0, copper = 0 }, lots = { { n = 2, each = 100, about = false, at = 500 } } } }
+    C.Craft(s, HIDE, 1, { Paid(100) }, 1000, 9)
+    T.eq("an old lot and a new craft at its cost: two lots", Lots(s, HIDE), "2x100; 1x100")
+    sale = C.Leave(s, HIDE, 2)
+    T.check("the old one has a cost and says no craft", sale.copper == 200 and sale.from == nil)
+    T.eq("the new one does", From(C.Leave(s, HIDE, 1)), "9x1")
+
+    C.Craft(s, HIDE, 1, { Paid(100) }, 1000, 9)
+    C.Buy(s, HIDE, 3, 600)
+    sale = C.Leave(s, HIDE, 3)
+    T.check("bought units are of no craft", From(sale) == "9x1" and sale.n == 3 and sale.copper == 500, From(sale))
+    T.eq("bought ones alone: nothing said", C.Use(s, HIDE, 1, {}).from, nil)
+    C.Craft(s, HIDE, 1, { Paid(100) }, 1000, 9)
+    T.eq("nor are units nothing is known of", From(C.Use(s, HIDE, 5, { price = 7 })), "9x1")
+    T.eq("a sale of nothing says nothing", C.Leave(s, HIDE, 1).from, nil)
+
+    C.Craft(s, HIDE, 1, {}, 1000, 4)
+    sale = C.Leave(s, HIDE, 1)
+    T.check("a cost not known: its craft is", sale.lacks == true and From(sale) == "4x1")
+    for _, bad in ipairs({ "x", -1, 1 / 0, {} }) do
+        s = { [HIDE] = { bought = { n = 0, copper = 0 }, lots = { { n = 1, each = 5, about = false, craft = bad } } } }
+        sale = C.Leave(s, HIDE, 1)
+        T.check("a damaged number: the lot counts, without it", sale.copper == 5 and sale.from == nil)
+    end
+
+    for i = 1, 205 do C.Craft(s, HIDE, 1, { Paid(i) }, i, i) end
+    T.check("205 crafts: 200 lots, the oldest gone", #s[HIDE].lots == 200 and s[HIDE].lots[1].craft == 6)
 end)
 
 T.section("at most 200 lots", function()
