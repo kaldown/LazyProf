@@ -206,6 +206,11 @@ T.section("counts and facts", function()
     T.eq("a sale that is of none of them", Listed(up[1], up[2], Sold(1, T0 + DAY, 38000, 27000)), "Listed 2 times, as far as recorded")
     T.eq("one of them", Listed(up[1], Sold(1, T0 + DAY, 38000, 27000)), "Listed once, as far as recorded")
     T.eq("a post that could not be recorded", Listed(up[1], Rec("unlisted", 1, T0 + 9, { why = "answer", units = 1 })), "Listed once, as far as recorded")
+    T.eq("one of a character without another record of it", Listed(up[1], Rec("unlisted", 1, T0 + 9, { char = "Player-2" })), "Listed once, as far as recorded")
+    T.eq("its number is in a record that names the item", Listed(up[1], Rec("unlisted", nil, T0 + 9, { auction = 99, char = "Player-2" }),
+        Rec("ended", 1, T0 + 99, { via = "notice", notice = 4, auction = 99, char = "Player-2" })), "Listed once, as far as recorded")
+    T.eq("its number is one that is listed", Listed(up[1], Rec("unlisted", nil, T0 + 3 * DAY - HOUR, { auction = 71 })), "Listed once")
+    T.eq("one that names no item says nothing of this one", Listed(up[1], Rec("unlisted", nil, T0 + 9, { why = "unread" })), "Listed once")
     T.eq("all sold ones are there", Listed(List(1, T0 + 9, 73, 38000), Notice(1, T0 + HOUR, 4, 73), Sold(1, T0 + 2 * HOUR, 38000, 27000)), "Listed once")
     T.eq("an item that is not there", HV.Panel(Build(records), 77, Ui()), nil)
 
@@ -237,6 +242,9 @@ T.section("about, from each cause", function()
     fact = Earned(Sold(1, T0 + 1, 40000, 27000), List(1, T0 + 2, 6, 50000, { deposit = false }), Notice(1, T0 + DAY, 5, 6), Mail("expired", 1, T0 + DAY + 9))
     T.check("another reason when only the deposit is not", Lines(fact.tooltip):find("Which listing", 1, true) == nil
         and Lines(fact.tooltip):find("The deposit of a listing that came back was not recorded.", 1, true) ~= nil, Lines(fact.tooltip))
+    fact = Earned(Sold(1, T0 + 2 * HOUR, 40000, 27000, { units = 4, deposit = false }), List(1, T0 + 2, 6, 10000, { units = 10 }),
+        Notice(1, T0 + HOUR, 4, 6), Notice(1, T0 + DAY, 5, 6), Rec("expired", 1, T0 + DAY + 9, { units = 6, daysLeft = 30 }))
+    T.eq("a stack of which a part sold", Lines(fact.tooltip):match("How much[^/]*%."), "How much of its deposit a stack that came back had left is not known.")
     T.check("came back, deposit not known", Fact(panel, "Came back").text == "1 expired" and Fact(panel, "Came back").sub == "deposits lost not known; listed at: not known")
     -- A hole: an auction came back that no record tells of being put up.
     fact = Earned(List(1, T0, 5, 40000), Rec("unlisted", 1, T0 + 5, { why = "answer", units = 1 }), Mail("expired", 1, T0 + 2 * DAY),
@@ -289,6 +297,9 @@ T.section("the listings", function()
     T.eq("the ledger is as it was", #ledger.items[1].listings, before)
 
     panel = Panel({ Craft(1, T0, 5, 20000), List(1, At(1), 31, 40000), Notice(1, At(1, 5), 5, 31), Mail("expired", 1, At(1, 6)) }, 1, nil, nil, now)
+    local tight = L.Build({ Craft(1, T0, 5, 20000), List(1, At(1), 31, 40000), Notice(1, At(1, 23), 5, 31) },
+        { house = HOUSE, now = now, since = { [KAL] = T0 - DAY }, slack = 7200 })
+    T.check("how much earlier counts is the caller's", Texts(HV.Panel(tight, 1, Ui()).rows)[1]:find("expired after 24 h", 1, true) ~= nil)
     T.eq("back before its time", Texts(panel.rows)[1], "26 Nov 10:00 | 1 | 4g | expired after about 5 h")
     local nameless = { List(1, At(1), nil, 40000), Mail("expired", 1, At(2, 6)), Sold(1, At(2, 7), 30000, 20000), Sold(1, At(2, 8), 31000, 20000) }
     for _, record in ipairs(nameless) do record.char = nil end
@@ -333,6 +344,36 @@ T.section("which mail is whose", function()
     T.check("one that is not over by its age either", not hover:find("Earned %d"), hover)
     hover = Two({ price = 40000 }, { price = 90000 }, late)
     T.check("one it cannot be of: exact", hover:find("Earned 1g 80s", 1, true) ~= nil, hover)
+
+    -- Two that sold alike, and a third auction that is still there: what is recorded of it decides.
+    local function Third(third, sale, at)
+        local panel, ledger = Panel({ Craft(1, T0, 90, 20000), List(1, T0 + 1, 21, 40000), List(1, T0 + 2, 22, 40000),
+            List(1, at or T0 + 3, 23, third.price, third), Notice(1, T0 + HOUR, 4, 21), Notice(1, T0 + HOUR + 60, 4, 22),
+            Sold(1, T0 + 2 * HOUR, 40000, 20000, sale), Sold(1, T0 + 4 * HOUR, 40000, 20000, sale) }, 1, nil, nil, T0 + 5 * HOUR)
+        local either, text = 0, {}
+        for _, e in ipairs(ledger.items[1].ends) do either = either + (e.either and e.listing and 1 or 0) end
+        for i, row in ipairs(panel.rows) do
+            local line = Lines(row.tooltip)
+            if line:find("arned") then text[#text + 1] = line end
+        end
+        text = table.concat(text, " / ")
+        return either > 0 and text:find("Earned 1g 80s", 1, true) ~= nil, either .. " either: " .. text
+    end
+    T.check("another buyout, no bid", Third({ price = 90000 }))
+    T.check("a bid above the mail's price", Third({ price = 90000, bid = 50000 }))
+    T.check("a bid alone, above it", Third({ bid = 50000 }))
+    T.check("a buyout under the price", Third({ price = 30000, bid = 20000 }))
+    T.check("a stack of single prices the mail is not of", Third({ price = 30000, units = 5 }))
+    local function Open(name, ...)
+        local exact, text = Third(...)
+        T.check("it can be: " .. name, not exact and text:find("^[1-9]") ~= nil, text)
+    end
+    Open("the same buyout", { price = 40000 })
+    Open("a bid at the price", { bid = 40000 })
+    Open("a bid under it, a buyout above", { price = 90000, bid = 30000 })
+    Open("no price recorded", {})
+    Open("put up between the two mails", { price = 40000 }, nil, T0 + 3 * HOUR)
+    Open("a mail that does not say its price", { price = 90000 }, { price = false, cut = false })
 end)
 
 T.section("the crafts", function()
@@ -375,6 +416,9 @@ T.section("the foot", function()
     T.check("what has no place", text:find("1 record without an auction house", 1, true) and text:find("1 mail without a date", 1, true)
         and text:find("1 record without an item", 1, true), text)
     T.check("plain characters", Ascii(text))
+    text = HV.Foot(Build({ Craft(1, T0, 1, 5), List(1, T0, 5, 100), Rec("unlisted", nil, T0, { why = "unread" }), Rec("unlisted", nil, T0, { auction = 8 }),
+        Rec("unlisted", 1, T0, {}), Rec("unlisted", nil, T0, { auction = 5 }) }), 10000)
+    T.check("lost listings of no known item", text:find("; 2 records of a listing that is not known$") ~= nil, text)
     T.eq("none", HV.Foot(Build({}), 10000), "No records yet.")
 end)
 

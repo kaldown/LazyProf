@@ -46,7 +46,6 @@ HV.GREY, HV.RED, HV.ORANGE, HV.TAN = GREY, RED, ORANGE, TAN
 
 local MONTHS = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
 local UNKNOWN = "not known"
-local EARLY = 900   -- seconds a listing may seem to have ended before its time
 
 HV.Views = {
     { key = "listings", text = "Listings" },
@@ -210,7 +209,7 @@ function HV.List(ledger, prefs, ui)
         local item = ledger.items[id]
         local name = Name(id, ui, item.name)
         if HV.Matches(name, ui.search) then
-            local figures = Ledger().Figures(item, { now = ledger.now })
+            local figures = Ledger().Figures(item, ledger)
             entries[#entries + 1] = { id = id, name = name, figures = figures, item = name:lower(),
                 sold = figures.sold.sales > 0 and figures.sold.units or nil, price = figures.price.mid,
                 back = figures.back.expired + figures.back.cancelled, earned = figures.earned.copper }
@@ -402,16 +401,34 @@ end
 ---------------------------------------------------------------------------
 -- What the mails of a character that can have changed places (`either`) have in common ->
 -- same(e, field): whether this end has that field whichever of them is its own. For sales
--- also "money": all of it; never of one with a listing while another listing, put up before
--- the mail was taken, has no end: the mail can be that one's, whose own is not there to compare.
--- (An end without a listing tells of its own mail.)
+-- also "money": all of it; never of one with a listing while another listing without an end
+-- can be the one such a mail is of (CanBeOf), as that one's own is not there to compare. (An
+-- end without a listing tells of its own mail.)
 local MONEY = { "price", "cut", "deposit", "received", "cost", "costAbout", "units" }
+
+-- Whether the mail of a sale can be of a listing, by what is recorded of both: what is not
+-- recorded rules nothing out, nor do the moment and the bid of a listing that is `either`: they
+-- can be another row's. taken: when the last mail like it was taken, nil when not known.
+local function CanBeOf(e, listing, taken)
+    if listing.at and taken and listing.at > taken and not listing.either then return false end
+    local units, price, buyout, bid = e.units, e.price, listing.price, listing.bid
+    if not units then return true end
+    if listing.units and (units > listing.units or listing.units == 1 and units ~= 1) then return false end
+    if type(price) ~= "number" then return true end
+    if buyout and price > buyout * units then return false end
+    if listing.either then return true end
+    if bid and price < bid * units then return false end
+    return not buyout or bid ~= nil or price == buyout * units
+end
+
 local function Alike(item)
-    local first, differs = {}, {}
+    local first, differs, last = {}, {}, {}
     for _, e in ipairs(item.ends) do
         if e.either and not e.covered then
             local key = tostring(e.char) .. "|" .. e.how
             local one = first[key]
+            -- (Mails that are alike can have changed places as well: the last one counts.)
+            if e.how == "sold" and Ledger().Paid(e) then last[key] = math.max(last[key] or 0, e.taken or math.huge) end
             if not one then
                 first[key], differs[key] = e, {}
             else
@@ -422,9 +439,9 @@ local function Alike(item)
         end
     end
     local function Another(e)
+        local taken = last[tostring(e.char) .. "|" .. e.how]
         for _, listing in ipairs(item.listings) do
-            if listing ~= e.listing and listing.char == e.char and not listing["end"]
-                and not (listing.at and e.taken and listing.at > e.taken) then
+            if listing ~= e.listing and listing.char == e.char and not listing["end"] and CanBeOf(e, listing, taken) then
                 return true
             end
         end
@@ -452,15 +469,16 @@ local function SaleLine(same, e)
         .. ": it brought " .. About(brought, about) .. " after the cut and had cost " .. About(cost, e.costAbout ~= false) .. "."
 end
 
-local function EndText(e, listing)
-    local seconds = Ledger().Took(e)
+-- slack: seconds a listing may seem to have ended before its time.
+local function EndText(e, listing, slack)
+    local seconds = Ledger().Took(e, slack)
     if e.how == "sold" then return "sold" .. (seconds and " after " .. Lasted(seconds) or ""), WHITE end
     local from = listing or e.known
     if e.how == "expired" then
         -- (It ran its whole time, unless the game said earlier that it was over, as at a
         -- maintenance. A later word only came late.)
         local whole = from and Ledger().SECONDS[from.duration]
-        if whole and seconds and whole - seconds > EARLY then return "expired after " .. Lasted(seconds), TAN end
+        if whole and seconds and whole - seconds > slack then return "expired after " .. Lasted(seconds), TAN end
         return "expired" .. (whole and " after " .. whole / 3600 .. " h" or ""), TAN
     end
     local text = seconds and Lasted(seconds):gsub("^about ", "")
@@ -468,11 +486,11 @@ local function EndText(e, listing)
 end
 
 -- What came of a listing -> text, color, a line for the hover.
-local function Outcome(listing, now, untied)
+local function Outcome(listing, now, untied, slack)
     local all = listing.ends or listing["end"] and { listing["end"] } or {}
     local last = Ledger().SECONDS[listing.duration]
     last = last and listing.at and listing.at + last
-    if #all == 1 and listing["end"] then return EndText(all[1], listing) end
+    if #all == 1 and listing["end"] then return EndText(all[1], listing, slack) end
     if #all > 0 then
         -- A stack that sold in parts.
         local units, whole, rest = 0, true, nil
@@ -528,7 +546,7 @@ local function Row(when, units, price, result, color, tooltip)
         colColors = { WHITE, price and WHITE or GREY, color }, tooltip = tooltip }
 end
 
-local function Listings(item, now)
+local function Listings(item, now, slack)
     local entries, untied, same = {}, {}, Alike(item)
     for _, e in ipairs(item.ends) do
         if not e.listing and not e.covered then untied[tostring(e.char)] = true end
@@ -538,7 +556,7 @@ local function Listings(item, now)
     local groups = {}
     for i, listing in ipairs(item.listings) do
         local price = listing.price or listing.bid
-        local text, color, why = Outcome(listing, now, untied)
+        local text, color, why = Outcome(listing, now, untied, slack)
         if listing.under then text = text .. " " .. Colored("under cost", ORANGE) end
         local key = listing.record and table.concat({ tostring(listing.record), tostring(listing.units), tostring(price), text }, "|")
         local group = key and groups[key]
@@ -557,7 +575,7 @@ local function Listings(item, now)
             local known = e.known or {}
             local price = known.price or known.bid
             if e.how == "sold" and e.price and e.units and e.units > 0 and same(e, "money") then price = e.price / e.units end
-            local text, color = EndText(e)
+            local text, color = EndText(e, nil, slack)
             entries[#entries + 1] = { e = e, price = price, text = text, color = color, time = e.at or e.taken or 0,
                 order = #item.listings + i }
         end
@@ -690,7 +708,7 @@ end
 function HV.Panel(ledger, itemId, ui, have)
     local item = ledger.items[itemId]
     if not item then return nil end
-    local figures = Ledger().Figures(item, { now = ledger.now })
+    local figures = Ledger().Figures(item, ledger)
     local panel = { name = Name(itemId, ui, item.name), itemId = itemId, view = "listings",
         counts = Counts(figures, have), facts = Facts(figures, ui) }
     for _, view in ipairs(HV.Views) do
@@ -702,7 +720,7 @@ function HV.Panel(ledger, itemId, ui, have)
     elseif panel.view == "materials" then
         panel.rows, titles, panel.foot = Materials(item, ui)
     else
-        panel.rows, titles, panel.foot = Listings(item, ledger.now)
+        panel.rows, titles, panel.foot = Listings(item, ledger.now, ledger.slack)
     end
     panel.titles = {}
     for i, text in ipairs(titles) do panel.titles[i] = { key = panel.view .. i, text = text } end
@@ -717,6 +735,7 @@ function HV.Foot(ledger, most)
     local function Add(n, word, rest) if n > 0 then parts[#parts + 1] = Plural(n, word) .. " " .. rest end end
     Add(un.noHouse, "record", "without an auction house")
     Add(un.noItem, "record", "without an item")
+    Add(un.unlisted, "record", "of a listing that is not known")
     Add(un.noDate, "mail", "without a date")
     Add(un.noUnits, "listing", "without the number of auctions")
     return text .. (#parts > 0 and "; " .. table.concat(parts, ", ") or "")

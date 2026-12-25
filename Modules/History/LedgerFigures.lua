@@ -4,14 +4,17 @@
 -- was; the two marks (`under`, `over`) go by what was recorded at that moment, never by a
 -- price of today.
 --
---   L.Figures(item, opts) -> figures     opts = { now }: for the rate a week
+--   L.Figures(item, opts) -> figures     opts = the ledger, of which it takes `now`, for the
+--       rate a week, and `slack`; without that 900
 --     It sets listing.under and buy.over of the item (below), and changes nothing else.
 --     A SALE here is an end `sold` whose money was taken. Which mail belongs to which of
 --     several sales (`either`) does not matter to a sum or a middle of all of them.
 -- figures = {
 --   since, crafted = units, listed = auctions, listedLacks, up = auctions listed now as far as recorded,
 --       listedLacks = true: there were more than those `listed`: an end is or can be of none of
---       them (item.holes), or the game told of a post that is in no record
+--       them (item.holes), or an `unlisted` record that names the item, by its id or by
+--       the auction's, is of none. One that names no item is in unplaced.unlisted alone, which
+--       HV.Foot tells: it says nothing of an item
 --   sold = { units, sales, weekly, uncounted }
 --       uncounted: sales whose mail did not say how many. weekly: units a week since `since`,
 --       nil in the first day
@@ -63,7 +66,7 @@ local ADDON_NAME, LazyProf = ...
 local L = LazyProf.HistoryLedger
 
 local DAY = 86400
-local LATE = 900   -- seconds a sale may seem to come after its auction was over (as the ties allow)
+local LATE = 900   -- seconds a sale may seem to come after its auction was over, without opts.slack
 
 local function Num(value)
     if type(value) == "number" and value >= 0 and value < 1e15 then return value end
@@ -92,12 +95,12 @@ end
 
 -- Seconds an auction was up until it ended; nil when that is not known. A word that came
 -- later than the auction can have lasted does not tell when it was.
-function L.Took(e)
+function L.Took(e, slack)
     local from = e.listing or e.known
     local at, start = Num(e.at), from and Num(from.at)
     if not (at and start and at >= start) then return nil end
     local most = L.SECONDS[from.duration]
-    if most and at - start > most + LATE then return nil end
+    if most and at - start > most + (slack or LATE) then return nil end
     return math.min(at - start, most or at - start)
 end
 
@@ -184,7 +187,7 @@ local function LostWhy(item)
 end
 
 function L.Figures(item, opts)
-    local now, lost = opts and Num(opts.now), item.lost
+    local now, slack, lost = opts and Num(opts.now), opts and Num(opts.slack), item.lost
     local figures = { since = Num(item.since), crafted = 0, listed = #item.listings, up = 0, under = 0, over = 0,
                       backPrices = item.backPrices, lost = lost, lostWhy = LostWhy(item), listedLacks = Lacks(item), cost = Cost(item) }
     for _, craft in ipairs(item.crafts) do figures.crafted = figures.crafted + (Num(craft.units) or 0) end
@@ -211,7 +214,7 @@ function L.Figures(item, opts)
             sold.sales = sold.sales + 1
             if n then sold.units = sold.units + n else sold.uncounted = sold.uncounted + 1 end
             if n and price then prices[#prices + 1] = price / n else missing = missing + 1 end
-            times[#times + 1] = L.Took(e)
+            times[#times + 1] = L.Took(e, slack)
             local got, about = L.Brought(e)
             local cost = Num(e.cost)
             if got and cost then
@@ -260,7 +263,7 @@ function L.Totals(ledger)
                   earned = 0, earnedAbout = false, withoutLost = 0, noFee = 0,
                   noCost = { sales = 0, copper = 0, unread = 0, lost = 0, about = false, lostAbout = false } }
     for _, id in ipairs(ledger.ids) do
-        local figures = L.Figures(ledger.items[id], { now = ledger.now })
+        local figures = L.Figures(ledger.items[id], ledger)
         local earned, lost, noCost = figures.earned, Round(figures.lost.copper), all.noCost
         if earned.copper then
             all.sold, all.sales = all.sold + earned.sold, all.sales + earned.sales

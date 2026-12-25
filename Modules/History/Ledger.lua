@@ -17,9 +17,9 @@
 --     it). Beside it LOOKS bounds what one item costs. What is not decided inside both has `either`.
 --
 -- ledger = { items = { [itemId] = item }, ids = { itemId, ... },
---            unplaced = { noHouse, noItem, noDate, noUnits },
+--            unplaced = { noHouse, noItem, noDate, noUnits, unlisted },
 --            records = how many there are, oldest = opts.oldest or the first moment of any,
---            now = opts.now or the last moment of any }
+--            now = opts.now or the last moment of any, slack = opts.slack or 900 }
 --     Only items with a `craft` record that were put up at least once: with a listing or an
 --     end. ids: in the order the records first name them.
 --     unplaced: records without an auction house; without an item, by id or by name; and
@@ -27,13 +27,15 @@
 --     item, those of noDate are.
 --     noUnits: `list` records of the items here that do not say how many auctions were
 --     created, so that some of them can be missing among the listings.
+--     unlisted: `unlisted` records that name no item, neither by its id nor by an auction that
+--     another record knows. One lost listing can leave two of them.
 -- item = { id, name | nil, since = moment of its first record | nil, crafts = { record, ... },
 --          listings = { listing, ... }, ends = { end, ... },   the oldest first
 --          buys = { { record, item, units, each, max, time }, ... }: the `buy` records of the materials its
 --              crafts name (record.spent.parts), the oldest first; each: paid for one unit,
 --          got = { [material] = true }: of these the ones a purchase or a craft is recorded of; all
 --              when a record of one can be missing (opts.oldest, or records that could not be placed),
---          unlisted = true: an `unlisted` record tells of an auction of it that is in no listing,
+--          unlisted = true: an `unlisted` record of any character names it, whose auction is in no listing,
 --          lost, backPrices, holes, open, capped, lostApart: LedgerTies.lua }
 --
 -- A LISTING is one auction. A `list` record of n units of an item that does not stack is n
@@ -125,6 +127,7 @@ LazyProf.HistoryLedger = L
 L.SECONDS = { 2 * 3600, 8 * 3600, 24 * 3600 }   -- how long an auction is up, by its duration
 
 local SAME_MOMENT = 5     -- seconds between two words of the game about one end
+local SLACK = 900         -- seconds the word of an end may be off, without opts.slack
 local TOLERANCE = 900     -- seconds the times of an `owned` list and of a post may differ
 local POST_TAKES = 60     -- seconds a post may take until the list has it, and one more a unit
 local STEPS = 20000       -- how far the ways to give mails a place are followed, without opts.steps
@@ -379,7 +382,7 @@ end
 function L.Open(records, opts)
     opts = opts or {}
     local run = { opts = opts, next = 1, order = {}, groups = {}, chars = {}, judged = {},
-                  records = #records, unplaced = { noHouse = 0, noItem = 0, noDate = 0, noUnits = 0 } }
+                  records = #records, unplaced = { noHouse = 0, noItem = 0, noDate = 0, noUnits = 0, unlisted = 0 } }
     -- By name, among all records of every house.
     local byName, oldest, newest = {}, nil, nil
     for _, record in ipairs(records) do
@@ -499,6 +502,20 @@ function L.Open(records, opts)
         end
     end
     unplaced.noItem = unplaced.noItem + Nameless(nameless, named)
+
+    -- The listings that were lost, by item.
+    run.unlisted = {}
+    for key, char in pairs(run.chars) do
+        for _, record in ipairs(char.unlisted) do
+            local id = Whole(record.auction)
+            local item = Whole(record.item) or id and char.auctions[id]
+            if item then
+                table.insert(Member(run.unlisted, item), { char = key, auction = id })
+            else
+                unplaced.unlisted = unplaced.unlisted + 1
+            end
+        end
+    end
     return run
 end
 
@@ -1597,7 +1614,7 @@ local function JudgeItem(run, group)
         SortBy(part.ended, Field("time"), Field("auction"), Field("notice"), function(record) return record.via == "cancel" and 1 or nil end)
         SortBy(part.mails, Field("time"), How, Field("price"), Field("units"), Field("daysLeft"), Field("cost"), Field("deposit"))
     end
-    local stacks = Stacks(group)
+    local stacks, numbers = Stacks(group), {}
     -- Each character has the same share of the looks, so their order changes nothing.
     local limit, most = Num(run.opts.steps) or STEPS, LOOKS / (2 * math.max(1, #group.order))
     for _, part in ipairs(group.order) do
@@ -1616,16 +1633,15 @@ local function JudgeItem(run, group)
         JoinReturns(part, char, returns, all, ends, closes, like, stacks, limit, { n = 0, most = most })
         for _, listing in ipairs(all) do L.Cover(listing) end
         L.TieByFacts(item, { key = part.key, char = char, lists = part.lists, listings = all, ends = ends, closes = closes }, run.opts)
-        for _, record in ipairs(char.unlisted) do
-            if (Whole(record.item) or char.auctions[record.auction or 0]) == item.id and not (record.auction and byId[record.auction]) then
-                item.unlisted = true
-            end
-        end
+        numbers[part.key] = byId
         for _, listing in ipairs(all) do
             Judge(listing, char, closes[listing], run.now)
             item.listings[#item.listings + 1] = listing
         end
         for _, e in ipairs(ends) do item.ends[#item.ends + 1] = e end
+    end
+    for _, lost in ipairs(run.unlisted[item.id] or {}) do
+        if not (lost.auction and numbers[lost.char] and numbers[lost.char][lost.auction]) then item.unlisted = true end
     end
     SortBy(item.listings, function(listing) return listing.at or listing.seen end, Field("auction"))
     SortBy(item.ends, function(e) return e.at or e.taken end, Field("auction"), Field("taken"), How, Field("price"), Field("units"),
@@ -1654,7 +1670,7 @@ end
 
 function L.Close(run)
     local ledger = { items = {}, ids = {}, unplaced = run.unplaced, records = run.records,
-                     oldest = run.oldest, now = run.now }
+                     oldest = run.oldest, now = run.now, slack = Num(run.opts.slack) or SLACK }
     for i, item in ipairs(run.judged) do
         ledger.items[item.id], ledger.ids[i] = item, item.id
     end
