@@ -90,6 +90,11 @@ function LazyProf:OnEnable()
         end,
     })
 
+    -- Counts finished crafts in the shopping order and keeps the history
+    if self.Recorder then
+        self.Recorder:Start()
+    end
+
     -- Register events
     self:RegisterEvent("BAG_UPDATE", "OnBagUpdate")
     self:RegisterEvent("GET_ITEM_INFO_RECEIVED", "OnItemInfoReceived")

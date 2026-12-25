@@ -511,6 +511,10 @@ function Client:AuctionHouseKey(_atAuctionHouse)
     return nil
 end
 
+-- Crafts are counted and recorded on WoW Forever only (Core/Client/ForeverTrade.lua).
+function Client:StartCrafts(_callbacks)
+end
+
 -- Item tooltips are read on WoW Forever only (/lp diag spec); the owner plays
 -- that client, and the Classic tooltip scan is not worth its code here.
 function Client:ItemTooltipText(_itemId)

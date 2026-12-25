@@ -59,6 +59,7 @@ Core\Utils.lua
 Core\Client\Family.lua
 Core\Client\Classic.lua
 Core\Client\Forever.lua
+Core\Client\ForeverTrade.lua
 Core\Config.lua
 Core\CharStore.lua
 
@@ -103,6 +104,8 @@ Modules\Profit\OrderView.lua
 Modules\Profit\Profit.lua
 Modules\History\Costs.lua
 Modules\History\Store.lua
+Modules\History\Crafts.lua
+Modules\History\Recorder.lua
 
 # Modules - UI
 Modules\UI\Widgets\PanelShell.lua

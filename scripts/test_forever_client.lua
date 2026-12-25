@@ -3,7 +3,8 @@
 -- Core/Client/Forever.lua: the WoW Forever implementation of LazyProf.Client
 -- (C_TradeSkillUI profession info and recipes, ProfessionsFrame and its recipe
 -- ScrollBox, GetProfessions skill ranks, C_Item item info, events and scroll
--- callbacks), the milestone-panel hint for a hidden unlearned next recipe, and
+-- callbacks), Core/Client/ForeverTrade.lua (finished crafts and their results), the
+-- milestone-panel hint for a hidden unlearned next recipe, and
 -- the addon-compartment entry that replaces the minimap button on Forever.
 --
 -- Run from the addon root:  lua5.1 scripts/test_forever_client.lua
@@ -173,7 +174,7 @@ local function craftlibRecipe(id, name)
              source = { type = "trainer", npcName = "Any Alchemy Trainer" } }
 end
 
--- Load Family + Classic + Forever (+ the real Constants and Registry) into one
+-- Load Family + Classic + Forever + ForeverTrade (+ the real Constants and Registry) into one
 -- addon table, the way the TOC does.
 local function loadAdapter(interface, projectId, camelot)
     setBuild(interface, projectId, camelot)
@@ -188,6 +189,7 @@ local function loadAdapter(interface, projectId, camelot)
     assert(loadfile("Core/Client/Family.lua"))("LazyProf", addon)
     assert(loadfile("Core/Client/Classic.lua"))("LazyProf", addon)
     assert(loadfile("Core/Client/Forever.lua"))("LazyProf", addon)
+    assert(loadfile("Core/Client/ForeverTrade.lua"))("LazyProf", addon)
     assert(loadfile("Professions/Registry.lua"))("LazyProf", addon)
     addon.Professions.registry.alchemy = {
         id = 2259, name = "Alchemy", milestones = { 75, 150, 225, 300 },
@@ -207,7 +209,8 @@ local SURFACE = { "IsOpen", "AnchorFrame", "PanelOffsetX", "GetLine", "NoDataPro
                   "StartTrainer", "TrainerInfo", "TrainerServices", "RunTrainerDiagnostic",
                   "BagContents", "IsSelfFoundCharacter", "Now", "RunStockDiagnostic",
                   "KnowsSpell", "ItemTooltipText", "ColorblindMode", "AuctionHouseKey",
-                  "RecipeBook", "RecipeCount", "RecipeCooldown", "ItemFacts", "BuildString" }
+                  "RecipeBook", "RecipeCount", "RecipeCooldown", "ItemFacts", "BuildString",
+                  "StartCrafts" }
 
 -- Names of the functions an adapter installs.
 local function methodNames(client)
@@ -1329,6 +1332,64 @@ section("recipe book", function()
     C_TradeSkillUI.GetRecipeSchematic, C_TradeSkillUI.GetRecipeCooldown = nil, nil
     C_TradeSkillUI.GetRecipeRequirements = nil
     _G.GetSpellBaseCooldown, _G.debugprofilestop = nil, nil
+end)
+
+-- ===========================================================================
+-- 6. Crafts (ForeverTrade.lua): the player's own finished casts and the results
+-- ===========================================================================
+section("crafts", function()
+    local p = "crafts: "
+    local SECRET = {}
+    local savedSecret, savedFrame = _G.issecretvalue, _G.CreateFrame
+    local frames = {}
+    _G.issecretvalue = function(value) return value == SECRET end
+    _G.CreateFrame = function()
+        local frame = { units = {}, events = {} }
+        function frame:RegisterUnitEvent(event, ...) self.units[event] = { ... } end
+        function frame:RegisterEvent(event) self.events[event] = true end
+        function frame:SetScript(name, fn) self[name] = fn end
+        frames[#frames + 1] = frame
+        return frame
+    end
+    local seen = {}
+    local function callbacks()
+        return { onCast = function(...) seen[#seen + 1] = { ... } end, onResult = function(...) seen[#seen + 1] = { ... } end }
+    end
+    local addon = loadAdapter(16001)
+    addon.Client:StartCrafts(callbacks())
+    local frame = frames[1]
+    local units = frame.units.UNIT_SPELLCAST_SUCCEEDED
+    check(p .. "one frame of its own", #frames == 1 and next(addon.events) == nil)
+    check(p .. "casts of the player alone", units and #units == 1 and units[1] == "player" and not frame.events.UNIT_SPELLCAST_SUCCEEDED)
+    check(p .. "the result event, and nothing more", sortedKeys(frame.events) == "TRADE_SKILL_ITEM_CRAFTED_RESULT")
+
+    local function cast(spellId) frame:OnEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-3-1", spellId, 12) end
+    local function result(data) frame:OnEvent("TRADE_SKILL_ITEM_CRAFTED_RESULT", data) end
+    cast(10572)
+    check(p .. "a cast hands over its spell id alone", #seen == 1 and #seen[1] == 1 and seen[1][1] == 10572)
+    cast(SECRET)
+    cast(nil)
+    check(p .. "a secret spell id calls nothing", #seen == 1)
+    result({ itemID = 8212, quantity = 2, operationID = 7, itemGUID = "Item-1", hyperlink = "link", multicraft = 0 })
+    check(p .. "a result: item, units, operation", #seen == 2 and #seen[2] == 3 and seen[2][1] == 8212
+        and seen[2][2] == 2 and seen[2][3] == 7)
+    result({ itemID = 8212, quantity = 1 })
+    check(p .. "no operation reads as 0", #seen == 3 and seen[3][3] == 0)
+    result({ itemID = 8212, quantity = 1, operationID = SECRET })
+    check(p .. "so does a secret one", #seen == 4 and seen[4][3] == 0)
+    result({ itemID = SECRET, quantity = 1, operationID = 1 })
+    result({ itemID = 8212, quantity = SECRET, operationID = 1 })
+    result({ itemID = 0, quantity = 0, operationID = 0 })
+    result(SECRET)
+    result(nil)
+    result(setmetatable({}, { __index = function() error("no access") end }))
+    check(p .. "a result that cannot be read calls nothing", #seen == 4, #seen)
+
+    frames = {}
+    local classic = loadAdapter(11508)
+    classic.Client:StartCrafts(callbacks())
+    check(p .. "Classic listens to nothing", #frames == 0 and next(classic.events) == nil)
+    _G.issecretvalue, _G.CreateFrame = savedSecret, savedFrame
 end)
 
 print(string.format("\n%d/%d checks passed", total - failures, total))
