@@ -2216,6 +2216,60 @@ T.section("a logout keeps the character's sales report, without a walk", functio
     _G.UnitName = nil
 end)
 
+T.section("a character without a profession: the panel beside the list of professions keeps the sales report", function()
+    local env = setup({ panel = true })
+    withSales(env)
+    local list = CreateFrame("Frame")
+    list:Hide()
+    env.addon.ProfessionBrowser = { frame = list }
+    function env.addon.ProfessionBrowser:Show() self.frame:Show() end
+    function env.addon.ProfessionBrowser:Hide() self.frame:Hide() end
+    _G.UnitName = function() return "Seller" end
+    env.ui.event("PLAYER_LOGIN")
+    local panel = env.ns.Panel
+    env.ui.runTimers()
+    T.check("the chat says where the panel comes without a profession",
+        tostring(env.chatMessage):find("minimap", 1, true) ~= nil, env.chatMessage)
+    T.check("hidden at login", not panel.frame:IsShown())
+    env.addon.ProfessionBrowser:Show()
+    T.check("shown beside the list of professions", panel.frame:IsShown())
+    T.check("button 1 keeps the report", tostring(panel.walkButton:GetText()):find("^1 .*sales report") ~= nil,
+        panel.walkButton:GetText())
+    T.check("it starts at step 1", tostring(panel.step:GetText()):find("Step 1 of 2: press 1", 1, true) ~= nil)
+    env.ui.fire(panel.walkButton, "OnClick", "LeftButton")
+    T.check("no walk", not env.walk.running)
+    T.eq("no screenshot", env.shots, 0)
+    T.eq("the report is kept", table.concat(_G.LPShotsDB.sales.Seller.lines, "/"), "diag sales/Item 77: crafted 3")
+    T.check("no window opened, nothing said", not env.popup and env.printed == nil)
+    T.check("it says step 2", tostring(panel.step:GetText()):find("Step 2 of 2: press 2 now", 1, true) ~= nil, panel.step:GetText())
+    T.check("button 2 is the marked one", panel.next == panel.reloadButton)
+    T.check("the status says what was kept", tostring(panel.status:GetText()):find("2 lines", 1, true) ~= nil, panel.status:GetText())
+    T.check("the report waits to be fetched", _G.LPShotsDB.awaitingGet == true)
+    env.ui.fire(panel.reloadButton, "OnClick", "LeftButton")
+    T.check("button 2 reloads", env.reloaded)
+    env.addon.ProfessionBrowser:Hide()
+    T.check("it goes with the list", not panel.frame:IsShown())
+
+    -- A profession window open: the walk again, from its first step.
+    live(env)
+    T.check("shown beside the LazyProf window", panel.frame:IsShown())
+    T.check("button 1 walks", tostring(panel.walkButton:GetText()):find("Walk", 1, true) ~= nil, panel.walkButton:GetText())
+    T.check("at step 1", panel.next == panel.walkButton)
+
+    -- Nothing to keep: said, and still at step 1.
+    env = setup({ panel = true })
+    list = CreateFrame("Frame")
+    env.addon.ProfessionBrowser = { frame = list, Show = function(self) self.frame:Show() end, Hide = function(self) self.frame:Hide() end }
+    env.addon.RunSalesDiagnostic = nil
+    env.ui.event("PLAYER_LOGIN")
+    env.addon.ProfessionBrowser:Show()
+    env.ui.fire(env.ns.Panel.walkButton, "OnClick", "LeftButton")
+    T.check("an older LazyProf: the status says so", tostring(env.ns.Panel.status:GetText()):find("no sales report", 1, true) ~= nil,
+        env.ns.Panel.status:GetText())
+    T.check("still at step 1", env.ns.Panel.next == env.ns.Panel.walkButton)
+    _G.UnitName = nil
+end)
+
 T.section("green recipes in the report", function()
     local function walked(green, inPlan)
         local env = setup()

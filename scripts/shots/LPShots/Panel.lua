@@ -6,7 +6,10 @@
 -- writes the report to disk.
 --
 -- LPShots enabled in the addon list is all it needs: the panel shows while
--- the LazyProf window is open beside a profession window and goes with it. A
+-- the LazyProf window is open beside a profession window and goes with it.
+-- A character without a profession has no such window: there the panel shows
+-- beside the list of professions that LazyProf's minimap button opens, and
+-- button 1 keeps the sales report ("/lp diag sales") instead of walking. A
 -- line in the chat after login says that it is loaded. A switch in LazyProf's
 -- options (Debug, "Screenshot panel") turns it off; the switch is kept in the
 -- probe's own saved table and is put into the options from here: LazyProf
@@ -64,7 +67,8 @@ local function Button(text, y)
     return button
 end
 
-Panel.walkButton = Button("1  Walk the window, take screenshots", -46)
+local WALK_TEXT, REPORT_TEXT = "1  Walk the window, take screenshots", "1  Keep the sales report"
+Panel.walkButton = Button(WALK_TEXT, -46)
 Panel.reloadButton = Button("2  Reload (saves the report)", -76)
 
 local status = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -89,9 +93,12 @@ local function SetStep(text, color, nextButton)
     end
 end
 
-local function Start()
+-- mode: "walk" beside the LazyProf window, "report" beside the list of professions.
+local function Start(mode)
     SetStep("Step 1 of 2: press 1", YELLOW, Panel.walkButton)
-    status:SetText("Keep the mouse off the LazyProf window until the sound says it is done.")
+    Panel.walkButton:SetText(mode == "report" and REPORT_TEXT or WALK_TEXT)
+    status:SetText(mode == "report" and "No profession window here: 1 keeps what LazyProf recorded of sales."
+        or "Keep the mouse off the LazyProf window until the sound says it is done.")
 end
 
 -- Showing and hiding ------------------------------------------------------------
@@ -113,19 +120,44 @@ local function WindowOpen()
     return window ~= nil and window.frame ~= nil and window.frame:IsShown() and window.mode == "live"
 end
 
+-- The list of professions (LazyProf's minimap button) is open.
+local function ListOpen()
+    local browser = Addon() and Addon().ProfessionBrowser
+    return browser ~= nil and browser.frame ~= nil and browser.frame:IsShown()
+end
+
+-- What the panel is for now: "walk", "report", or nil when it has no place.
+local function Mode()
+    if WindowOpen() then return "walk" end
+    if ListOpen() then return "report" end
+    return nil
+end
+
 -- Beside the window's bottom right corner (recipe details opens at its top
--- right), unless the player dragged the panel somewhere.
-local function Place()
+-- right), or left of the list of professions, unless the player dragged the
+-- panel somewhere.
+local function Place(mode)
     if Panel.moved then return end
-    local window = Addon() and Addon().GuideWindow
-    if not (window and window.frame) then return end
+    local addon = Addon()
     frame:ClearAllPoints()
-    frame:SetPoint("BOTTOMLEFT", window.frame, "BOTTOMRIGHT", 8, 0)
+    if mode == "report" then
+        frame:SetPoint("TOPRIGHT", addon.ProfessionBrowser.frame, "TOPLEFT", -8, 0)
+    else
+        frame:SetPoint("BOTTOMLEFT", addon.GuideWindow.frame, "BOTTOMRIGHT", 8, 0)
+    end
 end
 
 local function Refresh()
-    local show = Enabled() and WindowOpen() and not walking and not inCombat
-    if show and not frame:IsShown() then Place() end
+    local mode = Mode()
+    local show = Enabled() and mode ~= nil and not walking and not inCombat
+    if show and mode ~= Panel.mode then
+        -- Another kind of view than the last one: its own first step.
+        Panel.mode = mode
+        Start(mode)
+        Place(mode)
+    elseif show and not frame:IsShown() then
+        Place(mode)
+    end
     frame:SetShown(show)
 end
 Panel.Refresh = Refresh
@@ -163,6 +195,18 @@ local function OnDone(summary, info)
 end
 
 Panel.walkButton:SetScript("OnClick", function()
+    if Panel.mode == "report" then
+        local lines = NS.Walk:KeepSales()
+        if not lines then
+            status:SetText("LazyProf has no sales report here.")
+            return
+        end
+        _G.LPShotsDB.awaitingGet = true
+        SetStep("Step 2 of 2: press 2 now", GREEN, Panel.reloadButton)
+        status:SetText(string.format("Kept: the sales report, %d lines. After the reload run 'make get'.", lines))
+        PlaySound(SOUNDKIT.READY_CHECK)
+        return
+    end
     local ok, why = NS.Walk:Start({
         onStart = function()
             walking = true
@@ -219,6 +263,21 @@ local function WatchWindow(addon)
     hooksecurefunc(window, "ApplyMode", Refresh)
 end
 
+-- The list of professions is built the first time it is asked for.
+local function WatchList(addon)
+    local browser = addon.ProfessionBrowser
+    if not (browser and browser.Show) then return end
+    local hooked = false
+    hooksecurefunc(browser, "Show", function()
+        if not hooked and browser.frame then
+            hooked = true
+            browser.frame:HookScript("OnShow", Refresh)
+            browser.frame:HookScript("OnHide", Refresh)
+        end
+        Refresh()
+    end)
+end
+
 frame:RegisterEvent("PLAYER_LOGIN")
 frame:RegisterEvent("PLAYER_REGEN_DISABLED")
 frame:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -228,6 +287,7 @@ frame:SetScript("OnEvent", function(_, event)
         local addon = Addon()
         if addon and not addon.dependencyCheckFailed then
             WatchWindow(addon)
+            WatchList(addon)
             AddSwitch(addon)
         end
         Start()
@@ -242,7 +302,8 @@ frame:SetScript("OnEvent", function(_, event)
         else
             C_Timer.After(3, function()
                 ChatLine(Enabled()
-                    and "LPShots is on: open a profession, its panel comes at the bottom right of the LazyProf window."
+                    and "LPShots is on: open a profession, its panel comes at the bottom right of the LazyProf window. "
+                        .. "Without a profession: LazyProf's minimap button, the panel comes beside its list."
                     or "LPShots: the panel is switched off (LazyProf options, Debug, Screenshot panel).")
             end)
         end

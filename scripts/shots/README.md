@@ -128,6 +128,11 @@ With the extra `sales` the text of `/lp diag sales` follows under `== diag sales
 
 ## Sales reports without a walk
 
+A character without a profession has no LazyProf window to walk. There the panel shows beside the
+list of professions that LazyProf's minimap button opens (left click): its button 1 reads
+"Keep the sales report" and keeps the text of `/lp diag sales` of that character at once, with what
+the game said this session; button 2 reloads, then `make get`. No screenshot is taken.
+
 At every logout and reload the probe keeps the text of `/lp diag sales` of the character played
 (the last six characters, `LPShotsDB.sales`). A character without a profession, such as one that
 only sells, just logs out; then `make get` and `make shots-report` give `sales.txt`: per character

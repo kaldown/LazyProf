@@ -41,6 +41,7 @@
 --
 -- Without any walk: at every logout or reload the text of "/lp diag sales" of the character
 -- played is kept in LPShotsDB.sales, so a character without a profession only has to log out.
+-- The panel's button 1 keeps it as well, beside the list of professions (Walk:KeepSales).
 --
 -- When it ends (or is stopped by combat) it puts back what it changed. The
 -- saved settings and the choice of tab go first, each written directly and
@@ -2014,7 +2015,7 @@ end)
 local MAX_SALES = 6
 local function KeepSales()
     local addon, name = Addon(), UnitName("player")
-    if not (addon and addon.RunSalesDiagnostic and name) or addon.dependencyCheckFailed then return end
+    if not (addon and addon.RunSalesDiagnostic and name) or addon.dependencyCheckFailed then return false end
     local lines = DiagLines(addon, function() addon:RunSalesDiagnostic() end)
     _G.LPShotsDB = _G.LPShotsDB or {}
     local sales = type(_G.LPShotsDB.sales) == "table" and _G.LPShotsDB.sales or {}
@@ -2027,9 +2028,17 @@ local function KeepSales()
             count = count + 1
             if key ~= name and (not oldest or At(key) < At(oldest)) then oldest = key end
         end
-        if count <= MAX_SALES then return end
+        if count <= MAX_SALES then return true end
         sales[oldest] = nil
     end
+end
+
+-- The same when the panel's button asks for it (a character without a profession has no
+-- window to walk). Returns how many lines were kept, or nil when there is no report.
+function Walk:KeepSales()
+    local ok, kept = pcall(KeepSales)
+    if not (ok and kept) then return nil end
+    return #_G.LPShotsDB.sales[UnitName("player")].lines
 end
 
 -- LazyProf's recorder writes what was still waiting at PLAYER_LOGOUT as well. This frame asks
