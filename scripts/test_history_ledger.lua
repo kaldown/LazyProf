@@ -389,6 +389,95 @@ T.section("parts of a stack in one mail", function()
     T.eq("not while units are missing", Count(World(30).ends, "covered", true), 0)
 end)
 
+T.section("returned mails after others that are done", function()
+    local function Stack(time, units, id)
+        return List(time, { item = POTION, several = false, posted = units, units = units, auction = id, auctions = { id } })
+    end
+    local function Back(time, units, kind, days)
+        return Mail(kind, time, { item = POTION, units = units, daysLeft = days or 29.25 })
+    end
+    local function Three(ended)
+        local records = {}
+        for i = 1, 3 do
+            records[#records + 1] = Stack(T0 + i * 10, 20, i)
+            if ended then records[#records + 1] = Ended("cancel", T0 + 1000 + i * 10, { auction = i }) end
+            records[#records + 1] = Back(T0 + 2000 + i, 20, "cancelled", 29 + i / 100)
+        end
+        records[#records + 1] = Stack(T0 + 50000, 100, 9)
+        if ended then records[#records + 1] = Ended("cancel", T0 + 55000, { auction = 9 }) end
+        for _ = 1, 3 do records[#records + 1] = Back(T0 + 60000, 20, "cancelled") end
+        return Item(records, T0 + 70000, POTION)
+    end
+    local item = Three(true)
+    T.check("three small ones came back long ago: one mail, tied to the large one", #item.ends == 4
+        and ByNumber(item.ends, 9).units == 60 and Count(item.ends, "units", 20) == 3)
+    item = Three(false)
+    T.check("the same without the game's word", #item.ends == 4 and Count(item.ends, "units", 60) == 1)
+
+    for _, kind in ipairs({ "cancelled", "expired" }) do
+        for _, ended in ipairs({ true, false }) do
+            local records = { Stack(T0, 100, 4), Back(T0 + 81000, 100, kind), Stack(T0 + 200000, 20, 5), Stack(T0 + 200001, 20, 6),
+                              Back(T0 + 300000, 20, kind), Back(T0 + 300000, 20, kind) }
+            if ended then
+                table.insert(records, 2, Ended(kind == "expired" and "expire" or "cancel", T0 + 80000, { auction = 4 }))
+            end
+            item = Item(records, T0 + 310000, POTION)
+            T.check("a large one that is back takes no later ones: " .. kind, #item.ends == 3 and Count(item.ends, "units", 20) == 2)
+        end
+    end
+    item = Item({ Stack(T0, 40, 4), Back(T0 + 81000, 40, "expired"), Stack(T0 + 200000, 20, 5), Stack(T0 + 200001, 20, 6),
+                  Back(T0 + 300000, 20, "expired"), Back(T0 + 300000, 20, "expired") }, T0 + 310000, POTION)
+    T.eq("nor one of just as many", #item.ends, 3)
+end)
+
+T.section("a list that shows it sold before and after the mail", function()
+    local a, b = List(T0, { auction = 1, auctions = { 1 } }), List(T0, { auction = 2, auctions = { 2 } })
+    local mail = Sold(T0 + 5000, 14450, { cost = 6000 })
+    local first, last = Owned(T0 + 4000, { sold = { [2] = 60 } }), Owned(T0 + 9000, { sold = { [2] = 60 } })
+    local worlds = { ["both recorded"] = { a, b, first, mail, last }, ["the other not recorded"] = { b, first, mail, last },
+                     ["the other known to be missing"] = { b, Rec("unlisted", T0, { item = LEGGINGS }), first, mail, last },
+                     ["the lists out of order"] = { b, last, mail, first } }
+    for what, records in pairs(worlds) do
+        local item = Item(records, T0 + 10000)
+        local shown, alone = ByNumber(item.ends, 2), nil
+        for _, e in ipairs(item.ends) do if e.taken then alone = e end end
+        T.check(what .. ": two sales", #item.ends == 2 and Count(item.ends, "how", "sold") == 2)
+        T.check(what .. ": the one shown has no price", shown.price == nil and shown.cost == nil and shown.taken == nil)
+        T.check(what .. ": the mail stands alone", alone ~= shown and alone.price == 14450 and alone.listing == nil)
+        T.check(what .. ": neither is proven", shown.either and alone.either and not shown.sure and not alone.sure)
+        T.check(what .. ": the auction shown sold has ended all the same", ByNumber(item.listings, 2)["end"] == shown)
+        if ByNumber(item.listings, 1) then
+            T.check("the other one, not in the last list, is over without an end", ByNumber(item.listings, 1).ends == nil
+                and ByNumber(item.listings, 1).state == "over")
+        end
+    end
+
+    local item = Item({ a, b, first, mail, Owned(T0 + 9000, { sold = { [1] = 5 } }) }, T0 + 10000)
+    local joined, other = ByNumber(item.ends, 2), ByNumber(item.ends, 1)
+    T.check("another one shown sold only after it: the mail joins the first", #item.ends == 2 and joined.price == 14450)
+    T.check("but it could be the other's", joined.either and not joined.sure and other.either and not other.sure)
+
+    item = Item({ a, b, first, mail, Owned(T0 + 9000, { sold = { [1] = 5, [2] = 60 } }) }, T0 + 10000)
+    T.check("both still shown: three sales, none proven", #item.ends == 3 and Count(item.ends, "either", true) == 3
+        and Count(item.ends, "sure", "id") == 0)
+
+    item = Item({ b, last, Sold(T0 + 9500, 14450) }, T0 + 10000)
+    T.check("nothing else it could be: proven", #item.ends == 1 and item.ends[1].sure == "id" and item.ends[1].either == nil)
+    item = Item({ b, Sold(T0 + 5000, 9000), last }, T0 + 10000)
+    T.check("a mail its price speaks against leaves it alone", ByNumber(item.ends, 2).sure == "id" and Count(item.ends, "either", true) == 0)
+end)
+
+T.section("rows of two bids an id can be of", function()
+    local function World(price)
+        return Item({ List(T0, { units = 2, auction = 1, price = 100, bid = 50 }), List(T0 + 10, { units = 2, auction = 11, price = 100, bid = 90 }),
+                      Owned(T0 + 100, { up = { [1] = 1, [2] = 1, [11] = 1 }, other = { Row(2, { buyout = 100 }) } }),
+                      Notice(4, T0 + 200, 2), Sold(T0 + 5000, price) }, T0 + 10000)
+    end
+    T.check("from the lower bid on it is one sale", #World(60).ends == 1 and World(60).ends[1].price == 60)
+    T.eq("under it not", #World(40).ends, 2)
+    T.eq("nor over the buyout", #World(110).ends, 2)
+end)
+
 T.section("not read yet", function()
     local function State(age, records)
         records = records or {}

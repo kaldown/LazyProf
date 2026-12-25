@@ -71,10 +71,10 @@
 -- end: by id where both have one; an `ended` record without an id is that of the same
 -- character, item and outcome at most SAME_MOMENT seconds away, or a sale the list shows; a
 -- mail is that of an end of the same character, item and outcome without one, when it was
--- taken after it (without its moment: not before the first list that showed it sold) and its
+-- taken after it (without its moment: not before the last list that showed it sold) and its
 -- price and units fit. The attachments of one returned mail (same character, item, moment
 -- taken and `daysLeft`) are one auction when a stack of that many or more ended or was put
--- up, unless each of them can be a stack of its own. So counts are auctions, not records.
+-- up and is not back yet, unless each of them can be a stack of its own. So counts are auctions, not records.
 -- end = { how = "sold" | "expired" | "cancelled", char, units, taken, at, price, cut, deposit,
 --         received, cost, costAbout, from, fee, auction, buyers, daysLeft, listing, sure,
 --         either, covered, records }
@@ -83,10 +83,16 @@
 --     price (of ALL its units, before the cut), cut, deposit (what came back), received, cost,
 --     costAbout, from, buyers, daysLeft. units: 1 for a single item, else the mail's.
 --     fee: of a cancel, nil when not known. auction: its id, also when no listing has it.
---     listing, sure = "id": tied by that id; else both are nil.
---     either = true: its mail could as well be that of another auction, or another mail its
---     own. Counts and sums hold, but what this one brought is not proven; without a bid on the
---     listing its price is, as only that one fits.
+--     listing, sure = "id": tied by that id; else both are nil, but for the next line.
+--     either = true: which mail is whose is not proven, so neither is what this one brought.
+--     With sure = "id": its mail could as well be that of another auction, or another mail its
+--     own. Counts and sums hold; without a bid on the listing its price does too, as only that one
+--     fits.
+--     Without `sure`: only an assumption about the own list keeps this end and another apart
+--     (TooEarly), so even the count can be one too high, or a mail be the other one's. It can
+--     then be an end that stands alone: a sale by mail without a listing, that can be the money
+--     of an auction a list showed sold; or that auction, with `listing` (that is its id) and
+--     without a mail, whose money can be here already.
 --     covered = true: a part of a stack that sold, without units or price, while the mails of
 --     the stack's other ends hold all its units: parts that share one mail give a sold end each,
 --     and only one of them has the mail. It is no sale of its own to count, nor one not read yet.
@@ -202,7 +208,9 @@ local function ReadOwned(char, record)
         if time >= (seen.last or 0) then
             seen.last, seen.status, seen.left = time, status, Num(left)
         end
-        if status == "sold" then seen.sold = seen.sold or record end
+        if status == "sold" then
+            seen.sold, seen.soldLast = seen.sold or record, math.max(seen.soldLast or time, time)
+        end
     end
     for _, row in ipairs(Tab(record.other)) do
         row = Tab(row)
@@ -446,9 +454,10 @@ local function FromRecord(record, shape, i, char)
 end
 
 -- All listings of a character's part; byId: the one with each auction id; and of how many
--- records it stays unknown how many auctions they are.
+-- records it stays unknown how many auctions they are; and of an `either` one the lowest bid of
+-- the rows its id can be of.
 local function Listings(part, stacks)
-    local all, byId, open, shapes, unsure = {}, {}, {}, {}, 0
+    local all, byId, open, shapes, unsure, lowest = {}, {}, {}, {}, 0, {}
     for _, record in ipairs(part.lists) do
         local shape = Shape(record, stacks)
         shapes[record] = shape
@@ -471,10 +480,11 @@ local function Listings(part, stacks)
         end
     end
     for _, shown in ipairs(part.shown) do
-        local rows, found = 0, nil
+        local rows, found, bid = 0, nil, nil
         for _, record in ipairs(part.lists) do
             if open[record] and OfRow(shown, record) then
                 rows = rows + 1
+                bid = math.min(bid or math.huge, Price(record.bid) or math.huge)
                 -- The newest that has room.
                 if open[record][1] or shapes[record].room > 0 then found = record end
             end
@@ -491,6 +501,7 @@ local function Listings(part, stacks)
                 all[#all + 1] = listing
             end
             listing.either = rows > 1 or nil
+            lowest[listing] = bid < math.huge and bid or nil
         else
             local units = Whole(shown.row.units)
             listing = { char = part.char, units = units, price = units == 1 and Price(shown.row.buyout) or nil,
@@ -503,7 +514,7 @@ local function Listings(part, stacks)
     for _, record in ipairs(part.lists) do
         if shapes[record].unsure then unsure = unsure + 1 end
     end
-    return all, byId, unsure
+    return all, byId, unsure, lowest
 end
 
 ---------------------------------------------------------------------------
@@ -511,8 +522,9 @@ end
 ---------------------------------------------------------------------------
 -- Beside the ends, while they are put together: words = { [end] = { [word] = true } }, the
 -- game's words heard of it; seenSold = { [end] = when an own list first showed it
--- sold }; like = { [end] = a listing of the price it has }, for one that is not tied as its id
--- can be of more than one row.
+-- sold }; soldLast = { [end] = when one last did }; like = { [end] = { units, price, bid } }, what
+-- the rows have in common that its id can be of, for one that is not tied for that: bid = the
+-- lowest of theirs.
 local function NewEnd(part, how, fields)
     local e = { how = how, char = part.char, records = {} }
     for key, value in pairs(fields or {}) do e[key] = value end
@@ -544,7 +556,7 @@ local function First(records)
 end
 
 -- The ends with an auction id. closes = { [listing] = the end after which nothing is left }.
-local function EndsById(part, char, stacks, byId, ends, words, seenSold, closes, like)
+local function EndsById(part, char, stacks, byId, lowest, ends, words, seenSold, soldLast, closes, like)
     local order, heard = {}, {}
     local function Of(id)
         if not heard[id] then
@@ -576,7 +588,9 @@ local function EndsById(part, char, stacks, byId, ends, words, seenSold, closes,
             local e = NewEnd(part, how, { auction = id, at = First(records) })
             for _, record in ipairs(records) do Hear(e, words, record) end
             Tie(e, listing)
-            if listing and not e.listing then like[e] = listing end
+            if listing and not e.listing then
+                like[e] = { units = listing.units, price = listing.price, bid = lowest[listing] }
+            end
             ends[#ends + 1] = e
             return e
         end
@@ -589,7 +603,7 @@ local function EndsById(part, char, stacks, byId, ends, words, seenSold, closes,
         if of.list then
             last = last or Add("sold", {})
             last.records[#last.records + 1] = of.list
-            seenSold[last] = Num(of.list.time)
+            seenSold[last], soldLast[last] = Num(of.list.time), char.shown[id].soldLast
         end
         -- (What sold did not come back: only the rest of a stack can.)
         if #of.back > 0 and (parts or not last) then
@@ -635,9 +649,10 @@ local function EndsWithoutId(part, ends, words, seenSold)
     end
 end
 
--- The mails of a part, each with all its attachments: { how, time, units, records }.
-local function Mails(part, all, ends, stacks)
-    local mails, byKey = {}, {}
+-- The mail records of a part, those together that are the attachments of one mail or of mails
+-- that cannot be told apart, the first taken first.
+local function Bundles(part, stacks)
+    local bundles, byKey = {}, {}
     for _, record in ipairs(part.mails) do
         local time, days = Num(record.time), Num(record.daysLeft)
         local key = record.kind ~= "sold" and stacks ~= "single" and time and days
@@ -647,73 +662,72 @@ local function Mails(part, all, ends, stacks)
             same[#same + 1] = record
         else
             same = { record }
-            mails[#mails + 1] = same
+            bundles[#bundles + 1] = same
             if key then byKey[key] = same end
         end
     end
-    -- Whether each attachment is as much as a stack of its own; sizes = { [units] = how many
-    -- stacks there are of it }, each for one attachment.
-    local function EachItsOwn(pieces, sizes)
-        for _, record in ipairs(pieces) do
-            local n = Whole(record.units)
-            if not n or (sizes[n] or 0) == 0 then return false end
-            sizes[n] = sizes[n] - 1
-        end
-        return true
-    end
-    -- Whether they are one auction: what is known by id to have ended so decides, else what
-    -- was put up.
-    local function OneAuction(pieces)
-        local units, whole, time = 0, true, pieces[1].time
-        for _, record in ipairs(pieces) do
-            units = units + (Whole(record.units) or 1)
-            whole = whole and Whole(record.units) ~= nil
-        end
-        whole = whole and units or nil
-        local ended, larger = {}, false
-        for _, e in ipairs(ends) do
-            local n = e.listing and e.listing.units
-            if n and n > 1 and e.how == pieces[1].kind and not (e.at and e.at > time) then
-                ended[n] = (ended[n] or 0) + 1
-                larger = larger or n >= units
-            end
-        end
-        if EachItsOwn(pieces, ended) then
-            return false
-        elseif larger then
-            return true, whole
-        end
-        local listed, fits = {}, false
-        for _, listing in ipairs(all) do
-            local n = listing.units
-            if n and n > 1 and not (listing.at and listing.at > time) then
-                if n == units then return true, whole end
-                listed[n] = (listed[n] or 0) + 1
-                fits = fits or n > units
-            end
-        end
-        return fits and not EachItsOwn(pieces, listed), whole
-    end
-    local out = {}
-    for _, pieces in ipairs(mails) do
-        local one, units = #pieces == 1, Whole(pieces[1].units)
-        if not one then one, units = OneAuction(pieces) end
-        if one then
-            out[#out + 1] = { how = pieces[1].kind, time = Num(pieces[1].time), units = units, records = pieces }
-        else
-            for _, record in ipairs(pieces) do
-                out[#out + 1] = { how = record.kind, time = Num(record.time), units = Whole(record.units), records = { record } }
-            end
-        end
-    end
-    SortBy(out, function(mail) return mail.time end)
-    return out
+    SortBy(bundles, function(records) return Num(records[1].time) end)
+    return bundles
 end
 
--- Whether nothing recorded speaks against a mail being of this listing. alike: it is only
--- known to be one of several of this price, so its moment says nothing.
-local function FitsListing(mail, listing, alike)
-    if not alike and listing.at and mail.time and mail.time < listing.at then return false end
+-- Whether each attachment is as much as a stack of its own; sizes = { [units] = how many stacks
+-- there are of it }, each for one attachment.
+local function EachItsOwn(pieces, sizes)
+    for _, record in ipairs(pieces) do
+        local n = Whole(record.units)
+        if not n or (sizes[n] or 0) == 0 then return false end
+        sizes[n] = sizes[n] - 1
+    end
+    return true
+end
+
+-- Whether a listing can be what comes back in a mail taken then: not one that is back already.
+-- mailOf, back: see JoinMails.
+local function CanComeBack(listing, how, time, mailOf, back)
+    if back[listing] or listing.at and time and listing.at > time then return false end
+    for _, e in ipairs(listing.ends or {}) do
+        if e.how ~= "sold" and (mailOf[e] or e.how ~= how) then return false end
+    end
+    return true
+end
+
+-- Whether several attachments are one auction, and its units when all say theirs: what is known
+-- by id to have ended so decides, else what was put up.
+local function OneAuction(pieces, all, ends, mailOf, back)
+    local units, whole, time, how = 0, true, pieces[1].time, pieces[1].kind
+    for _, record in ipairs(pieces) do
+        units = units + (Whole(record.units) or 1)
+        whole = whole and Whole(record.units) ~= nil
+    end
+    whole = whole and units or nil
+    local ended, larger = {}, false
+    for _, e in ipairs(ends) do
+        local n = e.listing and e.listing.units
+        if n and n > 1 and e.how == how and not mailOf[e] and not (e.at and e.at > time) then
+            ended[n] = (ended[n] or 0) + 1
+            larger = larger or n >= units
+        end
+    end
+    if EachItsOwn(pieces, ended) then
+        return false
+    elseif larger then
+        return true, whole
+    end
+    local listed, fits = {}, false
+    for _, listing in ipairs(all) do
+        local n = listing.units
+        if n and n > 1 and CanComeBack(listing, how, time, mailOf, back) then
+            if n == units then return true, whole end
+            listed[n] = (listed[n] or 0) + 1
+            fits = fits or n > units
+        end
+    end
+    return fits and not EachItsOwn(pieces, listed), whole
+end
+
+-- Whether nothing recorded speaks against a mail being of this listing.
+local function FitsListing(mail, listing)
+    if listing.at and mail.time and mail.time < listing.at then return false end
     local units = mail.units
     if units and listing.units and units > listing.units then return false end
     local paid = mail.how == "sold" and Price(mail.records[1].price)
@@ -724,19 +738,30 @@ local function FitsListing(mail, listing, alike)
 end
 
 -- Gives as many mails as can be an end of their own; the others are ends themselves.
-local function JoinMails(part, mails, all, ends, seenSold, like)
+-- mail = { how, time, units, records = one for each attachment }; mailOf = { [end] = its mail };
+-- back = { [listing] = true }: as much came back in a mail that is of no known end, so that it
+-- does not count for a later one. (It is not tied by that.)
+local function JoinMails(part, bundles, all, ends, soldLast, like)
     local known = {}
     for i, e in ipairs(ends) do known[i] = e end
     SortBy(known, function(e) return e.at end)
-    local mailOf = {}
+    local mailOf, back, mails = {}, {}, {}
 
-    local function Fits(mail, e)
+    -- Whether a mail can be that of an end, whatever the own lists showed when.
+    local function CanBe(mail, e)
         if mail.how ~= e.how then return false end
-        -- (Sold and still in the list: its money was not there yet.)
-        local after = e.at or seenSold[e]
-        if after and mail.time and mail.time < after then return false end
-        if e.listing then return FitsListing(mail, e.listing) end
-        return not like[e] or FitsListing(mail, like[e], true)
+        if e.at and mail.time and mail.time < e.at then return false end
+        local listing = e.listing or like[e]
+        return not listing or FitsListing(mail, listing)
+    end
+    -- ASSUMED, until it is seen in game: a sold auction stays in the list only until its money is
+    -- there. So a mail taken before a list still showed it sold is not its mail. That decides
+    -- which mail joins which end, but nothing that rests on it is given out as proven.
+    local function TooEarly(mail, e)
+        return not e.at and soldLast[e] ~= nil and mail.time ~= nil and mail.time < soldLast[e]
+    end
+    local function Fits(mail, e)
+        return CanBe(mail, e) and not TooEarly(mail, e)
     end
     -- Whether the listing of an end has room for the mail beside its other parts.
     local function Room(mail, e)
@@ -778,32 +803,62 @@ local function JoinMails(part, mails, all, ends, seenSold, like)
         for _, one in ipairs(mail.records) do e.records[#e.records + 1] = one end
     end
 
-    local placed = {}
-    for _, mail in ipairs(mails) do
-        if #known > 0 then Place(mail, {}) end
+    local function Read(records, units)
+        local mail = { how = records[1].kind, time = Num(records[1].time), units = units, records = records }
+        mails[#mails + 1] = mail
+        if #known > 0 and Place(mail, {}) or mail.how == "sold" or (units or 1) == 1 then return end
+        for _, listing in ipairs(all) do
+            if listing.units == units and CanComeBack(listing, mail.how, mail.time, mailOf, back) then
+                back[listing] = true
+                return
+            end
+        end
     end
-    for e, mail in pairs(mailOf) do placed[mail] = e end
-    -- A sale whose mail is not the only one, or not only its own.
+    for _, records in ipairs(bundles) do
+        local one, units = #records == 1, Whole(records[1].units)
+        if not one then one, units = OneAuction(records, all, ends, mailOf, back) end
+        if one then
+            Read(records, units)
+        else
+            for _, record in ipairs(records) do Read({ record }, Whole(record.units)) end
+        end
+    end
+
+    -- A sale whose mail is not the only one it can have, or not only its own.
     local function Either(mail, e)
         for _, other in ipairs(known) do
-            if other ~= e and Fits(mail, other) then return true end
+            if other ~= e and CanBe(mail, other) then return true end
         end
         for _, other in ipairs(mails) do
-            if other ~= mail and Fits(other, e) then return true end
+            if other ~= mail and CanBe(other, e) then return true end
         end
         for _, listing in ipairs(all) do
             if listing ~= e.listing and not listing.ends and FitsListing(mail, listing) then return true end
         end
     end
+    local endOf = {}
+    for e, mail in pairs(mailOf) do endOf[mail] = e end
     for _, mail in ipairs(mails) do
-        local e = placed[mail]
+        local e = endOf[mail]
         if e then
             if e.listing and e.how == "sold" then e.either = Either(mail, e) end
         else
             e = NewEnd(part, mail.how)
+            endOf[mail] = e
             ends[#ends + 1] = e
         end
         Take(e, mail)
+    end
+    -- What only the assumption kept apart can be together.
+    for _, e in ipairs(known) do
+        if soldLast[e] and not e.at then
+            for _, mail in ipairs(mails) do
+                if TooEarly(mail, e) and CanBe(mail, e) then
+                    local own = endOf[mail]
+                    e.either, e.sure, own.either, own.sure = true, nil, true, nil
+                end
+            end
+        end
     end
 end
 
@@ -851,12 +906,12 @@ local function JudgeItem(run, group)
     local stacks = Stacks(group)
     for _, part in ipairs(group.order) do
         local char = run.chars[part.key]
-        local all, byId, unsure = Listings(part, stacks)
+        local all, byId, unsure, lowest = Listings(part, stacks)
         run.unplaced.noUnits = run.unplaced.noUnits + unsure
-        local ends, words, seenSold, closes, like = {}, {}, {}, {}, {}
-        EndsById(part, char, stacks, byId, ends, words, seenSold, closes, like)
+        local ends, words, seenSold, soldLast, closes, like = {}, {}, {}, {}, {}, {}
+        EndsById(part, char, stacks, byId, lowest, ends, words, seenSold, soldLast, closes, like)
         EndsWithoutId(part, ends, words, seenSold)
-        JoinMails(part, Mails(part, all, ends, stacks), all, ends, seenSold, like)
+        JoinMails(part, Bundles(part, stacks), all, ends, soldLast, like)
         for _, listing in ipairs(all) do
             Judge(listing, char, closes[listing], run.now)
             item.listings[#item.listings + 1] = listing
