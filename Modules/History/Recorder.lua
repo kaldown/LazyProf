@@ -97,9 +97,12 @@
 --     one attachment that came back. The costs stay as they are: he has it again.
 -- A listing, one record for each post the game says an auction was created of:
 -- { kind = "list", item, name, units, price, bid, duration = 1 | 2 | 3, deposit, auction,
---   auctions = { id, ... }, ah, listing, listingDays, cost = { low, high, about } }
+--   several, posted, auctions = { id, ... }, ah, listing, listingDays, cost = { low, high, about } }
 --     price: the buyout, absent when it has only a bid; both for one unit. deposit: for all
 --     units that were posted. auction: its id, the first one of a row.
+--     several: true for a row (an auction for each unit), false for one auction of all units.
+--     posted: the units he asked to put up, never changed after: a row that stopped has fewer
+--     `units`, while `deposit` is of the posted ones. Both absent in records of before they were.
 --     auctions: the ids of all of a row in the order they came, those that could be read;
 --     absent in records of before it was. ah: the auctioneer's house when it was posted
 --     (`house` is his own). listing, listingDays: as in `craft`, at that moment. cost: what one
@@ -911,7 +914,8 @@ function R:OnCreated(auctionId)
     end
     local writable, reason = LazyProf.History:Writable()
     if not writable then return self:Note(what .. " not recorded: " .. reason) end
-    local record = { kind = "list", auction = auctionId, auctions = auctionId and { auctionId }, ah = wait.ah }
+    local record = { kind = "list", auction = auctionId, auctions = auctionId and { auctionId }, ah = wait.ah,
+                     several = wait.post.several == true, posted = wait.post.units }
     for _, key in ipairs(POST_VALUES) do record[key] = wait.post[key] end
     record.listing, record.listingDays = Guard("the auction price", Listing, record.item)
     record.cost = Guard("what it had cost", CostOfNow, record.item)

@@ -1430,6 +1430,52 @@ T.section("a row keeps every number", function()
     T.eq("none at all: no list of them", env.of("list")[1].auctions, nil)
 end)
 
+T.section("a row or one auction, and how many were posted", function()
+    local function Post(fields)
+        local post = Copy(ROW)
+        for key, value in pairs(fields) do post[key] = value end
+        return post
+    end
+    local env = Setup()
+    env.house.onPost(ROW)
+    for i = 1, 3 do
+        env.house.onCreated(500 + i)
+        env.house.onRow(i, 3)
+    end
+    local record = env.of("list")[1]
+    T.check("a row of three", record.several == true and record.posted == 3 and record.units == 3, Facts(record))
+
+    env = Setup()
+    env.house.onPost(Post({ units = 5, deposit = 3000 }))
+    for i = 1, 2 do
+        env.house.onCreated(500 + i)
+        env.house.onRow(i, 5)
+    end
+    env.house.onRowStopped()
+    record = env.of("list")[1]
+    T.check("a row of five that stopped after two: the deposit is of the five", record.several == true and record.posted == 5
+        and record.units == 2 and record.deposit == 3000, Facts(record))
+    env = Setup()
+    env.house.onPost(Post({ units = 5 }))
+    env.house.onCreated(501)
+    env.house.onRowStopped()
+    record = env.of("list")[1]
+    T.check("stopped without a count: posted is known all the same", record.units == nil and record.posted == 5, Facts(record))
+
+    env = Setup()
+    env.house.onPost({ item = LEATHER, name = "Thick Leather", units = 40, price = 350, duration = 2, deposit = 100 })
+    env.house.onCreated(504)
+    record = env.of("list")[1]
+    T.check("a stack of forty is one auction", record.several == false and record.posted == 40 and record.units == 40, Facts(record))
+
+    env = Setup()
+    env.house.onPost(nil, "no item there")
+    env.house.onCreated(505)
+    local found = #env.of("list") > 0
+    for _, lost in ipairs(env.H:Records()) do found = found or lost.several ~= nil or lost.posted ~= nil end
+    T.check("a post that cannot be read: neither", #env.H:Records() == 2 and not found)
+end)
+
 T.section("what it had cost", function()
     local env = Setup()
     env.C.Craft(env.H:Costs(), LEGGINGS, 1, { { copper = 5000, about = false } })
