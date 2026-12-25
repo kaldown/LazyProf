@@ -14,6 +14,8 @@
 --                      onSkip = function(why) end | nil })
 --                                  what is taken out of mail of the auction house
 --   Client:StartAuctions({ onPost = function(post, why) end, onCreated = function(auctionId) end,
+--                          onAsked = function() end, onRefused = function() end,
+--                          onRow = function(count, total) end, onRowStopped = function() end,
 --                          onPaid = function(paid) end })
 --                                  what is put up at the auction house and what a purchase cost
 --
@@ -337,11 +339,16 @@ end
 -- The auction house -------------------------------------------------------------
 
 -- post = { item, name | nil, units, price | nil = the buyout, bid | nil = both copper for ONE
---          unit, duration = 1 | 2 | 3 | nil, deposit | nil = copper for all units }: he asked
---          to put this up. nil and why: he did, but it cannot be read; it still takes the
---          place of a post before it.
--- onCreated(auctionId | nil): an auction of his was created. The event does not say of what:
---          the one who listens brings it together with the last post.
+--          unit, duration = 1 | 2 | 3 | nil, deposit | nil = copper for all units,
+--          several = true | nil: more than one of an item that does not stack, so each can
+--          become an auction of its own }: he asked to put this up. nil and why: he did, but
+--          it cannot be read; an answer to it will come all the same.
+-- The answers. None says to which post it belongs: the one who listens brings them together.
+-- onCreated(auctionId | nil): an auction of his was created.
+-- onAsked(): the game asks whether he is sure; nothing is created until he confirms, which is
+--          a post again. onRefused(): it was not accepted.
+-- onRow(count, total): of a row of auctions that one post makes so many are created.
+--          onRowStopped(): the rest of the row is not.
 -- paid = { item, units, total = copper for all units }: a purchase the game has confirmed.
 --
 -- Everything here is documented in Blizzard_APIDocumentationGenerated/
@@ -391,6 +398,13 @@ end
 -- declined brings nothing.
 --   AUCTION_HOUSE_AUCTION_CREATED (auctionID; AHD:1114): not used by Blizzard's own window
 --   but for a line in the chat.
+--   AUCTION_HOUSE_POST_WARNING, AUCTION_HOUSE_POST_ERROR (no values; AHD:1207-1217): the
+--   question whether he is sure, and "cannot be posted" with nothing but Okay
+--   (Blizzard_AuctionHouseFrame.lua:100-131). Whether they come within the posting call
+--   (it answers needsConfirmation itself) or after it is not documented.
+--   AUCTION_MULTISELL_UPDATE (createdCount, totalToCreate), AUCTION_MULTISELL_FAILURE
+--   (AHD:1313-1338): the row of auctions of several units; done when both numbers are equal
+--   (...ItemSellFrame.lua:105-116). How often "created" comes for a row is not documented.
 -- The deposit is asked for here, the only thing that is: neither call nor event has it.
 -- CalculateItemDeposit(location, duration, quantity), CalculateCommodityDeposit(itemID,
 -- duration, quantity) (AHD:11-43), for all units.
@@ -399,15 +413,18 @@ end
 -- COMMODITY_PRICE_UPDATED (one, all units; AHD:1363) says it, ConfirmCommoditiesPurchase(
 -- itemID, quantity) buys at it, COMMODITY_PURCHASE_SUCCEEDED or _FAILED answers without
 -- saying what (Blizzard_AuctionHouseBuyDialog.lua:139-166, :263). A dearer price in between
--- is confirmed once more. The last total before the confirming counts.
+-- is confirmed once more. The last total before the confirming counts, when that is of the
+-- item and units the price was asked for. A price does not say what it is for: while one
+-- asked for before it is still to come, none counts.
 -- A single item: PlaceBid(auctionID, amount) with its buyout (AHD:852;
 -- Blizzard_AuctionHouseFrame.lua:10-22), answered by AUCTION_HOUSE_PURCHASE_COMPLETED
 -- (auctionID; AHD:1219). A smaller amount is a bid: nothing is bought by it.
 function Client:StartAuctions(callbacks)
-    -- calculate(post, location, duration, quantity): asks for the deposit.
-    local function Posted(calculate, location, duration, quantity, bid, buyout)
+    -- stacks: whether all units become one auction. calculate(post, location): the deposit.
+    local function Posted(stacks, calculate, location, duration, quantity, bid, buyout)
         local ok, post = pcall(ReadPost, location, duration, quantity, bid, buyout)
         if not ok then return callbacks.onPost(nil, "it cannot be read: " .. tostring(post)) end
+        post.several = not stacks and post.units > 1 or nil
         if post.duration then
             local asked, deposit = pcall(calculate, post, location)
             post.deposit = asked and Number(deposit) or nil
@@ -415,38 +432,51 @@ function Client:StartAuctions(callbacks)
         callbacks.onPost(post)
     end
     local function Item(...)
-        Posted(function(post, location)
+        Posted(false, function(post, location)
             return C_AuctionHouse.CalculateItemDeposit(location, post.duration, post.units)
         end, ...)
     end
     local function Commodity(location, duration, quantity, unitPrice)
-        Posted(function(post)
+        Posted(true, function(post)
             return C_AuctionHouse.CalculateCommodityDeposit(post.item, post.duration, post.units)
         end, location, duration, quantity, nil, unitPrice)
     end
 
+    local started      -- what the price was asked for: { item, units }
     local quote        -- the last total the game named, copper
+    local unanswered = 0 -- how many times a price was asked for and none came yet
     local confirmed    -- the purchase of a material that waits for its answer (as `paid`)
     local buyouts = {} -- [auction id] = the purchase that waits for its answer (as `paid`)
 
     local missing = Listen({ { "AUCTION_HOUSE_AUCTION_CREATED" }, { "COMMODITY_PRICE_UPDATED" },
         { "COMMODITY_PRICE_UNAVAILABLE" }, { "COMMODITY_PURCHASE_SUCCEEDED" }, { "COMMODITY_PURCHASE_FAILED" },
-        { "AUCTION_HOUSE_PURCHASE_COMPLETED" } },
+        { "AUCTION_HOUSE_PURCHASE_COMPLETED" }, { "AUCTION_HOUSE_POST_WARNING" }, { "AUCTION_HOUSE_POST_ERROR" },
+        { "AUCTION_MULTISELL_UPDATE" }, { "AUCTION_MULTISELL_FAILURE" } },
     function(_, event, ...)
         local first, second = ...
         local paid
         if event == "AUCTION_HOUSE_AUCTION_CREATED" then
             return callbacks.onCreated(Number(first))
+        elseif event == "AUCTION_HOUSE_POST_WARNING" then
+            return callbacks.onAsked()
+        elseif event == "AUCTION_HOUSE_POST_ERROR" then
+            return callbacks.onRefused()
+        elseif event == "AUCTION_MULTISELL_UPDATE" then
+            local count, total = Number(first), Number(second)
+            return count and total and callbacks.onRow(count, total)
+        elseif event == "AUCTION_MULTISELL_FAILURE" then
+            return callbacks.onRowStopped()
         elseif event == "COMMODITY_PRICE_UPDATED" then
-            quote = Number(second)
+            quote, unanswered = Number(second), math.max(0, unanswered - 1)
         elseif event == "COMMODITY_PRICE_UNAVAILABLE" then
+            unanswered = math.max(0, unanswered - 1)
             quote = nil
         elseif event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
             local id = Number(first)
             if id then paid, buyouts[id] = buyouts[id], nil end
         else
             if event == "COMMODITY_PURCHASE_SUCCEEDED" then paid = confirmed end
-            quote, confirmed = nil, nil
+            started, quote, confirmed, unanswered = nil, nil, nil, 0
         end
         if paid then callbacks.onPaid(paid) end
     end)
@@ -456,10 +486,14 @@ function Client:StartAuctions(callbacks)
         PostCommodity = Commodity,
         ConfirmPostCommodity = Commodity,
         -- (Its price is still to come: the last one was for something else.)
-        StartCommoditiesPurchase = function() quote = nil end,
+        StartCommoditiesPurchase = function(itemId, quantity)
+            started, quote = { item = Number(itemId), units = Number(quantity) }, nil
+            unanswered = unanswered + 1
+        end,
         ConfirmCommoditiesPurchase = function(itemId, quantity)
             local item, units = Number(itemId), Number(quantity)
-            confirmed = item and units and units > 0 and quote and quote > 0
+            local same = unanswered == 0 and started and item == started.item and units == started.units
+            confirmed = same and item and units and units > 0 and quote and quote > 0
                 and { item = item, units = units, total = quote } or nil
         end,
         PlaceBid = function(auctionId, amount)

@@ -230,26 +230,38 @@ T.section("what was paid, until its mail comes", function()
     T.eq("once", H:TakePaid(4304, 20), nil)
 
     H:NotePaid(Paid(4304, 20, 6000))
-    now = now + 5
-    H:NotePaid(Paid(4304, 20, 7000))
-    H:NotePaid(Paid(8153, 1, 28))
-    T.eq("the newest first", H:TakePaid(4304, 20), 7000)
     guid = "Player-1-0000BBBB"
     T.eq("another character has his own", H:TakePaid(4304, 20), nil)
     H:NotePaid(Paid(4304, 20, 9000))
     guid = "Player-1-0000AAAA"
     T.eq("and takes none of this one's", H:TakePaid(4304, 20), 6000)
 
+    -- Two that fit.
+    H:NotePaid(Paid(4304, 20, 6000))
+    H:NotePaid(Paid(4304, 20, 7000))
+    T.eq("two prices, nothing to tell them apart: none", H:TakePaid(4304, 20), nil)
+    T.eq("the total of an invoice does", H:TakePaid(4304, 20, { units = 20, total = 6000 }), 6000)
+    T.eq("which leaves the other", H:TakePaid(4304, 20), 7000)
+    for _ = 1, 2 do H:NotePaid(Paid(4304, 20, 6000)) end
+    T.check("two at one price: each once", H:TakePaid(4304, 20) == 6000 and H:TakePaid(4304, 20) == 6000
+        and H:TakePaid(4304, 20) == nil)
+    H:NotePaid(Paid(4304, 20, 6000))
+    H:NotePaid(Paid(4304, 20, 7000))
+    T.eq("an invoice of no known total: the newest goes", H:TakePaid(4304, 20, { units = 20, total = 5 }), 7000)
+    T.eq("the older stays", H:TakePaid(4304, 20), 6000)
+
     -- In parts: the units of one mail come in several stacks.
     H:NotePaid(Paid(4304, 45, 9000))
-    T.eq("a part: the total of all", H:TakePaid(4304, 45, 20), 9000)
+    local cost, first = H:TakePaid(4304, 20, { rest = 45 })
+    T.eq("a part: its share", cost, 4000)
     H:NotePaid(Paid(4304, 45, 4500))
-    T.eq("one begun goes before a newer one", H:TakePaid(4304, 45, 20), 9000)
-    T.eq("no more than is left of it: the other", H:TakePaid(4304, 45, 20), 4500)
-    T.eq("both begun: the newer", H:TakePaid(4304, 45, 20), 4500)
-    T.eq("to its last part", H:TakePaid(4304, 45, 5), 4500)
-    T.eq("then the first's", H:TakePaid(4304, 45, 5), 9000)
-    T.eq("and none", H:TakePaid(4304, 45, 5), nil)
+    T.eq("a full mail is not one begun", H:TakePaid(4304, 20, { rest = 45 }), 2000)
+    T.eq("two rests of two prices: none", H:TakePaid(4304, 20, { rest = 25 }), nil)
+    T.eq("but the one the mail began with", H:TakePaid(4304, 20, { rest = 25, of = first }), 4000)
+    T.eq("the rest of it", H:TakePaid(4304, 5), 1000)
+    T.eq("not by the units of another mail", H:TakePaid(4304, 25, { units = 25 }), nil)
+    T.eq("the rest of the other, by those of its own", H:TakePaid(4304, 25, { units = 45 }), 2500)
+    T.eq("and none", H:TakePaid(4304, 5), nil)
 
     -- 50 kept, 31 days.
     saved = Open(nil)

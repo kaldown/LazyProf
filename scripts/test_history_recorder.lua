@@ -874,18 +874,20 @@ T.section("listed", function()
     T.check("the first call is not told as a listing that was lost", not env.noted("another was posted"), env.notes())
 
     env.house.onPost(Post({ price = 100 }))
+    env.house.onAsked()
     env.house.onPost(Post({ item = LEATHER, name = "Thick Leather", units = 20, price = 350 }))
     env.house.onCreated(80)
     env.house.onCreated(81)
     record = env.H:Records()[3]
     T.check("declined, then another: that one alone, at its price", #env.H:Records() == 3 and record.item == LEATHER
         and record.units == 20 and record.price == 350 and record.auction == 80)
-    T.check("the declined one is noted", env.noted("another was posted"), env.notes())
+    T.check("the declined one is noted", env.noted("asked back"), env.notes())
 
     env.house.onPost(Post())
     env.house.onPost(nil, "no item there")
     env.house.onCreated(82)
-    T.check("a post that cannot be read takes the place too: none", #env.H:Records() == 3 and env.noted("no item there"), env.notes())
+    T.check("a post that cannot be read counts too: none", #env.H:Records() == 3 and env.noted("no item there"), env.notes())
+    env.advance(31)
     env.house.onPost(Post())
     env.advance(30)
     env.house.onCreated(83)
@@ -917,6 +919,162 @@ T.section("listed", function()
     T.check("a failure raises nothing, and is noted", pcall(env.house.onCreated, 87) and env.noted("boom"), env.notes())
 end)
 
+T.section("posts and their answers", function()
+    local A = { item = LEGGINGS, name = "Wild Leather Leggings", units = 1, price = 14450, duration = 2 }
+    local B = { item = LEATHER, name = "Thick Leather", units = 20, price = 350, duration = 2 }
+    local C = { item = SALT, name = "Refined Deeprock Salt", units = 3, price = 279, duration = 2 }
+    local function Records(env)
+        local list = {}
+        for _, record in ipairs(env.H:Records()) do
+            list[#list + 1] = record.item .. "x" .. tostring(record.units) .. "@" .. tostring(record.auction)
+        end
+        return table.concat(list, " ")
+    end
+    local env, house
+    local function New() env = Setup() house = env.house end
+
+    New()
+    house.onPost(A)
+    house.onPost(B)
+    house.onAsked()
+    house.onCreated(501)
+    T.check("A on its way, B asked and declined: nothing is made up", Records(env) == "" and not env.noted("failed"), Records(env))
+    env.advance(1)
+    New()
+    house.onPost(A)
+    env.advance(1)
+    house.onPost(B)
+    house.onCreated(501)
+    T.check("A on its way, B posted: which was it?", Records(env) == "" and env.noted("auction 501 not recorded"), env.notes())
+    house.onPost(C)
+    house.onCreated(502)
+    T.eq("nor is the answer to B taken for C's", Records(env), "")
+    house.onCreated(503)
+    house.onPost(A)
+    house.onCreated(504)
+    T.eq("all answered: the next is sure again", Records(env), "8212x1@504")
+
+    New()
+    house.onPost(A)
+    house.onRefused()
+    house.onPost(B)
+    house.onCreated(505)
+    T.check("A refused, B created: B alone", Records(env) == "4304x20@505" and env.noted("refused"), Records(env))
+    New()
+    house.onPost(A)
+    house.onCreated(506)
+    house.onPost(B)
+    house.onCreated(507)
+    T.eq("A created, B created: both", Records(env), "8212x1@506 4304x20@507")
+    New()
+    house.onPost(A)
+    house.onPost(A)
+    house.onCreated(508)
+    house.onCreated(509)
+    T.eq("the same one twice: two, nothing to mix up", Records(env), "8212x1@508 8212x1@509")
+    New()
+    house.onPost(A)
+    env.advance(31)
+    house.onPost(B)
+    house.onCreated(510)
+    T.check("no answer for thirty seconds: B alone, A noted", Records(env) == "4304x20@510" and env.noted("no answer"), env.notes())
+
+    -- The question can come out of the posting call itself, before the call is told of.
+    New()
+    house.onAsked()
+    house.onPost(A)
+    env.advance(1)
+    house.onPost(B)
+    house.onCreated(511)
+    T.eq("asked within the call, declined, then B", Records(env), "4304x20@511")
+    New()
+    house.onAsked()
+    house.onPost(A)
+    env.advance(1)
+    house.onPost(A)
+    house.onCreated(512)
+    T.eq("asked within the call, confirmed: one", Records(env), "8212x1@512")
+    New()
+    house.onPost(A)
+    env.advance(1)
+    house.onAsked()
+    house.onPost(B)
+    house.onCreated(513)
+    T.eq("the same with A on its way: nothing is made up", Records(env), "")
+
+    -- Several units of an item that does not stack: an auction for each.
+    local Row = { item = LEGGINGS, name = "Wild Leather Leggings", units = 3, price = 14450, duration = 2, several = true }
+    for name, countFirst in pairs({ ["created, then counted"] = false, ["counted, then created"] = true }) do
+        New()
+        house.onPost(Row)
+        for i = 1, 3 do
+            if countFirst then house.onRow(i, 3) end
+            house.onCreated(600 + i)
+            if not countFirst then house.onRow(i, 3) end
+            env.advance(20)
+        end
+        house.onPost(B)
+        house.onCreated(700)
+        T.eq(name .. ": one record of all, the next is sure", Records(env), "8212x3@601 4304x20@700")
+        New()
+        house.onPost(Row)
+        if countFirst then house.onRow(1, 3) end
+        house.onCreated(601)
+        if not countFirst then house.onRow(1, 3) end
+        house.onRowStopped()
+        T.eq(name .. ", stopped: as many as were created", Records(env), "8212x1@601")
+        house.onPost(B)
+        house.onCreated(700)
+        T.eq(name .. ", stopped: the next is sure", Records(env), "8212x1@601 4304x20@700")
+    end
+    New()
+    house.onPost(Row)
+    house.onCreated(601)
+    house.onRow(1, 3)
+    house.onPost(B)
+    house.onCreated(602)
+    house.onCreated(603)
+    house.onCreated(604)
+    T.eq("a post while the row goes on: not recorded", Records(env), "8212x1@601")
+    New()
+    house.onPost(Row)
+    house.onCreated(601)
+    house.onRow(1, 3)
+    house.onPost({ item = SALT, name = "Refined Deeprock Salt", units = 3, price = 279, duration = 2, several = true })
+    house.onRow(2, 3)
+    house.onCreated(602)
+    house.onRow(3, 3)
+    house.onCreated(603)
+    house.onCreated(604)
+    T.eq("a row within a row: whose count it is is not known", Records(env), "8212xnil@601")
+    New()
+    house.onPost(Row)
+    house.onCreated(601)
+    for i = 1, 3 do house.onRow(i, 3) end
+    T.eq("created told once for the row: all of it", Records(env), "8212x3@601")
+    house.onPost(B)
+    house.onCreated(700)
+    T.eq("whether more would come is not known: none", Records(env), "8212x3@601")
+    env.advance(31)
+    house.onPost(B)
+    house.onCreated(701)
+    T.eq("thirty seconds later it is sure", Records(env), "8212x3@601 4304x20@701")
+    New()
+    house.onPost(Row)
+    house.onCreated(601)
+    house.onRowStopped()
+    T.eq("stopped without a count: units not known", Records(env), "8212xnil@601")
+    New()
+    house.onPost(Row)
+    house.onRowStopped()
+    house.onPost(B)
+    house.onCreated(700)
+    T.eq("stopped before the first: B alone", Records(env), "4304x20@700")
+    house.onRow(2, 7)
+    house.onRowStopped()
+    T.check("a row nobody knows of changes nothing", Records(env) == "4304x20@700" and not env.noted("failed"), env.notes())
+end)
+
 T.section("the price at the purchase", function()
     local function Paid(units, total) return { item = LEATHER, units = units, total = total } end
     local env = Setup()
@@ -945,6 +1103,98 @@ T.section("the price at the purchase", function()
             and math.abs(record.paid - 9000) < 0.001, record.paid)
         T.eq(name .. ": none left", env.H:TakePaid(LEATHER, 45), nil)
     end
+
+    -- As the client does it: the mail is read again at each take, and holds less each time.
+    local function Won(stacks, bid, units) return WonMail(LEATHER, "Thick Leather", stacks, bid, units) end
+    local function Shrink(stacks, bid, units)
+        local left = Copy(stacks)
+        local function Show()
+            local mail = Won({}, bid, units)
+            for slot, n in pairs(left) do mail.items[slot] = { item = LEATHER, n = n } end
+            env.mails = next(left) and { mail } or {}
+        end
+        Show()
+        env.inbox()
+        for slot = 1, #stacks do
+            env.take(1, slot)
+            left[slot] = nil
+            Show()
+            env.inbox()
+            env.advance(1)
+        end
+        env.advance(700)
+    end
+    local function Bought()
+        local text = {}
+        for _, bought in ipairs(env.H:Records()) do text[#text + 1] = bought.units .. " for " .. tostring(bought.paid) end
+        return table.concat(text, ", ")
+    end
+    for _, units in ipairs({ false, 45 }) do
+        local name = units and "units in the subject: " or "no units in the subject: "
+        env = Setup()
+        env.house.onPaid(Paid(45, 9000))
+        Shrink({ 20, 20, 5 }, nil, units or nil)
+        T.eq(name .. "stack by stack, the whole price", Bought(), "45 for 9000")
+        env.house.onPaid(Paid(45, 4500))
+        Shrink({ 20, 20, 5 }, nil, units or nil)
+        T.eq(name .. "the next at its own", Bought(), "45 for 9000, 45 for 4500")
+        T.eq(name .. "none is left", #_G.LazyProfHistory.paid["Player-1-TEST0001"], 0)
+
+        env = Setup()
+        env.house.onPaid(Paid(25, 100))
+        env.house.onPaid(Paid(45, 9000))
+        Shrink({ 20, 20, 5 }, nil, units or nil)
+        T.eq(name .. "a purchase as large as the rest is not taken for it", Bought(), "45 for 9000")
+        Shrink({ 25 }, nil, units and 25)
+        T.eq(name .. "it waits for its own mail", Bought(), "45 for 9000, 25 for 100")
+    end
+    env = Setup()
+    env.house.onPaid(Paid(25, 100))
+    Shrink({ 20, 20, 5 })
+    T.eq("a purchase nothing is known of: its rest takes no other's price", env.H:TakePaid(LEATHER, 25), 100)
+    T.check("and nothing goes into the costs", env.H:Costs()[LEATHER] == nil)
+    -- Some of it taken, a reload, and a purchase as large as the rest: not known which.
+    env = Setup()
+    env.house.onPaid(Paid(45, 9000))
+    env.empty(Won({ 20, 20, 5 }))
+    env.house.onPaid(Paid(45, 9000))
+    Shrink({ 20, 25 })
+    T.eq("all of two at one price", Bought(), "90 for 18000")
+    env = Setup()
+    env.H:NotePaid(Paid(45, 9000))
+    env.H:TakePaid(LEATHER, 20, { rest = 45 })
+    env.house.onPaid(Paid(25, 100))
+    record = env.empty(Won({ 25 }))
+    T.check("two that fit, two prices: none, and no cost", record.paid == nil and env.H:Costs()[LEATHER] == nil)
+    -- All asked for at once, before the first is given.
+    env = Setup()
+    env.house.onPaid(Paid(45, 9000))
+    env.mails = { Won({ 20, 20, 5 }) }
+    env.inbox()
+    for slot = 1, 3 do
+        env.mails = { Won({ 20, 20, 5 }) }
+        env.take(1, slot)
+    end
+    for slot = 1, 3 do
+        env.mails = { Copy(env.mails[1]) }
+        env.mails[1].items[slot] = nil
+        if slot == 3 then env.mails = {} end
+        env.inbox()
+    end
+    T.eq("asked for at once, given one by one", Bought(), "45 for 9000")
+
+    env = Setup()
+    env.house.onPaid(Paid(20, 7000))
+    env.house.onPaid(Paid(20, 9000))
+    env.empty(Won({ 20 }, 7000, 20))
+    env.empty(Won({ 20 }, nil, 20))
+    T.eq("an invoice uses up the purchase of its total", Bought(), "20 for 7000, 20 for 9000")
+    env = Setup()
+    env.house.onPaid(Paid(45, 9000))
+    env.house.onPaid(Paid(45, 9500))
+    Shrink({ 20, 20, 5 }, 9000, 45)
+    T.eq("also in several stacks", env.H:TakePaid(LEATHER, 45), 9500)
+    T.eq("and only that", #_G.LazyProfHistory.paid["Player-1-TEST0001"], 0)
 
     env = Setup()
     env.house.onPaid(Paid(20, 7000))

@@ -11,8 +11,9 @@
 --                        all = true: every craft that waits, as at a logout or reload
 --   R:OnTake(take), R:OnInbox(inbox)   something was asked for in the mailbox; the inbox
 --                        changed (both as Core/Client/ForeverTrade.lua describes them)
---   R:OnPost(post, why), R:OnCreated(auctionId)   something was put up at the auction house;
---                        an auction of his was created (both as ForeverTrade.lua has them)
+--   R:OnPost(post, why)  something was put up at the auction house. Its answers:
+--                        R:OnCreated(auctionId), R:OnAnswer(what) (asked back, refused),
+--                        R:OnRow(count, total), R:OnRowStopped() (as ForeverTrade.lua has them)
 --   R:OnPaid(paid)       a purchase there went through: its price waits in the save for the
 --                        mail (History:NotePaid)
 --   R:Note(text)         adds to the notes of this session, with the time of day
@@ -68,9 +69,14 @@
 -- { kind = "buy", item, name, units, paid, max, last, daysLeft }
 --     units of one attachment. paid: their share of the price of the mail; they go into
 --     the costs with it. When the invoice does not say price and units, or says fewer units
---     than the mail holds: their share of what the purchase itself cost, matched by item and
---     units (those of the subject, else of all attachments). Neither: absent, and nothing
---     into the costs. A price of the invoice uses up the remembered one, by the same match.
+--     than the mail holds: what the purchase itself cost, matched by item, units (when the
+--     subject says them) and how many of it are still to be taken (History:TakePaid).
+--     Neither, or two purchases at two prices fit: absent, and nothing into the costs.
+--     A price of the invoice uses up the remembered purchase, that of the same total first.
+--     Limit: a single item won by a bid, in a mail without a readable invoice, can take the
+--     price of an earlier buyout of the same item whose mail was not taken yet. So can the
+--     rest of a purchase nothing is known of, begun before a reload, when the subject does
+--     not say the units and the earlier one was of just as many.
 --     max: the max price of one unit in his shopping orders of that moment, the lowest of
 --     the recipes with crafts left; absent when one of them has none, or none needs it.
 --     Purchases of one item at one price a unit and with one max, at most 10 minutes
@@ -78,17 +84,20 @@
 --     daysLeft of the first). Those without `paid` are not put together.
 -- { kind = "expired" | "cancelled", item, name, units, daysLeft }
 --     one attachment that came back. The costs stay as they are: he has it again.
--- A listing, one record for each auction the game says was created, with the values of the
--- last posting call before it:
+-- A listing, one record for each post the game says an auction was created of:
 -- { kind = "list", item, name, units, price, bid, duration = 1 | 2 | 3, deposit, auction }
 --     price: the buyout, absent when it has only a bid; both for one unit. deposit: for all
---     units. auction: its id. One post waits at a time and each call takes its place, so one
---     declined when the game asks back is not recorded; it waits 30 seconds at most. An
---     auction created without a post is no record.
---     Limits: the event does not say what was created, so when something is posted before
---     the answer to the post before it came, that answer is taken for the later one's, and the
---     second answer for none. Several units of an item that does not stack can be created one
---     by one: one record with all units, at the first.
+--     units that were posted. auction: its id, the first one of a row.
+--     units: of several units of an item that does not stack, as many as the game says were
+--     created (all that were posted while it does not count them), each an auction of its
+--     own; absent when the row stopped, or another row was posted, before that was known.
+--     An answer of the game does not say which post it is to. So a post waits until it was
+--     created, asked back ("are you sure"; confirming is a post again) or refused, 30 seconds
+--     at most, and an auction is recorded only while all that waits is the same. When two
+--     different posts wait nothing is recorded, nor for what is posted until both have their
+--     answers. An auction created without a post is no record.
+--     Limit: after a row for which "created" came less often than units were created, a post
+--     within 30 seconds is not recorded: another one could still come.
 --   (and time, char, house: History:Add; time is when it was taken.) daysLeft: of the mail,
 --   as the game gives it. Prices are copper and may be a fraction in `paid`.
 --   Nobody's name but the item's is in a record or a note.
@@ -109,7 +118,10 @@ local flushPending = false
 local captured = {}       -- [profKey] = true: its book was looked at for an unknown spell
 local purchases = nil     -- his `buy` records of the last 10 minutes, the oldest first; nil
                           -- until the first purchase of the session
-local posted = nil        -- the post that waits: { post, at }
+local waiting = {}        -- the posts without an answer, the oldest first (see OnPost)
+local row = nil           -- the last post of several units, as in `waiting`
+local answered = nil      -- the last question or refusal without a post: { at, what }
+local opened = nil        -- the purchase mail looked at last: { index, key, there, of }
 local latest = {}         -- [recipe id] = its record that may still grow, or false
 
 ---------------------------------------------------------------------------
@@ -360,20 +372,51 @@ local function SamePurchase(bought, open)
     end
 end
 
--- What the purchase itself cost for these units, or nil. It is used up by asking.
-local function PaidThen(mail, attached)
-    local there = 0
-    for _, other in pairs(mail.items) do
-        if other.item == attached.item then there = there + other.n end
-    end
-    local units = mail.units and mail.units >= there and mail.units or there
-    local total = LazyProf.History:TakePaid(attached.item, units, attached.n)
-    return total and total * attached.n / units
+-- Units of each item in the mail.
+local function There(mail)
+    local there = {}
+    for _, attached in pairs(mail.items) do there[attached.item] = (there[attached.item] or 0) + attached.n end
+    return there
 end
 
-local function RecordBuy(mail, attached)
-    local H, now = LazyProf.History, LazyProf.Client:Now()
-    local told, known = PaidFor(mail, attached.n), Guard("the price at the purchase", PaidThen, mail, attached)
+local function SameUnits(there, other)
+    for item, n in pairs(there) do if other[item] ~= n then return false end end
+    for item in pairs(other) do if not there[item] then return false end end
+    return true
+end
+
+-- The mail this take is out of, across all takes of it: every take reads it again, and it
+-- holds less each time. It is the same mail when it is in the same place, looks the same and
+-- holds just what the recorded takes left of it.
+--   there = { [item] = units not recorded yet }
+--   of = { [item] = its remembered purchase, false when none was found for its first units }
+local function Opened(take)
+    local there = There(take.mail)
+    if not (opened and opened.index == take.index and opened.key == take.mail.key and SameUnits(opened.there, there)) then
+        opened = { index = take.index, key = take.mail.key, there = there, of = {} }
+    end
+    return opened
+end
+
+-- What the purchase itself cost for these units, or nil. They are used up by asking.
+-- told: whether the invoice says the price.
+local function PaidThen(mail, attached, from, rest, told)
+    -- (What is left of a purchase nothing is known of can be as many units as another one.)
+    if from.of[attached.item] == false and not told then return nil end
+    local units = mail.units and (told or mail.units >= rest) and mail.units or nil
+    local copper, of = LazyProf.History:TakePaid(attached.item, attached.n,
+        { rest = rest, units = units, total = told and mail.bid or nil, of = from.of[attached.item] or nil })
+    from.of[attached.item] = of or false
+    return copper
+end
+
+-- from: the mail as Opened gives it.
+local function RecordBuy(mail, attached, from)
+    local H, now, item = LazyProf.History, LazyProf.Client:Now(), attached.item
+    local rest = from.there[item]
+    from.there[item] = rest > attached.n and rest - attached.n or nil
+    local told = PaidFor(mail, attached.n)
+    local known = Guard("the price at the purchase", PaidThen, mail, attached, from, rest, told ~= nil)
     local how = known and not told and "the price at the purchase" or nil
     local bought = { kind = "buy", item = attached.item, name = mail.name, units = attached.n,
                      paid = told or known, max = Guard("the max price", MaxPrice, attached.item),
@@ -426,7 +469,7 @@ local function RecordTake(take)
     if mail.type == "sold" then
         record, how = RecordSale(mail)
     elseif mail.type == "bought" then
-        record, how = RecordBuy(mail, mail.items[slot])
+        record, how = RecordBuy(mail, mail.items[slot], take.opened)
     else
         record = LazyProf.History:Add({ kind = mail.type, item = mail.items[slot].item, name = mail.name,
                                         units = mail.items[slot].n, daysLeft = mail.daysLeft })
@@ -448,6 +491,7 @@ local function NoteDropped(dropped, why)
 end
 
 function R:OnTake(take)
+    if take.mail.type == "bought" then take.opened = Opened(take) end
     local waits, old = takes:Take(take, GetTime())
     NoteDropped(old, "no answer came")
     if not waits then NoteDropped({ take }, "asked for already") end
@@ -478,33 +522,130 @@ local function PostText(post)
     return table.concat(text, ", ")
 end
 
--- Whether the second call is the first one confirmed.
 local function SamePost(post, other)
-    return post.item == other.item and post.units == other.units and post.price == other.price
+    return post and other and post.item == other.item and post.units == other.units and post.price == other.price
         and post.bid == other.bid and post.duration == other.duration
 end
 
-function R:OnPost(post, why)
-    local before = posted and posted.post
-    posted = post and { post = post, at = GetTime() } or nil
-    if before and not (post and SamePost(before, post)) then
-        self:Note("listing not recorded: " .. PostText(before) .. ": another was posted before it was created")
+-- waiting = { { post | nil when it cannot be read, posted = when, at = when it was last heard
+--               of, left = how many times "created" may still come for it, seen = how many
+--               times it came, count = units created as the game counts a row, record,
+--               doubt = true: an answer before may have been this one's }, ... }
+
+-- Gives up the posts nothing was heard of for too long.
+local function DropOld()
+    for i = #waiting, 1, -1 do
+        local wait = waiting[i]
+        if GetTime() - wait.at > POST_WAITS then
+            table.remove(waiting, i)
+            if wait.post and not wait.record then R:Note("listing not recorded: no answer came: " .. PostText(wait.post)) end
+        end
     end
+end
+
+-- Whether it makes no difference which of the waiting posts an answer is to.
+local function Certain()
+    for _, wait in ipairs(waiting) do
+        if wait.doubt or #waiting > 1 and not SamePost(wait.post, waiting[1].post) then return false end
+    end
+    return true
+end
+
+local function Doubt()
+    for _, wait in ipairs(waiting) do wait.doubt = true end
+end
+
+function R:OnPost(post, why)
+    DropOld()
     self:Note(post and "posted: " .. PostText(post) or "a post is not looked at: " .. tostring(why))
+    local asked = answered
+    answered = nil
+    if asked and asked.at == GetTime() then
+        -- The question came out of the posting call itself, before the call was told of.
+        return self:Note("listing not recorded: " .. asked.what)
+    end
+    local wait = { post = post, posted = GetTime(), at = GetTime(), seen = 0,
+                   left = not post and math.huge or post.several and post.units or 1 }
+    waiting[#waiting + 1] = wait
+    if not post or post.several then
+        -- While a row goes on it is not known whose the next counts are.
+        for _, other in ipairs(waiting) do
+            if other == row and (row.count or 0) < row.post.units then
+                if row.record then row.record.units = nil end
+                row, wait.doubt = nil, true
+                return
+            end
+        end
+        row = post and wait or nil
+    end
+end
+
+-- The game asked back or refused: what waits is not created by this post.
+function R:OnAnswer(what)
+    DropOld()
+    local certain, now, found = Certain(), GetTime(), nil
+    for i, wait in ipairs(waiting) do
+        -- The one posted in this very frame; else the last when all are the same, or the one
+        -- the least is expected of (then more is expected than can come, never less).
+        if not wait.record then
+            local best = waiting[found]
+            if not best or wait.posted == now or best.posted ~= now and (certain or wait.left < best.left) then found = i end
+        end
+    end
+    if not found or waiting[found].posted ~= now then answered = { at = now, what = what } end
+    local wait = found and table.remove(waiting, found)
+    if not certain or answered then Doubt() end
+    self:Note(what .. (wait and wait.post and certain and ": " .. PostText(wait.post) or ""))
+end
+
+-- As many units as were created, as far as the game counts them.
+local function CountRow(wait)
+    if wait.count and wait.record then wait.record.units = math.max(wait.count, wait.seen) end
+end
+
+function R:OnRow(count, total)
+    if not (row and row.post.units == total) then return end
+    row.count, row.at = count, GetTime()
+    CountRow(row)
+end
+
+function R:OnRowStopped()
+    local wait = row
+    row = nil
+    if not wait then return end
+    if wait.record then
+        if not wait.count then wait.record.units = nil end
+        CountRow(wait)
+    end
+    wait.left = (wait.count or wait.seen) - wait.seen
+    for i = #waiting, 1, -1 do
+        if waiting[i] == wait and wait.left <= 0 then table.remove(waiting, i) end
+    end
+    self:Note("the row stopped: " .. (wait.count or "an unknown number") .. " of " .. wait.post.units .. " created")
 end
 
 function R:OnCreated(auctionId)
-    local waiting, what = posted, "auction " .. tostring(auctionId)
-    posted = nil
-    if not waiting then return self:Note(what .. " not recorded: no post is known for it") end
-    if GetTime() - waiting.at > POST_WAITS then
-        return self:Note(what .. " not recorded: the last post is too long ago: " .. PostText(waiting.post))
+    DropOld()
+    local what, wait = "auction " .. tostring(auctionId), waiting[1]
+    if not wait then return self:Note(what .. " not recorded: no post is known for it") end
+    local certain = Certain()
+    wait.seen, wait.left, wait.at = wait.seen + 1, wait.left - 1, GetTime()
+    if wait.left <= 0 then table.remove(waiting, 1) end
+    if not certain then
+        Doubt()
+        return self:Note(what .. " not recorded: more than one post waited, it is not known which it is")
+    end
+    if not wait.post then return self:Note(what .. " not recorded: its post cannot be read") end
+    if wait.record then
+        CountRow(wait)
+        return self:Note(what .. " belongs to the listing before")
     end
     local writable, reason = LazyProf.History:Writable()
     if not writable then return self:Note(what .. " not recorded: " .. reason) end
     local record = { kind = "list", auction = auctionId }
-    for _, key in ipairs(POST_VALUES) do record[key] = waiting.post[key] end
-    LazyProf.History:Add(record)
+    for _, key in ipairs(POST_VALUES) do record[key] = wait.post[key] end
+    wait.record = LazyProf.History:Add(record)
+    CountRow(wait)
     self:Note(what .. " recorded: " .. PostText(record))
 end
 
@@ -597,6 +738,10 @@ function R:Start()
     Listen("StartAuctions", {
         onPost = function(post, why) Guard("a post", R.OnPost, R, post, why) end,
         onCreated = function(auctionId) Guard("keeping the listing", R.OnCreated, R, auctionId) end,
+        onAsked = function() Guard("a question", R.OnAnswer, R, "the game asked back") end,
+        onRefused = function() Guard("a refusal", R.OnAnswer, R, "the game refused the post") end,
+        onRow = function(count, total) Guard("a row", R.OnRow, R, count, total) end,
+        onRowStopped = function() Guard("a row's end", R.OnRowStopped, R) end,
         onPaid = function(paid) Guard("a purchase", R.OnPaid, R, paid) end,
     })
     -- What waits for its result would be lost with the session: counted in the order, but

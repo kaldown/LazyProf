@@ -1717,18 +1717,23 @@ section("auctions", function()
         GetItemInfo = function(id) if id == 4304 then return "Thick Leather" end end,
     }
 
-    local posts, created, paids = {}, {}, {}
+    local posts, created, paids, told = {}, {}, {}, {}
     local callbacks = {
         onPost = function(post, why) posts[#posts + 1] = { post = post, why = why } end,
         onCreated = function(...) created[#created + 1] = { ... } end,
         onPaid = function(paid) paids[#paids + 1] = paid end,
+        onAsked = function() told[#told + 1] = "asked" end,
+        onRefused = function() told[#told + 1] = "refused" end,
+        onRow = function(count, total) told[#told + 1] = count .. " of " .. total end,
+        onRowStopped = function() told[#told + 1] = "stopped" end,
     }
     local addon = loadAdapter(16001)
     local missing = addon.Client:StartAuctions(callbacks)
     check(p .. "nothing is missing", type(missing) == "table" and #missing == 0)
     local frame = frames[1]
     check(p .. "its events", #frames == 1 and sortedKeys(frame.events) == "AUCTION_HOUSE_AUCTION_CREATED,"
-        .. "AUCTION_HOUSE_PURCHASE_COMPLETED,COMMODITY_PRICE_UNAVAILABLE,COMMODITY_PRICE_UPDATED,"
+        .. "AUCTION_HOUSE_POST_ERROR,AUCTION_HOUSE_POST_WARNING,AUCTION_HOUSE_PURCHASE_COMPLETED,"
+        .. "AUCTION_MULTISELL_FAILURE,AUCTION_MULTISELL_UPDATE,COMMODITY_PRICE_UNAVAILABLE,COMMODITY_PRICE_UPDATED,"
         .. "COMMODITY_PURCHASE_FAILED,COMMODITY_PURCHASE_SUCCEEDED", sortedKeys(frame.events))
     check(p .. "its hooks", sortedKeys(hooks) == "ConfirmCommoditiesPurchase,ConfirmPostCommodity,ConfirmPostItem,"
         .. "PlaceBid,PostCommodity,PostItem,StartCommoditiesPurchase", sortedKeys(hooks))
@@ -1740,17 +1745,19 @@ section("auctions", function()
     local post = last()
     check(p .. "an item: which, how many, for how long", #posts == 1 and post.item == 8212
         and post.name == "Wild Leather Leggings" and post.units == 3 and post.duration == 2)
+    check(p .. "each of several can become an auction of its own", post.several == true)
     check(p .. "its prices for one", post.price == 14450 and post.bid == 12000)
     check(p .. "its deposit, asked with the location", post.deposit == 120 and #deposits == 1 and deposits[1][1] == "item"
         and deposits[1][2] == LEGGINGS and deposits[1][3] == 2 and deposits[1][4] == 3)
     hooks.PostItem(LEGGINGS, 1, 1, 12000, nil)
+    check(p .. "one is one", last().several == nil)
     check(p .. "a bid alone is no price", last().bid == 12000 and last().price == nil)
     hooks.PostItem(LEGGINGS, 1, 1, 0, 14450)
     check(p .. "a bid of nothing is none", last().bid == nil and last().price == 14450)
     hooks.PostCommodity(LEATHER, 3, 200, 350)
     post = last()
     check(p .. "a material: its price for one, no bid", post.item == 4304 and post.units == 200 and post.price == 350
-        and post.bid == nil and post.duration == 3)
+        and post.bid == nil and post.duration == 3 and post.several == nil)
     check(p .. "its name by its id when the place gives none", post.name == "Thick Leather")
     check(p .. "its deposit, asked with the id", post.deposit == 120 and deposits[#deposits][1] == "commodity"
         and deposits[#deposits][2] == 4304)
@@ -1793,6 +1800,15 @@ section("auctions", function()
     frame:OnEvent("AUCTION_HOUSE_AUCTION_CREATED", SECRET)
     check(p .. "created, its id not readable", #created == 2 and created[2][1] == nil)
 
+    frame:OnEvent("AUCTION_HOUSE_POST_WARNING")
+    frame:OnEvent("AUCTION_HOUSE_POST_ERROR")
+    frame:OnEvent("AUCTION_MULTISELL_UPDATE", 2, 5)
+    frame:OnEvent("AUCTION_MULTISELL_UPDATE", SECRET, 5)
+    frame:OnEvent("AUCTION_MULTISELL_UPDATE", 3, nil)
+    frame:OnEvent("AUCTION_MULTISELL_FAILURE")
+    check(p .. "asked back, refused, a row and its end", table.concat(told, ",") == "asked,refused,2 of 5,stopped",
+        table.concat(told, ","))
+
     -- Materials.
     local function quote(one, all) frame:OnEvent("COMMODITY_PRICE_UPDATED", one, all) end
     local function succeeded() frame:OnEvent("COMMODITY_PURCHASE_SUCCEEDED") end
@@ -1805,6 +1821,7 @@ section("auctions", function()
         and paids[1].total == 100000)
     succeeded()
     check(p .. "once", #paids == 1)
+    hooks.StartCommoditiesPurchase(4304, 20)
     quote(5000, 100000)
     hooks.ConfirmCommoditiesPurchase(4304, 20)
     frame:OnEvent("COMMODITY_PURCHASE_FAILED")
@@ -1813,16 +1830,19 @@ section("auctions", function()
     hooks.ConfirmCommoditiesPurchase(4304, 20)
     succeeded()
     check(p .. "no quote since: none", #paids == 1)
+    hooks.StartCommoditiesPurchase(4304, 20)
     quote(5000, 100000)
     hooks.StartCommoditiesPurchase(8153, 2)
     hooks.ConfirmCommoditiesPurchase(8153, 2)
     succeeded()
     check(p .. "the quote of the purchase before is not that of this one", #paids == 1)
+    hooks.StartCommoditiesPurchase(4304, 20)
     quote(5000, 100000)
     frame:OnEvent("COMMODITY_PRICE_UNAVAILABLE")
     hooks.ConfirmCommoditiesPurchase(4304, 20)
     succeeded()
     check(p .. "a price that is gone: none", #paids == 1)
+    hooks.StartCommoditiesPurchase(4304, 20)
     quote(5000, 100000)
     hooks.ConfirmCommoditiesPurchase(4304, 20)
     quote(5500, 110000)
@@ -1830,15 +1850,35 @@ section("auctions", function()
     succeeded()
     check(p .. "dearer meanwhile and confirmed again: the last total", #paids == 2 and paids[2].total == 110000)
     for _, bad in ipairs({ SECRET, 0, "100000" }) do
+        hooks.StartCommoditiesPurchase(4304, 20)
         quote(5000, 100000)
         quote(5000, bad)
         hooks.ConfirmCommoditiesPurchase(4304, 20)
         succeeded()
     end
+    hooks.StartCommoditiesPurchase(4304, 20)
     quote(5000, 100000)
     hooks.ConfirmCommoditiesPurchase(4304, SECRET)
     succeeded()
     check(p .. "what cannot be read: none", #paids == 2)
+
+    for name, confirm in pairs({ ["another item"] = { 8153, 20 }, ["another number"] = { 4304, 40 } }) do
+        hooks.StartCommoditiesPurchase(4304, 20)
+        quote(5000, 100000)
+        hooks.ConfirmCommoditiesPurchase(confirm[1], confirm[2])
+        succeeded()
+        check(p .. name .. " than the price was asked for: none", #paids == 2)
+    end
+    quote(5000, 100000)
+    hooks.ConfirmCommoditiesPurchase(4304, 20)
+    succeeded()
+    check(p .. "a price nobody asked for: none", #paids == 2)
+    hooks.StartCommoditiesPurchase(8153, 2)
+    hooks.StartCommoditiesPurchase(4304, 20)
+    quote(80, 160)
+    hooks.ConfirmCommoditiesPurchase(4304, 20)
+    succeeded()
+    check(p .. "the late price of the purchase before: none", #paids == 2)
 
     -- Single items.
     auctions[5] = { itemKey = { itemID = 8212 }, buyoutAmount = 14450, minBid = 10000 }

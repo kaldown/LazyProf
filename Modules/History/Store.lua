@@ -35,10 +35,19 @@
 --                       a table nobody saves while not writable or without a house
 --   H:NotePaid(paid)    remembers a purchase of this character: { item, units, total }.
 --                       Returns whether it did
---   H:TakePaid(itemId, units, n) -> total | nil
---                       what this character paid for a purchase of this many units, all
---                       together; the newest first, one begun before it. n: how many of them
---                       are taken now (nil: all); each unit is given out once
+--   H:TakePaid(itemId, n, mail) -> copper, entry | nil
+--                       what this character paid for n units out of a mail, and the
+--                       remembered purchase they are of. mail (all optional):
+--                         rest   units of the item still in the mail, these among them (n)
+--                         units  units of the whole purchase as the mail says it
+--                         total  what all of them cost, when an invoice says it
+--                         of     the purchase the units before these were of
+--                       `of` goes before all. Else a purchase fits when as many of its units
+--                       are left as are in the mail, and `units` are its own; when two fit
+--                       and one unit of them did not cost the same: none. With `total` it is
+--                       only to be used up, and units are enough: first the one of that
+--                       total, then one with that rest, then the newest. Each unit is given
+--                       out once
 --   H:Id(name)          the item of that name, from his `craft` and `list` records, else
 --                       from the saved recipe books (the output of the recipe of that
 --                       name: a book has no item names); nil when none or two fit
@@ -166,24 +175,41 @@ function H:NotePaid(paid)
     return true
 end
 
-function H:TakePaid(itemId, units, n)
+function H:TakePaid(itemId, n, mail)
     local char = saved and LazyProf.CharStore:Guid()
     if not char then return nil end
-    n = n or units
-    local list, found = Purchases(char), nil
+    mail = mail or {}
+    local rest = mail.rest or n
+    local list = Purchases(char)
+    local found, foundRank
     for i = #list, 1, -1 do
-        local paid = list[i]
-        if paid.item == itemId and paid.units == units and (paid.left or units) >= n
-                and (not found or paid.left and not list[found].left) then
-            found = i
+        local paid, rank = list[i], nil
+        local left = paid.left or paid.units
+        if paid.item == itemId and left >= n then
+            if paid == mail.of then
+                rank = 4
+            elseif mail.units and paid.units ~= mail.units then
+                rank = nil
+            elseif mail.total then
+                rank = (paid.total == mail.total and 2 or 0) + (left == rest and 1 or 0)
+            elseif left == rest then
+                rank = 0
+            end
+        end
+        if rank and (not found or rank > foundRank) then
+            found, foundRank = i, rank
+        elseif rank and not mail.total and rank == foundRank
+                and paid.total * list[found].units ~= list[found].total * paid.units then
+            -- (Two prices: only the one the mail began with could still tell.)
+            foundRank = 1
         end
     end
-    if not found then return nil end
+    if not found or foundRank == 1 and not mail.total then return nil end
     local paid = list[found]
-    paid.left = (paid.left or units) - n
+    paid.left = (paid.left or paid.units) - n
     if paid.left <= 0 then table.remove(list, found) end
     saved.paid[char] = list
-    return paid.total
+    return paid.total * n / paid.units, paid
 end
 
 local function Table(value) return type(value) == "table" and value or {} end
