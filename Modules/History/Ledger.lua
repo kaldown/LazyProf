@@ -12,6 +12,9 @@
 --     opts = { house = the auction house key the ledger is of, now = server time,
 --              since = { [char] = moment }, oldest, mailLife, moneyDelay, slack, steps }
 --     Of the last six only `oldest` and `steps` are used so far; run.opts keeps them all.
+--     steps: how far mails are moved about and read in other ways until all have their place, a
+--     character's sales and each question about the returned mails by themselves (20000 without
+--     it). Beside it LOOKS bounds what one item costs. What is not decided inside both has `either`.
 --
 -- ledger = { items = { [itemId] = item }, ids = { itemId, ... },
 --            unplaced = { noHouse, noItem, noDate, noUnits },
@@ -91,7 +94,8 @@
 --     either = true: says nothing of the listing, but that the mail is not proven to be this
 --     end's, of a sale or a return: its mail (price, cut, deposit, received, cost, from, units,
 --     taken ...) can be that of another auction, or another mail its own; or the attachments of a
---     returned mail can be one auction or several. (Without a bid on the listing the price of a
+--     returned mail can be one auction or several. The other auction can also be a listing without
+--     an end: one that ran out while the player was away has no word of the game, only its mail. (Without a bid on the listing the price of a
 --     sale is proven all the same, as only that one fits.) An end without a mail has it when a
 --     mail that is elsewhere could be its own.
 --     Counts and sums hold, but for two cases: attachments that can be read in more than one way
@@ -114,8 +118,12 @@ L.SECONDS = { 2 * 3600, 8 * 3600, 24 * 3600 }   -- how long an auction is up, by
 local SAME_MOMENT = 5     -- seconds between two words of the game about one end
 local TOLERANCE = 900     -- seconds the times of an `owned` list and of a post may differ
 local POST_TAKES = 60     -- seconds a post may take until the list has it, and one more a unit
-local STEPS = 20000       -- how far the ways to read the returned mails are followed, without opts.steps
+local STEPS = 20000       -- how far the ways to give mails a place are followed, without opts.steps
+local LOOKS = 2000000     -- how much finding what fits may cost for one item, whatever opts.steps is
+local ONE_MAIL = 64       -- more attachments than this that nothing tells apart are not read in other ways
 local ROW_MOST = 200      -- more units than this are no row of single auctions
+
+local HUGE = math.huge
 
 local MAILS = { sold = true, expired = true, cancelled = true }
 local NOTICES = { [1] = "cancelled", [4] = "sold", [5] = "expired" }
@@ -181,6 +189,90 @@ end
 -- Which of the game's words it was: each tells of one auction once.
 local function Word(record)
     return record.via .. tostring(record.notice)
+end
+
+---------------------------------------------------------------------------
+-- Finding what fits without looking at everything
+---------------------------------------------------------------------------
+-- A finder holds a list, each entry with up to five numbers (its keys), and finds the first entry
+-- that is switched on and has every key at least as high as asked. Above the entries is a tree
+-- whose nodes know the highest keys below them, so that whole stretches are passed over.
+-- keys(entry) -> k1, ... , k5 (nil: always high enough). on: whether they are on at first.
+-- byKeys: entries of like keys stand together in the tree (which is first stays by the list).
+-- looks = { n = nodes looked at so far, most, over }: shared by the finders of one question;
+-- past `most` nothing is found any more and `over` is set.
+local function Finder(list, keys, looks, on, byKeys)
+    local places, order, size = {}, {}, 1
+    for i, entry in ipairs(list) do order[i], places[entry] = entry, i end
+    if byKeys then
+        local by = {}
+        for _, entry in ipairs(list) do by[entry] = { keys(entry) } end
+        SortBy(order, function(entry) return by[entry][4] end, function(entry) return -(by[entry][3] or 0) end)
+    end
+    while size < #order do size = size * 2 end
+    local first, a1, a2, a3, a4, a5, own, leaf = {}, {}, {}, {}, {}, {}, {}, {}
+    local function Leaf(node, entry, is)
+        local k = is and own[entry]
+        first[node] = k and places[entry] or HUGE
+        a1[node], a2[node], a3[node], a4[node], a5[node] = k and k[1] or -HUGE, k and k[2] or -HUGE, k and k[3] or -HUGE,
+            k and k[4] or -HUGE, k and k[5] or -HUGE
+    end
+    local function Join(node)
+        local l, r = 2 * node, 2 * node + 1
+        first[node] = first[l] < first[r] and first[l] or first[r]
+        a1[node] = a1[l] > a1[r] and a1[l] or a1[r]
+        a2[node] = a2[l] > a2[r] and a2[l] or a2[r]
+        a3[node] = a3[l] > a3[r] and a3[l] or a3[r]
+        a4[node] = a4[l] > a4[r] and a4[l] or a4[r]
+        a5[node] = a5[l] > a5[r] and a5[l] or a5[r]
+    end
+    for i, entry in ipairs(order) do
+        local k1, k2, k3, k4, k5 = keys(entry)
+        own[entry], leaf[entry] = { k1 or HUGE, k2 or HUGE, k3 or HUGE, k4 or HUGE, k5 or HUGE }, size - 1 + i
+    end
+
+    local finder = {}
+    -- Switches all on or off.
+    function finder.All(is)
+        for i = 1, size do Leaf(size - 1 + i, order[i], is and order[i] ~= nil) end
+        for node = size - 1, 1, -1 do Join(node) end
+    end
+    function finder.Set(entry, is)
+        local node = leaf[entry]
+        if (first[node] < HUGE) == (is and true or false) then return end
+        Leaf(node, entry, is)
+        node = math.floor(node / 2)
+        while node >= 1 do
+            Join(node)
+            node = math.floor(node / 2)
+        end
+    end
+    -- The first entry on with keys of at least q1, ... (nil: any), and for which test(entry) holds.
+    function finder.First(test, q1, q2, q3, q4, q5)
+        if looks.n > looks.most then
+            looks.over = true
+            return nil
+        end
+        q1, q2, q3, q4, q5 = q1 or -HUGE, q2 or -HUGE, q3 or -HUGE, q4 or -HUGE, q5 or -HUGE
+        local best, found, stack, top, n = HUGE, nil, { 1 }, 1, 0
+        while top > 0 do
+            local node = stack[top]
+            top, n = top - 1, n + 1
+            if first[node] < best and a1[node] >= q1 and a2[node] >= q2 and a3[node] >= q3 and a4[node] >= q4 and a5[node] >= q5 then
+                if node < size then
+                    stack[top + 1], stack[top + 2] = 2 * node + 1, 2 * node
+                    top = top + 2
+                else
+                    local entry = order[node - size + 1]
+                    if test(entry) then best, found = first[node], entry end
+                end
+            end
+        end
+        looks.n = looks.n + n
+        return found
+    end
+    finder.All(on)
+    return finder
 end
 
 ---------------------------------------------------------------------------
@@ -410,10 +502,25 @@ local function OfRow(shown, record)
     return not (row.status == "active" and Num(row.left) and time + row.left > over)
 end
 
+-- A finder of `list` records, and the first in it whose row the auction can be of (and that passes
+-- test, if there is one).
+local function RowFinder(records, on)
+    return Finder(records, function(record)
+        local at, price = Num(record.time), Price(record.price) or 0
+        return at and -at, at and at + (L.SECONDS[record.duration] or L.SECONDS[3]) + TOLERANCE, -price, price
+    end, { n = 0, most = HUGE }, on, true)
+end
+local function RowOf(finder, shown, test)
+    local price = Price(shown.row.buyout) or 0
+    return finder.First(function(record) return OfRow(shown, record) and (not test or test(record)) end,
+        -shown.time, shown.time, -price, price)
+end
+
 -- "stack" | "single" | nil: whether the item stacks, as far as the group tells.
 local function Stacks(group)
     local single = false
     for _, part in ipairs(group.order) do
+        local rows = {}   -- older records that are a row if an auction of one unit fits
         for _, mail in ipairs(part.mails) do
             if (Whole(mail.units) or 1) > 1 then return "stack" end
         end
@@ -427,10 +534,12 @@ local function Stacks(group)
                 single = single or record.several
             elseif #Ids(record) > 1 then
                 single = true
-            elseif not single and (Whole(record.units) or 1) > 1 then
-                for _, shown in ipairs(part.shown) do single = single or OfRow(shown, record) end
+            elseif (Whole(record.units) or 1) > 1 then
+                rows[#rows + 1] = record
             end
         end
+        rows = RowFinder(rows, true)
+        for _, shown in ipairs(part.shown) do single = single or RowOf(rows, shown) ~= nil end
     end
     return single and "single" or nil
 end
@@ -499,16 +608,16 @@ local function Listings(part, stacks)
             end
         end
     end
+    -- The rows that had auctions without an id: the newest first, and by their bids.
+    local newest, byBid = {}, {}
+    for i = #part.lists, 1, -1 do
+        local record = part.lists[i]
+        if open[record] then newest[#newest + 1], byBid[#byBid + 1] = record, record end
+    end
+    SortBy(byBid, function(record) return Price(record.bid) end)
+    newest, byBid = RowFinder(newest, true), RowFinder(byBid, true)
     for _, shown in ipairs(part.shown) do
-        local rows, found, bid = 0, nil, nil
-        for _, record in ipairs(part.lists) do
-            if open[record] and OfRow(shown, record) then
-                rows = rows + 1
-                bid = math.min(bid or math.huge, Price(record.bid) or math.huge)
-                -- The newest that has room.
-                if open[record][1] or shapes[record].room > 0 then found = record end
-            end
-        end
+        local found = RowOf(newest, shown)   -- the newest that has room
         local listing
         if found then
             local shape = shapes[found]
@@ -520,8 +629,9 @@ local function Listings(part, stacks)
                 listing = FromRecord(found, shape, shape.n, part.char)
                 all[#all + 1] = listing
             end
-            listing.either = rows > 1 or nil
-            lowest[listing] = bid < math.huge and bid or nil
+            newest.Set(found, open[found][1] or shape.room > 0)
+            listing.either = RowOf(byBid, shown, function(record) return record ~= found end) and true or nil
+            lowest[listing] = Price(RowOf(byBid, shown).bid)
         else
             local units = Whole(shown.row.units)
             listing = { char = part.char, units = units, price = units == 1 and Price(shown.row.buyout) or nil,
@@ -640,22 +750,36 @@ local function EndsById(part, char, stacks, byId, lowest, ends, words, seenSold,
 end
 
 -- The `ended` records without an id: another word about an end that is there, or one more.
-local function EndsWithoutId(part, ends, words, seenSold)
+local function EndsWithoutId(part, ends, words, seenSold, looks)
+    -- Those with a moment by the second, each with its place; those only a list shows sold.
+    local at, shown, place = {}, {}, {}
+    local function Note(e)
+        if e.at then table.insert(Member(at, math.floor(e.at)), e) elseif seenSold[e] then shown[#shown + 1] = e end
+    end
+    for i, e in ipairs(ends) do
+        place[e] = i
+        Note(e)
+    end
+    shown = Finder(shown, function(e) return seenSold[e], -(e.listing and e.listing.at or 0) end, looks, true)
     for _, record in ipairs(part.ended) do
         if not Whole(record.auction) then
             local how, time, word = HowEnded(record), Num(record.time), Word(record)
             local found, away
-            for _, e in ipairs(ends) do
-                if e.how == how and time and not (words[e] or {})[word] then
-                    local listing, off = e.listing, nil
-                    if e.at then
-                        off = math.abs(e.at - time)
-                        if off > SAME_MOMENT then off = nil end
-                    elseif seenSold[e] and time <= seenSold[e] and not (listing and listing.at and time < listing.at) then
-                        off = SAME_MOMENT + 1
+            for second = time and -SAME_MOMENT - 1 or HUGE, SAME_MOMENT + 1 do
+                for _, e in ipairs(at[math.floor(time) + second] or {}) do
+                    local off = math.abs(e.at - time)
+                    if e.how == how and off <= SAME_MOMENT and not (words[e] or {})[word]
+                        and (not away or off < away or off == away and place[e] < place[found]) then
+                        found, away = e, off
                     end
-                    if off and (not away or off < away) then found, away = e, off end
                 end
+            end
+            if not found and time and how == "sold" then
+                found = shown.First(function(e)
+                    return time <= seenSold[e] and not (words[e] or {})[word] and not (e.listing and e.listing.at and time < e.listing.at)
+                end, time, -time)
+                -- (One sale has this word once.)
+                if found then shown.Set(found, false) end
             end
             if found then
                 -- (Its moment is not taken over: that of another sale would fit as well.)
@@ -664,6 +788,8 @@ local function EndsWithoutId(part, ends, words, seenSold)
                 local e = NewEnd(part, how, { at = time })
                 Hear(e, words, record)
                 ends[#ends + 1] = e
+                place[e] = #ends
+                Note(e)
             end
         end
     end
@@ -701,6 +827,13 @@ local function FitsListing(mail, listing)
     return listing.bid ~= nil and paid >= listing.bid * units and not (listing.price and paid > listing.price * units)
 end
 
+-- Between which prices of one unit the listing sells, a hair wider (FitsListing says it exactly).
+local function Span(listing)
+    local low, high = listing.bid or listing.price, listing.price
+    if low and high then low = math.min(low, high) end
+    return low and low * (1 - 1e-9), high and high * (1 + 1e-9)
+end
+
 -- Puts a mail = { time, units, records = one for each attachment } on an end.
 local function Take(e, mail)
     local record = mail.records[1]
@@ -710,7 +843,10 @@ local function Take(e, mail)
 end
 
 -- Sales: gives as many mails as can be an end of their own; the others are ends themselves.
-local function JoinSales(part, records, all, ends, soldLast, like)
+-- Past `limit` ends tried in vain, or the looks of the item, no mail moves on for another any
+-- more, and every sale is `either`.
+local function JoinSales(part, records, all, ends, soldLast, like, limit, looks)
+    if #records == 0 and not looks.over then return end
     local known, mails, mailOf, endOf = {}, {}, {}, {}
     for _, e in ipairs(ends) do
         if e.how == "sold" then known[#known + 1] = e end
@@ -735,65 +871,116 @@ local function JoinSales(part, records, all, ends, soldLast, like)
     local function Fits(mail, e)
         return CanBe(mail, e) and not TooEarly(mail, e)
     end
+
+    -- The keys of an end or a listing, and of a mail: what the finders pass over never fits.
+    local function KeysOf(listing, from)
+        local low, high = Span(listing)
+        return listing.units, -math.max(from or 0, listing.at or 0), low and -low, high
+    end
+    local function EndKeys(e) return KeysOf(e.listing or like[e] or {}, e.at) end
+    local function FitKeys(e) return KeysOf(e.listing or like[e] or {}, e.at or soldLast[e]) end
+    local function Paid(mail)
+        local paid = Price(mail.records[1].price)
+        return paid and mail.units and paid / mail.units
+    end
+    local function Ask(finder, mail, test)
+        local paid = Paid(mail)
+        return finder.First(test, mail.units, mail.time and -mail.time, paid and -paid, paid)
+    end
+    local free, busy = Finder(known, FitKeys, looks, true, true), Finder(known, FitKeys, looks, false, true)
+
     -- Whether the listing of an end has room for the mail beside its other parts.
+    local units, tried = {}, {}   -- units: [listing] = of the mails on its ends
     local function Room(mail, e)
         local listing = e.listing
         if not (listing and listing.units and mail.units) or #listing.ends == 1 then return true end
-        local taken = mail.units
-        for _, other in ipairs(listing.ends) do
-            if other ~= e and mailOf[other] then taken = taken + (mailOf[other].units or 0) end
-        end
-        return taken <= listing.units
+        return (units[listing] or 0) - (mailOf[e] and mailOf[e].units or 0) + mail.units <= listing.units
     end
+    local function Give(e, mail)
+        local listing, before = e.listing, mailOf[e]
+        if listing then units[listing] = (units[listing] or 0) - (before and before.units or 0) + (mail and mail.units or 0) end
+        mailOf[e] = mail
+        free.Set(e, not mail)
+        busy.Set(e, mail and not tried[e])
+    end
+    local steps, over = 0, false
     -- Finds an end for the mail: a free one, else one whose mail finds another.
-    local function Place(mail, tried)
-        for _, e in ipairs(known) do
-            if not mailOf[e] and Fits(mail, e) and Room(mail, e) then
-                mailOf[e] = mail
-                return true
-            end
-        end
-        for _, e in ipairs(known) do
-            if mailOf[e] and not tried[e] and Fits(mail, e) then
-                tried[e] = true
-                local before = mailOf[e]
-                if Place(before, tried) then
-                    mailOf[e] = nil
-                    if Room(mail, e) then
-                        mailOf[e] = mail
-                        return true
+    local function Place(new)
+        -- line[i + 1] is the mail that has to leave at[i] for line[i].
+        local line, at, looked, cramped, placed = { new }, {}, {}, false, false
+        tried = {}
+        while #line > 0 and not placed do
+            local i = #line
+            local mail = line[i]
+            local e = not looked[i] and Ask(free, mail, function(e)
+                if not Fits(mail, e) then return false end
+                if Room(mail, e) then return true end
+                cramped = true
+                return false
+            end)
+            looked[i] = true
+            if e then
+                Give(e, mail)
+                repeat
+                    line[i], i = nil, i - 1
+                    placed = i == 0
+                    if not placed then
+                        Give(at[i], nil)
+                        if not Room(line[i], at[i]) then
+                            cramped = true
+                            break
+                        end
+                        Give(at[i], line[i])
                     end
+                until placed
+            else
+                over = over or steps >= limit
+                e = not over and Ask(busy, mail, function(e) return Fits(mail, e) end)
+                if e then
+                    steps = steps + 1
+                    tried[e] = true
+                    busy.Set(e, false)
+                    at[i], line[i + 1], looked[i + 1] = e, mailOf[e], nil
+                else
+                    line[i] = nil
                 end
             end
         end
-        return false
+        -- (All that was tried in vain leads nowhere, for later mails as well: their mails fit nothing
+        -- but each other's ends. Not so when it was for want of room, which can change.)
+        for e in pairs(tried) do busy.Set(e, mailOf[e] and (placed or cramped)) end
+        return placed
     end
-    for _, mail in ipairs(mails) do
-        if #known > 0 then Place(mail, {}) end
-    end
+    for _, mail in ipairs(mails) do Place(mail) end
     for e, mail in pairs(mailOf) do endOf[mail] = e end
 
     -- Whether the mail of an end is not the only one it can have, or not only its own.
+    local unended = {}
+    for _, listing in ipairs(all) do
+        if not listing.ends then unended[#unended + 1] = listing end
+    end
+    local anyEnd, anyListing = Finder(known, EndKeys, looks, true, true), Finder(unended, KeysOf, looks, true, true)
+    local anyMail = Finder(mails, function(mail)
+        local paid = Paid(mail)
+        return mail.units and -mail.units, mail.time, paid, paid and -paid, mail.time and -mail.time
+    end, looks, true, true)
+    local function MailFor(e, test, before)
+        local units, from, low, high = EndKeys(e)
+        return anyMail.First(test, units and -units, -from, low and -low, high and -high, before and -before)
+    end
     local function Either(mail, e)
-        for _, other in ipairs(known) do
-            if other ~= e and CanBe(mail, other) then return true end
-        end
+        if Ask(anyEnd, mail, function(other) return other ~= e and CanBe(mail, other) end) then return true end
         if not e then return nil end
-        for _, other in ipairs(mails) do
-            if other ~= mail and CanBe(other, e) then return true end
-        end
-        for _, listing in ipairs(e.listing and all or {}) do
-            if listing ~= e.listing and not listing.ends and FitsListing(mail, listing) then return true end
-        end
+        if MailFor(e, function(other) return other ~= mail and CanBe(other, e) end) then return true end
+        return e.listing and Ask(anyListing, mail, function(listing) return FitsListing(mail, listing) end) and true or nil
     end
     -- (An end without a mail, or one only the assumption kept a mail from, is open too when that
     -- could be its own.)
     for _, e in ipairs(known) do
-        for _, mail in ipairs((not mailOf[e] or soldLast[e] and not e.at) and mails or {}) do
-            if (not mailOf[e] or TooEarly(mail, e)) and CanBe(mail, e) then
-                e.either = true
-                break
-            end
+        if not mailOf[e] then
+            e.either = MailFor(e, function(mail) return CanBe(mail, e) end) and true or nil
+        elseif soldLast[e] and not e.at then
+            e.either = MailFor(e, function(mail) return TooEarly(mail, e) and CanBe(mail, e) end, soldLast[e]) and true or nil
         end
     end
     for _, mail in ipairs(mails) do
@@ -804,6 +991,9 @@ local function JoinSales(part, records, all, ends, soldLast, like)
         end
         e.either = e.either or either
         Take(e, mail)
+    end
+    for _, e in ipairs((over or looks.over) and ends or {}) do
+        if e.how == "sold" then e.either = true end
     end
 end
 
@@ -838,17 +1028,22 @@ end
 -- The reading taken is the one that leaves the fewest attachments without a slot; of those the
 -- one with the fewest auctions (so the attachments of one mail are one whenever they can be);
 -- of those the one that gives the most known ends their mail. Another reading as good in the
--- first of these makes `either`.
--- Limit: whether a mail can be read in another way is asked with the others read as they are.
-local function JoinReturns(part, char, bundles, all, ends, closes, like, stacks, limit)
+-- first of these makes `either`. That a known end gets the mail is only the likelier reading: a
+-- listing without an end that could have sent it makes `either` too (toFree).
+-- Limits: whether a mail can be read in another way is asked with the others read as they are.
+-- Each question costs at most `limit` steps (a slot tried in vain, an attachment read in another
+-- way), all together the looks of the item. What was not decided inside them is `either`.
+local function JoinReturns(part, char, bundles, all, ends, closes, like, stacks, limit, looks)
+    if #bundles == 0 then return end
     local slots, groups = {}, {}
-    local steps, isEnd = 0, {}
+    local isEnd, single = {}, stacks == "single"
+    local steps, over = 0, false   -- over: not even one reading was followed to its end
 
     ---- what there is
     for _, e in ipairs(ends) do
         if e.how ~= "sold" then
             local listing = e.listing or like[e] or {}
-            local cap = listing.units or math.huge
+            local cap = listing.units or HUGE
             for _, other in ipairs(listing.ends or {}) do
                 if other.how == "sold" and other.taken and not other.either then cap = cap - (other.units or 0) end
             end
@@ -858,24 +1053,21 @@ local function JoinReturns(part, char, bundles, all, ends, closes, like, stacks,
     end
     SortBy(slots, Field("cap"), Field("from"), Field("id"))
     for _, slot in ipairs(slots) do isEnd[slot] = true end
-    -- (Of an item that does not stack every mail is one auction: which listing does not matter.)
-    if stacks ~= "single" then
-        local open = {}
-        for _, listing in ipairs(all) do
-            local back, cap = closes[listing] ~= nil or listing.either and listing.gone, listing.units or math.huge
-            for _, e in ipairs(listing.ends or {}) do
-                back = back or e.how ~= "sold"
-                if e.taken and not e.either then cap = cap - (e.units or 0) end
-            end
-            if not back and cap > 0 then
-                local shown = listing.auction and char.shown[listing.auction]
-                open[#open + 1] = { listing = listing, cap = cap, from = listing.at or 0, id = listing.auction,
-                                    upTo = shown and shown.status == "active" and shown.last or nil }
-            end
+    local without = {}
+    for _, listing in ipairs(all) do
+        local back, cap = closes[listing] ~= nil or listing.either and listing.gone, listing.units or HUGE
+        for _, e in ipairs(listing.ends or {}) do
+            back = back or e.how ~= "sold"
+            if e.taken and not e.either then cap = cap - (e.units or 0) end
         end
-        SortBy(open, Field("cap"), Field("from"), Field("id"))
-        for _, slot in ipairs(open) do slots[#slots + 1] = slot end
+        if not back and cap > 0 then
+            local shown = listing.auction and char.shown[listing.auction]
+            without[#without + 1] = { listing = listing, cap = cap, from = listing.at or 0, id = listing.auction,
+                                      upTo = shown and shown.status == "active" and shown.last or nil }
+        end
     end
+    SortBy(without, Field("cap"), Field("from"), Field("id"))
+    for _, slot in ipairs(without) do slots[#slots + 1] = slot end
 
     local function Size(record) return Whole(record.units) or 1 end
     local function Group(records, bundle)
@@ -887,61 +1079,90 @@ local function JoinReturns(part, char, bundles, all, ends, closes, like, stacks,
         return group
     end
     local function Fits(group, slot)
-        steps = steps + 1
         return group.need <= slot.cap and (not slot.how or slot.how == group.how)
             and (not group.time or group.time >= slot.from and not (slot.upTo and slot.upTo >= group.time))
-    end
-
-    ---- which group is in which slot: state = { slotOf = { [group] = slot }, groupOf = { [slot] = group } }
-    local function Put(state, group, slot)
-        state.slotOf[group], state.groupOf[slot] = slot, group
-    end
-    -- Finds a slot for a group; the others may move, but none loses its own.
-    local function Place(state, group, tried)
-        for _, slot in ipairs(slots) do
-            if not state.groupOf[slot] and Fits(group, slot) then
-                Put(state, group, slot)
-                return true
-            end
-        end
-        for _, slot in ipairs(slots) do
-            if state.groupOf[slot] and not tried[slot] and Fits(group, slot) then
-                tried[slot] = true
-                if Place(state, state.groupOf[slot], tried) then
-                    Put(state, group, slot)
-                    return true
-                end
-            end
-        end
-        return false
-    end
-    -- Gives a known end a group that is in a listing now, over other ends if need be.
-    local function Cover(state, slot, tried)
-        for _, group in ipairs(groups) do
-            local now = state.slotOf[group]
-            if now and not tried[group] and Fits(group, slot) then
-                tried[group] = true
-                if not isEnd[now] or Cover(state, now, tried) then
-                    if not isEnd[now] then state.groupOf[now] = nil end
-                    Put(state, group, slot)
-                    return true
-                end
-            end
-        end
-        return false
-    end
-    -- How many attachments have no slot.
-    local function Without(state, list)
-        local n = 0
-        for _, group in ipairs(list) do
-            if not state.slotOf[group] then n = n + #group.records end
-        end
-        return n
     end
     local function SortGroups(list)
         SortBy(list, function(group) return -#group.records end, function(group) return -group.need end, Field("time"),
             How, function(group) return Num(group.records[1].daysLeft) end)
     end
+    -- The first slot of a finder that the group fits, the first group of one that fits the slot.
+    local function SlotKeys(slot)
+        local from = -math.max(slot.from, slot.upTo or 0)
+        return slot.cap, slot.how ~= "expired" and from or -HUGE, slot.how ~= "cancelled" and from or -HUGE
+    end
+    local function SlotFor(finder, group)
+        local time, cancelled = group.time and -group.time, group.how == "cancelled"
+        return finder.First(function(slot) return Fits(group, slot) end, group.need, cancelled and time or nil,
+            not cancelled and time or nil)
+    end
+    local function GroupKeys(group)
+        local time, cancelled = group.time or HUGE, group.how == "cancelled"
+        return -group.need, cancelled and time or -HUGE, not cancelled and time or -HUGE, time
+    end
+    local function GroupFor(finder, slot)
+        local from = math.max(slot.from, slot.upTo or 0)
+        return finder.First(function(group) return Fits(group, slot) end, -slot.cap, slot.how == "cancelled" and from or nil,
+            slot.how == "expired" and from or nil, from)
+    end
+
+    ---- which group is in which slot
+    local slotOf, groupOf = {}, {}
+    -- closed: slots nothing can leave: their groups fit only each other's. A group that found no
+    -- slot closes all it tried, so none is tried in vain twice.
+    local closed = {}
+    local free, busy = Finder(slots, SlotKeys, looks, true), Finder(slots, SlotKeys, looks, false)
+    local log   -- what was changed, to be undone: { table, key, value before, ... }
+    local function Write(of, key, value)
+        if log then log[#log + 1], log[#log + 2], log[#log + 3] = of, key, of[key] or false end
+        of[key] = value
+    end
+    local function Switch(slot)
+        free.Set(slot, not groupOf[slot])
+        busy.Set(slot, groupOf[slot] and not closed[slot])
+    end
+    local function Put(group, slot)
+        Write(slotOf, group, slot)
+        Write(groupOf, slot, group)
+        Switch(slot)
+    end
+    -- Finds a slot for a group; the others may move, but none loses its own.
+    local function Place(new)
+        -- line[i + 1] is the group that has to leave at[i] for line[i].
+        local line, at, tried = { new }, {}, {}
+        while #line > 0 do
+            local i = #line
+            local slot = SlotFor(free, line[i])
+            if slot then
+                Put(line[i], slot)
+                for k = i - 1, 1, -1 do Put(line[k], at[k]) end
+                for _, one in ipairs(tried) do Switch(one) end
+                return true
+            end
+            slot = steps < limit and SlotFor(busy, line[i])
+            over = over or steps >= limit
+            if slot then
+                steps = steps + 1
+                tried[#tried + 1] = slot
+                busy.Set(slot, false)
+                at[i], line[i + 1] = slot, groupOf[slot]
+            else
+                line[i] = nil
+            end
+        end
+        for _, slot in ipairs(tried) do Write(closed, slot, true) end
+        return false
+    end
+    local function Open()
+        local all = {}
+        for slot in pairs(closed) do all[#all + 1] = slot end
+        steps = steps + #all
+        for _, slot in ipairs(all) do
+            Write(closed, slot, nil)
+            Switch(slot)
+        end
+    end
+    local function HasFree() return free.First(function() return true end) ~= nil end
 
     ---- every mail one auction
     local several = false
@@ -953,95 +1174,142 @@ local function JoinReturns(part, char, bundles, all, ends, closes, like, stacks,
         several = several or #records > 1
     end
     SortGroups(groups)
-    local state = { slotOf = {}, groupOf = {} }
-    if #slots > 0 then
-        for _, group in ipairs(groups) do Place(state, group, {}) end
-    end
+    for _, group in ipairs(groups) do Place(group) end
+    if looks.over then over = true end
 
-    -- The state with the groups of some bundles taken out and others put in: ways = { [bundle] =
-    -- its new groups }. Gives it, all groups, and how many attachments have no slot.
-    local function Read(ways)
-        local new, list, fresh = { slotOf = {}, groupOf = {} }, {}, {}
+    -- Reads some mails in another way: ways = { [bundle] = its new groups }. Gives how many attachments
+    -- have no slot then, and how many auctions there are; with `keep` it stays so, else it is undone.
+    local unplaced, homeless = 0, {}
+    local function Homeless()
+        homeless = {}
         for _, group in ipairs(groups) do
-            if not ways[group.bundle] then
-                list[#list + 1] = group
-                if state.slotOf[group] then Put(new, group, state.slotOf[group]) else fresh[#fresh + 1] = group end
+            if not slotOf[group] then homeless[#homeless + 1] = group end
+        end
+    end
+    Homeless()
+    for _, group in ipairs(homeless) do unplaced = unplaced + #group.records end
+    local function Read(ways, keep)
+        log = {}
+        local fresh, left, count, opened = {}, unplaced, #groups, false
+        for bundle, way in pairs(ways) do
+            for _, group in ipairs(bundle.groups) do
+                local slot = slotOf[group]
+                if slot then
+                    opened = opened or closed[slot]
+                    Write(slotOf, group, nil)
+                    Write(groupOf, slot, nil)
+                    Switch(slot)
+                else
+                    left = left - #group.records
+                end
+            end
+            for _, group in ipairs(way) do
+                fresh[#fresh + 1], left = group, left + #group.records
+            end
+            count = count + #way - #bundle.groups
+        end
+        if opened then
+            -- (Only then can one that had no slot find one.)
+            Open()
+            for _, group in ipairs(homeless) do
+                if not ways[group.bundle] then fresh[#fresh + 1] = group end
             end
         end
-        for _, way in pairs(ways) do
-            for _, group in ipairs(way) do list[#list + 1], fresh[#fresh + 1] = group, group end
-        end
+        steps = steps + #fresh
         SortGroups(fresh)
-        for _, group in ipairs(fresh) do Place(new, group, {}) end
-        return new, list, Without(new, list)
+        for _, group in ipairs(fresh) do
+            if Place(group) then left = left - #group.records end
+        end
+        local changes = log
+        log = nil
+        if keep then
+            unplaced = left
+        else
+            for i = #changes - 2, 1, -3 do changes[i][changes[i + 1]] = changes[i + 2] or nil end
+            for i = 1, #changes, 3 do
+                if changes[i] ~= slotOf then Switch(changes[i + 1]) end
+            end
+        end
+        return left, count
     end
     local function Groups(bundle, way)
         local list = {}
         for i, records in ipairs(way) do list[i] = Group(records, bundle) end
         return list
     end
-    local function HasFree()
-        for _, slot in ipairs(slots) do
-            if not state.groupOf[slot] then return true end
-        end
-        return false
-    end
 
     ---- mails that must be several: only when some have no slot and a slot is left
-    steps = 0
-    local without = Without(state, groups)
-    if several and without > 0 and HasFree() then
+    if over then
+        for _, group in ipairs(groups) do group.bundle.undecided = true end
+    elseif several and unplaced > 0 and HasFree() then
         -- Those without one, and those in a slot they could have.
-        local near, seen, queue = {}, {}, {}
+        local near, queue, at, ways = {}, {}, 1, 0
         local function Near(group)
-            if seen[group] then return end
-            seen[group] = true
             queue[#queue + 1] = group
-            if #group.records > 1 then near[#near + 1] = group.bundle end
-        end
-        for _, group in ipairs(groups) do
-            if not state.slotOf[group] then Near(group) end
-        end
-        local at = 1
-        while queue[at] do
-            for _, slot in ipairs(slots) do
-                if state.groupOf[slot] and Fits(queue[at], slot) then Near(state.groupOf[slot]) end
+            if #group.records > 1 then
+                near[#near + 1] = group.bundle
+                ways = ways + #group.records - 1
             end
-            at = at + 1
         end
-        steps = 0
-        local best, ways = nil, {}
+        for _, group in ipairs(homeless) do Near(group) end
+        for slot in pairs(closed) do busy.Set(slot, true) end
+        while queue[at] do
+            local slot = SlotFor(busy, queue[at])
+            if slot then
+                busy.Set(slot, false)
+                Near(groupOf[slot])
+            else
+                at = at + 1
+            end
+        end
+        for slot in pairs(closed) do Switch(slot) end
+        local best, undecided = nil, false
+        local now = {}
         local function Try(i)
-            if steps > limit then return true end
+            if steps > limit or looks.over then return true end
             if i > #near then
                 steps = steps + 1
-                local new, list, n = Read(ways)
-                if n < (best and best.without or without) or best and n == best.without and #list < #best.groups then
-                    best = { state = new, groups = list, without = n, ways = {} }
-                    for bundle, way in pairs(ways) do best.ways[bundle] = way end
+                local n, count = Read(now)
+                if n < (best and best.without or unplaced) or best and n == best.without and count < best.count then
+                    best = { without = n, count = count, ways = {} }
+                    for bundle, way in pairs(now) do best.ways[bundle] = way end
                 end
-                return steps > limit
+                return steps > limit or looks.over
             end
             local bundle = near[i]
-            local over = EachWay(bundle.records, Size, function(way)
-                ways[bundle] = Groups(bundle, way)
+            local stop = EachWay(bundle.records, Size, function(way)
+                now[bundle] = Groups(bundle, way)
                 return Try(i + 1)
             end)
-            ways[bundle] = nil
-            return over
+            now[bundle] = nil
+            return stop
         end
-        if #near > 0 and Try(1) then
+        steps = 0
+        -- (n attachments can be parted in 2 ^ (n - 1) ways at least: often it is clear at once.)
+        if #near > 0 then undecided = 2 ^ ways > limit or Try(1) end
+        over = false
+        if undecided then
             -- Too many ways: each stays one auction.
             for _, bundle in ipairs(near) do bundle.either, bundle.undecided = true, true end
         elseif best then
-            state, groups, without = best.state, best.groups, best.without
-            for bundle, way in pairs(best.ways) do bundle.groups = way end
+            steps = 0
+            Read(best.ways, true)
+            local list = {}
+            for _, group in ipairs(groups) do
+                if not best.ways[group.bundle] then list[#list + 1] = group end
+            end
+            for bundle, way in pairs(best.ways) do
+                bundle.groups = way
+                for _, group in ipairs(way) do list[#list + 1] = group end
+            end
+            groups = list
             SortGroups(groups)
+            Homeless()
         end
     end
 
     ---- mails that can be read in another way as well
-    if several and HasFree() then
+    if several and not over and HasFree() then
         steps = 0
         local asked = {}
         for _, group in ipairs(groups) do
@@ -1062,145 +1330,166 @@ local function JoinReturns(part, char, bundles, all, ends, closes, like, stacks,
                 local now = {}
                 for i, own in ipairs(bundle.groups) do now[i] = own.records end
                 now = Key(now)
-                bundle.either = EachWay(bundle.records, Size, function(way)
-                    if steps > limit then return true end
-                    steps = steps + 1
+                bundle.either = #bundle.records > ONE_MAIL or EachWay(bundle.records, Size, function(way)
+                    if steps > limit or looks.over then return true end
+                    steps = steps + #bundle.records
                     if Key(way) == now then return false end
-                    local _, _, n = Read({ [bundle] = Groups(bundle, way) })
-                    return n <= without
+                    return Read({ [bundle] = Groups(bundle, way) }) <= unplaced or steps > limit or looks.over
                 end)
             end
         end
+        over = false
     end
 
     ---- as many known ends as can be get a mail
+    local mails = Finder(groups, GroupKeys, looks, true)
+    -- Gives a known end a group that is in a listing now, over other ends if need be.
+    local function Cover(new)
+        -- line[i + 1] is the slot whose group taken[i] goes to line[i].
+        local line, taken, tried = { new }, {}, {}
+        while #line > 0 do
+            local i = #line
+            local group = steps < limit and GroupFor(mails, line[i])
+            over = over or steps >= limit
+            if group then
+                steps = steps + 1
+                tried[#tried + 1] = group
+                mails.Set(group, false)
+                local now = slotOf[group]
+                taken[i], line[i + 1] = group, now
+                if not isEnd[now] then
+                    groupOf[now] = nil
+                    for k = i, 1, -1 do Put(taken[k], line[k]) end
+                    for _, one in ipairs(tried) do mails.Set(one, true) end
+                    return
+                end
+            else
+                line[i] = nil
+            end
+        end
+        -- (All it tried stay off: no way leads from them to a listing.)
+    end
     local inListing = false
-    for _, slot in pairs(state.slotOf) do inListing = inListing or not isEnd[slot] end
+    for _, group in ipairs(groups) do
+        inListing = inListing or slotOf[group] and not isEnd[slotOf[group]]
+        if not slotOf[group] then mails.Set(group, false) end
+    end
+    steps = 0
     for _, slot in ipairs(inListing and slots or {}) do
-        if isEnd[slot] and not state.groupOf[slot] then Cover(state, slot, {}) end
+        if isEnd[slot] and not groupOf[slot] then Cover(slot) end
     end
 
-    ---- groups that could change places, so that a known end would have another mail
+    ---- groups that could change places, so that a known end would have another mail, or none
     local open = {}
-    if #groups * #slots > limit then
-        -- Too many to follow: whatever could be so when each is looked at alone.
-        for _, group in ipairs(groups) do
-            for _, slot in ipairs(slots) do
-                if not isEnd[slot] then break end
-                if slot ~= state.slotOf[group] and Fits(group, slot) then
-                    open[group] = true
-                    break
-                end
-            end
+    do
+        -- A node is a slot or a group without one; from a node to a slot when what is in the one
+        -- could be in the other.
+        local nodes = {}
+        for _, slot in ipairs(slots) do nodes[#nodes + 1] = slot end
+        Homeless()
+        for _, group in ipairs(homeless) do nodes[#nodes + 1] = group end
+        local places = Finder(slots, SlotKeys, looks, true)
+        -- The next node not yet found that a node leads to, or that leads to it.
+        local function To(node)
+            local group = not node.cap and node or groupOf[node]
+            local slot = group and SlotFor(places, group)
+            if slot then places.Set(slot, false) end
+            return slot
         end
-        for _, slot in ipairs(slots) do
-            local own = isEnd[slot] and state.groupOf[slot]
-            for _, group in ipairs(own and not open[own] and groups or {}) do
-                if group ~= own and Fits(group, slot) then
-                    open[own] = true
-                    break
-                end
-            end
+        local function Into(node)
+            local group = node.cap and GroupFor(mails, node)
+            if group then mails.Set(group, false) end
+            return group and (slotOf[group] or group)
         end
-    else
-        -- to[a][b]: what is in a (a slot, or a group without one) could be in slot b.
-        local nodes, to, into = {}, {}, {}
-        for _, slot in ipairs(slots) do nodes[#nodes + 1], to[slot], into[slot] = slot, {}, {} end
-        for _, group in ipairs(groups) do
-            local node = state.slotOf[group] or group
-            if node == group then nodes[#nodes + 1], to[node], into[node] = node, {}, {} end
-            for _, slot in ipairs(slots) do
-                if slot ~= node and Fits(group, slot) then
-                    table.insert(to[node], slot)
-                    table.insert(into[slot], node)
-                end
-            end
-        end
-        -- All nodes that `starts` picks, and what is reached from them over `links`.
-        local function Reach(starts, links)
+        -- All nodes that `starts` picks, and what is reached from them.
+        local function Reach(starts, Next)
             local has, queue, at = {}, {}, 1
+            places.All(true)
+            mails.All(true)
             for _, node in ipairs(nodes) do
                 if starts(node) then has[node], queue[#queue + 1] = true, node end
             end
             while queue[at] do
-                for _, other in ipairs(links[queue[at]]) do
-                    if not has[other] then has[other], queue[#queue + 1] = true, other end
+                local other = Next(queue[at])
+                if not other then
+                    at = at + 1
+                elseif not has[other] then
+                    has[other], queue[#queue + 1] = true, other
                 end
-                at = at + 1
             end
             return has
         end
-        local function Free(node) return node.cap ~= nil and not state.groupOf[node] end
-        local toFreeEnd = Reach(function(node) return Free(node) and isEnd[node] end, into)
-        local toFreeListing = Reach(function(node) return Free(node) and not isEnd[node] end, into)
-        local fromListing = Reach(function(node) return state.groupOf[node] and not isEnd[node] end, to)
-        local fromNone = Reach(function(node) return node.cap == nil end, to)
-        local toEnd = Reach(function(node) return isEnd[node] and state.groupOf[node] end, into)
-        local overEnd = Reach(function(node) return isEnd[node] and state.groupOf[node] and toFreeListing[node] end, into)
+        local toFree = Reach(function(node) return node.cap and not groupOf[node] end, Into)
+        -- (A single item that came back can also be of a listing no record tells of.)
+        local fromNone = Reach(function(node) return not node.cap or single and not isEnd[node] and groupOf[node] end, To)
+        local toEnd = Reach(function(node) return isEnd[node] and groupOf[node] end, Into)
+        local overEnd = Reach(function(node) return isEnd[node] and groupOf[node] and toFree[node] end, Into)
         -- Rings of slots whose groups can all move on by one.
-        local ring, ringHasEnd = {}, {}
-        do
-            local order, done = {}, {}
-            for _, first in ipairs(nodes) do
-                local stack = not done[first] and { { first, 1 } } or {}
-                done[first] = true
-                while #stack > 0 do
-                    local top = stack[#stack]
-                    local other = to[top[1]][top[2]]
-                    top[2] = top[2] + 1
-                    if not other then
-                        order[#order + 1] = top[1]
-                        stack[#stack] = nil
-                    elseif not done[other] then
-                        done[other] = true
-                        stack[#stack + 1] = { other, 1 }
-                    end
+        local ring, order, done = {}, {}, {}
+        places.All(true)
+        for _, first in ipairs(nodes) do
+            local stack = not done[first] and { first } or {}
+            done[first] = true
+            while #stack > 0 do
+                local other = To(stack[#stack])
+                if not other then
+                    order[#order + 1] = stack[#stack]
+                    stack[#stack] = nil
+                elseif not done[other] then
+                    done[other] = true
+                    stack[#stack + 1] = other
                 end
             end
-            for i = #order, 1, -1 do
-                if not ring[order[i]] then
-                    local of, queue, at = { size = 0 }, { order[i] }, 1
-                    ring[order[i]] = of
-                    while queue[at] do
-                        of.size = of.size + 1
-                        if isEnd[queue[at]] then ringHasEnd[of] = true end
-                        for _, other in ipairs(into[queue[at]]) do
-                            if not ring[other] then ring[other], queue[#queue + 1] = of, other end
-                        end
+        end
+        mails.All(true)
+        for i = #order, 1, -1 do
+            if not ring[order[i]] then
+                local of, queue, at = { size = 0 }, { order[i] }, 1
+                ring[order[i]] = of
+                while queue[at] do
+                    local other = Into(queue[at])
+                    if not other then
+                        of.size, of.hasEnd = of.size + 1, of.hasEnd or isEnd[queue[at]]
                         at = at + 1
+                    elseif not ring[other] then
+                        ring[other], queue[#queue + 1] = of, other
                     end
                 end
             end
         end
         for _, group in ipairs(groups) do
-            local slot = state.slotOf[group]
+            local slot = slotOf[group]
             if not slot then
                 open[group] = toEnd[group]
             elseif isEnd[slot] then
-                open[group] = ring[slot].size > 1 or toFreeEnd[slot] or fromNone[slot] or fromListing[slot] and toFreeListing[slot]
+                open[group] = ring[slot].size > 1 or toFree[slot] or fromNone[slot]
             else
-                open[group] = ring[slot].size > 1 and ringHasEnd[ring[slot]] or overEnd[slot] or fromNone[slot] and toEnd[slot]
+                open[group] = ring[slot].size > 1 and ring[slot].hasEnd or overEnd[slot] or (single or fromNone[slot]) and toEnd[slot]
             end
         end
     end
 
     ---- the ends
+    over = over or looks.over
     for _, group in ipairs(groups) do
-        local slot, bundle = state.slotOf[group], group.bundle
-        if not slot and #bundle.records > 1 then bundle.either = true end
+        local bundle = group.bundle
+        if over or not slotOf[group] and #bundle.records > 1 then bundle.either = true end
     end
     -- (An end without a mail is open too when one that is elsewhere could be its own.)
+    local least = {}
+    for _, group in ipairs(groups) do
+        local records = group.bundle.either and group.bundle.records
+        if records then least[#least + 1] = Group({ records[#records] }, group.bundle) end
+    end
+    least = Finder(least, GroupKeys, looks, true)
+    mails.All(true)
     for _, slot in ipairs(slots) do
-        for _, group in ipairs(isEnd[slot] and not state.groupOf[slot] and groups or {}) do
-            local records = group.bundle.either and group.bundle.records
-            if Fits(group, slot) or records and Fits(Group({ records[#records] }, group.bundle), slot) then
-                slot.e.either = true
-                break
-            end
+        if isEnd[slot] and not groupOf[slot] and (GroupFor(mails, slot) or GroupFor(least, slot) or looks.over) then
+            slot.e.either = true
         end
     end
     for _, group in ipairs(groups) do
-        local slot, bundle = state.slotOf[group], group.bundle
+        local slot, bundle = slotOf[group], group.bundle
         local parts = { group }
         if not slot and #group.records > 1 and not bundle.undecided then
             -- No stack of that many is known: each attachment by itself.
@@ -1213,7 +1502,7 @@ local function JoinReturns(part, char, bundles, all, ends, closes, like, stacks,
                 ends[#ends + 1] = e
             end
             Take(e, one)
-            e.either = (bundle.either or open[group]) and true or nil
+            e.either = (looks.over or bundle.either or open[group]) and true or nil
         end
     end
 end
@@ -1259,25 +1548,30 @@ end
 
 local function JudgeItem(run, group)
     local item = { id = group.id, name = group.name, since = group.since, crafts = group.crafts, buys = {}, listings = {}, ends = {} }
-    local stacks = Stacks(group)
     for _, part in ipairs(group.order) do
-        local char = run.chars[part.key]
         -- (Records of one moment can stand in any order.)
         SortBy(part.lists, Field("time"), Field("auction"), Field("price"), Field("units"), Field("bid"), Field("deposit"))
         SortBy(part.shown, Field("time"), Field("id"))
         SortBy(part.ended, Field("time"), Field("auction"), Field("notice"), function(record) return record.via == "cancel" and 1 or nil end)
         SortBy(part.mails, Field("time"), How, Field("price"), Field("units"), Field("daysLeft"), Field("cost"), Field("deposit"))
+    end
+    local stacks = Stacks(group)
+    -- Each character has the same share of the looks, so their order changes nothing.
+    local limit, most = Num(run.opts.steps) or STEPS, LOOKS / (2 * math.max(1, #group.order))
+    for _, part in ipairs(group.order) do
+        local char = run.chars[part.key]
         local all, byId, unsure, lowest = Listings(part, stacks)
         run.unplaced.noUnits = run.unplaced.noUnits + unsure
         local ends, words, seenSold, soldLast, closes, like = {}, {}, {}, {}, {}, {}
         EndsById(part, char, stacks, byId, lowest, ends, words, seenSold, soldLast, closes, like)
-        EndsWithoutId(part, ends, words, seenSold)
+        local looks = { n = 0, most = most }
+        EndsWithoutId(part, ends, words, seenSold, looks)
         local sales, returns = {}, {}
         for _, records in ipairs(Bundles(part, stacks)) do
             if records[1].kind == "sold" then sales[#sales + 1] = records[1] else returns[#returns + 1] = records end
         end
-        JoinSales(part, sales, all, ends, soldLast, like)
-        JoinReturns(part, char, returns, all, ends, closes, like, stacks, Num(run.opts.steps) or STEPS)
+        JoinSales(part, sales, all, ends, soldLast, like, limit, looks)
+        JoinReturns(part, char, returns, all, ends, closes, like, stacks, limit, { n = 0, most = most })
         for _, listing in ipairs(all) do
             Judge(listing, char, closes[listing], run.now)
             item.listings[#item.listings + 1] = listing

@@ -536,7 +536,7 @@ T.section("holes", function()
 
     -- Every field of every kind, one at a time, gone or of a wrong kind.
     local whole = { Craft(LEGGINGS), List(T0, { auction = 1, auctions = { 1, 2 }, units = 2, name = "a" }),
-        List(T0, { auction = 3, units = 9, bid = 5 }), Notice(4, T0 + 5, 1, { name = "a" }), Ended("cancel", T0 + 5, { auction = 3, fee = 3 }),
+        List(T0, { auction = 3, units = 9, bid = 5 }), Notice(4, T0 + 5, 1, { name = "a" }), Notice(5, T0 + 6), Ended("cancel", T0 + 5, { auction = 3, fee = 3 }),
         Owned(T0 + 9, { up = { [2] = 5 }, sold = { [1] = false }, other = { Row(8), Row(9, { units = 5 }) } }),
         Sold(T0 + 90, 14450, { name = "a" }), Mail("expired", T0 + 90), Mail("cancelled", T0 + 91), Rec("buy", T0, { item = HAT }),
         List(T0, { several = true, posted = 4, units = 2, auctions = { 20, 21 } }), List(T0, { several = false, posted = 7, units = 7 }),
@@ -544,7 +544,7 @@ T.section("holes", function()
     local broken = {}
     for i, record in ipairs(whole) do
         for key in pairs(record) do
-            for _, bad in ipairs({ "nil", "x", -1, 0, 0.5, 0 / 0, math.huge, 1e9, true, {}, { "x", { "x" }, false } }) do
+            for _, bad in ipairs({ "nil", "x", -1, 0, 0.5, 0 / 0, math.huge, 1e9, 1e300, true, {}, { "x", { "x" }, false } }) do
                 local world = Copy(whole)
                 if bad == "nil" then world[i][key] = nil else world[i][key] = bad end
                 local ok, err = pcall(L.Build, world, { house = HOUSE, now = T0 + HOUR })
@@ -709,6 +709,129 @@ T.section("over the step limit", function()
     local item = L.Build(records, { house = HOUSE, now = T0 + 100000, steps = 0 }).items[POTION]
     T.check("the attachments of one mail are one auction, said to be open", #item.ends == 2 and Count(item.ends, "units", 40) == 1
         and Count(item.ends, "units", 100) == 1 and item.ends[1].either == true)
+
+    -- The mail of 15 fits only the stack of 20, which the mail of 20 has to leave for that of 30.
+    records = { Craft(POTION), Stack(T0, 20, 1), Ended("expire", T0 + 100, { auction = 1, item = POTION }), Stack(T0 + 1, 30, 2),
+                Ended("expire", T0 + 50000, { auction = 2, item = POTION }), Mail("expired", T0 + 200, { item = POTION, units = 15 }),
+                Mail("expired", T0 + 60000, { item = POTION, units = 20, daysLeft = 29.1 }) }
+    item = L.Build(records, { house = HOUSE, now = T0 + 100000 }).items[POTION]
+    T.check("inside the limit: only one way, both proven", #item.ends == 2 and ByNumber(item.ends, 1).units == 15
+        and ByNumber(item.ends, 2).units == 20 and Count(item.ends, "either", true) == 0)
+    item = L.Build(records, { house = HOUSE, now = T0 + 100000, steps = 0 }).items[POTION]
+    T.eq("over it: nothing reads as proven", Count(item.ends, "either", true), #item.ends)
+    -- Sales that only fit when others move on.
+    records = { Craft(LEGGINGS) }
+    for i = 1, 4 do
+        records[#records + 1] = List(T0, { price = 100 * i, bid = 100, auction = i, auctions = { i } })
+        records[#records + 1] = Notice(4, T0 + 100 + i, i)
+        records[#records + 1] = Sold(T0 + 1000 + i, 100 * (5 - i))
+    end
+    item = L.Build(records, { house = HOUSE, now = T0 + 100000 }).items[LEGGINGS]
+    T.check("sales inside the limit: every mail has its end", #item.ends == 4 and Count(item.ends, "taken", nil) == 0)
+    item = L.Build(records, { house = HOUSE, now = T0 + 100000, steps = 0 }).items[LEGGINGS]
+    T.eq("sales over it: nothing reads as proven", Count(item.ends, "either", true), #item.ends)
+end)
+
+-- A returned mail names no auction: one on an end the game gave a number can as well be that of an
+-- auction it told nothing of, as one that ran out while the player was away.
+T.section("a returned mail that a listing without an end could have sent", function()
+    local function Two(first, second, mail, more)
+        local records = { Stack(T0, first, 1), Stack(T0 + 1, second, 2), Ended("expire", T0 + 1000, { auction = 1, item = POTION }),
+                          Mail("expired", T0 + 90000, { item = POTION, units = mail }) }
+        for _, record in ipairs(more or {}) do records[#records + 1] = record end
+        return Item(records, T0 + 100000, POTION)
+    end
+    for _, sizes in ipairs({ { 20, 20, 20 }, { 100, 10, 10 }, { 10, 100, 10 } }) do
+        local item = Two(sizes[1], sizes[2], sizes[3])
+        local e, what = item.ends[1], sizes[1] .. " known, " .. sizes[2] .. " not, " .. sizes[3] .. " back: "
+        T.check(what .. "one end, the auction proven", #item.ends == 1 and e.auction == 1 and e.sure == "id" and e.units == sizes[3])
+        T.eq(what .. "whose the mail is stays open", e.either, true)
+    end
+    T.eq("one too small for it could not", Two(100, 10, 20).ends[1].either, nil)
+    T.eq("nor one put up after the mail was taken", Item({ Stack(T0, 20, 1), Ended("expire", T0 + 1000, { auction = 1, item = POTION }),
+        Mail("expired", T0 + 90000, { item = POTION, units = 20 }), Stack(T0 + 95000, 20, 2) }, T0 + 100000, POTION).ends[1].either, nil)
+    T.eq("nor one a list shows up after it", Two(20, 20, 20, { Rec("owned", T0 + 91000, { asked = T0 + 91000, up = { [2] = 60 },
+        sold = {}, other = {} }) }).ends[1].either, nil)
+    local item = Two(20, 20, 20, { Ended("expire", T0 + 1001, { auction = 2, item = POTION }), Mail("expired", T0 + 90001, { item = POTION, units = 20, daysLeft = 29.1 }) })
+    T.check("over another end of the other one as well", #item.ends == 2 and Count(item.ends, "either", true) == 2)
+    -- 1 can only have the first mail or none; the second is of 2 or 3, and the first could be 2's.
+    item = Item({ Stack(T0, 20, 1), Stack(T0 + 1, 20, 2), Stack(T0 + 2, 60, 3), Ended("expire", T0 + 1000, { auction = 1, item = POTION }),
+                  Mail("expired", T0 + 90000, { item = POTION, units = 20 }), Mail("expired", T0 + 900, { item = POTION, units = 20, daysLeft = 29.1 }) },
+                T0 + 100000, POTION)
+    T.check("also when another mail must move on for it", ByNumber(item.ends, 1).taken == T0 + 90000 and ByNumber(item.ends, 1).either == true)
+
+    local a, b = List(T0, { auction = 1, auctions = { 1 } }), List(T0 + 1, { auction = 2, auctions = { 2 } })
+    local over, mail = Notice(5, T0 + 1000, 1), Mail("expired", T0 + 90000)
+    item = Item({ a, b, over, mail }, T0 + 100000)
+    T.check("single items: one end, the auction proven", #item.ends == 1 and item.ends[1].sure == "id" and item.ends[1].taken == T0 + 90000)
+    T.eq("single items: whose the mail is stays open", item.ends[1].either, true)
+    T.eq("single items: nothing else it could be", Item({ a, over, mail }, T0 + 100000).ends[1].either, nil)
+    T.eq("single items: the other one is known to have sold", Item({ a, b, over, mail, Notice(4, T0 + 1000, 2) }, T0 + 100000).ends[1].either
+        or ByNumber(Item({ a, b, over, mail, Notice(4, T0 + 1000, 2) }, T0 + 100000).ends, 1).either, nil)
+    item = Item({ a, b, Notice(5, T0 + 1000, 1), Mail("expired", T0 + 500), mail }, T0 + 100000)
+    T.check("single items: a mail of before it ended has no other place than the other one", #item.ends == 2
+        and ByNumber(item.ends, 1).taken == T0 + 90000)
+end)
+
+-- Every shape in one step, in time and inside the step limit. The limit of a second is generous:
+-- they take a few hundredths here, and took up to a minute without a bound.
+T.section("many mails of one item", function()
+    local function World(name, count, fn)
+        local records = { Craft(POTION) }
+        for i = 1, count do
+            for _, record in ipairs({ fn(i) }) do records[#records + 1] = record end
+        end
+        local run = L.Open(records, { house = HOUSE, now = T0 + 9000000 })
+        local before = os.clock()
+        L.Step(run)
+        local took = os.clock() - before
+        T.check(name .. " (" .. #records .. " records): " .. "in time", took < 1, string.format("%.1f s", took))
+        return L.Close(run).items[POTION]
+    end
+    local function Back(time, units, days) return Mail("expired", time, { item = POTION, units = units, daysLeft = days or 29 }) end
+    local function One(time, id) return List(time, { item = POTION, several = true, posted = 1, auction = id, auctions = { id } }) end
+    local function Sale(time, units, price) return Sold(time, price, { item = POTION, units = units }) end
+
+    local item = World("400 stacks, 800 mails", 400, function(i)
+        return Stack(T0 + i, 20, i), Back(T0 + 90000 + i, 20), Back(T0 + 95000 + i, 20)
+    end)
+    T.eq("each mail one auction", #item.ends, 800)
+    item = World("400 mails, every other stack recorded", 400, function(i)
+        return Back(T0 + 90000 + i * 3600, 20), i % 2 == 0 and Stack(T0 + i * 3600, 20, i) or nil
+    end)
+    T.eq("each mail one auction", #item.ends, 400)
+    item = World("800 mails, the first 200 stacks missing", 800, function(i)
+        return Back(T0 + 90000 + i * 3600, 20), i > 200 and Stack(T0 + i * 3600, 20, i) or nil
+    end)
+    T.eq("each mail one auction", #item.ends, 800)
+    item = World("800 single items, half of them known to have ended", 800, function(i)
+        return One(T0 + i * 3600, i), Back(T0 + 90000 + i * 3600, 1),
+            i % 2 == 0 and Ended("expire", T0 + 86400 + i * 3600, { auction = i, item = POTION }) or nil
+    end)
+    T.check("each mail one auction, each known end with one", #item.ends == 800 and Count(item.ends, "taken", nil) == 0
+        and Count(item.ends, "sure", "id") == 400)
+    item = World("800 sales, twice the mails", 800, function(i)
+        return One(T0 + i, i), Notice(4, T0 + 10000 + i, i, { item = POTION }), Sale(T0 + 90000 + i, 1, 14450), Sale(T0 + 90000 + i, 1, 14450)
+    end)
+    T.check("each mail one sale", #item.ends == 1600 and Count(item.ends, "sure", "id") == 800 and Count(item.ends, "either", true) == 1600)
+    item = World("3000 sales, each at its own price", 3000, function(i)
+        local list = One(T0 + i, i)
+        list.price = i
+        return list, Notice(4, T0 + 10000 + i, i, { item = POTION }), Sale(T0 + 90000 - i, 1, i)
+    end)
+    T.check("each proven", #item.ends == 3000 and Count(item.ends, "either", true) == 0 and ByNumber(item.ends, 77).price == 77)
+    item = World("3000 returns, each as large as only its own stack", 3000, function(i)
+        return Stack(T0 + i * 10, i, i), Ended("expire", T0 + i * 10 + 5, { auction = i, item = POTION }), Back(T0 + i * 10 + 7, i)
+    end)
+    T.check("each proven", #item.ends == 3000 and Count(item.ends, "either", true) == 0 and ByNumber(item.ends, 77).units == 77)
+    item = World("3300 mails of two attachments, stacks of one", 3300, function(i)
+        return Stack(T0 + i, 10, i), Back(T0 + 90000 + i, 10), Back(T0 + 90000 + i, 10)
+    end)
+    T.check("too many ways: each mail one auction, said to be open", #item.ends == 3300 and Count(item.ends, "either", true) == 3300)
+    item = World("9990 attachments nothing tells apart", 9990, function(i)
+        return Back(T0 + 90000, i % 7 + 1), i <= 5 and Stack(T0, i == 1 and 1000000 or 10, i) or nil
+    end)
+    T.check("one auction, said to be open", #item.ends == 1 and item.ends[1].either == true)
 end)
 
 T.section("random returned stacks in every order", function()
