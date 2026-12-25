@@ -37,7 +37,7 @@ local function Take(mails, index, slot)
     local mail = mails[index]
     local items = {}
     for at, units in pairs(mail.slots) do items[at] = { item = 8212, n = units } end
-    return { index = index, slot = slot, total = #mails, mail = { key = mail.key, items = items } }
+    return { index = index, slot = slot, inbox = Inbox(mails), mail = { key = mail.key, items = items } }
 end
 local function Without(mails, index)
     local left = {}
@@ -215,6 +215,88 @@ T.section("other mails come and go", function()
     T.eq("a mail that cannot be read: none", #log:Update({ total = 1, At = function() return nil end }), 0)
 end)
 
+T.section("a mail no update has shown yet", function()
+    -- It came without an update; both are asked for, the other one is given.
+    local log, k1, k2 = Takes.New(), Expired("k1"), Expired("k2")
+    log:Update(Inbox({ k2 }))
+    log:Take(Take({ k1, k2 }, 1, 1), 0)
+    log:Take(Take({ k1, k2 }, 2, 1), 0)
+    local done = log:Update(Inbox({ k1 }))
+    T.check("the one given counts, not the one still there", #done == 1 and done[1].mail.key == "k2",
+        done[1] and done[1].mail.key)
+    T.eq("which counts when it is gone", #log:Update(Inbox({})), 1)
+
+    -- It came while another take waits, and is asked for too; both are given.
+    log = Takes.New()
+    log:Take(Take({ k2 }, 1, 1), 0)
+    log:Take(Take({ k2, k1 }, 2, 1), 0)
+    T.eq("both given: both", #log:Update(Inbox({})), 2)
+
+    -- The invoice came after the last update; an emptied mail is closed, the take refused.
+    log = Takes.New()
+    log:Update(Inbox({ Sold("no invoice"), Mail("read") }))
+    log:Take(Take({ Sold("invoice"), Mail("read") }, 1, "money"), 0)
+    T.eq("an emptied mail closed, the money still there: none", #log:Update(Inbox({ Sold("invoice") })), 0)
+    log:Failed()
+    log:Take(Take({ Sold("invoice") }, 1, "money"), 2)
+    T.eq("refused, taken again, given: one", #log:Update(Inbox({})), 1)
+end)
+
+T.section("a mail whose key changes while its take waits", function()
+    local log, count = Takes.New(), 0
+    log:Take(Take({ Sold("k1"), Mail("read") }, 1, "money"), 0)
+    count = count + #log:Update(Inbox({ Sold("k2") }))
+    T.eq("an emptied mail closed, the money still there: none", count, 0)
+    log:Failed()
+    log:Take(Take({ Sold("k2") }, 1, "money"), 2)
+    T.eq("refused, taken again, given: one", #log:Update(Inbox({})), 1)
+
+    -- Asked for under both keys; it and an emptied mail go in one update.
+    log = Takes.New()
+    log:Take(Take({ Sold("k1"), Mail("read") }, 1, "money"), 0)
+    log:Take(Take({ Sold("k2"), Mail("read") }, 1, "money"), 1)
+    T.eq("one thing less in all: one", #log:Update(Inbox({})), 1)
+    T.eq("and no second", #log:Update(Inbox({})), 0)
+end)
+
+T.section("a mail that cannot be read any more", function()
+    local log, mails = Takes.New(), { Mail("read"), Sold("a"), Sold("b") }
+    log:Take(Take(mails, 2, "money"), 0)
+    -- The emptied one is closed; a moved up, still holds its money and cannot be read.
+    local shown = Inbox({ mails[2], mails[3] })
+    T.eq("may hold the thing: none", #log:Update({ total = 2, At = function(index)
+        if index == 2 then return shown.At(2) end
+    end }), 0)
+    -- One that could not be read before either stands in nobody's way.
+    log = Takes.New()
+    local function Hidden(list)
+        local inbox = Inbox(list)
+        local At = inbox.At
+        inbox.At = function(index) if list[index] and list[index].key ~= "hidden" then return At(index) end end
+        return inbox
+    end
+    mails = { Sold("hidden"), Sold("a"), Sold("b") }
+    log:Take({ index = 2, slot = "money", inbox = Hidden(mails), mail = { key = "a" } }, 0)
+    T.eq("one never readable: the others count", #log:Update(Hidden({ mails[1], mails[3] })), 1)
+end)
+
+T.section("nothing waits", function()
+    local log, read = Takes.New(), 0
+    local inbox = { total = 50, At = function() read = read + 1 return "a", true, {} end }
+    log:Update(inbox)
+    T.eq("no mail is read at an update", read, 0)
+    log:Take(Take({ Sold("a") }, 1, "money"), 0)
+    log:Update(inbox)
+    T.check("they are while a take waits", read >= 50, read)
+    log:Failed()
+    read = 0
+    log:Update(inbox)
+    T.eq("and not any more after it", read, 0)
+    -- All of one mail is asked for with one look at the inbox.
+    for slot = 1, 3 do log:Take({ index = 1, slot = slot, inbox = inbox, mail = { key = "a" } }, 1) end
+    T.eq("one look for one call", read, 50)
+end)
+
 T.section("random mailboxes", function()
     local seed = 7
     local function Random(n)
@@ -272,7 +354,8 @@ T.section("random mailboxes", function()
                 Count(log:Update(Inbox(mails)))
             elseif what == 10 and Random(3) == 1 then
                 table.insert(mails, Random(2) == 1 and 1 or #mails + 1, Mail("k" .. Random(3), { [1] = 1 }))
-                Count(log:Update(Inbox(mails)))
+                -- (The game need not tell of it at once.)
+                if Random(2) == 1 then Count(log:Update(Inbox(mails))) end
             end
             for name, n in pairs(seen) do
                 if n > (truth[name] or 0) then wrong = wrong or "run " .. run .. ": " .. name .. " " .. n end

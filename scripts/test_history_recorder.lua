@@ -140,17 +140,18 @@ local function Setup(missing)
     -- slot) asks for something, env.gone(index) gives the mail out and tells of it,
     -- env.inbox() tells of the inbox as it is.
     env.mails = {}
-    function env.inbox()
+    local function Inbox()
         local mails = env.mails
-        env.mailbox.onUpdate({ total = #mails, At = function(index)
+        return { total = #mails, At = function(index)
             local mail, slots = mails[index], {}
             if not mail then return nil end
             for slot in pairs(mail.items) do slots[slot] = true end
             return mail.key, mail.money > 0, slots
-        end })
+        end }
     end
+    function env.inbox() env.mailbox.onUpdate(Inbox()) end
     function env.take(index, slot)
-        env.mailbox.onTake({ index = index, slot = slot, total = #env.mails, mail = env.mails[index] })
+        env.mailbox.onTake({ index = index, slot = slot, inbox = Inbox(), mail = env.mails[index] })
     end
     function env.gone(index)
         table.remove(env.mails, index)
@@ -641,6 +642,27 @@ T.section("bought", function()
     T.eq("no order: no max", records[1].max, nil)
     T.eq("all of them count", env.H:Costs()[LEATHER].bought.n, 200)
 
+    -- Fifty of fifty prices: the saved records are gone through once, not each time.
+    env = Setup()
+    local reads, all = 0, env.H.Records
+    env.H.Records = function(...) reads = reads + 1 return all(...) end
+    for i = 1, 50 do
+        env.mails = { WonMail(LEATHER, "Thick Leather", { 20 }, 6000 + i, 20) }
+        env.take(1, 1)
+        env.gone(1)
+    end
+    env.H.Records = all
+    T.check("fifty prices: fifty records", #env.H:Records() == 50 and reads <= 1, reads)
+    -- One that goes on for longer than ten minutes, with other mail in between.
+    env = Setup()
+    local long = env.empty(WonMail(LEATHER, "Thick Leather", { 20 }, 6000, 20))
+    env.empty(Mail({ type = "expired", name = "Thick Leather", items = { [1] = { item = LEATHER, n = 1 } } }))
+    for _ = 1, 3 do
+        env.advance(500)
+        env.empty(WonMail(LEATHER, "Thick Leather", { 20 }, 6000, 20))
+    end
+    T.check("25 minutes, never ten between two: one", #env.H:Records() == 2 and long.units == 80, long.units)
+
     -- Ten stacks in one mail, some of it taken later.
     env = Setup()
     env.mails = { WonMail(LEATHER, "Thick Leather", { 20, 20, 5 }, 9000, 45) }
@@ -756,6 +778,19 @@ T.section("a take that is no record", function()
     env.gone(1)
     T.eq("again, and given: one", #env.H:Records(), 1)
     T.check("noted with its values", env.noted("14450") and env.noted("recorded"), env.notes())
+    T.check("no invoice: no count to note", not env.noted("count "), env.notes())
+    local single = SoldMail()
+    single.invoice = true
+    env.empty(single)
+    T.check("the count as the invoice gives it is noted", env.noted("count nil"), env.notes())
+    single = SoldMail(3)
+    single.invoice, single.count = true, 3
+    env.empty(single)
+    T.check("also one that is there", env.noted("count 3"), env.notes())
+    env = Setup()
+    env.mails = { SoldMail() }
+    env.take(1, "money")
+    env.gone(1)
 
     env.mails = { SoldMail() }
     env.take(1, "money")

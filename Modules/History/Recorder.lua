@@ -54,8 +54,9 @@
 -- only asked for waits: HistoryTakes). In doubt there is no record.
 -- { kind = "sold", name, item, units, price, cut, deposit, received, cost, costAbout, daysLeft }
 --     the money of a sale. price: of all units, before the cut. received: what the mail
---     held (price - cut + deposit). Without an invoice price, cut and deposit are absent,
---     and units too when the subject does not say them.
+--     held (price - cut + deposit). An invoice without a count is of one unit. Without an
+--     invoice price, cut and deposit are absent, and units too when the subject does not
+--     say them.
 --     item: only when his records or recipes know exactly one of that name (History:Id).
 --     With item and units they leave the costs, the oldest first (HistoryCosts.Leave).
 --     cost: what ALL the units had cost him, costAbout (true | false) whether an estimate
@@ -88,6 +89,8 @@ local log = LazyProf.HistoryCrafts.New()
 local takes = LazyProf.HistoryTakes.New()
 local flushPending = false
 local captured = {}       -- [profKey] = true: its book was looked at for an unknown spell
+local purchases = nil     -- his `buy` records of the last 10 minutes, the oldest first; nil
+                          -- until the first purchase of the session
 local latest = {}         -- [recipe id] = its record that may still grow, or false
 
 ---------------------------------------------------------------------------
@@ -312,14 +315,25 @@ local function PaidFor(mail, n)
     return there <= mail.units and mail.bid * n / mail.units or nil
 end
 
--- The saved purchase of this character that this one goes on with, or nil.
-local function SamePurchase(bought, now)
-    local records, char = LazyProf.History:Records(), LazyProf.CharStore:Guid()
+-- This character's purchases that can still go on. The save is gone through once a session:
+-- it can hold 10000 records, and "Open all" brings many purchases in a row.
+local function OpenPurchases(now)
+    local open, char = {}, LazyProf.CharStore:Guid()
+    for _, record in ipairs(purchases or LazyProf.History:Records()) do
+        if record.kind == "buy" and record.char == char and Sound(record.last) and now - record.last <= SAME_RECORD then
+            open[#open + 1] = record
+        end
+    end
+    purchases = open
+    return open
+end
+
+-- The one of them that this purchase goes on with, or nil.
+local function SamePurchase(bought, open)
     local house = LazyProf.Client:AuctionHouseKey()
-    for i = #records, 1, -1 do
-        local record = records[i]
-        if record.kind == "buy" and record.item == bought.item and record.char == char and record.house == house
-                and Sound(record.last) and now - record.last <= SAME_RECORD
+    for i = #open, 1, -1 do
+        local record = open[i]
+        if record.item == bought.item and record.house == house
                 and record.max == bought.max and Sound(record.paid) and Sound(record.units) then
             local one, other = record.paid * bought.units, bought.paid * record.units
             if math.abs(one - other) <= 1e-9 * other then return record end
@@ -332,15 +346,17 @@ local function RecordBuy(mail, attached)
     local bought = { kind = "buy", item = attached.item, name = mail.name, units = attached.n,
                      paid = PaidFor(mail, attached.n), max = Guard("the max price", MaxPrice, attached.item),
                      time = now, last = now, daysLeft = mail.daysLeft }
+    local open = OpenPurchases(now)
     if bought.paid then
         LazyProf.HistoryCosts.Buy(H:Costs(), bought.item, bought.units, bought.paid)
-        local record = SamePurchase(bought, now)
+        local record = SamePurchase(bought, open)
         if record then
             record.units, record.paid, record.last = record.units + bought.units, record.paid + bought.paid, now
             return bought, "put to the purchase before"
         end
     end
-    return H:Add(bought)
+    open[#open + 1] = H:Add(bought)
+    return bought
 end
 
 local function RecordSale(mail)
@@ -387,6 +403,7 @@ local function RecordTake(take)
     for _, key in ipairs(VALUES) do
         if record[key] then text[#text + 1] = key .. " " .. record[key] end
     end
+    if mail.invoice then text[#text + 1] = "count " .. tostring(mail.count) end
     text[#text + 1] = how
     R:Note(table.concat(text, ", "))
 end

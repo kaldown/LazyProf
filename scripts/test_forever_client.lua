@@ -1511,7 +1511,8 @@ section("mail", function()
     mails = { { subject = "x", money = 1 }, { subject = "Auction successful: Something else", money = 14328, invoice = invoice } }
     hooks.TakeInboxMoney(2)
     local mail = takes[1] and takes[1].mail
-    check(p .. "where it was taken", #takes == 1 and takes[1].index == 2 and takes[1].slot == "money" and takes[1].total == 2)
+    check(p .. "where it was taken", #takes == 1 and takes[1].index == 2 and takes[1].slot == "money" and takes[1].inbox.total == 2)
+    check(p .. "with the inbox as it was then", takes[1].inbox.At(2) == takes[1].mail.key and select(2, takes[1].inbox.At(1)) == true)
     check(p .. "a sale: name, units and money of the invoice", mail.type == "sold" and mail.name == "Wild Leather Leggings"
         and mail.units == 1 and mail.bid == 14450 and mail.deposit == 600 and mail.cut == 722 and mail.money == 14328)
     check(p .. "its days left, no items", mail.daysLeft == 29.5 and next(mail.items) == nil)
@@ -1532,9 +1533,30 @@ section("mail", function()
     local _, all = take(won, "AutoLootMailItem")
     check(p .. "all at once: the money and each attachment", #all == 3 and all[1].slot == "money" and all[2].slot == 1
         and all[3].slot == 3, #all)
+    check(p .. "with one inbox", all[1].inbox == all[2].inbox and all[2].inbox == all[3].inbox)
     won.money = nil
     _, all = take(won, "AutoLootMailItem")
     check(p .. "without money the attachments alone", #all == 2 and all[1].slot == 1)
+
+    -- The game leaves the count of a single item out (its own mail frame: "count and count > 1").
+    local function counted(kind, count, subject)
+        local single = { subject = subject or "x", invoice = { kind, "Leggings", nil, 14450, 0, 600, 722, 0, 0, 0, count, false } }
+        if kind == "seller" then single.money = 14328 else single.items = leggings() end
+        return take(single, kind == "seller" and "TakeInboxMoney" or "TakeInboxItem", 1)
+    end
+    for _, kind in ipairs({ "seller", "buyer" }) do
+        mail = counted(kind, nil)
+        check(p .. kind .. " without a count: one", mail and mail.units == 1 and mail.invoice == true and mail.count == nil,
+            mail and mail.units)
+        mail = counted(kind, 20)
+        check(p .. kind .. " with one", mail and mail.units == 20 and mail.count == 20)
+        for _, count in ipairs({ 0, 2.5, -1 }) do
+            mail = counted(kind, count, "Auction won: Leggings (3)")
+            check(p .. kind .. " with a count of " .. count .. ": units not known", mail and mail.units == nil and mail.count == count)
+        end
+        mail = counted(kind, nil, "Auction successful: Leggings (20)")
+        check(p .. kind .. " without a count, but units in the subject: not known", mail and mail.units == nil)
+    end
 
     -- A sale whose money is still to come, and an invoice of a kind nobody knows.
     for _, kind in ipairs({ "seller_temp_invoice", "something new" }) do
@@ -1547,7 +1569,7 @@ section("mail", function()
     local function four(language, texts)
         mail = take({ subject = texts[1], money = 100 }, "TakeInboxMoney")
         check(p .. language .. " sold", mail and mail.type == "sold" and mail.name == "Leggings" and mail.money == 100
-            and mail.bid == nil and mail.cut == nil and mail.deposit == nil and mail.units == nil)
+            and mail.invoice == nil and mail.bid == nil and mail.cut == nil and mail.deposit == nil and mail.units == nil)
         mail = take({ subject = texts[2], items = leggings() }, nil, 1)
         check(p .. language .. " won", mail and mail.type == "bought" and mail.name == "Leggings" and mail.bid == nil)
         mail = take({ subject = texts[3], items = leggings(20) }, nil, 1)

@@ -116,20 +116,28 @@ end
 -- The mailbox -------------------------------------------------------------------
 
 -- take  = { index = place in the inbox, slot = attachment index | "money",
---           total = mails in the inbox, mail = mail }: something was asked for. Whether
---           it is really given shows in a later inbox (Modules/History/Takes.lua).
+--           inbox = the inbox at this moment, the same table for all takes of one call,
+--           mail = mail }: something was asked for. Whether it is really given shows in a
+--           later inbox (Modules/History/Takes.lua).
 -- mail  = { key = text that is the same for equal mails: subject, sender, invoice type,
 --                 bid and count. For comparing only: it can hold a player's name,
 --           type = "sold" | "bought" | "expired" | "cancelled",
 --           name = the item's, units | nil = of the whole mail as the invoice or the
 --                 subject says it, bid | nil = the price of all units together,
 --           cut | nil, deposit | nil (of an invoice), money = in the mail now,
+--           invoice = true | nil: it has one that can be read; count | nil = the number of
+--                 units as that invoice gives it, for a note,
 --           daysLeft | nil, items = { [slot] = { item = id, n = units } } = in it now }
+-- units: an invoice without a count is of ONE unit (the client's own mail frame reads it
+-- so: "count and count > 1", MailFrame.lua:797); not known when the count is no whole number
+-- from 1 up, or when it is missing though the subject names several.
 -- inbox = { total = mails, At = function(index) -> key, hasMoney, { [slot] = true } };
 --           key nil: that mail cannot be read. To be asked at once, not kept.
 -- onSkip(why): something was taken that is no take; why, without any name.
 -- Mail that is not the auction house's, or whose values cannot be read, is no take, and
--- neither is money or an attachment that is not there.
+-- neither is money or an attachment that is not there. Limit: without an invoice the subject
+-- alone decides, so a letter of a player with the subject "Auction successful: X" and money
+-- in it counts as a sale. No value of the header is known to tell the two apart.
 
 -- The value when it is of this type, nil for nil; raises for a secret one or another
 -- type (the callers read whole mails under pcall: one bad value, no mail).
@@ -204,7 +212,7 @@ local function ReadHead(index)
         subject = subject, money = Want(money, "number") or 0, cod = Want(cod, "number") or 0,
         daysLeft = Want(daysLeft, "number"), hasItems = (Want(itemCount, "number") or 0) > 0,
         invoice = Want(kind, "string"), name = Want(name, "string"), bid = Want(bid, "number"),
-        deposit = Want(deposit, "number"), cut = Want(cut, "number"), count = Units(count),
+        deposit = Want(deposit, "number"), cut = Want(cut, "number"), count = Want(count, "number"),
     }
     head.key = table.concat({ subject, Want(sender, "string") or "", head.invoice or "", head.bid or "",
         head.count or "" }, "\n")
@@ -230,9 +238,13 @@ local function ReadMail(index)
     end
     local name, units
     if text then name, units = Stack(text) end
-    local mail = { key = head.key, type = kind, name = head.name or name, units = head.count or units,
+    local mail = { key = head.key, type = kind, name = head.name or name, units = units,
                    money = head.money, daysLeft = head.daysLeft, items = {} }
-    if head.invoice then mail.bid, mail.cut, mail.deposit = head.bid, head.cut, head.deposit end
+    if head.invoice then
+        mail.bid, mail.cut, mail.deposit = head.bid, head.cut, head.deposit
+        mail.invoice, mail.count = true, head.count
+        if head.count then mail.units = Units(head.count) else mail.units = not units and 1 or nil end
+    end
     for slot = 1, SLOTS do
         if HasInboxItem(index, slot) then
             local _, id, _, count, _, _, isCurrency = GetInboxItem(index, slot)
@@ -259,6 +271,17 @@ local function ReadTotal()
     return Want((GetInboxNumItems()), "number")
 end
 
+-- The inbox as described above, or nil when the number of mails cannot be read.
+local function Inbox()
+    local ok, total = pcall(ReadTotal)
+    if not (ok and total) then return nil end
+    return { total = total, At = function(index)
+        if index > total then return nil end
+        local read, key, hasMoney, slots = pcall(ReadPlace, index)
+        if read then return key, hasMoney, slots end
+    end }
+end
+
 -- The three functions something is taken with (TakeInboxMoney(index), TakeInboxItem(index,
 -- slot), AutoLootMailItem(index) for all of it: MailFrame.lua:1648, :1651, :478) are called
 -- by the player's clicks, "Open all" and other addons alike. They only ask the server:
@@ -275,8 +298,8 @@ function Client:StartMail(callbacks)
     local function Took(index, wanted, all)
         local ok, mail, why = pcall(ReadMail, Number(index))
         if not ok or not mail then return Skip(ok and why or "it cannot be read: " .. tostring(mail)) end
-        local read, total = pcall(ReadTotal)
-        if not (read and total) then return Skip("the number of mails cannot be read") end
+        local inbox = Inbox()
+        if not inbox then return Skip("the number of mails cannot be read") end
         local slots = {}
         if (all or wanted == "money") and mail.money > 0 then slots[1] = "money" end
         for slot = 1, SLOTS do
@@ -284,20 +307,15 @@ function Client:StartMail(callbacks)
         end
         if not slots[1] then return Skip("nothing was there to take") end
         for _, slot in ipairs(slots) do
-            callbacks.onTake({ index = index, slot = slot, total = total, mail = mail })
+            callbacks.onTake({ index = index, slot = slot, inbox = inbox, mail = mail })
         end
     end
 
     local missing = Listen({ { "MAIL_INBOX_UPDATE" }, { "MAIL_FAILED" }, { "MAIL_CLOSED" } }, function(_, event)
         if event == "MAIL_FAILED" then return callbacks.onFailed() end
         if event == "MAIL_CLOSED" then return callbacks.onClosed() end
-        local ok, total = pcall(ReadTotal)
-        if not (ok and total) then return end
-        callbacks.onUpdate({ total = total, At = function(index)
-            if index > total then return nil end
-            local read, key, hasMoney, slots = pcall(ReadPlace, index)
-            if read then return key, hasMoney, slots end
-        end })
+        local inbox = Inbox()
+        if inbox then callbacks.onUpdate(inbox) end
     end)
     Hook({
         TakeInboxMoney = function(index) Took(index, "money") end,
