@@ -90,17 +90,19 @@ function LazyProf:OnEnable()
         end,
     })
 
-    -- Counts finished crafts in the shopping order and keeps the history
-    if self.Recorder then
-        self.Recorder:Start()
-    end
-
     -- Register events
     self:RegisterEvent("BAG_UPDATE", "OnBagUpdate")
     self:RegisterEvent("GET_ITEM_INFO_RECEIVED", "OnItemInfoReceived")
     self:RegisterEvent("AUCTION_HOUSE_SHOW", "OnAuctionHouseShown")
     self:RegisterEvent("AUCTION_HOUSE_CLOSED", "OnAuctionHouseClosed")
     self:WatchAuctionPrices()
+
+    -- Counts finished crafts in the shopping order and keeps the history. Last and
+    -- guarded: nothing above may depend on what it listens to.
+    if self.Recorder then
+        local ok, err = pcall(self.Recorder.Start, self.Recorder)
+        if not ok then self:Debug("professions", "history: the recorder did not start: " .. tostring(err)) end
+    end
 end
 
 -- The Profit tab beside the open auction house follows a scan or a search

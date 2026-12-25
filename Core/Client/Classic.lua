@@ -515,6 +515,9 @@ end
 function Client:StartCrafts(_callbacks)
 end
 
+function Client:StartLogout(_onLogout)
+end
+
 -- Item tooltips are read on WoW Forever only (/lp diag spec); the owner plays
 -- that client, and the Classic tooltip scan is not worth its code here.
 function Client:ItemTooltipText(_itemId)

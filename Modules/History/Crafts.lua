@@ -8,10 +8,11 @@
 --                               back from Take as it is
 --   log:Result(itemId, units, operationId, now)
 --                               items that came; ignored without units over 0
---   log:Take(now) -> { { recipe, units, told }, ... }, { { item, units, operation }, ... }
+--   log:Take(now) -> { { recipe, units, told }, ... }, { { item, units, late }, ... }
 --                               the crafts cast more than a second ago, in the order cast,
---                               each given once; and the results nobody's cast came for in
---                               that time, each once
+--                               each given once (math.huge: all of them); and the results
+--                               that were not used, each once: those no cast came for in
+--                               that time, and the parts that came too late (late = true)
 --   log:Waits() -> bool         whether something is left for a later Take
 --
 -- One cast is one craft, whatever the results do: a result adds units, never a craft.
@@ -20,7 +21,8 @@
 -- A result belongs to the oldest craft waiting for that item without a result; without
 -- such a craft it waits up to a second for its cast. Results of one item with the same
 -- operation id other than 0 are parts of one: their units are added up. A part that comes
--- after its craft was given is dropped, never put on another craft.
+-- after the others were given, with their craft or as not used, is late: it is given as not
+-- used, never put on another craft.
 local ADDON_NAME, LazyProf = ...
 
 local Crafts = {}
@@ -35,7 +37,8 @@ Log.__index = Log
 function Crafts.New()
     return setmetatable({
         crafts = {},       -- { recipe, at, result | nil }, in the order cast
-        loose = {},        -- results without a craft: { item, units, operation, at }
+        loose = {},        -- results without a craft: { item, units, at, given = bool }
+        late = {},         -- parts that came after their result was given
         operations = {},   -- ["operation:item"] = its result, loose, on a craft or given
     }, Log)
 end
@@ -55,11 +58,14 @@ function Log:Result(itemId, units, operationId, now)
     if not (units and units > 0) then return end
     local operation = operationId and operationId ~= 0 and operationId .. ":" .. itemId
     local known = operation and self.operations[operation]
-    if known then
+    if known and known.given then
+        self.late[#self.late + 1] = { item = itemId, units = units, late = true }
+        return
+    elseif known then
         known.units = known.units + units
         return
     end
-    local result = { item = itemId, units = units, operation = operationId, at = now }
+    local result = { item = itemId, units = units, at = now }
     if operation then self.operations[operation] = result end
     for _, craft in ipairs(self.crafts) do
         if not craft.result and craft.recipe.output == itemId then
@@ -71,15 +77,19 @@ function Log:Result(itemId, units, operationId, now)
 end
 
 function Log:Take(now)
-    local crafts, unused = {}, {}
+    local crafts, unused = {}, self.late
+    self.late = {}
     while self.crafts[1] and now - self.crafts[1].at > WINDOW do
         local craft = table.remove(self.crafts, 1)
         local result = craft.result
+        if result then result.given = true end
         crafts[#crafts + 1] = { recipe = craft.recipe, told = result ~= nil,
                                 units = result and result.units or craft.recipe.qmin }
     end
     while self.loose[1] and now - self.loose[1].at > WINDOW do
-        unused[#unused + 1] = table.remove(self.loose, 1)
+        local result = table.remove(self.loose, 1)
+        result.given = true
+        unused[#unused + 1] = result
     end
     for operation, result in pairs(self.operations) do
         if now - result.at > REMEMBER then self.operations[operation] = nil end
@@ -88,5 +98,5 @@ function Log:Take(now)
 end
 
 function Log:Waits()
-    return self.crafts[1] ~= nil or self.loose[1] ~= nil
+    return self.crafts[1] ~= nil or self.loose[1] ~= nil or self.late[1] ~= nil
 end

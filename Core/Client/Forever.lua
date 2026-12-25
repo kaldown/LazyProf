@@ -271,7 +271,9 @@ end
 -- One recipe of the book from its schematic (GetRecipeSchematic,
 -- TradeSkillUIDocumentation.lua:753-767; CraftingRecipeSchematic,
 -- TradeSkillUITypesDocumentation.lua:283-298). `odd` names the first thing
--- that keeps the recipe from being judged.
+-- that keeps the recipe from being judged; `fixed` = true stands beside it when the
+-- reagents are nevertheless told in full, none of them to choose (what an enchant
+-- uses up is known, though it makes no item).
 local function BookRecipe(recipeId, recipeCall, spellCall)
     local info = C_TradeSkillUI.GetRecipeInfo(recipeId)
     local entry = { id = recipeId, name = info and info.name, learned = (info and info.learned) and true or false,
@@ -293,6 +295,7 @@ local function BookRecipe(recipeId, recipeCall, spellCall)
             -- A craft without reagents would be shown as costing nothing.
             entry.odd = "no reagents"
         end
+        if entry.odd and not slotOdd and #reagents > 0 then entry.fixed = true end
     else
         entry.odd = "no schematic"
     end

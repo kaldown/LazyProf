@@ -6,6 +6,11 @@
 --
 --   Client:StartCrafts({ onCast = function(spellId) end,
 --                        onResult = function(itemId, units, operationId) end })
+--   Client:StartLogout(onLogout)   onLogout() at a logout or reload, while the
+--                                  saved variables can still be changed
+--
+-- Every Start... answers the list of the events it asked for and this client does
+-- not know ({}: none): what they would tell is not told, the rest works.
 --
 -- What is handed over are plain numbers: a value the client keeps secret, or
 -- one that is not what its documentation says, is not read further, and the
@@ -24,6 +29,36 @@ local Client = LazyProf.Client
 local function Number(value)
     if issecretvalue and issecretvalue(value) then return nil end
     return type(value) == "number" and value or nil
+end
+
+-- A frame that listens to `events`, and those of them the client does not know:
+-- registering such a one raises an error. events = { { name, unit | nil }, ... };
+-- with a unit the event is asked for that unit alone.
+local function Listen(events, onEvent)
+    local frame, missing = CreateFrame("Frame"), {}
+    for _, event in ipairs(events) do
+        local name, unit = event[1], event[2]
+        local ok
+        if unit then
+            ok = pcall(frame.RegisterUnitEvent, frame, name, unit)
+        else
+            ok = pcall(frame.RegisterEvent, frame, name)
+        end
+        if not ok then missing[#missing + 1] = name end
+    end
+    frame:SetScript("OnEvent", onEvent)
+    return missing
+end
+
+-- Logout ------------------------------------------------------------------------
+
+-- PLAYER_LOGOUT (SystemDocumentation.lua:156-161 in
+-- Blizzard_APIDocumentationGenerated) comes at a logout and at a reload, before
+-- the saved variables are written: Blizzard's own windows change theirs in it
+-- (Blizzard_BattlefieldMap/Mainline/Blizzard_BattlefieldMap.lua:27). AceDB uses
+-- it too and may be first: LazyProf's settings can be without their defaults.
+function Client:StartLogout(onLogout)
+    return Listen({ { "PLAYER_LOGOUT" } }, function() onLogout() end)
 end
 
 -- Crafts ------------------------------------------------------------------------
@@ -50,10 +85,8 @@ end
 -- Verify in game: that the result comes for a craft on this client at all, how
 -- long after the cast, and that every craft has an operation id of its own.
 function Client:StartCrafts(callbacks)
-    local frame = CreateFrame("Frame")
-    frame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
-    frame:RegisterEvent("TRADE_SKILL_ITEM_CRAFTED_RESULT")
-    frame:SetScript("OnEvent", function(_, event, ...)
+    return Listen({ { "UNIT_SPELLCAST_SUCCEEDED", "player" }, { "TRADE_SKILL_ITEM_CRAFTED_RESULT" } },
+    function(_, event, ...)
         if event == "UNIT_SPELLCAST_SUCCEEDED" then
             local spellId = Number((select(3, ...)))
             if spellId then callbacks.onCast(spellId) end

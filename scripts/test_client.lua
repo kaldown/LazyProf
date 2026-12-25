@@ -195,7 +195,7 @@ section("selection", function()
                          "FreeBagSlots", "Money", "RunMerchantDiagnostic",
                          "StartTrainer", "TrainerInfo", "TrainerServices", "RunTrainerDiagnostic",
                          "BagContents", "IsSelfFoundCharacter", "Now", "RunStockDiagnostic",
-                  "KnowsSpell", "ItemTooltipText", "ColorblindMode", "AuctionHouseKey", "StartCrafts" }) do
+                  "KnowsSpell", "ItemTooltipText", "ColorblindMode", "AuctionHouseKey", "StartCrafts", "StartLogout" }) do
         check(p .. "Client:" .. m .. " exists", type(classic.Client[m]) == "function")
     end
 end)
@@ -649,7 +649,11 @@ section("init", function()
         GetLine = function() return line[1], line[2], line[3] end,
         IsOpen = function() return open end,
     }
-    addon:OnEnable()
+    -- The recorder of crafts starts last, and its failure stops nothing.
+    local before
+    addon.Recorder = { Start = function() before = sortedKeys(events) error("no such event") end }
+    check(p .. "a recorder that fails raises nothing", pcall(addon.OnEnable, addon))
+    check(p .. "it starts after Init's own events", before == sortedKeys(events), before)
     -- No profession-window event here (those go through Client:Start);
     -- AUCTION_HOUSE_SHOW / _CLOSED have the same names on every client family.
     check(p .. "Init registers only AUCTION_HOUSE_CLOSED, AUCTION_HOUSE_SHOW, BAG_UPDATE and GET_ITEM_INFO_RECEIVED",

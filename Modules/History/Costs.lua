@@ -27,6 +27,7 @@
 --   C.Craft(state, itemId, n, uses)   n units crafted, all crafts together; adds the lot
 --       uses = what C.Use gave for each reagent -> { copper, about, lacks } of them all.
 --       A use with neither copper nor lacks, or no use at all: not known, lacks = true.
+--       n nil: the cost alone, no lot.
 --   C.Leave(state, itemId, n)         n units sold; takes only what is there
 --       -> { copper, about, lacks, n }: the cost of the n units covered, which may be
 --       fewer than asked for. n = 0: no copper (not known is not free).

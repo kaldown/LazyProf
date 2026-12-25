@@ -29,8 +29,9 @@ end
 
 -- A started recorder with a saved Leatherworking book and an open history; nothing
 -- ordered. env.cast(id) and env.result(item, units, operation) are what the client says,
--- env.advance(seconds) lets time pass.
-local function Setup()
+-- env.advance(seconds) lets time pass, env.logout() is the client leaving.
+-- `missing`: the events the client is said not to know.
+local function Setup(missing)
     harness.stubWow({ interface = 16001, camelot = true })
     local addon = harness.loadLazyProf({
         "Core/Constants.lua", "Core/Utils.lua", "Core/Config.lua", "Core/CharStore.lua",
@@ -46,7 +47,7 @@ local function Setup()
     addon.ClientFamily = "forever"
     local env = { addon = addon, R = addon.Recorder, H = addon.History, C = addon.HistoryCosts,
                   open = false, captures = 0, clock = 100.25, timers = {}, refreshes = 0, orderChanges = 0,
-                  shown = true, names = Copy(World.NAMES) }
+                  shown = true, missing = missing, names = Copy(World.NAMES) }
     env.auction = { [LEATHER] = 350, [WILDVINE] = 28, [HIDE] = 990, [RAW_HIDE] = 568, [SALT] = 279, [LEGGINGS] = 14450 }
     env.age = {}
     env.facts = { [LEGGINGS] = { sell = 11585, bind = 2 } }
@@ -56,7 +57,11 @@ local function Setup()
     } }
 
     addon.Client = {
-        StartCrafts = function(_, callbacks) env.cast, env.result = callbacks.onCast, callbacks.onResult end,
+        StartCrafts = function(_, callbacks)
+            env.cast, env.result = callbacks.onCast, callbacks.onResult
+            return env.missing
+        end,
+        StartLogout = function(_, onLogout) env.logout = onLogout end,
         Now = function() return START + math.floor(env.clock) end,
         AuctionHouseKey = function() return "eu-pvp Horde" end,
         BuildString = function() return BUILD end,
@@ -321,7 +326,75 @@ T.section("what the materials cost him", function()
         and record.spent.lacks == WILDVINE and record.spent.parts[2].copper == nil)
 end)
 
+T.section("a logout or reload right after a craft", function()
+    local env = Setup()
+    env.order(3)
+    env.C.Buy(env.H:Costs(), LEATHER, 16, 3200)
+    env.cast(LEGGINGS_ID)
+    env.result(LEGGINGS, 1, 5)
+    env.cast(HIDE_ID)
+    -- (AceDB has taken its defaults out of the settings by then: it hears of it first.)
+    env.addon.db.profile = {}
+    T.check("no error", pcall(env.logout))
+    local records = env.H:Records()
+    T.check("both are kept", #records == 2 and records[1].recipe == LEGGINGS_ID and records[2].recipe == HIDE_ID, #records)
+    T.eq("with all they cost", records[1].spent.copper, 3200 + 2 * 28 + 2 * 990)
+    T.check("the materials have left, the item is held", env.H:Costs()[LEATHER] == nil
+        and env.C.Of(env.H:Costs(), LEGGINGS).n == 1)
+    env.advance(5)
+    T.check("nothing is kept twice", #env.H:Records() == 2 and env.H:Records()[1].crafts == 1)
+end)
+
+T.section("a damaged record", function()
+    local damages = {
+        units = function(record) record.units = "two" end,
+        crafts = function(record) record.crafts = {} end,
+        last = function(record) record.last = false end,
+        copper = function(record) record.spent.copper = "much" end,
+        ["neither copper nor why"] = function(record) record.spent.copper, record.spent.lacks = nil, nil end,
+        ["no parts"] = function(record) record.spent.parts = nil end,
+        ["a part that is no table"] = function(record) record.spent.parts[2] = 5 end,
+        ["the number of a part"] = function(record) record.spent.parts[1].n = nil end,
+        ["the copper of a part"] = function(record) record.spent.parts[1].copper = "x" end,
+        ["no sum"] = function(record) record.spent.copper = 0 / 0 end,
+    }
+    for name, damage in pairs(damages) do
+        local env = Setup()
+        env.craft(LEGGINGS_ID, LEGGINGS)
+        local save, clock = _G.LazyProfHistory, env.clock
+        damage(save.records[1])
+        env = Setup()
+        env.clock = clock
+        _G.LazyProfHistory = save
+        env.H:Open()
+        env.craft(LEGGINGS_ID, LEGGINGS)
+        local record = env.craft(LEGGINGS_ID, LEGGINGS)
+        T.check(name .. ": a new record, which goes on", #save.records == 2 and record.crafts == 2 and record.units == 2
+            and record.spent.copper == 2 * (16 * 350 + 2 * 28 + 2 * 990) and not env.noted("failed"), env.notes())
+    end
+end)
+
+T.section("a recipe that makes no item", function()
+    local env = Setup()
+    local recipe = env.recipes[LEGGINGS_ID]
+    recipe.odd, recipe.output, recipe.qmin, recipe.fixed = "no item", nil, nil, true
+    env.C.Buy(env.H:Costs(), LEATHER, 16, 3200)
+    env.cast(LEGGINGS_ID)
+    env.advance(3)
+    local record = env.H:Records()[1]
+    T.check("its reagents are known: so is what they cost", record.spent.copper == 3200 + 2 * 28 + 2 * 990
+        and record.spent.about == true and record.spent.lacks == nil, record.spent.copper)
+    T.check("nothing to hold", record.item == nil and record.units == nil and next(env.H:Costs()) == nil)
+    env.auction[WILDVINE] = nil
+    env.addon.ProfitPrices:BeginRun()
+    env.cast(LEGGINGS_ID)
+    env.advance(3)
+    T.check("one without a price: not known, and why", record.crafts == 2 and record.spent.copper == nil
+        and record.spent.lacks == WILDVINE)
+end)
+
 T.section("recipes that say too little", function()
+    -- ("no item" without `fixed`: one of its reagents may be his to choose.)
     for _, odd in ipairs({ "a reagent to choose", "no count", "no item" }) do
         local env = Setup()
         env.recipes[LEGGINGS_ID].odd = odd
@@ -418,6 +491,15 @@ T.section("when something fails", function()
     T.check("and a note says why nothing is kept", env.noted("newer version"), env.notes())
 end)
 
+T.section("what the client does not know", function()
+    local env = Setup({ "TRADE_SKILL_ITEM_CRAFTED_RESULT" })
+    T.check("an event that is missing is noted", env.noted("TRADE_SKILL_ITEM_CRAFTED_RESULT"), env.notes())
+    env.addon.Client.StartCrafts = function() error("no frame") end
+    env.logout = nil
+    T.check("one listener that fails is noted and stops no other", pcall(env.R.Start, env.R) and env.noted("no frame")
+        and env.logout ~= nil, env.notes())
+end)
+
 T.section("the notes", function()
     local env = Setup()
     env.cast(LEGGINGS_ID)
@@ -426,6 +508,12 @@ T.section("the notes", function()
     T.check("a cast with its recipe", env.noted("Wild Leather Leggings"), env.notes())
     T.check("a result as it came", env.noted("item 2996") and env.noted("operation 8"), env.notes())
     T.check("and that it was not used", env.noted("not used"), env.notes())
+    env.cast(LEGGINGS_ID)
+    env.result(LEGGINGS, 1, 9)
+    env.advance(3)
+    env.result(LEGGINGS, 4, 9)
+    env.advance(3)
+    T.check("a part that came too late", env.noted("4 of item 8212 not used"), env.notes())
     for i = 1, 60 do env.R:Note("event " .. i) end
     local notes = env.R:Notes()
     T.check("the last 40", #notes == 40 and notes[40]:find("event 60", 1, true) and notes[1]:find("event 21", 1, true),

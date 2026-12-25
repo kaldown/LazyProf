@@ -210,7 +210,7 @@ local SURFACE = { "IsOpen", "AnchorFrame", "PanelOffsetX", "GetLine", "NoDataPro
                   "BagContents", "IsSelfFoundCharacter", "Now", "RunStockDiagnostic",
                   "KnowsSpell", "ItemTooltipText", "ColorblindMode", "AuctionHouseKey",
                   "RecipeBook", "RecipeCount", "RecipeCooldown", "ItemFacts", "BuildString",
-                  "StartCrafts" }
+                  "StartCrafts", "StartLogout" }
 
 -- Names of the functions an adapter installs.
 local function methodNames(client)
@@ -1186,9 +1186,13 @@ section("recipe book", function()
         [9013] = { outputItemID = 9113, quantityMin = 0, quantityMax = 0, reagentSlotSchematics = { slot(2589, 1) } },
         [9014] = { outputItemID = 9114, reagentSlotSchematics = { slot(2589, 1) } },
         [9015] = { outputItemID = 9115, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {} },
+        -- No item, and a reagent of the player's choice; no item, and no reagent told of.
+        [9016] = { quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {
+            slot(2589, 1), slot(7777, 5, { reagentType = Modifying }) } },
+        [9017] = { quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {} },
     }
     local ids = { 10572, 10482, 18560, 9001, 9002, 9003, 9004, 9005, 9006, 9007, 9008, 9009,
-                  9010, 9011, 9012, 9013, 9014, 9015 }
+                  9010, 9011, 9012, 9013, 9014, 9015, 9016, 9017 }
     local infos = {}
     for _, id in ipairs(ids) do infos[id] = { recipeID = id, name = "Recipe " .. id, learned = id ~= 10482 } end
     local cooldowns = { [18560] = { 345600, true, 0, 0 } }
@@ -1240,6 +1244,10 @@ section("recipe book", function()
         and r[18560].cooldownBy == "recipe")
     check(p .. "currency slot -> not an item", r[9001] and r[9001].odd == "not an item", r[9001] and r[9001].odd)
     check(p .. "no output item -> no item", r[9002] and r[9002].odd == "no item", r[9002] and r[9002].odd)
+    check(p .. "no item, its reagents told in full -> fixed", r[9002] and r[9002].fixed == true)
+    check(p .. "no item, a reagent to choose -> not fixed", r[9016] and r[9016].odd == "no item" and r[9016].fixed == nil)
+    check(p .. "no item, no reagent -> not fixed", r[9017] and r[9017].odd == "no item" and r[9017].fixed == nil)
+    check(p .. "only said of a recipe that is odd", r[10572] and r[10572].odd == nil and r[10572].fixed == nil)
     check(p .. "a craft that makes 2 to 4", r[9003] and r[9003].qmin == 2 and r[9003].qmax == 4 and r[9003].odd == nil)
     check(p .. "failing schematic -> no schematic", r[9004] and r[9004].odd == "no schematic",
         r[9004] and r[9004].odd)
@@ -1341,12 +1349,13 @@ section("crafts", function()
     local p = "crafts: "
     local SECRET = {}
     local savedSecret, savedFrame = _G.issecretvalue, _G.CreateFrame
-    local frames = {}
+    local frames, unknown = {}, nil   -- unknown: an event this client does not have
     _G.issecretvalue = function(value) return value == SECRET end
     _G.CreateFrame = function()
         local frame = { units = {}, events = {} }
-        function frame:RegisterUnitEvent(event, ...) self.units[event] = { ... } end
-        function frame:RegisterEvent(event) self.events[event] = true end
+        local function known(event) if event == unknown then error("unknown event " .. event) end end
+        function frame:RegisterUnitEvent(event, ...) known(event) self.units[event] = { ... } end
+        function frame:RegisterEvent(event) known(event) self.events[event] = true end
         function frame:SetScript(name, fn) self[name] = fn end
         frames[#frames + 1] = frame
         return frame
@@ -1356,7 +1365,8 @@ section("crafts", function()
         return { onCast = function(...) seen[#seen + 1] = { ... } end, onResult = function(...) seen[#seen + 1] = { ... } end }
     end
     local addon = loadAdapter(16001)
-    addon.Client:StartCrafts(callbacks())
+    local missing = addon.Client:StartCrafts(callbacks())
+    check(p .. "no event is missing", type(missing) == "table" and #missing == 0)
     local frame = frames[1]
     local units = frame.units.UNIT_SPELLCAST_SUCCEEDED
     check(p .. "one frame of its own", #frames == 1 and next(addon.events) == nil)
@@ -1385,9 +1395,32 @@ section("crafts", function()
     result(setmetatable({}, { __index = function() error("no access") end }))
     check(p .. "a result that cannot be read calls nothing", #seen == 4, #seen)
 
+    -- An event the client does not know: that one is off and named, the other works.
+    for _, event in ipairs({ "UNIT_SPELLCAST_SUCCEEDED", "TRADE_SKILL_ITEM_CRAFTED_RESULT" }) do
+        frames, unknown, seen = {}, event, {}
+        local ok, off = pcall(addon.Client.StartCrafts, addon.Client, callbacks())
+        check(p .. event .. " missing: named, no error", ok and #off == 1 and off[1] == event, off)
+        frame = frames[1]
+        local casts, results = frame.units.UNIT_SPELLCAST_SUCCEEDED, frame.events.TRADE_SKILL_ITEM_CRAFTED_RESULT
+        check(p .. event .. " missing: the other is listened to", (casts or results) and not (casts and results))
+    end
+    unknown = nil
+
+    frames = {}
+    local logouts = 0
+    missing = addon.Client:StartLogout(function() logouts = logouts + 1 end)
+    check(p .. "logout: the event before the save is written", #missing == 0 and sortedKeys(frames[1].events) == "PLAYER_LOGOUT")
+    frames[1]:OnEvent("PLAYER_LOGOUT")
+    check(p .. "logout is told", logouts == 1)
+    unknown = "PLAYER_LOGOUT"
+    missing = addon.Client:StartLogout(function() end)
+    check(p .. "logout missing: named, no error", #missing == 1 and missing[1] == "PLAYER_LOGOUT")
+    unknown = nil
+
     frames = {}
     local classic = loadAdapter(11508)
     classic.Client:StartCrafts(callbacks())
+    classic.Client:StartLogout(function() end)
     check(p .. "Classic listens to nothing", #frames == 0 and next(classic.events) == nil)
     _G.issecretvalue, _G.CreateFrame = savedSecret, savedFrame
 end)

@@ -31,6 +31,8 @@ LazyProf.ProfitBook = ProfitBook
 
 -- The reader's version, saved with each book: a book of another one is read again.
 -- Raise it when the reader (Client:RecipeBook, or Capture below) changes what it reads.
+-- (Not raised for `fixed`: a book without it is as right as before, the history only does
+-- not know what an odd recipe of it cost, until the next build has the book read again.)
 local BOOK_VERSION = 1
 
 local function Books()

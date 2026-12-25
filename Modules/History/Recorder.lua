@@ -6,8 +6,9 @@
 --   R:Start()            once, at login, after History:Open(): listens through the adapter
 --   R:OnCast(spellId)    a spell of the player's was finished
 --   R:OnResult(itemId, units, operationId)   items a craft of his gave
---   R:Flush()            keeps the crafts that are over a second old; runs by itself 1.1 s
---                        after a cast or result, one timer at a time, as long as some wait
+--   R:Flush(all)         keeps the crafts that are over a second old; runs by itself 1.1 s
+--                        after a cast or result, one timer at a time, as long as some wait.
+--                        all = true: every craft that waits, as at a logout or reload
 --   R:Note(text)         adds to the notes of this session, with the time of day
 --   R:Notes() -> list    the last 40 notes as text, the oldest first; not to be changed
 --
@@ -41,8 +42,9 @@
 -- What a reagent cost: what was paid, as far as that is recorded; the rest at the price of
 -- now, which is a paid one at a vendor and an estimate ("about") at the auction house,
 -- there of any age.
--- A recipe the game does not describe in full (`odd` in the book) or without an item: what
--- is known to be used is taken from the costs, the sum is not known, and no item is added.
+-- A recipe the book calls `odd` adds no item. What is known to be used is taken from the
+-- costs; the sum is known only when the book says that this is all of it (`fixed`: an
+-- enchant, which makes no item), not when a reagent is his to choose.
 -- A recipe whose book is of another game build: the reagents may have changed, so none is
 -- taken; the items are added with their cost not known.
 local ADDON_NAME, LazyProf = ...
@@ -160,23 +162,43 @@ local function Spend(made, units)
             parts[#parts + 1] = { item = itemId, n = n, copper = use.copper }
         end
     end
-    local total = { about = false, lacks = true }
-    if made.output and not recipe.odd then total = C.Craft(costs, made.output, units, uses) end
+    local total
+    if recipe.odd and not recipe.fixed then
+        total = { about = false, lacks = true }
+    else
+        local keeps = made.output and not recipe.odd
+        total = C.Craft(costs, made.output, keeps and units or nil, uses)
+    end
     return { copper = total.copper, about = total.about, lacks = total.lacks, parts = parts }
 end
 
 ---------------------------------------------------------------------------
 -- The record
 ---------------------------------------------------------------------------
+-- Whether a saved record has the numbers that are added to: a damaged one is left as it is.
+local function Sound(value) return type(value) == "number" and value >= 0 and value < math.huge end
+local function SoundOrNil(value) return value == nil or Sound(value) end
+
+local function CanGrow(record)
+    local spent = record.spent
+    if not (Sound(record.crafts) and Sound(record.last) and SoundOrNil(record.units)
+            and type(spent) == "table" and type(spent.parts) == "table"
+            and SoundOrNil(spent.copper) and (spent.copper or spent.lacks)) then
+        return false
+    end
+    for _, part in ipairs(spent.parts) do
+        if not (type(part) == "table" and Sound(part.n) and SoundOrNil(part.copper)) then return false end
+    end
+    return true
+end
+
 -- The saved record of this character's last crafts of the recipe that can be added to.
 local function LastSaved(id)
     local records, char = LazyProf.History:Records(), LazyProf.CharStore:Guid()
     for i = #records, 1, -1 do
         local record = records[i]
         if record.kind == "craft" and record.recipe == id and record.char == char then
-            local whole = type(record.crafts) == "number" and type(record.last) == "number"
-                and type(record.spent) == "table" and type(record.spent.parts) == "table"
-            return whole and record or nil
+            return CanGrow(record) and record or nil
         end
     end
 end
@@ -281,10 +303,11 @@ function R:OnResult(itemId, units, operationId)
     Schedule()
 end
 
-function R:Flush()
-    local crafts, unused = log:Take(GetTime())
+function R:Flush(all)
+    local crafts, unused = log:Take(all and math.huge or GetTime())
     for _, result in ipairs(unused) do
-        self:Note("result of item " .. result.item .. " not used: no cast of a recipe that makes it")
+        self:Note("result: " .. result.units .. " of item " .. result.item .. " not used: " .. (result.late
+            and "the rest of its operation was done with before" or "no cast of a recipe that makes it"))
     end
     for _, craft in ipairs(crafts) do
         if not craft.told then
@@ -296,9 +319,21 @@ function R:Flush()
     if log:Waits() then Schedule() end
 end
 
+-- Starts one listener of the adapter; one that fails, or an event the client does not know,
+-- is noted and leaves the others working.
+local function Listen(method, ...)
+    local missing = Guard(method, LazyProf.Client[method], LazyProf.Client, ...)
+    for _, event in ipairs(missing or {}) do
+        R:Note("this client does not know " .. event .. ": nothing of it is recorded")
+    end
+end
+
 function R:Start()
-    LazyProf.Client:StartCrafts({
+    Listen("StartCrafts", {
         onCast = function(spellId) R:OnCast(spellId) end,
         onResult = function(itemId, units, operationId) R:OnResult(itemId, units, operationId) end,
     })
+    -- What waits for its result would be lost with the session: counted in the order, but
+    -- its materials still held and its items without a cost.
+    Listen("StartLogout", function() R:Flush(true) end)
 end
