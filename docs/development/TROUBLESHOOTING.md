@@ -392,6 +392,7 @@ of another player is kept.
 | `cancelled: auction 123, fee ..`, `expired: auction 123` | The game said that this auction of yours ended. `notice of a sale`, `of an expiry`, `of a removal`: the game's own message. |
 | `own auctions seen: 3 up, 1 sold, 0 not recorded` | The list of your auctions as the game showed it. `not recorded`: auctions in it that no listing record names (also any with another status). `not read`: rows that could not be read. `not known when asked for`: the list came without the question for it being seen, so its moment is not known. |
 | `== The last 40 records (oldest first) ==` | Each with its time. A craft tells what each material cost, and after `at that time:` what one craft was expected to cost (only in the order), what a vendor pays and the auction price of one item then. A run of crafts of one recipe is one record. |
+| `mailbox this session: asked for N things, ...` | Stands first under the next heading when something was taken from mail of the auction house. A thing counts as taken only when the inbox shows it gone ("shown as taken"). "still waiting" after the mailbox was closed: those were taken or refused without the game showing it, and are not in the history. |
 | `== What the game said this session ... ==` | The last 80 casts, results, mails, posts, purchases, cancels, expiries and notices with their values, and for each whether it was recorded or why not. Not saved: gone after a `/reload`. |
 | `SECTION ERROR: sales: ..` | The report could not be made; the line says where it failed. Paste it. |
 
@@ -743,11 +744,11 @@ left out.
 | "Sold 3 and an unknown number", `3+` in the list | A mail did not say how many were sold. |
 | "deposits lost not known", "1 not known", "1 cancel fee not known" under Came back | See the next three rows; a cancel fee is not known when the game did not say it. |
 | "Which listing came back is not known, so neither is its deposit." | More than one listing fits an expired or returned item, or none that was recorded. |
-| "The deposit of a listing that came back was not recorded." | The listing is known, but the game gave no deposit for it. |
+| "The deposit of a listing that came back was not recorded." | The game gave no deposit when it was posted, or it was put up before LazyProf recorded your auctions. |
 | "How much of its deposit a stack that came back had left is not known." | Part of a stack had sold, or can have, and it is not known what of the deposit went with it. |
 | `listed at: not known` | Not every returned auction's price is known. |
 | "The price of a listing that came back is not known: it was not recorded, or more than one fits." | The hover of Came back, beside the reasons above for a deposit. |
-| On a listing's hover, "Its money was not taken from the mailbox yet." | Take the money from the mail of the character that listed it. |
+| On a listing's hover, "No mail with its money is recorded: it was not taken yet, or LazyProf did not see it." | Take the money from the mail of the character that listed it. When it was taken already, the game did not show LazyProf that the mail was emptied: see the line `mailbox this session` of `/lp diag sales`. |
 | "Which mail was its money is not known." | The money is not taken yet for one of several like auctions. |
 | "What it earned is not known: its mail can be that of another auction." | Mails of like auctions can have changed places, or the mail fits an auction without a result or one that was not recorded. |
 | "What it earned is not known: its cost is not known." | The crafts it came from have no full cost, or what it brought was not read. |

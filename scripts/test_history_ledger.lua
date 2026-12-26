@@ -813,6 +813,13 @@ T.section("many mails of one item", function()
     end)
     T.check("each mail one auction, each known end with one", #item.ends == 800 and Count(item.ends, "taken", nil) == 0
         and Count(item.ends, "sure", "id") == 400)
+    World("9000 listings, nothing known of their ends", 9000, function(i) return One(T0 + i, i) end)
+    World("9000 listings, nothing known but of one", 9000, function(i)
+        return One(T0 + i, i), i == 1 and Notice(4, T0 + 10000, i, { item = POTION }) or nil, i == 1 and Sale(T0 + 90000, 1, 14450) or nil
+    end)
+    World("4000 listings, 2000 of them with words and no number", 4000, function(i)
+        return One(T0 + i, i), i % 2 == 0 and Notice(5, T0 + 10000 + i, nil, { item = POTION }) or nil
+    end)
     item = World("800 sales, twice the mails", 800, function(i)
         return One(T0 + i, i), Notice(4, T0 + 10000 + i, i, { item = POTION }), Sale(T0 + 90000 + i, 1, 14450), Sale(T0 + 90000 + i, 1, 14450)
     end)
@@ -985,6 +992,91 @@ T.section("a row with one number", function()
     -- With the number of an end the one that has a number is not like the others.
     local item = World(0, { Ended("expire", T0 + 2 * HOUR, { auction = 104, item = LEGGINGS }), Mail("expired", T0 + 2 * HOUR + 1200, { daysLeft = Left(1200) }) })
     T.check("another number: not the one of 100", #item.ends == 1 and item.ends[1].listing and item.ends[1].listing.auction ~= 100, Told(item))
+end)
+
+-- What stands beside a word of the game: whether the mail put there can be another auction's.
+T.section("a stack, and mails that can or cannot be another's", function()
+    local function Lot(time, id, units) return List(time, { units = units or 60, posted = units or 60, several = false, price = 100,
+        deposit = 60, auction = id, auctions = { id }, duration = 1 }) end
+    local function Part(time, units) return Sold(time, 100 * units, { units = units, deposit = units }) end
+    local function Back(time, units) return Mail("expired", time, { units = units }) end
+    local function World(records) return Facts(records, T0 + 40 * HOUR, { "mailLife", "moneyDelay" }) end
+
+    -- Two mails that can only change places inside one stack: all of it sold.
+    local records = { Lot(T0, 5), Notice(4, T0 + 600, 5), Notice(4, T0 + 1200, 5), Part(T0 + 9 * HOUR, 20), Part(T0 + 9 * HOUR + 1, 40) }
+    local item = World(records)
+    T.check("sold in two parts", item.listings[1].state == "ended" and Count(item.ends, "unsized", nil) == 2, item.listings[1].state)
+    -- And no other stack's mail can be of it.
+    for _, record in ipairs({ Lot(T0 + 10 * HOUR, 6, 20), Notice(5, T0 + 12 * HOUR, 6), Back(T0 + 13 * HOUR, 20) }) do records[#records + 1] = record end
+    T.eq("a later one that came back is its own", World(records).apart, nil)
+
+    -- One mail of 60, and a second stack of 60 nothing is known of.
+    for name, other in pairs({ ["another stack"] = Lot(T0 + 60, 6), ["a lost post"] = Rec("unlisted", T0 + 60, { why = "answer", units = 60, item = LEGGINGS }) }) do
+        item = World({ Lot(T0, 5), other, Notice(4, T0 + HOUR, 5), Part(T0 + 9 * HOUR, 60) })
+        local e = item.ends[1]
+        T.check(name .. ": how many of the first sold is not known", e.apart and e.unsized and e.listing.auction == 5 and e.listing["end"] == nil)
+    end
+
+    -- Of one 20 are sold: at most 40 can come back of it.
+    records = { Lot(T0, 5), Notice(4, T0 + 600, 5), Part(T0 + 9 * HOUR, 20), Lot(T0 + 10 * HOUR, 6), Notice(5, T0 + 12 * HOUR, 6), Back(T0 + 13 * HOUR, 60) }
+    T.eq("60 back is not the one with 40 left", World(records).apart, nil)
+    records[6] = Back(T0 + 13 * HOUR, 40)
+    T.eq("40 back can be", World(records).apart, true)
+
+    -- Of one 40 came back: the other 20 are sold, and their mail can be the one beside the other's word.
+    item = World({ Lot(T0, 5, 20), Notice(4, T0 + 600, 5), Lot(T0 + 60, 6), Notice(5, T0 + 2 * HOUR, 6), Back(T0 + 9 * HOUR, 40), Part(T0 + 9 * HOUR, 20) })
+    T.check("the money of a part that sold unseen", ByNumber(item.ends, 5).apart == true)
+
+    -- Two stacks a list shows sold whole, and two mails of a half: they can both be of one stack.
+    records = { Lot(T0, 5, 40), Lot(T0 + HOUR, 6, 40), Owned(T0 + 9 * HOUR, { sold = { [5] = false, [6] = false } }),
+        Part(T0 + 20 * HOUR, 20), Part(T0 + 20 * HOUR, 20) }
+    item = World(records)
+    T.check("halves of two stacks sold", Count(item.listings, "state", "ended") == 2 and Count(item.ends, "apart", true) == 2,
+        Count(item.listings, "state", "ended") .. " ended, " .. Count(item.ends, "apart", true) .. " apart")
+    records[6], records[7] = Part(T0 + 20 * HOUR, 20), Part(T0 + 20 * HOUR, 20)
+    T.eq("all four halves read", Count(World(records).ends, "apart", true), 0)
+
+    -- Two words without a number, a stack a list shows sold, and the mail of another one: which word is whose is open.
+    records = { Lot(T0, 5, 60), Lot(T0 + 3 * HOUR, 6, 40), Notice(4, T0 + 4 * HOUR), Notice(4, T0 + 5 * HOUR), Part(T0 + 20 * HOUR, 60),
+        Owned(T0 + 98 * HOUR, { sold = { [6] = false } }) }
+    records[1].duration, records[2].duration = 2, 2
+    item = Facts(records, T0 + 110 * HOUR, { "mailLife", "moneyDelay" })
+    T.eq("whose the word is", Count(item.ends, "apart", true), 1)
+
+    -- Three attachments read as two stacks, and a lost post that can be all three.
+    records = { Lot(T0, 5, 20), Lot(T0 + 60, 6, 40), Back(T0 + 30 * HOUR, 20), Back(T0 + 30 * HOUR, 20), Back(T0 + 30 * HOUR, 20) }
+    T.check("two came back", World(records).open == nil and #World(records).ends == 2, #World(records).ends)
+    records[6] = Rec("unlisted", T0 + 120, { why = "answer", units = 60, item = LEGGINGS })
+    T.eq("one or two, beside a lost post", World(records).open, true)
+end)
+
+T.section("a single item, and mails that can or cannot be another's", function()
+    local function One(time, id) return List(time, { several = true, posted = 1, auction = id, auctions = { id } }) end
+    -- A lost post with its number is one auction: with its own mail read it can send no other.
+    local records = { One(T0 - 60, 4), Rec("unlisted", T0, { why = "which", auction = 77 }), Ended("expire", T0 + 2 * HOUR, { auction = 77, item = LEGGINGS }),
+        Mail("expired", T0 + 3 * HOUR), One(T0 + 4 * HOUR, 6), Ended("expire", T0 + 6 * HOUR, { auction = 6 }), Mail("expired", T0 + 7 * HOUR),
+        Notice(4, T0 + HOUR, 4), Sold(T0 + 7 * HOUR, 14450) }
+    T.eq("a lost post that ended", Facts(records, nil, { "mailLife", "moneyDelay" }).apart, nil)
+    table.remove(records, 4)
+    local item = Facts(records, nil, { "mailLife", "moneyDelay" })
+    T.check("its mail not taken yet: two came back all the same", item.apart == nil and Back(item) == 2, Back(item))
+    table.remove(records, 3)
+    T.eq("nothing known of its end", Facts(records, nil, { "mailLife", "moneyDelay" }).apart, true)
+
+    -- One that sold stays in the list until its money is taken, also when its time is over: of two rows
+    -- that did not keep every number it can be either's.
+    local function Three(time, id, units, deposit) return List(time, { units = units, posted = units, several = true, deposit = deposit, auction = id, auctions = { id } }) end
+    for status, either in pairs({ sold = true, active = false }) do
+        local item = Item({ Three(T0, 101, 3, 180), Three(T0 + 4 * HOUR, 104, 2, 202),
+            Owned(T0 + 26 * HOUR, { other = { Row(103, { status = status, left = status == "active" and HOUR or nil }) } }) }, T0 + 27 * HOUR)
+        T.eq("one of the later row, or of the earlier: " .. status, ByNumber(item.listings, 103).either or false, either)
+    end
+
+    -- One a list shows up after the mail was taken has not sold.
+    records = { One(T0, 1), One(T0 + 60, 2), Notice(4, T0 + HOUR, 1), Sold(T0 + 3 * HOUR, 14450) }
+    T.eq("the money can be the other one's", ByNumber(Facts(records, T0 + 5 * HOUR).ends, 1).apart, true)
+    records[5] = Owned(T0 + 4 * HOUR, { up = { [2] = 20 * HOUR } })
+    T.eq("not when that one is up later", ByNumber(Facts(records, T0 + 5 * HOUR).ends, 1).apart, nil)
 end)
 
 -- Two of one moment, at 4g and at 4g 20s.

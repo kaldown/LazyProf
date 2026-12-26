@@ -460,6 +460,31 @@ T.section("a mail that can be of an auction without a result", function()
     records[2].duration = 3
     T.eq("the other one is up", Fact(Panel(records, 1, nil, nil, T0 + 21 * HOUR), "Came back").text, "1 expired")
 
+    -- Nor has it sold when a list shows it up after the money was taken.
+    records = World("sold", 6)
+    records[2].duration, records[3].duration = 3, 3
+    records[6] = Rec("owned", nil, T0 + 21 * HOUR, { asked = T0 + 21 * HOUR, up = { [5] = 3 * HOUR }, sold = {}, other = {} })
+    panel = Panel(records, 1, nil, nil, T0 + 22 * HOUR)
+    T.check("the other one is up later", Lines(panel.rows[1].tooltip):find("Earned 1g 80s", 1, true) ~= nil, Lines(panel.rows[1].tooltip))
+
+    -- Beside one that sold and that only a list told of: it can be the one here whose end was not read.
+    panel = Panel({ Craft(1, T0, 4, 20000), List(1, T0, 5, 40000, { duration = 1 }),
+        Rec("owned", nil, T0 + 5 * HOUR, { asked = T0 + 5 * HOUR, up = {}, sold = {},
+            other = { { auction = 8, item = 1, units = 1, buyout = 50000, status = "sold" } } }) }, 1)
+    T.check("not that nothing was read of it", table.concat(Texts(panel.rows), "; "):find("ended 25 Nov 12:00, result not known", 1, true) ~= nil,
+        table.concat(Texts(panel.rows), "; "))
+
+    -- Two sold, and one that ended unseen before the second mail was taken: either can be the one without its money.
+    panel = Panel({ Craft(1, T0, 4, 20000), List(1, T0, 5, 40000), List(1, T0 + 60, 6, 40000), Notice(1, T0 + HOUR, 4),
+        Notice(1, T0 + HOUR + 100, 4), Sold(1, T0 + 3 * HOUR, 40000, 20000), List(1, T0 + 4 * HOUR, 7, 40000, { duration = 1 }),
+        Sold(1, T0 + 9 * HOUR, 40000, 20000) }, 1)
+    local told, sales = 0, 0
+    for _, row in ipairs(panel.rows) do
+        local tip = Lines(row.tooltip)
+        told, sales = told + (tip:find("Earned 1g", 1, true) and 1 or 0), sales + (tip:find(OTHER, 1, true) and 1 or 0)
+    end
+    T.check("neither is told its money", told == 0 and sales == 2, told .. " told, " .. sales .. " not known")
+
     -- A post that was not recorded has no listing.
     local lost = Rec("unlisted", 1, T0 + 1, { why = "unread" })
     local function One(how)

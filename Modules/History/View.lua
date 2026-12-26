@@ -425,6 +425,8 @@ local MONEY = { "price", "cut", "deposit", "received", "cost", "costAbout", "uni
 -- can be another row's. taken: when the last mail like it was taken, nil when not known.
 local function CanBeOf(e, listing, taken)
     if listing.at and taken and listing.at > taken and not listing.either then return false end
+    -- (A single item that was still up when the mail was taken had not sold.)
+    if listing.units == 1 and listing.upAt and taken and listing.upAt >= taken then return false end
     local units, price, buyout, bid = e.units, e.price, listing.price, listing.bid
     if not units then return true end
     if listing.units and (units > listing.units or listing.units == 1 and units ~= 1) then return false end
@@ -436,11 +438,14 @@ local function CanBeOf(e, listing, taken)
 end
 
 local function Alike(item)
-    local first, differs, last = {}, {}, {}
+    local first, differs, last, moves = {}, {}, {}, {}
     for _, e in ipairs(item.ends) do
         if e.either and not e.covered then
             local key = tostring(e.char) .. "|" .. e.how
             local one = first[key]
+            -- (When one of those that can have changed places has a mail that can be another
+            -- auction's, each of them can be the one without its money.)
+            if e.apart then moves[key] = true end
             -- (Mails that are alike can have changed places as well: the last one counts.)
             if e.how == "sold" and Ledger().Paid(e) then last[key] = math.max(last[key] or 0, e.taken or math.huge) end
             if not one then
@@ -462,7 +467,7 @@ local function Alike(item)
         return false
     end
     return function(e, field)
-        if field == "money" and e.apart then return false end
+        if field == "money" and (e.apart or e.either and moves[tostring(e.char) .. "|" .. e.how]) then return false end
         if field == "money" and e.either and e.listing and Another(e) then return false end
         local set = e.either and differs[tostring(e.char) .. "|" .. e.how]
         return not (set and set[field])
@@ -473,7 +478,7 @@ end
 local function SaleLine(same, e)
     if e.how ~= "sold" or e.covered then return nil end
     if not Ledger().Paid(e) then
-        return not e.either and "Its money was not taken from the mailbox yet." or "Which mail was its money is not known."
+        return not e.either and "No mail with its money is recorded: it was not taken yet, or LazyProf did not see it." or "Which mail was its money is not known."
     end
     if not same(e, "money") then return "What it earned is not known: its mail can be that of another auction." end
     local brought, about = Ledger().Brought(e)
@@ -531,7 +536,7 @@ local function Outcome(listing, now, untied, slack)
     if untied[tostring(listing.char)] then
         return text .. ", result not known", GREY, "It may be one of the auctions here whose listing is not known."
     end
-    return text .. ", result not read yet", GREY, "Open the mailbox on the character that listed it."
+    return text .. ", result not read yet", GREY, "No mail of it is recorded. Open the mailbox on the character that listed it."
 end
 
 local function UnderLine(under)
@@ -570,7 +575,8 @@ end
 local function Listings(item, now, slack)
     local entries, untied, same = {}, {}, Alike(item)
     for _, e in ipairs(item.ends) do
-        if not e.listing and not e.covered then untied[tostring(e.char)] = true end
+        -- (One only a list told of can be of a row here as well.)
+        if not e.covered and not (e.listing and e.listing.record) then untied[tostring(e.char)] = true end
     end
 
     ---- the auctions put up, equal ones of a post together
