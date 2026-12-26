@@ -40,7 +40,6 @@ local TEXT = {
     reading = "Reading your history ...",
     noHouse = "The game does not say which auction house is yours here.",
 }
-local GREY = { 0.6, 0.6, 0.6 }
 
 -- Sizes: the Profit tab's where it has the same part; the rest are first guesses.
 local MARGIN = 12
@@ -51,7 +50,6 @@ local LIST_BOX_INSET, LIST_ROOM = 4, 8
 local MIN_LIST = 5 * 22 + 8
 local PANEL_INSET, PANEL_BOTTOM, PANEL_GAP = 6, 20, 4
 local PAD, HEAD_HEIGHT, ICON_SIZE, PART_GAP, SCROLL_ROOM = 8, 24, 20, 4, 24
-local COUNT_LINE, COUNT_GAP = 16, 7      -- the counts: a line of them, the air beside a thin line
 local FACT_LABEL = 104                   -- the figures' label column
 local FACT_HEIGHT, FACT_SUB = 18, 14
 local MIN_FACTS = 3 * FACT_HEIGHT
@@ -213,7 +211,6 @@ local function BuildPanel(self, window)
     panel.hover:SetScript("OnMouseUp", function(_, mouseButton)
         if mouseButton == "LeftButton" and panel.data and IsShiftKeyDown() then Widgets.LinkItem(panel.data.itemId) end
     end)
-    panel.counts, panel.countLines = {}, {}
     panel.facts = Widgets.CreateRowList(panel, "LazyProfHistoryFacts")
     panel.facts:SetTooltipAnchor(window.frame)
     local options = {}
@@ -262,10 +259,15 @@ local function HaveNow(itemId)
     return { n = math.max(0, n), bagsOnly = meta and meta.bagsOnly or nil }
 end
 
-local function FactRows(facts)
-    local rows = {}
-    for _, fact in ipairs(facts) do
-        rows[#rows + 1] = { kind = "line", height = FACT_HEIGHT, lead = fact.label, leadWidth = FACT_LABEL, text = fact.text,
+-- The counts, the marks under them, then the figures.
+local function FactRows(data)
+    local rows = { { kind = "cells", cells = data.cells } }
+    if data.marks then
+        rows[2] = { kind = "line", height = FACT_HEIGHT, text = data.marks, color = View().ORANGE, wrap = true }
+    end
+    for _, fact in ipairs(data.facts) do
+        rows[#rows + 1] = { kind = "line", height = FACT_HEIGHT, lead = fact.label, leadWidth = FACT_LABEL,
+            text = fact.text .. (fact.more and " " .. fact.more or ""),
             color = fact.color, tooltip = fact.tooltip, wrap = true }
         if fact.sub then
             rows[#rows + 1] = { kind = "line", sub = true, height = FACT_SUB, indent = FACT_LABEL, text = fact.sub,
@@ -286,10 +288,10 @@ local function FillPanel(self, window)
     panel.name:SetText(data.name)
     panel.name:SetTextColor(1, 0.82, 0)
     panel.switch:SetSelected(data.view)
-    panel.factRows, panel.tableRows = FactRows(data.facts), {}
+    panel.factRows, panel.tableRows = FactRows(data), {}
     for i, row in ipairs(data.rows) do panel.tableRows[i] = row end
     if data.foot then
-        panel.tableRows[#panel.tableRows + 1] = { kind = "line", text = data.foot, color = GREY, wrap = true }
+        panel.tableRows[#panel.tableRows + 1] = { kind = "line", text = data.foot, color = View().SAND, wrap = true }
     end
     local shown = data.itemId .. data.view
     panel.toTop = panel.toTop or panel.shownFor ~= shown
@@ -306,7 +308,7 @@ function HistoryTab:Rows(window)
     window.historyPanel.data = nil
     head.foot:SetText(ledger and ledger.records > 0 and HV.Foot(ledger, LazyProf.History.MOST_RECORDS) or "")
     if not ledger then
-        return { { kind = "line", text = house and TEXT.reading or TEXT.noHouse, color = GREY, wrap = true } }, {}
+        return { { kind = "line", text = house and TEXT.reading or TEXT.noHouse, color = HV.SAND, wrap = true } }, {}
     end
     local settings = Settings()
     local reader = Reader(self, window)
@@ -360,43 +362,6 @@ local function PlaceListTitles(window, top)
     return height
 end
 
--- The counts side by side with a thin line between two, in as many lines as they need; ->
--- the room they take.
-local function LayoutCounts(panel, top, width)
-    local counts = panel.data.counts
-    local x, y = PAD, top + COUNT_LINE / 2
-    for i, count in ipairs(counts) do
-        local fs, line = panel.counts[i], panel.countLines[i]
-        if not fs then
-            fs, line = Text(panel, "body"), panel:CreateTexture(nil, "ARTWORK")
-            line:SetColorTexture(0.5, 0.5, 0.5, 0.8)
-            line:SetSize(1, COUNT_LINE - 6)
-            panel.counts[i], panel.countLines[i] = fs, line
-        end
-        fs:SetText(count.text)
-        fs:SetTextColor(count.color[1], count.color[2], count.color[3])
-        local wide = math.ceil(LazyProf.Widgets.OneLineWidth(fs))
-        fs:SetWidth(wide)
-        local starts = i == 1
-        if not starts and x + 2 * COUNT_GAP + wide > PAD + width then
-            x, y, starts = PAD, y + COUNT_LINE, true
-        end
-        line:SetShown(not starts)
-        if not starts then
-            PlaceAt(line, panel, x + COUNT_GAP, y)
-            x = x + 2 * COUNT_GAP
-        end
-        PlaceAt(fs, panel, x, y)
-        fs:Show()
-        x = x + wide
-    end
-    for i = #counts + 1, #panel.counts do
-        panel.counts[i]:Hide()
-        panel.countLines[i]:Hide()
-    end
-    return y + COUNT_LINE / 2 - top
-end
-
 local function PlaceList(panel, list, top, width, height)
     list.frame:ClearAllPoints()
     list.frame:SetPoint("TOPLEFT", panel, "TOPLEFT", PAD, -top)
@@ -419,8 +384,7 @@ local function LayoutPanel(window, panelTop, most)
     panel.hover:ClearAllPoints()
     panel.hover:SetPoint("TOPLEFT", panel, "TOPLEFT", PAD, -top)
     panel.hover:SetSize(inner, HEAD_HEIGHT)
-    top = top + HEAD_HEIGHT
-    top = top + LayoutCounts(panel, top, inner) + PART_GAP
+    top = top + HEAD_HEIGHT + PART_GAP
 
     local listWidth = inner - SCROLL_ROOM
     panel.facts:SetWidth(listWidth)

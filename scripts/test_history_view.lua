@@ -53,7 +53,9 @@ local function Ui(fields)
     return ui
 end
 local function Plain(text) return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
-local RED, ORANGE = HV.RED, HV.ORANGE
+local RED, GREEN, BLUE, TAN, SAND, DIM = HV.RED, HV.GREEN, HV.BLUE, HV.TAN, HV.SAND, HV.DIM
+local WHITE = { 1, 1, 1 }
+local function Rgb(color) return color and table.concat(color, ",") or "none" end
 
 -- Every string of a value; nothing outside ASCII may be in one.
 local function Ascii(value, seen)
@@ -74,6 +76,19 @@ end
 local function Fact(panel, label)
     for _, fact in ipairs(panel.facts) do if fact.label == label then return fact end end
     return {}
+end
+local function Cell(panel, key)
+    for _, cell in ipairs(panel.cells) do if cell.key == key then return cell end end
+end
+-- "Sold: 22, since 25 Nov", nil for a cell that is not there.
+local function Count(panel, key)
+    local cell = Cell(panel, key)
+    return cell and cell.word .. ": " .. Plain(cell.number) .. (cell.note and ", " .. cell.note or "")
+end
+local function Labels(panel)
+    local out = {}
+    for i, fact in ipairs(panel.facts) do out[i] = fact.label end
+    return table.concat(out, ", ")
 end
 local function Panel(records, item, ui, have, now)
     local ledger = Build(records, now)
@@ -136,8 +151,10 @@ T.section("the list", function()
         for _, cell in ipairs(row.cells) do if cell.color == RED then reds = reds + 1 end end
     end
     T.check("only the loss is red", reds == 1 and rows[4].cells[4].color == RED and rows[4].cells[4].text == "-1g 10s")
-    T.eq("no known cost", rows[5].cells[4].text, "not known")
-    T.eq("nothing sold", rows[6].cells[4].text, "-")
+    T.check("what is earned is white here", Rgb(rows[1].cells[4].color) == "1,1,1")
+    T.check("no known cost", rows[5].cells[4].text == "not known" and rows[5].cells[4].color == DIM)
+    T.check("nothing sold", rows[6].cells[4].text == "-" and rows[6].cells[4].color == SAND)
+    T.check("a line instead of rows", none[1].color == SAND)
     T.check("plain characters", Ascii(rows))
     local clicked
     names, rows = Order({}, { sel = 3, onRow = function(id) clicked = id end })
@@ -158,6 +175,10 @@ T.section("the boxes", function()
     T.eq("how many", cost.boxes[1].notes[1].text, "11 sales, after the 5% cut")
     T.eq("since", cost.boxes[3].notes[1].text, "since 25 Nov")
     T.eq("the sale without a cost", cost.footnotes[1].text, "and 1 sale for 8g 55s whose cost is not known")
+    T.check("its colour", cost.footnotes[1].color == SAND)
+    T.check("what was earned is green, the rest white", cost.boxes[3].amountColor == GREEN and Rgb(cost.boxes[1].amountColor) == "1,1,1"
+        and Rgb(cost.boxes[2].amountColor) == "1,1,1")
+    T.eq("nothing earned, nothing lost", Rgb(HV.Boxes(L.Totals(Build({ Craft(1, T0, 1, 5), Sold(1, T0 + 1, 10000, 9500) }))).boxes[3].amountColor), "1,1,1")
     local function NoInvoice(time, cost) return Rec("sold", 1, time, { units = 1, received = 9500, cost = cost, costAbout = cost and false, daysLeft = 30 }) end
     local rough = HV.Boxes(L.Totals(Build({ Craft(1, T0, 9, 5), NoInvoice(T0 + 1, 4000), NoInvoice(T0 + 2) })))
     T.eq("a mail without an invoice: sold for about", rough.boxes[1].amount, "about 95s")
@@ -178,46 +199,67 @@ T.section("the boxes", function()
     T.check("a lost deposit some coppers off", rough.boxes[2].notes[2].amount == "about 1s" and rough.boxes[2].amount == "about 41s")
     local loss = HV.Boxes(L.Totals(Build({ Craft(1, T0, 1, 5), Sold(1, T0 + 1, 100, 900) })))
     T.check("a loss is red", loss.boxes[3].amountColor == RED)
-    T.eq("no figure", HV.Boxes(L.Totals(Build({ Craft(1, T0, 1, 5), Sold(1, T0 + 1, 100) }))).boxes[3].amount, "-")
+    local none = HV.Boxes(L.Totals(Build({ Craft(1, T0, 1, 5), Sold(1, T0 + 1, 100) })))
+    T.check("no figure", none.boxes[3].amount == "-" and none.boxes[3].amountColor == SAND)
     T.check("plain characters", Ascii(cost))
 end)
 
-T.section("counts and facts", function()
+T.section("cells, marks and facts", function()
     local records = { Craft(1, T0, 30, 27000) }
     for i = 1, 22 do records[#records + 1] = Sold(1, T0 + i * DAY, i == 1 and 28000 or i == 2 and 39500 or 38500, 27000) end
     local panel = Panel(records, 1, nil, { n = 6 })
-    T.eq("sold", Fact(panel, "Sold").text, "22 since 25 Nov (about 5 a week)")
+    T.eq("the figures, earned first", Labels(panel), "Earned, Sold for, Crafted for, A sale took")
     T.eq("price", Fact(panel, "Sold for").text, "usually 3g 85s each (2g 80s to 3g 95s)")
     T.eq("crafted for", Fact(panel, "Crafted for").text, "2g 70s each")
     local took = Fact(panel, "A sale took")
-    T.check("not known, and why", took.text == "not known" and took.color == HV.GREY and Lines(took.tooltip) ~= "")
-    T.eq("earned", Fact(panel, "Earned").text:gsub(" %(.*", ""), LP.HistoryReport.Money(26600 + 37525 + 20 * 36575 - 22 * 27000))
+    T.check("not known, and why", took.text == "not known" and took.color == DIM and Lines(took.tooltip) ~= "")
+    local earned, M = Fact(panel, "Earned"), LP.HistoryReport.Money
+    local sum = 26600 + 37525 + 20 * 36575 - 22 * 27000
+    T.eq("earned: the amount alone", earned.text, M(sum))
+    T.eq("a sale, beside it", earned.more, "(" .. M(math.floor(sum / 22 + 0.5)) .. " a sale)")
+    T.check("strong and green", earned.strong == true and earned.color == GREEN)
+    T.check("only this one is strong", not Fact(panel, "Sold for").strong and not Fact(panel, "Crafted for").strong)
     local texts = {}
-    for i, count in ipairs(panel.counts) do texts[i] = count.text end
-    T.eq("counts", table.concat(texts, ", "), "Crafted 30, Listings not recorded, Sold 22, Came back 0, Have now 6")
-    for _, count in ipairs(panel.counts) do T.check("  no mark", count.color ~= ORANGE) end
-    T.eq("only the bags", (function()
-        local p = Panel(records, 1, nil, { n = 6, bagsOnly = true })
-        return p.counts[5].text
-    end)(), "Have now 6 (bags only)")
-    local function Listed(...) return Panel({ Craft(1, T0, 30, 27000), ... }, 1, nil, nil, T0 + 3 * DAY).counts[2].text end
+    for i, cell in ipairs(panel.cells) do texts[i] = Count(panel, cell.key) end
+    T.eq("cells", table.concat(texts, " | "),
+        "Crafted: 30 | Listed: -, not recorded | Sold: 22, since 25 Nov (about 5 a week) | Came back: 0 | Have now: 6")
+    T.check("a dash is sand, a number has the row's white", Cell(panel, "listed").numberColor == SAND and Cell(panel, "sold").numberColor == nil)
+    T.check("nothing to explain", Cell(panel, "sold").tooltip == nil)
+    T.check("no mark", panel.marks == nil and panel.counts == nil)
+    T.eq("only the bags", Count(Panel(records, 1, nil, { n = 6, bagsOnly = true }), "have"), "Have now: 6, (bags only)")
+    T.eq("the stock is not known", Count(Panel(records, 1), "have"), nil)
+
+    -- A mail that does not say how many were sold.
+    local unread = Sold(1, T0 + 5, 40000, 20000)
+    unread.units = nil
+    panel = Panel({ Craft(1, T0, 9, 20000), Sold(1, T0 + 1, 40000, 20000), unread }, 1, nil, nil, T0 + 8 * DAY)
+    T.eq("an unknown number", Count(panel, "sold"), "Sold: 1, and an unknown number, since 25 Nov (less than 1 a week)")
+    T.eq("its hover", Lines(Cell(panel, "sold").tooltip), "1 mail did not say how many were sold.")
+
+    local function Listed(...) return Count(Panel({ Craft(1, T0, 30, 27000), ... }, 1, nil, nil, T0 + 3 * DAY), "listed") end
     local up = { List(1, T0 + 3 * DAY - HOUR, 71, 40000), List(1, T0 + 3 * DAY - HOUR + 9, 72, 41000) }
-    T.eq("all are there", Listed(up[1], up[2]), "Listed 2 times")
-    T.eq("a sale that is of none of them", Listed(up[1], up[2], Sold(1, T0 + DAY, 38000, 27000)), "Listed 2 times, as far as recorded")
-    T.eq("one of them", Listed(up[1], Sold(1, T0 + DAY, 38000, 27000)), "Listed once, as far as recorded")
-    T.eq("a post that could not be recorded", Listed(up[1], Rec("unlisted", 1, T0 + 9, { why = "answer", units = 1 })), "Listed once, as far as recorded")
-    T.eq("one of a character without another record of it", Listed(up[1], Rec("unlisted", 1, T0 + 9, { char = "Player-2" })), "Listed once, as far as recorded")
+    T.eq("all are there", Listed(up[1], up[2]), "Listed: 2")
+    T.eq("a sale that is of none of them", Listed(up[1], up[2], Sold(1, T0 + DAY, 38000, 27000)), "Listed: 2, as far as recorded")
+    T.eq("one of them", Listed(up[1], Sold(1, T0 + DAY, 38000, 27000)), "Listed: 1, as far as recorded")
+    T.eq("a post that could not be recorded", Listed(up[1], Rec("unlisted", 1, T0 + 9, { why = "answer", units = 1 })), "Listed: 1, as far as recorded")
+    T.eq("one of a character without another record of it", Listed(up[1], Rec("unlisted", 1, T0 + 9, { char = "Player-2" })), "Listed: 1, as far as recorded")
     T.eq("its number is in a record that names the item", Listed(up[1], Rec("unlisted", nil, T0 + 9, { auction = 99, char = "Player-2" }),
-        Rec("ended", 1, T0 + 99, { via = "notice", notice = 4, auction = 99, char = "Player-2" })), "Listed once, as far as recorded")
-    T.eq("its number is one that is listed", Listed(up[1], Rec("unlisted", nil, T0 + 3 * DAY - HOUR, { auction = 71 })), "Listed once")
-    T.eq("one that names no item says nothing of this one", Listed(up[1], Rec("unlisted", nil, T0 + 9, { why = "unread" })), "Listed once")
-    T.eq("all sold ones are there", Listed(List(1, T0 + 9, 73, 38000), Notice(1, T0 + HOUR, 4, 73), Sold(1, T0 + 2 * HOUR, 38000, 27000)), "Listed once")
+        Rec("ended", 1, T0 + 99, { via = "notice", notice = 4, auction = 99, char = "Player-2" })), "Listed: 1, as far as recorded")
+    T.eq("its number is one that is listed", Listed(up[1], Rec("unlisted", nil, T0 + 3 * DAY - HOUR, { auction = 71 })), "Listed: 1")
+    T.eq("one that names no item says nothing of this one", Listed(up[1], Rec("unlisted", nil, T0 + 9, { why = "unread" })), "Listed: 1")
+    T.eq("all sold ones are there", Listed(List(1, T0 + 9, 73, 38000), Notice(1, T0 + HOUR, 4, 73), Sold(1, T0 + 2 * HOUR, 38000, 27000)), "Listed: 1")
     T.eq("an item that is not there", HV.Panel(Build(records), 77, Ui()), nil)
 
     local bad = { Craft(1, T0, 3, 27104), List(1, T0 + 1, 5, 26000, { cost = { low = 20000, high = 27104, about = false } }) }
     panel = Panel(bad, 1)
-    T.check("one under cost, in orange", panel.counts[#panel.counts].text == "1 listed under cost" and panel.counts[#panel.counts].color == ORANGE)
-    T.check("on its row", Plain(panel.rows[1].cols[3]):find(" under cost$") ~= nil, panel.rows[1].cols[3])
+    T.eq("one under cost", panel.marks, "1 listed under cost")
+    T.check("on its row, in orange", panel.rows[1].cols[3]:find(" |cffff8000under cost|r$") ~= nil, panel.rows[1].cols[3])
+    T.eq("nothing has ended: no earned", Labels(panel), "Crafted for")
+    T.eq("none up: no cell", Count(panel, "up"), nil)
+    panel = Panel(bad, 1, nil, nil, T0 + HOUR)
+    T.eq("one up, nothing sold", Count(panel, "up") .. " | " .. Count(panel, "sold"), "Listed now: 1, as far as recorded | Sold: 0, since 25 Nov")
+    table.insert(bad, 1, Rec("buy", LEATHER, T0 - 9, { units = 3, paid = 1507, max = 502, daysLeft = 30 }))
+    T.eq("both marks in one line", Panel(bad, 1).marks, "1 listed under cost, 1 purchase over max")
     T.check("in its hover", Lines(panel.rows[1].tooltip):find("Listed for 2g 60s. What you had then cost up to 2g 71s 4c each: with the 5% cut, at least 2g 85s 31c.", 1, true),
         Lines(panel.rows[1].tooltip))
 end)
@@ -228,7 +270,7 @@ T.section("about, from each cause", function()
         return Fact(panel, "Earned"), panel
     end
     local exact = Earned(Sold(1, T0 + 1, 40000, 27000))
-    T.eq("exact", exact.text, "1g 10s")
+    T.check("exact, of one sale", exact.text == "1g 10s" and exact.more == nil, exact.more)
     local fact, panel = Earned(Sold(1, T0 + 1, 40000, 27000), Rec("sold", 1, T0 + 2, { units = 1, received = 38000, cost = 27000, costAbout = false, daysLeft = 30 }))
     T.check("no invoice", fact.text:find("^about ") and Lines(fact.tooltip):find("invoice"), fact.text)
     T.eq("its price too", Fact(panel, "Sold for").text, "about 4g each (1 sale)")
@@ -251,9 +293,10 @@ T.section("about, from each cause", function()
         Sold(1, T0 + 3 * DAY, 40000, 27000))
     T.check("a hole", fact.text:find("^about ") and fact.sub ~= nil, fact.text)
     fact = Earned(Sold(1, T0 + 1, 40000, nil))
-    T.check("only without a cost: not known", fact.text == "not known" and fact.color == HV.GREY)
+    T.check("only without a cost: not known", fact.text == "not known" and fact.color == DIM and fact.more == nil)
     fact = Earned(Sold(1, T0 + 1, 20000, 27000))
     T.check("a loss is red", fact.color == RED and fact.text == "-80s")
+    T.eq("neither is white", Rgb(Earned(Sold(1, T0 + 1, 40000, 38000)).color), "1,1,1")
 
     panel = Panel({ Craft(1, T0, 1, 0, { spent = { lacks = SCALE, about = false, parts = { { item = SCALE, n = 1 } } } }), Sold(1, T0 + 1, 100) }, 1)
     fact = Fact(panel, "Crafted for")
@@ -285,13 +328,17 @@ T.section("the listings", function()
     local got = Texts(panel.rows)
     for i, text in ipairs(want) do T.eq("row " .. i, got[i], text) end
     T.eq("no more", #got, #want)
+    for i, color in ipairs({ BLUE, DIM, TAN, TAN, GREEN, GREEN }) do
+        T.eq("colour of row " .. i, Rgb(panel.rows[i].colColors[3]), Rgb(color))
+    end
     T.check("the view and its titles", panel.view == "listings" and #panel.titles == 4)
     T.check("deposit of all three", Lines(panel.rows[1].tooltip):find("Deposit 21s 60c for all 3", 1, true), Lines(panel.rows[1].tooltip))
     T.check("what a sale earned", Lines(panel.rows[6].tooltip):find("Earned 1g 80s", 1, true), Lines(panel.rows[6].tooltip))
     T.eq("took", Fact(panel, "A sale took").text, "usually about 2 hours (40 minutes to 3 hours)")
     T.eq("came back", Fact(panel, "Came back").text, "1 expired, 1 cancelled")
     T.eq("its deposits and prices", Fact(panel, "Came back").sub, "deposits lost 14s 40c; listed at 4g 20s, 4g 30s")
-    T.eq("listed now", Fact(panel, "Listed now").text, "3, as far as recorded")
+    T.eq("listed now", Count(panel, "up"), "Listed now: 3, as far as recorded")
+    T.eq("all the figures", Labels(panel), "Earned, Sold for, Crafted for, Came back, A sale took")
     local before = #ledger.items[1].listings
     HV.Panel(ledger, 1, Ui())
     T.eq("the ledger is as it was", #ledger.items[1].listings, before)
@@ -311,6 +358,34 @@ T.section("the listings", function()
     got = Texts(panel.rows)
     T.eq("a sale without a listing", got[1], "27 Nov | 1 | 4g | sold")
     T.eq("a return without one", got[2], "26 Nov | 1 | not known | expired")
+    T.check("not known in grey, a day known in white", panel.rows[2].colColors[2] == DIM and Rgb(panel.rows[2].color or WHITE) == "1,1,1")
+    panel = Panel({ Craft(1, T0, 5, 20000), Notice(1, T0 + HOUR, 4), Rec("sold", 1, T0 + 2 * HOUR, { received = 38000 }) }, 1)
+    got = Texts(panel.rows)[1]
+    T.check("no units: grey", got:find(" | ? | ", 1, true) and panel.rows[1].colColors[1] == DIM, got)
+    panel = Panel({ Craft(1, nil, 5, 20000), List(1, T0, 5, 40000) }, 1, { view = "crafts" })
+    T.check("no day: grey", panel.rows[1].text == "not known" and panel.rows[1].color == DIM, panel.rows[1].text)
+end)
+
+-- One stack of 60, what became of it by the words of the game and its mails.
+T.section("a colour for each result", function()
+    local function Stack() return List(1, T0, 5, 110, { units = 60, posted = 60 }) end
+    local function One(name, text, color, now, ...)
+        local row = Panel({ Craft(1, T0, 120, 35), Stack(), ... }, 1, nil, nil, now).rows[1]
+        T.eq(name, Plain(row.cols[3]) .. " " .. Rgb(row.colColors[3]), text .. " " .. Rgb(color))
+    end
+    local function Part(time, n) return Sold(1, time, n * 110, n * 35, { units = n }) end
+    local LATE = T0 + 9 * DAY
+    One("sold", "sold after about 1 h", GREEN, LATE, Notice(1, T0 + HOUR, 4, 5), Part(T0 + 3 * HOUR, 60))
+    One("a part, the rest expired", "20 sold, the rest expired", GREEN, LATE, Notice(1, T0 + HOUR, 4, 5), Part(T0 + 3 * HOUR, 20),
+        Notice(1, T0 + DAY, 5, 5), Rec("expired", 1, T0 + DAY + 9, { units = 40, daysLeft = 30 }))
+    One("expired", "expired after 24 h", TAN, LATE, Notice(1, T0 + DAY, 5, 5), Rec("expired", 1, T0 + DAY + 9, { units = 60, daysLeft = 30 }))
+    One("cancelled", "cancelled after 2 h", TAN, LATE, Rec("ended", 1, T0 + 2 * HOUR, { via = "cancel", auction = 5, fee = 0 }),
+        Rec("cancelled", 1, T0 + 3 * HOUR, { units = 60, daysLeft = 30 }))
+    One("still up", "listed until 26 Nov 10:00", BLUE, T0 + HOUR)
+    One("a part, still up", "20 sold, listed until 26 Nov 10:00", BLUE, T0 + 5 * HOUR, Notice(1, T0 + HOUR, 4, 5), Part(T0 + 3 * HOUR, 20))
+    One("not read yet", "ended 26 Nov 10:00, result not read yet", DIM, LATE)
+    One("a part, the rest not read yet", "20 sold, the rest not read yet", DIM, LATE, Notice(1, T0 + HOUR, 4, 5), Part(T0 + 3 * HOUR, 20))
+    One("in parts", "sold in parts", GREEN, LATE, Notice(1, T0 + HOUR, 4, 5), Part(T0 + 3 * HOUR, 20), Notice(1, T0 + 5 * HOUR, 4, 5), Part(T0 + 7 * HOUR, 40))
 end)
 
 T.section("which mail is whose", function()
@@ -383,7 +458,7 @@ T.section("the crafts", function()
         List(1, T0, 5, 40000) }, 1, { view = "crafts" })
     local got = Texts(panel.rows)
     T.eq("newest first", got[1], "27 Nov 10:00 | 1 | not known | Scorpid Scale")
-    T.eq("why", got[2], "no price for Scorpid Scale")
+    T.check("why, in sand", got[2] == "no price for Scorpid Scale" and panel.rows[2].color == SAND and panel.rows[1].colColors[2] == DIM, got[2])
     T.eq("about", got[3], "26 Nov 10:00 | 2 | about 2g 10s | Thick Leather about 21s")
     T.check("its reason", got[4]:find("^about: ") and panel.rows[4].kind == "line")
     T.eq("exact", got[5], "25 Nov 10:00 | 4 | 2g | Thick Leather 20s")
@@ -402,7 +477,7 @@ T.section("the materials", function()
     T.eq("over by a part of a copper", Texts(part.rows)[2], "1 purchase over max  25 Nov: 3 at 5s 3c, max 5s 2c")
     T.eq("a line each", select(2, Lines(panel.rows[2].tooltip):gsub("max 5s 2c", "")), 2)
     T.eq("the sum", got[3], "Crafted for |  |  | 2g")
-    T.eq("in the counts", panel.counts[#panel.counts].text, "2 purchases over max")
+    T.eq("in the marks", panel.marks, "2 purchases over max")
     T.eq("which crafts", panel.foot, "What you paid, on average over your 4 crafts.")
     panel = Panel({ Craft(1, T0, 4, 20000), List(1, T0, 5, 40000) }, 1, { view = "materials" })
     T.check("a vendor's price", panel.rows[1].colSubs and panel.rows[1].colSubs[2] == "vendor")
@@ -524,6 +599,7 @@ T.section("how many units a stack sold, and how many stacks came back, when mail
     for _, order in ipairs({ { 20, 60 }, { 60, 20 } }) do
         local rows = Mails(order[1], order[2])
         T.eq("which sold whole is not told", rows[1], "26 Nov 10:00 | 60 | 1s 10c | sold, all or a part")
+        T.check("in green", Panel(records, 1).rows[1].colColors[3] == GREEN)
         T.eq("of neither", rows[2], "25 Nov 10:00 | 60 | 1s 10c | sold, all or a part")
     end
     T.eq("both whole: no matter whose mail is whose", Mails(60, 60)[1], "26 Nov 10:00 | 60 | 1s 10c | sold after about 6 h")
@@ -534,11 +610,17 @@ T.section("how many units a stack sold, and how many stacks came back, when mail
     for i = 3, 5 do records[i].units = 20 end
     records[6] = Rec("unlisted", 1, T0 + HOUR, { why = "unread" })
     T.eq("one or three of a lost post", Fact(Panel(records, 1), "Came back").text, "about 3 expired")
+    T.eq("in its cell", Cell(Panel(records, 1), "back").number, "|cffc7baa1about|r 3")
     records[6] = nil
     local panel = Panel(records, 1)
     T.eq("one auction or three", Fact(panel, "Came back").text, "about 3 expired")
     T.check("why", Lines(Fact(panel, "Earned").tooltip):find("Returned mails can be one auction or several.", 1, true) ~= nil,
         Lines(Fact(panel, "Earned").tooltip))
+end)
+
+T.section("the colours", function()
+    T.eq("as they are", Rgb(GREEN) .. " " .. Rgb(BLUE) .. " " .. Rgb(SAND) .. " " .. Rgb(DIM), "0.4,1,0.4 0.45,0.75,1 0.78,0.73,0.63 0.59,0.57,0.53")
+    T.eq("no other grey", HV.GREY, nil)
 end)
 
 T.section("the foot", function()

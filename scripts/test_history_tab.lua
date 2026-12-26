@@ -131,8 +131,10 @@ T.section("two items: boxes, list, the first one chosen", function()
     T.eq("two rows, the most earned first", names(window), "Belt,Cap")
     T.eq("the first is chosen", chosen(window), "Belt")
     T.check("its panel", panel.shown and panel.name.text == "Belt" and panel.icon.texture == "icon1")
-    T.check("counts", panel.counts[1].shown and panel.counts[1].text:find("rafted") ~= nil, panel.counts[1].text)
-    T.check("figures", #panel.facts.rows > 0)
+    local cells = panel.facts.rows[1]
+    T.check("the counts on top of the figures", cells.desc.kind == "cells" and cells.cells[1].number.text == "2"
+        and cells.cells[1].word.text == "Crafted", cells.desc.kind)
+    T.check("no mark: earned next", panel.data.marks == nil and panel.facts.rows[2].desc.lead == "Earned")
     T.check("the listings", #panel.list.rows > 0 and panel.list.rows[1].desc.layout == "story")
     T.check("the foot", head.foot.text:find("6 of 10,000 records", 1, true) ~= nil, head.foot.text)
     T.check("the list is as tall as its rows, the panel under it",
@@ -158,6 +160,18 @@ T.section("two items: boxes, list, the first one chosen", function()
         T.check(key .. ": rows", #panel.list.rows > 0)
         T.eq(key .. ": the panel stays", top(panel), at)
     end
+end)
+
+T.section("the marks under the counts, what a sale earned beside the sum", function()
+    local cheap = List(BELT, T0 + 8 * HOUR, 13, 5100)
+    cheap.cost = { low = 5000, high = 5000, about = false }
+    local records = TwoItems()
+    records[7], records[8] = Sold(BELT, T0 + 9 * HOUR, 20000, 5000), cheap
+    local env = load(records)
+    local rows = docked(env).historyPanel.facts.rows
+    T.check("one line, in orange", rows[2].desc.kind == "line" and rows[2].text.text == "1 listed under cost"
+        and rows[2].desc.color == env.addon.HistoryView.ORANGE, rows[2].text.text)
+    T.check("a sale", rows[3].desc.lead == "Earned" and rows[3].desc.text == "2g 80s (1g 40s a sale)", rows[3].desc.text)
 end)
 
 T.section("the sort is kept, nothing else is", function()
@@ -235,7 +249,7 @@ T.section("what he has now, without what is at auction", function()
     env.stockSources = { [BELT] = { bags = 2, bank = 1, mail = 1, auctions = 2, alts = { Alt = { bags = 0, auctions = 3 } } } }
     local window = docked(env)
     local text = {}
-    for i, count in ipairs(window.historyPanel.data.counts) do text[i] = count.text end
+    for i, cell in ipairs(window.historyPanel.data.cells) do text[i] = cell.number .. " " .. cell.word .. " " .. (cell.note or "") end
     text = table.concat(text, " ")
     T.check("4 of 9", text:find("4") ~= nil and not text:find("9"), text)
 end)

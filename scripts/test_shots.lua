@@ -2431,7 +2431,10 @@ T.section("the History tab: four scenes, what they say, and everything put back"
     T.check("the list, by name the other way", first:find("entry h=22 | Cap | ", 1, true) ~= nil
         and first:find("| Cap |", 1, true) < first:find("| Belt |", 1, true), first)
     T.check("the first item's panel", has_line(first, "item panel: Cap"), first)
-    T.check("its counts", first:find("\nitem counts: Crafted 1 | Listed once, as far as recorded | Sold 1 | Came back 0", 1, true) ~= nil, first)
+    T.check("its counts", first:find("\nitem counts: 1 Crafted | 1 Listed (as far as recorded) | 1 Sold (since ", 1, true) ~= nil
+        and first:find(") | 0 Came back", 1, true) ~= nil, first)
+    T.check("the same as a row", first:find("cells h=%d+ | 1 Crafted | 1 Listed %(as far as recorded%) | 1 Sold ") ~= nil, first)
+    T.check("no marks, no line of them", first:find("\nitem marks:", 1, true) == nil, first)
     T.check("its figures", first:find("| Crafted for | ", 1, true) ~= nil, first)
     T.check("its table", has_line(first, "item view: listings")
         and has_line(first, "item titles: When | Units | Price each | What came of it"), first)
@@ -2447,6 +2450,24 @@ T.section("the History tab: four scenes, what they say, and everything put back"
     T.eq("pressed: a row and two views, a walk",
         table.concat(calls, " "), "OnRow:1 OnView:crafts OnView:materials OnRow:1 OnView:crafts OnView:materials")
     T.eq("nothing was recorded", env.addon.History:Stamp(), stamp)
+end)
+
+T.section("the marks of an item and the reason of a count", function()
+    local rows = records()
+    local late, cheap = {}, {}
+    for key, value in pairs(rows[3]) do late[key] = value end
+    late.time, late.units = rows[3].time + 3600, nil
+    for key, value in pairs(rows[2]) do cheap[key] = value end
+    cheap.time, cheap.price, cheap.auction, cheap.auctions = late.time + 60, 5100, 21, { 21 }
+    cheap.cost = { low = 5000, high = 5000, about = false }
+    rows[#rows + 1], rows[#rows + 2] = late, cheap
+    local env = historyEnv(rows)
+    env.window.historyUi = { sel = BELT, view = "listings", search = "" }
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local text = "\n" .. report(_G.LPShotsDB.run) .. "\n"
+    T.check("the marks", has_line(text, "item marks: 1 listed under cost"), text)
+    T.check("why", has_line(text, "why Sold: 1 mail did not say how many were sold."), text)
 end)
 
 T.section("a History tab never drawn is left so, and one that was shown keeps its scroll", function()

@@ -6,13 +6,19 @@
 --
 -- It tells figures and nothing else: a figure is exact, says "about", or says "not known"
 -- with the reason in its tooltip. The two marks, in orange, are the only judgement: "under
--- cost" on a listing and "over max" on purchases. Only a loss is red.
+-- cost" on a listing and "over max" on purchases.
+--
+-- The colours (HV.*): GREEN sold, and an Earned above zero (not in the list of items); RED a loss;
+-- BLUE still up; TAN came back; ORANGE a mark; DIM says "not known" and nothing else; SAND all that is
+-- said beside a figure: notes, lines under a row, the "-" of what there is none of. A color left out
+-- is white, but for what has its own below.
 --
 --   HV.Columns(sort, reversed) -> columns, sort, "up" | "down"
 --       for CreateColumnTitles. sort = item | sold | price | back | earned (without a known
 --       one); names from A, all else the most on top; reversed: the other way around
 --   HV.Boxes(totals) -> cost        for CreateSumBoxes; totals = L.Totals(ledger). Box keys
 --       sale, cost, profit; "-" in all three when no sale has a known cost and nothing was lost
+--       (footnotes: SAND)
 --   HV.List(ledger, prefs, ui) -> rows, first
 --       prefs = { sort, reversed }. rows: RowList `entry` rows with four cells, or one `line`
 --       when there is none to show; first: the id of the first item, nil without one. An item
@@ -20,14 +26,20 @@
 --   HV.Panel(ledger, itemId, ui, have) -> panel | nil (no such item)
 --       have = { n, bagsOnly } | nil: what he has now, without what is at auction
 --       panel = { name, itemId, view = "listings" | "crafts" | "materials",
---         counts = { { text, color }, ... }               one line; the marks last
---         facts = { { label, text, sub, color, tooltip }, ... }
---             sub: a small line under it. tooltip: { { text }, ... }, as RowList takes it
+--         cells = { { key, number, numberColor, word, note, tooltip }, ... }   the counts, as
+--             RowList's row "cells" takes them. key = crafted | listed | up | sold | back |
+--             have, in this order; "up" only with a listing that is up, "have" only with `have`.
+--             number is text (SAND "about" in it); note: what limits it, or since when
+--         marks = "2 listed under cost, 1 purchase over max" | nil   to be shown in ORANGE
+--         facts = { { label, text, more, sub, color, tooltip, strong }, ... }   Earned first (strong;
+--             not there while nothing has ended), then Sold for, Crafted for, Came back, A sale took
+--             more: what belongs beside the text, "(1g 17s 13c a sale)". sub: a small line under
+--             it. Both plain. tooltip: { { text }, ... }, as RowList takes it
 --         titles = { { key, text, align }, ... }          the four columns of the table
 --         rows    RowList rows: `cols` (the first column and three more) of layout "item", in
 --                 the first two views "story" (the last column is text, its title align =
 --                 "LEFT"), under one of them `line` rows that belong to it (sub = true)
---         foot    a grey line under the table, or nil }
+--         foot    a line under the table (SAND), or nil }
 --   HV.Views = { { key, text }, ... }   the switch over the table
 --   HV.Foot(ledger, most) -> text       how many records of the `most` that are kept
 --       (History.MOST_RECORDS), since when, and those without a place
@@ -41,9 +53,11 @@ local ADDON_NAME, LazyProf = ...
 local HV = {}
 LazyProf.HistoryView = HV
 
-local GREY, WHITE, RED, ORANGE = { 0.7, 0.7, 0.7 }, { 1, 1, 1 }, { 1, 0.3, 0.3 }, { 1, 0.5, 0 }
+local WHITE, RED, ORANGE = { 1, 1, 1 }, { 1, 0.3, 0.3 }, { 1, 0.5, 0 }
 local TAN = { 0.85, 0.65, 0.35 }   -- came back: neither a loss nor a mark
-HV.GREY, HV.RED, HV.ORANGE, HV.TAN = GREY, RED, ORANGE, TAN
+local GREEN, BLUE = { 0.4, 1, 0.4 }, { 0.45, 0.75, 1 }
+local SAND, DIM = { 0.78, 0.73, 0.63 }, { 0.59, 0.57, 0.53 }
+HV.RED, HV.ORANGE, HV.TAN, HV.GREEN, HV.BLUE, HV.SAND, HV.DIM = RED, ORANGE, TAN, GREEN, BLUE, SAND, DIM
 
 local MONTHS = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
 local UNKNOWN = "not known"
@@ -115,6 +129,12 @@ local function NoPrice(lacks, ui)
     return LazyProf.HistoryReport.NoPrice(lacks, function(id) return ui.nameOf and ui.nameOf(id) end)
 end
 
+-- What was earned: by its sign.
+local function SignColor(copper) return copper > 0 and GREEN or copper < 0 and RED or WHITE end
+
+-- A value that says "not known" (or "?") is grey, any other white.
+local function KnownColor(text) return (text == UNKNOWN or text:find("?", 1, true)) and DIM or WHITE end
+
 local function Lines(list)
     local lines = {}
     for i, text in ipairs(list) do lines[i] = { text } end
@@ -140,18 +160,17 @@ function HV.Boxes(totals)
     if totals.sales > 0 or totals.lost > 0 then
         sale.amount, sale.amountColor = About(totals.sold, totals.soldAbout), WHITE
         cost.amount, cost.amountColor = About(totals.crafting + totals.lost, totals.craftingAbout or totals.lostAbout), WHITE
-        profit.amount = About(totals.earned, totals.earnedAbout)
-        if totals.earned < 0 then profit.amountColor = RED end
+        profit.amount, profit.amountColor = About(totals.earned, totals.earnedAbout), SignColor(totals.earned)
         cost.notes[1] = { label = "crafting", amount = About(totals.crafting, totals.craftingAbout) }
         cost.notes[2] = { label = "deposits lost", amount = About(totals.lost, totals.lostAbout) }
     else
-        for _, box in ipairs(boxes) do box.amount, box.amountColor = "-", GREY end
+        for _, box in ipairs(boxes) do box.amount, box.amountColor = "-", SAND end
     end
     sale.notes[1] = { text = Plural(totals.sales, "sale") .. ", after the " .. LazyProf.ProfitView.CutPercent() .. "% cut" }
     local since = Day(totals.since)
     if since then profit.notes[1] = { text = "since " .. since } end
 
-    local function Foot(text) footnotes[#footnotes + 1] = { text = text, color = GREY } end
+    local function Foot(text) footnotes[#footnotes + 1] = { text = text, color = SAND } end
     if noCost.sales > 0 then
         local brought = noCost.unread < noCost.sales and " for " .. About(noCost.copper, noCost.about) or ""
         Foot("and " .. Plural(noCost.sales, "sale") .. brought .. " whose cost is not known"
@@ -193,13 +212,13 @@ local function Cells(figures)
     local sold, back, price, earned = figures.sold, figures.back, figures.price, figures.earned
     local came = back.expired + back.cancelled
     local ended = sold.sales + came > 0
-    local function Cell(text, color) return { text = text, color = color or text ~= "-" and WHITE or GREY } end
+    local function Cell(text, color) return { text = text, color = color or text ~= "-" and WHITE or SAND } end
     return {
         Cell(sold.sales == 0 and "-" or sold.units .. (sold.uncounted > 0 and "+" or "")),
-        price.mid and Cell(About(price.mid, price.about)) or sold.sales > 0 and Cell(UNKNOWN, GREY) or Cell("-"),
+        price.mid and Cell(About(price.mid, price.about)) or sold.sales > 0 and Cell(UNKNOWN, DIM) or Cell("-"),
         Cell(came > 0 and (back.about and "about " or "") .. came or "-"),
         earned.copper and Cell(About(earned.copper, earned.about), earned.copper < 0 and RED or WHITE)
-            or ended and Cell(UNKNOWN, GREY) or Cell("-"),
+            or ended and Cell(UNKNOWN, DIM) or Cell("-"),
     }
 end
 
@@ -219,7 +238,7 @@ function HV.List(ledger, prefs, ui)
     if #entries == 0 then
         local text = #ledger.ids > 0 and "No item here has this in its name."
             or "Nothing here yet. Items you craft and put up for sale show here."
-        return { { kind = "line", text = text, color = GREY, wrap = true } }
+        return { { kind = "line", text = text, color = SAND, wrap = true } }
     end
     table.sort(entries, function(a, b)
         local x, y = a[sort], b[sort]
@@ -244,29 +263,43 @@ end
 ---------------------------------------------------------------------------
 -- The figures of the chosen item
 ---------------------------------------------------------------------------
-local function Counts(figures, have)
-    local counts = {}
-    local function Add(text, color) counts[#counts + 1] = { text = text, color = color or WHITE } end
-    local back = figures.back
-    Add("Crafted " .. figures.crafted)
-    if figures.listed == 0 then
-        Add("Listings not recorded")   -- (An item is in the ledger with a listing or an end.)
-    else
-        Add("Listed " .. (figures.listed == 1 and "once" or figures.listed .. " times")
-            .. (figures.listedLacks and ", as far as recorded" or ""))
-    end
-    Add("Sold " .. figures.sold.units .. (figures.sold.uncounted > 0 and " and an unknown number" or ""))
-    Add("Came back " .. (back.about and "about " or "") .. back.expired + back.cancelled)
-    if have and have.n then Add("Have now " .. have.n .. (have.bagsOnly and " (bags only)" or "")) end
-    if figures.under > 0 then Add(figures.under .. " listed under cost", ORANGE) end
-    if figures.over > 0 then Add(Plural(figures.over, "purchase") .. " over max", ORANGE) end
-    return counts
-end
+local LACKING = "as far as recorded"
 
 local function Weekly(sold)
     if not sold.weekly or sold.units == 0 then return "" end
     if sold.weekly < 1 then return " (less than 1 a week)" end
     return " (about " .. math.floor(sold.weekly + 0.5) .. " a week)"
+end
+
+local function CountCells(figures, have)
+    local cells, sold, back = {}, figures.sold, figures.back
+    local function Add(key, number, word, note, tooltip)
+        cells[#cells + 1] = { key = key, number = tostring(number), numberColor = number == "-" and SAND or nil, word = word,
+            note = note, tooltip = tooltip }
+    end
+    Add("crafted", figures.crafted, "Crafted")
+    if figures.listed == 0 then
+        Add("listed", "-", "Listed", "not recorded")   -- (An item is in the ledger with a listing or an end.)
+    else
+        Add("listed", figures.listed, "Listed", figures.listedLacks and LACKING or nil)
+    end
+    if figures.up > 0 then Add("up", figures.up, "Listed now", LACKING) end
+    local since, notes = Day(figures.since), {}
+    if sold.uncounted > 0 then notes[1] = "and an unknown number" end
+    if since then notes[#notes + 1] = "since " .. since end
+    local note = (table.concat(notes, ", ") .. Weekly(sold)):gsub("^ ", "")
+    Add("sold", sold.units, "Sold", note ~= "" and note or nil,
+        sold.uncounted > 0 and Lines({ Plural(sold.uncounted, "mail") .. " did not say how many were sold." }) or nil)
+    Add("back", (back.about and Colored("about", SAND) .. " " or "") .. back.expired + back.cancelled, "Came back")
+    if have and have.n then Add("have", have.n, "Have now", have.bagsOnly and "(bags only)" or nil) end
+    return cells
+end
+
+local function Marks(figures)
+    local marks = {}
+    if figures.under > 0 then marks[1] = figures.under .. " listed under cost" end
+    if figures.over > 0 then marks[#marks + 1] = Plural(figures.over, "purchase") .. " over max" end
+    return #marks > 0 and table.concat(marks, ", ") or nil
 end
 
 local function LostText(lost, apart)
@@ -287,7 +320,7 @@ end
 local function PriceFact(figures)
     local price, sales = figures.price, figures.sold.sales
     if not price.mid then
-        return UNKNOWN, GREY, { "The mails of these sales had no invoice that says the price and how many." }
+        return UNKNOWN, DIM, { "The mails of these sales had no invoice that says the price and how many." }
     end
     local low, mid, high = Each(price.low), Each(price.mid), Each(price.high)
     local why = price.about and { Plural(price.missing, "sale") .. " had no invoice that says the price and how many." } or nil
@@ -300,7 +333,7 @@ end
 
 local function TookFact(took)
     if took.known == 0 then
-        return UNKNOWN, GREY, { "The game did not say when it sold, or it is not known which listing it was." }
+        return UNKNOWN, DIM, { "The game did not say when it sold, or it is not known which listing it was." }
     end
     local sub = took.known < took.of and "known for " .. took.known .. " of " .. took.of or nil
     local low, mid, high = Lasted(took.low, true), Lasted(took.mid, true), Lasted(took.high, true)
@@ -310,7 +343,7 @@ end
 
 local function CostFact(cost, ui)
     if not cost.low then
-        return cost.mean and About(cost.mean, cost.about) .. " each" or UNKNOWN, not cost.mean and GREY or nil,
+        return cost.mean and About(cost.mean, cost.about) .. " each" or UNKNOWN, not cost.mean and DIM or nil,
             { NoPrice(cost.lacks, ui) }
     end
     local low, high = Each(cost.low), Each(cost.high)
@@ -347,6 +380,7 @@ end
 
 local NOT_COUNTED = "A returned mail can be of an auction that is not counted here."
 
+-- -> text, color, why, sub, more
 local function EarnedFact(figures)
     local earned, lost, noCost, why, without = figures.earned, figures.lost, figures.noCost, {}, {}
     if lost.unknown > 0 then
@@ -369,28 +403,23 @@ local function EarnedFact(figures)
     if figures.back.several then why[#why + 1] = "Returned mails can be one auction or several." end
     if figures.back.apart then why[#why + 1] = NOT_COUNTED end
     local sub = #without > 0 and "without " .. table.concat(without, ", ") or nil
-    if not earned.copper then return UNKNOWN, GREY, why, sub end
-    local text = About(earned.copper, earned.about)
-    if earned.sales > 1 then text = text .. " (" .. Money(earned.each) .. " a sale)" end
-    return text, earned.copper < 0 and RED or nil, why, sub
+    if not earned.copper then return UNKNOWN, DIM, why, sub end
+    return About(earned.copper, earned.about), SignColor(earned.copper), why, sub,
+        earned.sales > 1 and "(" .. Money(earned.each) .. " a sale)" or nil
 end
 
 local function Facts(figures, ui)
     local facts, sold, back = {}, figures.sold, figures.back
-    local function Add(label, text, color, why, sub)
-        facts[#facts + 1] = { label = label, text = text, color = color or WHITE, tooltip = why and Lines(why), sub = sub }
+    local function Add(label, text, color, why, sub, more)
+        facts[#facts + 1] = { label = label, text = text, more = more, color = color or WHITE, tooltip = why and Lines(why), sub = sub }
     end
-    local since = Day(figures.since)
-    local count = sold.units .. (sold.uncounted > 0 and " and an unknown number" or "")
-    Add("Sold", count .. (since and " since " .. since or "") .. Weekly(sold), nil,
-        sold.uncounted > 0 and { Plural(sold.uncounted, "mail") .. " did not say how many were sold." } or nil)
-    if sold.sales > 0 then
-        Add("Sold for", PriceFact(figures))
-        Add("A sale took", TookFact(figures.took))
-    end
-    Add("Crafted for", CostFact(figures.cost, ui))
     local came = back.expired + back.cancelled
-    if sold.sales + came > 0 then Add("Earned", EarnedFact(figures)) end
+    if sold.sales + came > 0 then
+        Add("Earned", EarnedFact(figures))
+        facts[1].strong = true
+    end
+    if sold.sales > 0 then Add("Sold for", PriceFact(figures)) end
+    Add("Crafted for", CostFact(figures.cost, ui))
     if came > 0 then
         local kinds = {}
         if back.expired > 0 then kinds[1] = back.expired .. " expired" end
@@ -405,7 +434,7 @@ local function Facts(figures, ui)
         subs[2] = BackPrices(figures.backPrices)
         Add("Came back", (back.about and "about " or "") .. table.concat(kinds, ", "), nil, #why > 0 and why or nil, table.concat(subs, "; "))
     end
-    if figures.up > 0 then Add("Listed now", figures.up .. ", as far as recorded") end
+    if sold.sales > 0 then Add("A sale took", TookFact(figures.took)) end
     return facts
 end
 
@@ -492,7 +521,7 @@ end
 -- slack: seconds a listing may seem to have ended before its time.
 local function EndText(e, listing, slack)
     local seconds = Ledger().Took(e, slack)
-    if e.how == "sold" then return "sold" .. (seconds and " after " .. Lasted(seconds) or ""), WHITE end
+    if e.how == "sold" then return "sold" .. (seconds and " after " .. Lasted(seconds) or ""), GREEN end
     local from = listing or e.known
     if e.how == "expired" then
         -- (It ran its whole time, unless the game said earlier that it was over, as at a
@@ -522,23 +551,23 @@ local function Outcome(listing, now, untied, slack)
             whole = whole and not e.unsized
         end
         local text = whole and units > 0 and units .. " sold" or "a part sold"
-        if rest then return text .. ", the rest " .. rest, WHITE end
-        if listing["end"] then return "sold in parts", WHITE end
-        if unsized then return "sold, all or a part", WHITE, "Its mail can be that of another auction, with another number sold." end
-        if listing.state == "up" then return text .. (last and ", listed until " .. Moment(last) or ", still listed"), GREY end
-        return text .. ", the rest not read yet", GREY
+        if rest then return text .. ", the rest " .. rest, GREEN end
+        if listing["end"] then return "sold in parts", GREEN end
+        if unsized then return "sold, all or a part", GREEN, "Its mail can be that of another auction, with another number sold." end
+        if listing.state == "up" then return text .. (last and ", listed until " .. Moment(last) or ", still listed"), BLUE end
+        return text .. ", the rest not read yet", DIM
     end
-    if listing.state == "up" then return last and "listed until " .. Moment(last) or "still listed", GREY end
+    if listing.state == "up" then return last and "listed until " .. Moment(last) or "still listed", BLUE end
     local text = "ended" .. (last and last <= now and " " .. Moment(last) or "")
     if listing.maybe then
-        return text .. ", result not known", GREY, "A mail that stands with another auction here can be its own."
+        return text .. ", result not known", DIM, "A mail that stands with another auction here can be its own."
     end
     -- (One with a number of its own is none of those the game named by another.)
     local other = untied[tostring(listing.char)]
     if other == "any" or other and (listing.either or not listing.auction) then
-        return text .. ", result not known", GREY, "It may be one of the auctions here whose listing is not known."
+        return text .. ", result not known", DIM, "It may be one of the auctions here whose listing is not known."
     end
-    return text .. ", result not read yet", GREY, "No mail of it is recorded. Open the mailbox on the character that listed it."
+    return text .. ", result not read yet", DIM, "No mail of it is recorded. Open the mailbox on the character that listed it."
 end
 
 local function UnderLine(under)
@@ -570,8 +599,8 @@ local function ListingTooltip(same, group)
 end
 
 local function Row(when, units, price, result, color, tooltip)
-    return { kind = "cols", layout = "story", text = when, cols = { units, price or UNKNOWN, result },
-        colColors = { WHITE, price and WHITE or GREY, color }, tooltip = tooltip }
+    return { kind = "cols", layout = "story", text = when, color = KnownColor(when), cols = { units, price or UNKNOWN, result },
+        colColors = { KnownColor(units), price and WHITE or DIM, color }, tooltip = tooltip }
 end
 
 local function Listings(item, now, slack)
@@ -642,7 +671,7 @@ end
 -- The crafts
 ---------------------------------------------------------------------------
 local function SubLine(text, color, tooltip)
-    return { kind = "line", sub = true, wrap = true, text = text, color = color or GREY, tooltip = tooltip }
+    return { kind = "line", sub = true, wrap = true, text = text, color = color or SAND, tooltip = tooltip }
 end
 
 -- The material that weighs most, with what one of it cost.
@@ -675,8 +704,9 @@ local function Crafts(item, ui)
         local units = type(craft.units) == "number" and tostring(craft.units) or "?"
         local cost = each and (about and "about " or "") .. Each(each) or UNKNOWN
         -- (Without a sum the record does not say whether an estimate is in its parts.)
-        rows[#rows + 1] = { kind = "cols", layout = "story", text = Moment(craft.time) or UNKNOWN,
-            cols = { units, cost, Largest(craft, about or not each, ui) }, colColors = { WHITE, each and WHITE or GREY, WHITE } }
+        local when, largest = Moment(craft.time) or UNKNOWN, Largest(craft, about or not each, ui)
+        rows[#rows + 1] = { kind = "cols", layout = "story", text = when, color = KnownColor(when), cols = { units, cost, largest },
+            colColors = { KnownColor(units), each and WHITE or DIM, largest == "-" and SAND or WHITE } }
         if not each then
             rows[#rows + 1] = SubLine(NoPrice(lacks, ui))
         elseif about then
@@ -704,27 +734,27 @@ local function OverLine(item, material)
         lines[i] = (Day(buy.time) or "day not known") .. ": " .. buy.units .. " at " .. Each(math.ceil(buy.each)) .. ", max " .. Money(buy.max)
     end
     return SubLine(Colored(Plural(#over, "purchase") .. " over max", ORANGE) .. "  " .. lines[1]
-        .. (#over > 1 and ", and " .. #over - 1 .. " more" or ""), GREY, Lines(lines))
+        .. (#over > 1 and ", and " .. #over - 1 .. " more" or ""), SAND, Lines(lines))
 end
 
 local function Materials(item, ui)
     local materials, rows = Ledger().Materials(item), {}
     local titles = { "Material", "Units", "Paid each", "Cost" }
     if #materials.rows == 0 then
-        return { { kind = "line", text = "What these took is not recorded.", color = GREY, wrap = true } }, titles
+        return { { kind = "line", text = "What these took is not recorded.", color = SAND, wrap = true } }, titles
     end
     for _, one in ipairs(materials.rows) do
         rows[#rows + 1] = { kind = "cols", layout = "item", itemId = one.item, icon = ui.icon and ui.icon(one.item) or nil,
             text = Name(one.item, ui),
             cols = { Units(one.n), one.each and (one.about and "about " or "") .. Each(one.each) or UNKNOWN,
                 one.copper and (one.about and "about " or "") .. Each(one.copper) or UNKNOWN },
-            colColors = { WHITE, one.each and WHITE or GREY, one.copper and WHITE or GREY },
+            colColors = { WHITE, one.each and WHITE or DIM, one.copper and WHITE or DIM },
             colSubs = one.vendor and { [2] = "vendor" } or nil }
         rows[#rows + 1] = OverLine(item, one.item)
     end
     rows[#rows + 1] = { kind = "cols", layout = "item", text = "Crafted for",
         cols = { "", "", materials.total and (materials.about and "about " or "") .. Each(materials.total) or UNKNOWN },
-        colColors = { WHITE, WHITE, materials.total and WHITE or GREY },
+        colColors = { WHITE, WHITE, materials.total and WHITE or DIM },
         tooltip = not materials.total and Lines({ NoPrice(materials.lacks, ui) }) or nil }
     local n = materials.crafts
     local over = n == 1 and "your one craft" or "your " .. n .. " crafts"
@@ -742,7 +772,7 @@ function HV.Panel(ledger, itemId, ui, have)
     if not item then return nil end
     local figures = Ledger().Figures(item, ledger)
     local panel = { name = Name(itemId, ui, item.name), itemId = itemId, view = "listings",
-        counts = Counts(figures, have), facts = Facts(figures, ui) }
+        cells = CountCells(figures, have), marks = Marks(figures), facts = Facts(figures, ui) }
     for _, view in ipairs(HV.Views) do
         if view.key == ui.view then panel.view = view.key end
     end

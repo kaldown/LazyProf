@@ -204,6 +204,17 @@ local function ChildFrames(row)
     return out
 end
 
+-- The counts of a chosen item of the History tab: "<number> <word> (<note>)" each.
+local function CountTexts(cells)
+    local out = {}
+    for i, cell in ipairs(cells or {}) do
+        local note = Plain(cell.note)
+        if note ~= "" and not note:find("^%(") then note = "(" .. note .. ")" end
+        out[i] = Plain(cell.number) .. " " .. Plain(cell.word) .. (note ~= "" and " " .. note or "")
+    end
+    return out
+end
+
 -- A row as text. A step is "step <number> | <title> | <tag> | <sub-line> |
 -- <amount>", a chips row "chips | <text> [<tag, or ok>] ; ...", an actions row
 -- "actions | [<button>] ...", a frame's head "group | <title> | <total>", a
@@ -220,7 +231,8 @@ end
 -- | <each> | <what it loses> | <what to learn first> | <sub-line>  [Remove]" ("(grey)" behind the name
 -- of a recipe not learned, there as in an entry), a line with badges (a Shopping note)
 -- "line | <text> [1][2]<text after them>", from their descriptors (a badge
--- is a frame of its own, not a text of the row); any other row its texts as
+-- is a frame of its own, not a text of the row), the counts of the History tab
+-- "cells | <number> <word> (<note>) | ..."; any other row its texts as
 -- drawn, left to right (its descriptor's when the client gives no regions).
 -- Cut texts are marked whatever the kind: the row's own and those on its
 -- child frames (ChildFrames).
@@ -271,6 +283,8 @@ local function RowLine(index, row)
         if desc.loss then parts[#parts + 1] = Plain(desc.loss.text) end
         for _, line in ipairs(desc.learn or {}) do parts[#parts + 1] = Plain(line.text) end
         if desc.sub then parts[#parts + 1] = Plain(desc.sub) end
+    elseif kind == "cells" then
+        parts = CountTexts(desc.cells)
     elseif kind == "pick" then
         parts = {}
         for _, key in ipairs({ "text", "sub", "right", "right2" }) do
@@ -1570,21 +1584,23 @@ local function Describe(self)
         Add(self, "chosen titles:", titles(chosen.titles))
         ListLines(self, chosen.list)
     end
-    -- The chosen item under the History tab's list: its name, the counts, the figures as a
-    -- list (with the reasons their hover gives), the table's name and titles, the table.
+    -- The chosen item under the History tab's list: its name, the counts and the
+    -- marks, then the list they stand in with the figures, the reasons the hovers give, the
+    -- table's name and titles, the table.
     local item = onHistory and window.historyPanel
     if item and item:IsShown() and item.data then
         rect("history panel", item)
         Add(self, "item panel:", shown(item.name) or "?")
-        local counts = {}
-        for _, fs in ipairs(item.counts) do counts[#counts + 1] = shown(fs) end
-        Add(self, "item counts:", table.concat(counts, " | "))
+        Add(self, "item counts:", table.concat(CountTexts(item.data.cells), " | "))
+        if item.data.marks then Add(self, "item marks:", Plain(item.data.marks)) end
         ListLines(self, item.facts)
-        for _, fact in ipairs(item.data.facts) do
+        local function Why(label, tooltip)
             local why = {}
-            for _, line in ipairs(fact.tooltip or {}) do why[#why + 1] = Plain(line[1]) end
-            if #why > 0 then Add(self, "why " .. fact.label .. ":", table.concat(why, " / ")) end
+            for _, line in ipairs(tooltip or {}) do why[#why + 1] = Plain(line[1]) end
+            if #why > 0 then Add(self, "why " .. label .. ":", table.concat(why, " / ")) end
         end
+        for _, cell in ipairs(item.data.cells) do Why(cell.word, cell.tooltip) end
+        for _, fact in ipairs(item.data.facts) do Why(fact.label, fact.tooltip) end
         Add(self, "item view:", item.data.view)
         if item.titles:IsShown() then Add(self, "item titles:", titles(item.titles)) end
         ListLines(self, item.list)
