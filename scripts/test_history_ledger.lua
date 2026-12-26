@@ -283,6 +283,19 @@ T.section("cancelled is said of one that ran out, too", function()
         How({ list, Notice(5, T0 + HOUR, 77), Ended("cancel", T0 + HOUR, { auction = 77, asked = true, fee = 0 }) }), "1 cancelled 0 true")
     T.eq("asked for by an older record: it has the item",
         How({ list, Notice(5, T0 + HOUR, 77), Ended("cancel", T0 + HOUR, { auction = 77, item = LEGGINGS }) }), "1 cancelled 1 true")
+    -- Asked for in the last seconds and refused: it ran out, and the fee was not taken.
+    local late = Item({ list, notice, Ended("cancel", OVER, { auction = 77, asked = true, fee = 500, item = LEGGINGS }), Mail("expired", OVER + 60) })
+    T.check("asked for too late: expired, without the fee",
+        #late.ends == 1 and late.ends[1].how == "expired" and late.ends[1].fee == nil and late.lost.copper == 600)
+    -- Only a list of his own auctions tells of it, with the time it had left.
+    local owned = Owned(T0, { up = { [77] = 600 }, other = { Row(77, { left = 600 }) } })
+    local seen = Item({ Craft(LEGGINGS), owned, Ended("cancel", T0 + 600, { auction = 77 }) })
+    T.check("by the time an own list gives: expired", #seen.ends == 1 and seen.ends[1].how == "expired")
+    seen = Item({ Craft(LEGGINGS), owned, Ended("cancel", T0 + 300, { auction = 77 }) })
+    T.check("before that: cancelled", #seen.ends == 1 and seen.ends[1].how == "cancelled")
+    -- The word without a known item, beside the notice with it.
+    local other = Build({ Craft(LEGGINGS), list, notice, Rec("ended", OVER, { via = "cancel", auction = 555 }) }, OVER + 60)
+    T.eq("no word is left over", other.unplaced.noItem, 0)
     local item = Item({ Craft(LEGGINGS), notice, cancel })
     T.check("without a record of the listing", #item.ends == 1 and item.ends[1].how == "expired")
 end)
@@ -975,6 +988,31 @@ T.section("a mail with all its days left tells no moment", function()
     local e = World(Left(60))
     T.check("one that tells it: the listing up then", e.listing and e.listing.at == T0 + 19 * HOUR and e.sure == "facts")
     T.eq("all days left: which one is not known", World(LIFE / (24 * HOUR)).listing, nil)
+end)
+
+-- The days left are those of when the inbox was asked for: a mail taken from a mailbox that stood
+-- open looks as if it was sent later than it was.
+T.section("a mail taken from a mailbox open for long", function()
+    local function World(waited, gap)
+        local looked = T0 + 2 * HOUR + 200
+        return Facts({ List(T0, { duration = 1, price = 10000, deposit = 100 }),
+            List(T0 + 2 * HOUR + gap, { duration = 1, price = 9000, deposit = 700 }),
+            Mail("expired", looked + waited, { daysLeft = Left(190) }) }, T0 + 5 * HOUR).ends[1]
+    end
+    local e = World(1200, 300)
+    T.check("two can be its own: neither is told", e.listing == nil and not (e.known and e.known.price))
+    e = World(0, 300)
+    T.check("the later one was not up yet", e.listing and e.listing.price == 10000)
+    local late = Facts({ List(T0, { duration = 1, price = 10000 }), List(T0 + 10 * HOUR, { duration = 1, price = 9000 }),
+        Mail("expired", T0 + 12 * HOUR + 100, { daysLeft = Left(90) }) }, T0 + 13 * HOUR).ends[1]
+    T.check("nobody waits for hours: the later one", late.listing and late.listing.price == 9000)
+end)
+
+T.section("the two timings of the mail, as the game has them", function()
+    local bare = {}
+    assert(loadfile("Core/Constants.lua"))("LazyProf", bare)
+    T.eq("a mail lives 30 days", bare.Constants.HISTORY_MAIL_LIFE, 30 * 24 * HOUR)
+    T.eq("a sale's is dated at the sale", bare.Constants.HISTORY_MONEY_DELAY, 0)
 end)
 
 T.section("a row of five at one price", function()

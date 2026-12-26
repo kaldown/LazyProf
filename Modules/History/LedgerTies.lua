@@ -60,6 +60,7 @@ local DAY = 24 * 3600
 local SLACK = 900      -- seconds, without opts.slack
 local STEPS = 20000    -- without opts.steps
 local FITS = 200000    -- how often an end is held against a listing at most, for one character
+local WAITS = 3600    -- how long a mailbox stands open at most before a mail of it is taken
 local DEEP = 3000      -- how many choices one way may have at most (each is a call inside a call)
 local HUGE = math.huge
 local NONE = { single = true, left = HUGE }   -- no listing: the mail of an end that is there already
@@ -73,7 +74,8 @@ local function PriceOf(listing) return listing.price or listing.bid end
 ---------------------------------------------------------------------------
 -- What an end is known by
 ---------------------------------------------------------------------------
--- When the auction of a mail ended; nil when that cannot be told. The mail of a cancelled one can
+-- When the auction of a mail ended, at the latest; nil when that cannot be told. The days left are
+-- those of when the inbox was asked for, so it can have been up to WAITS before. The mail of a cancelled one can
 -- come any time after the cancel, so it tells no moment. Nor does one with all its days left: that of
 -- goods that stack has them whenever it is looked at (seen in game 2026-12-26).
 local function MailMoment(e, opts, slack)
@@ -84,12 +86,14 @@ local function MailMoment(e, opts, slack)
     return e.how == "sold" and sent - delay or sent
 end
 
--- facts = { how, at = by a word of the game, moment = by the mail, taken, units, price, deposit, id }
+-- facts = { how, at = by a word of the game, early, moment = by the mail: between these two, taken,
+--           units, price, deposit, id }
 local function WordFacts(e)
     return { how = e.how, at = e.at, id = e.auction }
 end
 local function MailFacts(e, opts, slack)
-    return { how = e.how, moment = MailMoment(e, opts, slack), taken = e.taken, units = e.units,
+    local moment = MailMoment(e, opts, slack)
+    return { how = e.how, early = moment and moment - WAITS, moment = moment, taken = e.taken, units = e.units,
              price = Num(e.price), deposit = Num(e.deposit) }
 end
 local function AllFacts(e, opts, slack)
@@ -126,7 +130,7 @@ local function Holes(item, of, opts, slack)
     end
     table.sort(times)
     local function Missing(facts)
-        local first = math.min(facts.at or HUGE, facts.moment or HUGE)
+        local first = math.min(facts.at or HUGE, facts.early or HUGE)
         if always or first == HUGE then return true end
         local from, to = first - DAY - slack, math.max(facts.at or 0, facts.moment or 0) + slack
         if from < since or oldest and from < oldest then return true end
@@ -243,7 +247,7 @@ local function Fits(facts, class, slack)
         local over = put + (L.SECONDS[listing.duration] or DAY) + slack
         if facts.taken and facts.taken < put then return false end
         if facts.at and (facts.at < put or facts.at > over) then return false end
-        if facts.moment and (facts.moment < put - slack or facts.moment > over) then return false end
+        if facts.moment and (facts.moment < put - slack or facts.early > over) then return false end
     end
     -- (A listing with a number is not the one of another number.)
     if facts.id and listing.auction and not listing.either then return false end
@@ -491,7 +495,7 @@ local function Unseen(ends, opts, slack)
         table.sort(moments)
         local i, k, pairs = 1, 1, 0
         while words[i] and moments[k] do
-            if math.abs(words[i] - moments[k]) <= slack then
+            if words[i] <= moments[k] + slack and words[i] >= moments[k] - WAITS - slack then
                 i, k, pairs = i + 1, k + 1, pairs + 1
             elseif words[i] < moments[k] then
                 i = i + 1
@@ -512,7 +516,7 @@ end
 local function Components(ends, all, classes, Missing, opts, slack)
     local looked = 0
     local function Find(facts, has)
-        local first, last = math.min(facts.at or HUGE, facts.moment or HUGE), math.max(facts.at or 0, facts.moment or 0)
+        local first, last = math.min(facts.at or HUGE, facts.early or HUGE), math.max(facts.at or 0, facts.moment or 0)
         local low, high = 1, #classes + 1   -- (the first ones are those without a moment)
         while low < high do
             local mid = math.floor((low + high) / 2)

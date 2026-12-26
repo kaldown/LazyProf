@@ -373,26 +373,30 @@ end
 
 -- An `ended` record that names no item is often the second word about an end another record
 -- names: it is that one's when the same character's, with the same outcome, is at most
--- SAME_MOMENT away and has no such word yet. Gives the records nothing is known of.
+-- SAME_MOMENT away and has no such word yet. ("Cancelled" is said of one that ran out, too.) Gives the records nothing is known of.
 local function Nameless(nameless, named)
     if #nameless == 0 then return 0 end
     local at, heard, left = {}, {}, 0
-    local function Key(record, time) return Char(record) .. "\n" .. HowEnded(record) .. "\n" .. time end
+    local function Key(record, time, how) return Char(record) .. "\n" .. (how or HowEnded(record)) .. "\n" .. time end
     for _, record in ipairs(named) do
         local time = Num(record.time)
         if time then table.insert(Member(at, Key(record, math.floor(time))), record) end
     end
     for _, record in ipairs(nameless) do
         local time, found = Num(record.time), nil
-        for off = 0, time and SAME_MOMENT or -1 do
-            for _, moment in ipairs({ math.floor(time) - off, math.floor(time) + off }) do
-                for _, other in ipairs(at[Key(record, moment)] or {}) do
-                    if not found and Word(other) ~= Word(record) and not (heard[other] or {})[Word(record)] then
-                        found = other
+        local function Find(how)
+            for off = 0, time and SAME_MOMENT or -1 do
+                for _, moment in ipairs({ math.floor(time) - off, math.floor(time) + off }) do
+                    for _, other in ipairs(at[Key(record, moment, how)] or {}) do
+                        if not found and Word(other) ~= Word(record) and not (heard[other] or {})[Word(record)] then
+                            found = other
+                        end
                     end
                 end
             end
         end
+        Find()
+        if not found and record.via == "cancel" and not record.asked then Find("expired") end
         if found then Member(heard, found)[Word(record)] = true else left = left + 1 end
     end
     return left
@@ -543,7 +547,7 @@ end
 ---------------------------------------------------------------------------
 -- Whether an auction only an own list tells of can be one of the row of a `list` record. late =
 -- true: one that sold can still be in the list after its time (until its money is there, or
--- until that is taken: not settled in game), as long as a mail lives.
+-- until that is taken: see STAYS), as long as a mail lives.
 local function OfRow(shown, record, late)
     local row, at, time = shown.row, Num(record.time), shown.time
     if Whole(row.units) ~= 1 or Price(row.buyout) ~= Price(record.price) then return false end
@@ -741,10 +745,12 @@ end
 -- How the auction of these words ended, all of them saying that it came back. The game says
 -- "cancelled" also of one that ran out, in the second of the notice of its expiry (seen in game
 -- 2026-12-26). So that word holds when he asked for it (then the record says so, or has the fee or the
--- item), or when no other word and not its time says that it ran out.
-local function CameBack(records, listing)
+-- item), or when no other word and not its time says that it ran out. When both the notice and its
+-- time say so, he asked too late and the game refused. shown = what the own lists say of it.
+local function CameBack(records, listing, shown)
     local over = listing and listing.at and L.SECONDS[listing.duration] and listing.at + L.SECONDS[listing.duration]
-    local cancelled, asked, ranOut = false, false, false
+    if not over and shown and shown.status == "active" and shown.left then over = shown.last + shown.left end
+    local cancelled, asked, ranOut, late = false, false, false, false
     for _, record in ipairs(records) do
         if HowEnded(record) == "cancelled" then
             local time = Num(record.time)
@@ -752,10 +758,11 @@ local function CameBack(records, listing)
             asked = asked or record.via == "cancel" and (record.asked == true or Num(record.fee) or Whole(record.item)) and true or false
             ranOut = ranOut or over and time and time >= over - SAME_MOMENT or false
         else
-            ranOut = true
+            local time = Num(record.time)
+            ranOut, late = true, late or over and time and time >= over - SAME_MOMENT or false
         end
     end
-    return cancelled and (asked or not ranOut) and "cancelled" or "expired"
+    return cancelled and not late and (asked or not ranOut) and "cancelled" or "expired"
 end
 
 -- The ends with an auction id. closes = { [listing] = the end after which nothing is left }.
@@ -810,7 +817,8 @@ local function EndsById(part, char, stacks, byId, lowest, ends, words, seenSold,
         end
         -- (What sold did not come back: only the rest of a stack can.)
         if #of.back > 0 and (parts or not last) then
-            last = Add(CameBack(of.back, listing), of.back)
+            last = Add(CameBack(of.back, listing, char.shown[id]), of.back)
+            if last.how == "expired" then last.fee = nil end   -- (nothing is paid for one that ran out)
             if last.listing then closes[listing] = last end
         elseif last and last.listing and (not parts or of.list) then
             closes[listing] = last
