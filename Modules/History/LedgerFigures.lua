@@ -97,12 +97,12 @@ function L.Brought(e)
     return LazyProf.HistoryReport.Received(e)
 end
 
--- Seconds an auction was up until it ended; nil when that is not known. A word that came
+-- Seconds an auction was up until it ended; nil when that is not known (e.swapped). A word that came
 -- later than the auction can have lasted does not tell when it was.
 function L.Took(e, slack)
     local from = e.listing or e.known
     local at, start = Num(e.at), from and Num(from.at)
-    if not (at and start and at >= start) then return nil end
+    if e.swapped or not (at and start and at >= start) then return nil end
     local most = L.SECONDS[from.duration]
     if most and at - start > most + (slack or LATE) then return nil end
     return math.min(at - start, most or at - start)

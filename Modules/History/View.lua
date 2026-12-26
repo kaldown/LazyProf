@@ -467,7 +467,7 @@ local function Alike(item)
         return false
     end
     return function(e, field)
-        if field == "money" and (e.apart or e.either and moves[tostring(e.char) .. "|" .. e.how]) then return false end
+        if field == "money" and (e.apart or e.either and (e.at or e.auction) and moves[tostring(e.char) .. "|" .. e.how]) then return false end
         if field == "money" and e.either and e.listing and Another(e) then return false end
         local set = e.either and differs[tostring(e.char) .. "|" .. e.how]
         return not (set and set[field])
@@ -533,7 +533,9 @@ local function Outcome(listing, now, untied, slack)
     if listing.maybe then
         return text .. ", result not known", GREY, "A mail that stands with another auction here can be its own."
     end
-    if untied[tostring(listing.char)] then
+    -- (One with a number of its own is none of those the game named by another.)
+    local other = untied[tostring(listing.char)]
+    if other == "any" or other and (listing.either or not listing.auction) then
         return text .. ", result not known", GREY, "It may be one of the auctions here whose listing is not known."
     end
     return text .. ", result not read yet", GREY, "No mail of it is recorded. Open the mailbox on the character that listed it."
@@ -576,7 +578,10 @@ local function Listings(item, now, slack)
     local entries, untied, same = {}, {}, Alike(item)
     for _, e in ipairs(item.ends) do
         -- (One only a list told of can be of a row here as well.)
-        if not e.covered and not (e.listing and e.listing.record) then untied[tostring(e.char)] = true end
+        if not e.covered and not (e.listing and e.listing.record) then
+            local char = tostring(e.char)
+            untied[char] = untied[char] == "any" and "any" or (e.listing or e.auction) and "numbered" or "any"
+        end
     end
 
     ---- the auctions put up, equal ones of a post together

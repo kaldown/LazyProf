@@ -726,12 +726,13 @@ T.section("over the step limit", function()
     for i = 1, 4 do
         records[#records + 1] = List(T0, { price = 100 * i, bid = 100, auction = i, auctions = { i } })
         records[#records + 1] = Notice(4, T0 + 100 + i, i)
-        records[#records + 1] = Sold(T0 + 1000 + i, 100 * (5 - i))
+        records[#records + 1] = Sold(T0 + 1000 + i, 100 * i)
     end
     item = L.Build(records, { house = HOUSE, now = T0 + 100000 }).items[LEGGINGS]
     T.check("sales inside the limit: every mail has its end", #item.ends == 4 and Count(item.ends, "taken", nil) == 0)
     item = L.Build(records, { house = HOUSE, now = T0 + 100000, steps = 0 }).items[LEGGINGS]
-    T.eq("sales over it: nothing reads as proven", Count(item.ends, "either", true), #item.ends)
+    T.check("over it as well; only the dearest, which fits no other, is proven", #item.ends == 4
+        and Count(item.ends, "either", true) == 3 and not ByNumber(item.ends, 4).either)
 end)
 
 -- A returned mail names no auction: one on an end the game gave a number can as well be that of an
@@ -1048,6 +1049,71 @@ T.section("a stack, and mails that can or cannot be another's", function()
     T.check("two came back", World(records).open == nil and #World(records).ends == 2, #World(records).ends)
     records[6] = Rec("unlisted", T0 + 120, { why = "answer", units = 60, item = LEGGINGS })
     T.eq("one or two, beside a lost post", World(records).open, true)
+end)
+
+T.section("words, mails and lists beside another auction", function()
+    local function One(time, id, fields)
+        local record = List(time, { several = true, posted = 1, price = 100, duration = 1, auction = id, auctions = { id } })
+        for key, value in pairs(fields or {}) do record[key] = value end
+        return record
+    end
+    local function Pile(time, id, units) return One(time, id, { several = false, posted = units, units = units, duration = 3 }) end
+    local function Part(time, units) return Sold(time, 100 * units, { units = units, deposit = units }) end
+    local function World(records, now) return Facts(records, now or T0 + 5 * HOUR, { "mailLife", "moneyDelay" }) end
+
+    -- Stacks of 60 and 20 with a mail each: the 60 are the first one's, so the 20 are the other's.
+    local item = World({ Pile(T0, 5, 60), Pile(T0 + 60, 6, 20), Notice(4, T0 + HOUR, 5), Notice(4, T0 + HOUR + 60, 6),
+        Part(T0 + 3 * HOUR, 60), Part(T0 + 3 * HOUR + 1, 20) })
+    T.check("two stacks, a mail that fills each", Count(item.listings, "state", "ended") == 2 and Count(item.ends, "unsized", nil) == 2
+        and Count(item.ends, "apart", nil) == 2 and not ByNumber(item.ends, 5).either)
+
+    -- Two stacks of 60 sold, one known from a list alone, and one mail: a part of the first can be all that sold.
+    item = World({ Pile(T0, 5, 60), Pile(T0 + 60, 6, 60), Notice(4, T0 + HOUR, 5), Owned(T0 + 2 * HOUR, { sold = { [6] = false } }), Part(T0 + 3 * HOUR, 60) })
+    T.check("one mail for two that sold", ByNumber(item.ends, 5).unsized and ByNumber(item.listings, 5)["end"] == nil)
+
+    -- A word with the number of an auction that is not recorded is none of a listing with a number.
+    item = World({ One(T0, 5), One(T0 + 60, 6), Ended("expire", T0 + 2 * HOUR, { auction = 77, item = LEGGINGS }),
+        Ended("expire", T0 + 2 * HOUR, { auction = 6 }), Mail("expired", T0 + 3 * HOUR), Mail("expired", T0 + 3 * HOUR + 1) })
+    T.eq("a number of its own takes no other's place", item.apart, true)
+
+    -- Two sales, words without a number, and a list that shows one of them sold: which word is whose is open.
+    local records = { One(T0 - 3 * HOUR, 2, { duration = 2 }), One(T0, 1, { duration = 2 }), Notice(4, T0 + HOUR), Notice(4, T0 + 3 * HOUR),
+        Owned(T0 + 5 * HOUR, { sold = { [2] = false } }), Sold(T0 + 6 * HOUR, 100), Sold(T0 + 6 * HOUR + 1, 100) }
+    item = World(records, T0 + 9 * HOUR)
+    local e = ByNumber(item.listings, 1)["end"]
+    T.check("how long it took is not told", e and e.how == "sold" and L.Took(e) == nil)
+    -- (The one the list shows was put up after that word: it cannot be its word.)
+    records[1].time, records[3].time = T0 + 2 * HOUR, T0 + HOUR
+    records[4].time = T0 + 4 * HOUR
+    e = ByNumber(World(records, T0 + 9 * HOUR).listings, 1)["end"]
+    T.check("told when only one word can be its own", e and L.Took(e) == HOUR, e and tostring(L.Took(e)))
+
+    -- An auction that sold can be in the list as long as its mail lives: one of an older row it is not.
+    local function Old(time, bid) return One(time, nil, { units = 2, posted = 2, bid = bid }) end
+    records = { Old(T0), Old(T0 + 40 * 24 * HOUR), Owned(T0 + 40 * 24 * HOUR + HOUR, { other = { Row(12, { buyout = 100, status = "sold" }) } }) }
+    item = World(records, T0 + 41 * 24 * HOUR)
+    T.eq("the row of forty days ago", ByNumber(item.listings, 12).either, nil)
+    records[1].time = T0 + 20 * 24 * HOUR
+    T.eq("one that ran out twenty days ago", ByNumber(World(records, T0 + 41 * 24 * HOUR).listings, 12).either, true)
+
+    -- The lowest bid of all rows it can be of counts for its money.
+    item = World({ Old(T0 - 3 * HOUR, 50), Old(T0, 90), Owned(T0 + HOUR, { other = { Row(12, { buyout = 100, bid = 50, status = "sold" }) } }),
+        Sold(T0 + 2 * HOUR, 50) })
+    T.eq("one sale", Count(item.ends, "how", "sold"), 1)
+
+    -- A post without a listing whose number a list shows is not lost.
+    records = { Pile(T0, 5, 20), Pile(T0 + 60, 6, 40), Rec("unlisted", T0 + 120, { why = "which", auction = 77 }),
+        Mail("expired", T0 + 30 * HOUR, { units = 20 }), Mail("expired", T0 + 30 * HOUR, { units = 20 }), Mail("expired", T0 + 30 * HOUR, { units = 20 }),
+        Notice(4, T0 + HOUR, 77), Part(T0 + 20 * HOUR, 60) }
+    T.eq("lost", World(records, T0 + 40 * HOUR).open, true)
+    records[9] = Owned(T0 + 200, { up = { [5] = 23 * HOUR, [6] = 23 * HOUR, [77] = 23 * HOUR }, other = { Row(77, { units = 60, buyout = 100, left = 23 * HOUR }) } })
+    T.eq("shown by a list", World(records, T0 + 40 * HOUR).open, nil)
+
+    -- The first list that shows one sold counts, in whatever order the lists stand.
+    records = { One(T0, 5, { duration = 2 }), Notice(4, T0 + 3 * HOUR), Owned(T0 + 4 * HOUR, { sold = { [5] = false } }), Owned(T0 + 2 * HOUR, { sold = { [5] = false } }) }
+    local ends = #World(records, T0 + 9 * HOUR).ends
+    records[3], records[4] = records[4], records[3]
+    T.check("lists in another order", ends == 2 and #World(records, T0 + 9 * HOUR).ends == 2, ends)
 end)
 
 T.section("a single item, and mails that can or cannot be another's", function()

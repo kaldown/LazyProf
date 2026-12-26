@@ -467,10 +467,26 @@ T.section("a mail that can be of an auction without a result", function()
     panel = Panel(records, 1, nil, nil, T0 + 22 * HOUR)
     T.check("the other one is up later", Lines(panel.rows[1].tooltip):find("Earned 1g 80s", 1, true) ~= nil, Lines(panel.rows[1].tooltip))
 
-    -- Beside one that sold and that only a list told of: it can be the one here whose end was not read.
-    panel = Panel({ Craft(1, T0, 4, 20000), List(1, T0, 5, 40000, { duration = 1 }),
+    -- A word and its mail that can be a silent one's, and a sale only its mail tells of: that one's
+    -- money is its own.
+    panel = Panel({ Craft(1, T0, 4, 20000), List(1, T0, 5, 40000), List(1, T0 + 60, 6, 40000), List(1, T0 + 120, 7, 40000),
+        Notice(1, T0 + HOUR, 4, 5), Sold(1, T0 + 3 * HOUR, 40000, 20000), Sold(1, T0 + 3 * HOUR + 1, 40000, 20000) }, 1)
+    local alone
+    for _, row in ipairs(panel.rows) do
+        if row.tooltip and Lines(row.tooltip):find("The day its mail was taken.", 1, true) then alone = Lines(row.tooltip) end
+    end
+    T.check("a sale only its mail tells of", alone and alone:find("Earned 1g 80s", 1, true) ~= nil, alone)
+
+    -- Beside one that sold and that only a list told of: that is not one with another number, but can
+    -- be one whose number is not known.
+    local beside = { Craft(1, T0, 4, 20000), List(1, T0, 5, 40000, { duration = 1 }),
         Rec("owned", nil, T0 + 5 * HOUR, { asked = T0 + 5 * HOUR, up = {}, sold = {},
-            other = { { auction = 8, item = 1, units = 1, buyout = 50000, status = "sold" } } }) }, 1)
+            other = { { auction = 8, item = 1, units = 1, buyout = 50000, status = "sold" } } }) }
+    panel = Panel(beside, 1)
+    T.check("one with a number: nothing was read of it", table.concat(Texts(panel.rows), "; "):find("ended 25 Nov 12:00, result not read yet", 1, true) ~= nil,
+        table.concat(Texts(panel.rows), "; "))
+    beside[2].auction, beside[2].auctions = nil, nil
+    panel = Panel(beside, 1)
     T.check("not that nothing was read of it", table.concat(Texts(panel.rows), "; "):find("ended 25 Nov 12:00, result not known", 1, true) ~= nil,
         table.concat(Texts(panel.rows), "; "))
 
