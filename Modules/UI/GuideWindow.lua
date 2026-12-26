@@ -41,16 +41,18 @@
 --               that tab) and the titles over the list's columns; the chosen
 --               recipe (profitPanel) stands under the list
 --               (Modules/UI/ProfitTab.lua)
---   historyHead History tab: its words in the status line's place, three
---               boxes and the titles over the list's columns; the chosen item
---               (historyPanel) under the list (Modules/UI/HistoryTab.lua)
+--   historyHead History tab: two framed blocks, one from the status line's
+--               place with the sums of all sales, one round the list with its
+--               heading, search box and titles; the chosen item's block
+--               (historyPanel) under them (Modules/UI/HistoryTab.lua)
 --   orderSwitch Shopping tab below the cap, while the profit order has
 --               recipes: "Leveling" / "Profit order", first of all blocks
 --   orderHead   Shopping tab showing the profit order: its three sums
 --               (Modules/UI/OrderTab.lua)
 --   listTitle   the title over the list (Views.ListTitle) with a rule under
 --               it; hidden while there is none
--- The list itself sits in a dark box (listBox) a little larger than it.
+-- The list itself sits in a dark box (listBox) a little larger than it; not on
+-- the History tab, whose own block stands round it.
 --
 -- The path is never planned again while the slider's handle is moved: moving
 -- only rewrites the number in the box, letting go commits once.

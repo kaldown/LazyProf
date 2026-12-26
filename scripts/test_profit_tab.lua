@@ -2669,4 +2669,36 @@ T.section("the room for Show hidden", function()
     T.eq("none hidden: the words as before", At(500) .. " " .. tostring(head.hidden.shown), "Sell to, Min profit, -, Show hidden false")
 end)
 
+T.section("a visit to the History tab leaves the list and the panel where they were", function()
+    local env = load()
+    local addon, window = env.addon, env.window
+    local house, char, day = "eu-pvp Horde", addon.CharStore:Guid(), NOW - 86400
+    addon.Client.AuctionHouseKey = function() return house end
+    _G.LazyProfHistory = { version = 1, costs = {}, paid = {}, records = {
+        { kind = "craft", item = 8212, time = day, house = house, char = char, id = 1, units = 1, crafts = 1,
+            name = "Wild Leather Leggings",
+            spent = { copper = 5000, about = false, parts = { { item = 4304, n = 16, copper = 5000 } } } },
+        { kind = "list", item = 8212, time = day + 60, house = house, char = char, units = 1, price = 20000, duration = 3,
+            deposit = 720, auction = 11, auctions = { 11 }, several = false, posted = 1 },
+    } }
+    addon.History:Open()
+    choose(env, "Wild Leather Vest")
+    local function look()
+        local list, panel = window.list, window.profitPanel
+        local place, under = list.frame.points[1], panel.points[1]
+        return string.format("box %s, content %s, room %s, list at %s high %s, panel %s at %s %s high %s, %s",
+            tostring(window.listBox.shown), list.content:GetHeight(), tostring(list.bottomRoom), tostring(place[5]),
+            list.frame:GetHeight(), tostring(panel.shown), tostring(under[4]), tostring(under[5]), panel:GetHeight(), selected(window))
+    end
+    T.check("a list of recipes, one chosen, its panel", #window.list.rows > 1 and window.profitPanel and window.profitPanel.shown
+        and window.listBox.shown and selected(window) == "Wild Leather Vest", selected(window))
+    local before = look()
+    window:SelectTab("history")
+    T.check("on History: an item with its block, no dark box", window.historyPanel and window.historyPanel.shown
+        and window.historyPanel.data ~= nil and not window.listBox.shown and not window.profitPanel.shown)
+    window:SelectTab("profit")
+    T.eq("back on Profit", look(), before)
+    T.check("nothing of History", not window.historyHead.shown and not window.historyPanel.shown)
+end)
+
 T.finish()

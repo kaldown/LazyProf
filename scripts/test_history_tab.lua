@@ -5,7 +5,8 @@
 -- the ledger is worked out, the slices of a long history, /lp history and the line of the
 -- profession list. The real window, store, ledger, view and Core/Init.lua on the fake UI.
 --
--- Run from the addon root:  lua5.1 scripts/test_history_tab.lua   (prints the ledger's times)
+-- Run from the addon root:  lua5.1 scripts/test_history_tab.lua   (prints the ledger's times;
+-- with HISTORY_HEIGHTS=1 also where the blocks stand in each size)
 
 package.path = "./?.lua;" .. package.path
 local W = require("scripts.lib.window")
@@ -680,8 +681,11 @@ local function sound(what, window)
     T.eq(what .. ": 6 under the table", panel:GetHeight() - boxEnd, 6)
     T.check(what .. ": the rows inside the table's frame",
         select(2, span(panel.list.frame)) == panel.tableBox:GetHeight() - 3, select(2, span(panel.list.frame)))
-    T.check(what .. ": four whole rows of the table", wholeRows(panel.list) >= math.min(4, #panel.list.rows)
-        and panel.list.frame:GetHeight() >= 4 * 22, wholeRows(panel.list))
+    -- (Room for four rows of one line; how many show whole depends on their second lines.)
+    T.check(what .. ": the table has the room of four rows", panel.list.frame:GetHeight() >= 4 * 22, panel.list.frame:GetHeight())
+    if panel.data.view == "listings" then
+        T.check(what .. ": four whole rows of the listings", wholeRows(panel.list) >= math.min(4, #panel.list.rows), wholeRows(panel.list))
+    end
     T.check(what .. ": the information at least 54", panel.facts.frame:GetHeight() >= 54)
 end
 -- What is drawn wider than its room, in the information and the lists.
@@ -772,7 +776,8 @@ T.section("three blocks at 600 x 811", function()
     sound("20 items", window)
     T.eq("20 items: the item keeps 384", place(window.historyPanel), "403-787")
     T.check("20 items: eight whole rows, the rest scrolls", wholeRows(window.list) == 8 and range(window.list) > 0, wholeRows(window.list))
-    -- (A wrapped line is 12 high here and about 10 in the game: a fifth row fits there.)
+    -- (Four, not five: "since 23 Dec (about 14 a week)" under Sold takes a second line, so the
+    -- information is 12 higher than with notes of one line, and the table 12 lower.)
     T.check("20 items: the information whole, four rows of the table", range(window.historyPanel.facts) == 0
         and wholeRows(window.historyPanel.list) >= 4, wholeRows(window.historyPanel.list))
 end)
@@ -795,6 +800,12 @@ T.section("prices of a thousand gold, all about, at the smallest size", function
         measured(width .. ", thousands of gold", window)
         sound(width .. " dear", window)
         T.eq(width .. ": nothing cut", cut(window), "")
+        for _, key in ipairs({ "crafts", "materials", "listings" }) do
+            env.ui.fire(window.historyPanel.switch.buttons[key], "OnClick")
+            T.check(width .. " " .. key .. ": its rows are drawn", window.historyPanel.data.view == key and #window.historyPanel.list.rows > 0)
+            sound(width .. " dear, " .. key, window)
+            T.eq(width .. " " .. key .. ": nothing cut", cut(window), "")
+        end
         local rows = window.historyPanel.facts.rows
         local fact = window.historyPanel.data.facts[1]
         T.check(width .. ": about, thousands", fact.text:find("^about %d%d%d%dg %d+s %d+c$") ~= nil, fact.text)
@@ -926,11 +937,11 @@ T.section("leaving the tab gives the window's list back as it was", function()
     env.open = true
     local window = env.window
     window:Update(W.path())
-    -- (How a tab's list, its box and the parts under it stand.)
+    -- (How a tab's list and its box stand. The Profit tab has no recipes here: with a list and
+    -- a chosen recipe the same visit is in scripts/test_profit_tab.lua.)
     local function look()
-        local panel = window.profitPanel
         return table.concat({ tostring(window.listBox.shown), window.list.content:GetHeight(), tostring(window.list.bottomRoom),
-            tostring(window.list.frame.points[1][5]), panel and panel.shown and panel.points[1] and tostring(panel.points[1][5]) or "-" }, " ")
+            tostring(window.list.frame.points[1][5]), window.list.frame.points[2][1], tostring(window.list.frame.points[2][5]) }, " ")
     end
     for _, index in ipairs({ 1, 2, 3 }) do
         env.ui.fire(window.tabs.buttons[index], "OnClick")
@@ -1012,7 +1023,9 @@ T.section("the foot, a search, and the tab without figures", function()
     env.window:Render()
     alone("no auction house", env)
 end)
-for _, line in ipairs(MEASURED) do io.write(line, "\n") end
+if os.getenv("HISTORY_HEIGHTS") then
+    for _, line in ipairs(MEASURED) do io.write(line, "\n") end
+end
 
 -- Times: 10,000 records, 1,500 listings in 40 items ------------------------------------
 T.section("times", function()
