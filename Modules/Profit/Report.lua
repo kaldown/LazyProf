@@ -334,18 +334,10 @@ local function TotalsLines(row, head, out)
         out[#out + 1] = "  cannot be bought: " .. Names(head, totals.short)
     end
 
-    local why = {}
     local bound = row.boundCrafts
     if bound and totals.crafts > bound.crafts then
-        why[#why + 1] = "what you hold lasts for " .. Crafts(bound.crafts)
-    end
-    local batch = row.tags.batch
-    if batch and totals.crafts % batch ~= 0 then
-        why[#why + 1] = "a made reagent comes in whole crafts, so the cost of a craft holds for multiples of " .. batch
-    end
-    if #why > 0 then
-        out[#out + 1] = "  the figures of a craft do not hold for " .. Crafts(totals.crafts) .. ": " ..
-            table.concat(why, "; ")
+        out[#out + 1] = "  the figures of a craft do not hold for " .. Crafts(totals.crafts) ..
+            ": what you hold lasts for " .. Crafts(bound.crafts)
     end
 end
 
@@ -353,7 +345,7 @@ local function TagsLine(row, head)
     local tags, list = row.tags, {}
     if tags.cooldown then list[#list + 1] = "cooldown" end
     if tags.range then list[#list + 1] = "makes " .. tags.range[1] .. "-" .. tags.range[2] end
-    if tags.batch then list[#list + 1] = "figures hold for crafts in multiples of " .. tags.batch end
+    if tags.batch then list[#list + 1] = "nothing made is left over for crafts in multiples of " .. tags.batch end
     if tags.needs and #tags.needs > 0 then list[#list + 1] = "needs: " .. table.concat(tags.needs, ", ") end
     if #list == 0 then return nil end
     return "  tags: " .. table.concat(list, ", ")

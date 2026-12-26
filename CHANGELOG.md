@@ -18,6 +18,14 @@ All notable changes to LazyProf will be documented in this file.
 - `/lp diag sales` has new lines: how auctions ended, the list of your own auctions, listings that were not recorded, the most days a mail had left, and the last 80 notes of the session instead of 40.
 - Going back to an older version after this one is not supported for the history.
 
+## [0.20.1] - 2026-12-26
+
+### Fixed
+
+- The profit on the Profit tab no longer jumps up and down when you raise the number of crafts. Some reagents are made two at a time, such as Cured Rugged Hide, and an uneven number of crafts was charged for the spare one, even when you owned enough and made none. Each craft now pays for what it uses, so 5 crafts leave 5 times what the list says of one. The shopping order counts the same way: its cost and profit, the cost of each item and the red loss line.
+- "Left over" is only said when making the reagents really leaves you with spare units. What you buy for them is in "to buy", not in the cost of the crafts.
+- A recipe far under your Min profit, found with the search, could show a higher cost below than in the list.
+
 ## [0.20.0] - 2026-12-25
 
 **Your crafts count, and are remembered (WoW Forever).** After the update quit the game and start it again: `/reload` does not load new files.

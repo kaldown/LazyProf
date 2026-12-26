@@ -922,7 +922,7 @@ T.section("the material a loss names", function()
     T.check("a price that is a vendor's now", data.picks[1].loss.text:find("Thick Leather costs 6s 50c, your max price is 5s 4c.", 1, true))
 end)
 
-T.section("a loss is one of whole batches", function()
+T.section("a loss with a maker of two", function()
     local world = { recipes = { World.recipe(1, 90, 1, { { 50, 1 } }), World.recipe(2, 50, 2, { { 51, 1 } }) }, judge = { 1 },
         stock = {}, prices = { [51] = World.market(1000) }, facts = { [90] = { sell = 5000, bind = 0 } } }
     local _, rows = World.state(world)
@@ -931,10 +931,22 @@ T.section("a loss is one of whole batches", function()
         local data = Drawn(OrderOf(rows, {}, { 1, n }), world)
         return data.sum.profit .. " " .. Losses(data)
     end
-    T.eq("half a batch left over", At(8000, 1), "-3000 -")
-    T.eq("a batch that breaks even", At(10000, 1), "-5000 -")
-    T.check("a batch that loses", At(10002, 1):find("^%-5002 Loses 50s 2c at today's prices%. Item 51 costs 1g 2c, ") ~= nil, At(10002, 1))
-    T.check("... of three crafts, two batches", At(10002, 3):find("^%-5004 Loses 50s 4c ") ~= nil, At(10002, 3))
+    T.eq("half a batch pays for half of it", At(8000, 1), "1000 -")
+    T.eq("a craft that breaks even", At(10000, 1), "0 -")
+    T.check("a craft that loses", At(10002, 1):find("^%-1 Loses 1c at today's prices%. Item 51 costs 1g 2c, ") ~= nil, At(10002, 1))
+    T.check("... three times", At(10002, 3):find("^%-3 Loses 3c ") ~= nil, At(10002, 3))
+end)
+
+T.section("the material a loss names, with a maker of ten", function()
+    -- One craft uses a tenth of the 10 x 51 a maker's craft takes, and 2 x 52.
+    local world = { recipes = { World.recipe(1, 90, 1, { { 50, 1 }, { 52, 2 } }), World.recipe(2, 50, 10, { { 51, 10 } }) },
+        judge = { 1 }, stock = {}, minLeave = 0, facts = { [90] = { sell = 3000, bind = 0 } },
+        prices = { [51] = World.market(1000), [52] = World.market(1000) } }
+    local _, rows = World.state(world)
+    world.prices = { [51] = World.market(1100), [52] = World.market(1200) }
+    local data = Drawn(OrderOf(rows, {}, { 1, 1 }), world)
+    T.eq("by what the craft uses: 1 x 1s over against 2 x 2s", data.picks[1].loss.text,
+        "Loses 5s at today's prices. Item 52 costs 12s, your max price is 10s.")
 end)
 
 T.section("a loss at auction", function()
@@ -1489,7 +1501,7 @@ T.section("random orders", function()
         seed = seed * 16807 % 2147483647
         return from + seed % (to - from + 1)
     end
-    local bad, seen = { unsaid = 0, needless = 0, moved = 0, sum = 0, merchant = 0, mode = 0, crafts = 0, loss = 0, reason = 0, note = 0 }, { orders = 0, sums = 0, short = 0, vendor = 0, dear = 0, losses = 0, spared = 0, named = 0 }
+    local bad, seen = { unsaid = 0, needless = 0, moved = 0, sum = 0, merchant = 0, mode = 0, crafts = 0, loss = 0, number = 0, reason = 0, note = 0 }, { orders = 0, sums = 0, short = 0, vendor = 0, dear = 0, losses = 0, named = 0 }
     for _ = 1, 1500 do
         local recipes, id = {}, 0
         local function Add(output, from, yield)
@@ -1539,7 +1551,7 @@ T.section("random orders", function()
         local other = Drawn(order, second)
         if BoxText(other.cost) .. PickText(other.picks) .. Lines(other.total.rows)
             ~= BoxText(data.cost) .. PickText(data.picks) .. Lines(data.total.rows) then bad.mode = bad.mode + 1 end
-        -- Warned exactly when whole batches of it alone lose; the material named is above its max.
+        -- Warned exactly when it loses alone, whatever the number; the material named is above its max.
         local lost, count = 0, 0
         for i, pick in ipairs(order.picks) do
             local row, judged = data.picks[i], World.state(second).result
@@ -1551,14 +1563,16 @@ T.section("random orders", function()
                 return P.Sum({ { plan = pick.plan, n = n, sale = S and { S = S, vendorS = 0 } } }, pick.ways, nil, ctx.priceOf).profit
             end
             local all, batch = Leaves(pick.n), Leaves(P.Batch(pick.plan, pick.ways))
-            local loses = not row.sub and batch and batch < 0 or false
+            local loses = not row.sub and all and all < 0 or false
             if loses ~= (row.loss ~= nil) then bad.loss = bad.loss + 1 end
-            if not row.sub and all and all < 0 and not loses then seen.spared = seen.spared + 1 end
+            if all and (all < 0) ~= (batch < 0) then bad.number = bad.number + 1 end
             if row.loss then
                 count, lost = count + 1, lost - all
                 if row.loss.text:find("Loses " .. LazyProf.ProfitReport.Money(-all) .. " at today's prices", 1, true) ~= 1 then bad.loss = bad.loss + 1 end
                 local item, most = row.loss.text:match("Item (%d+) costs .-, your max price is (.*)%.$")
-                local own, walk = P.Maxes({ pick }, pick.ways), P.Walk({ pick }, pick.ways, nil)
+                -- (weighed by what the crafts use, so over a whole batch)
+                local own = P.Maxes({ pick }, pick.ways)
+                local walk = P.Walk({ { plan = pick.plan, n = P.Batch(pick.plan, pick.ways) } }, pick.ways, nil)
                 local worst = 0
                 for itemId, entry in pairs(own) do
                     if entry.max then worst = math.max(worst, (ctx.priceOf(itemId) - entry.max) * walk.items[itemId].buy) end
@@ -1611,10 +1625,10 @@ T.section("random orders", function()
     T.eq("random: the crafts of each recipe are all crafts", bad.crafts, 0)
     T.eq("random: the same whatever the Profit tab sells to", bad.mode, 0)
     T.eq("random: warned exactly when it loses", bad.loss, 0)
+    T.eq("random: ... and so does any other number of crafts", bad.number, 0)
     T.eq("random: the material named is the worst above its max", bad.reason, 0)
     T.eq("random: the note adds the losses up", bad.note, 0)
-    T.check("random: enough losses", seen.losses > 300 and seen.spared > 0 and seen.named > 100,
-        seen.losses .. " " .. seen.spared .. " " .. seen.named)
+    T.check("random: enough losses", seen.losses > 300 and seen.named > 100, seen.losses .. " " .. seen.named)
     T.check("random: enough was tried", seen.sums > 300 and seen.short > 100 and seen.vendor > 500 and seen.dear > 50,
         seen.orders .. " " .. seen.sums .. " " .. seen.short .. " " .. seen.vendor .. " " .. seen.dear)
 end)

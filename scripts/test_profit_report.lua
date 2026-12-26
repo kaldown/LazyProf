@@ -275,8 +275,8 @@ T.section("totals", function()
     T.check("totals: cannot be bought", Has(lines, "  cannot be bought: Soulbound Gem"))
     T.check("totals: left over", Has(lines, "  left over: 3 x Cured Thick Hide"))
     T.check("totals: figures do not hold",
-        Has(lines, "  the figures of a craft do not hold for 5 crafts: what you hold lasts for 4 crafts; a made reagent comes in whole crafts, so the cost of a craft holds for multiples of 2"))
-    T.check("tags: batch", Has(lines, "  tags: figures hold for crafts in multiples of 2"))
+        Has(lines, "  the figures of a craft do not hold for 5 crafts: what you hold lasts for 4 crafts"))
+    T.check("tags: batch", Has(lines, "  tags: nothing made is left over for crafts in multiples of 2"))
 
     local ok = LeggingsRow({ totals = { crafts = 3, spendNow = 100, items = {}, makes = {}, short = {} } })
     local l2 = R.Lines(Result({ earns = { ok } }), Head())
