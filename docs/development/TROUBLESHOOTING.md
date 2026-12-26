@@ -503,8 +503,12 @@ list is chosen instead; one in your order stays, with the max prices it was adde
 
 - The number of crafts: type it, or use `-` and `+`. When the recipe makes a reagent in batches,
   the buttons step by whole batches.
-- Three boxes: what the crafts sell for, minus the reagents, equals the profit. Under the reagents:
-  `to buy`, what the units you lack cost at the prices of now. Under the profit:
+- Three boxes: what the crafts sell for, minus the reagents, equals the profit. The reagents are the
+  units the crafts use, at the prices of now, also those you own. Of a reagent that is made several
+  at a time each craft pays for the units it uses, so 5 crafts leave 5 times what the list says of
+  one. Under the reagents: `to buy`, what the units you lack cost at the prices of now. It is for
+  whole crafts of what you make: when units will be left over, a note says so (`1 Cured Rugged Hide
+  left over`), and they are in `to buy`, not in the reagents or the profit. Under the profit:
   `at max prices`, what is left when every unit is bought at its max price; at auction instead
   `unsold`, what is left when the crafts go to a vendor. A box reads `-` when a
   price is missing: a sum is never shown smaller than it is.

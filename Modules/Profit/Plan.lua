@@ -70,8 +70,9 @@
 -- Ways offered. Buying: from a vendor when the price is within the limit, at the auction
 -- house when there is a max. Making: when the vendor-priced materials alone are within the
 -- limit, everything to buy at the auction house has a max, and the stock has what cannot
--- be bought for one whole batch of the recipe with this reagent made.
--- What that gives: in whole batches (P.Batch), with any mix of the ways offered and every
+-- be bought for one whole batch of the recipe with this reagent made. Neither when the
+-- cheaper way misses the first two.
+-- What that gives: with any number of crafts (P.Sum), any mix of the ways offered and every
 -- unit bought at its max or under it, a craft leaves the wanted profit; the same for each
 -- recipe of a list at the list's max prices (P.Maxes).
 --
@@ -95,12 +96,15 @@
 --                a recipe shown beside an order is to be bought at the order's max
 --                prices. Default: `picks`. It changes no other field.
 --   sale, unsold what the crafts sell for, and what a vendor gives for them.
---   cost         every unit at its price of now, owned ones too.
---   stillToBuy   what the stock does not cover.
+--   cost         every unit used at its price of now, owned ones too. Of what a maker gives
+--                several of, a craft pays for the units it uses and no more: n crafts cost n
+--                times what the list says of one, rounded up once.
+--   stillToBuy   what the stock does not cover, for whole crafts of every maker.
 --   atMax        what is left with every auction-priced unit at its max; nil when one has none.
 --   missing      items without a price; then, and when a pick has no sale, every money
 --                field is nil.
---   leftover     { [itemId] = units } made and not used, counted in `cost`.
+--   leftover     { [itemId] = units } made beside the stock and not used: in `stillToBuy`, not
+--                in `cost`.
 --   items, makes, short, order, uses, lack, crafts   P.Walk over the stock.
 --
 -- P.Same: everything but the `way` of the recipe's own reagents (a scan can turn which one
@@ -235,6 +239,9 @@ local function OwnNode(E, reagent, option, k)
         node.make = Making(E, ways.make, k2)
         offer.make = k2 ~= nil and AllHaveMax(node.make.parts)
     end
+    -- Under the wanted profit a max can round to nothing, and with it the cheaper way. The
+    -- dearer one is not offered in its place: the recipe costs what the list says.
+    if not offer[node.way] then offer.buy, offer.make = false, false end
     return node
 end
 
@@ -412,35 +419,47 @@ end
 ---------------------------------------------------------------------------
 -- Sums
 ---------------------------------------------------------------------------
--- fn(itemId, units) for everything a walk takes from outside: units to buy, and units
--- that cannot be bought and are not owned.
-local function EachFromOutside(walk, fn)
-    for _, itemId in ipairs(walk.order) do
-        local units = walk.items[itemId].buy + (walk.lack[itemId] or 0)
-        if units > 0 then fn(itemId, units) end
+-- The units the crafts use of everything that comes from outside, as if nothing were owned:
+-- { [itemId] = exact fraction } and the items as they come up. Every item a walk over any
+-- stock buys or lacks is among them.
+local function Used(picks, ways)
+    local E = LazyProf.ProfitEngine
+    local used, order, chosen = {}, {}, nil
+    local function Go(node, units)
+        if P.Way(node, chosen) == "make" then
+            local crafts = E.Mul(units, E.Frac(1, node.make.q))
+            for _, part in ipairs(node.make.parts) do Go(part, E.Mul(crafts, E.Frac(part.n, 1))) end
+            return
+        end
+        if not used[node.item] then order[#order + 1] = node.item end
+        used[node.item] = E.Add(used[node.item] or E.Frac(0, 1), units)
     end
+    for _, pick in ipairs(picks) do
+        chosen = P.WaysOf(pick, ways)
+        if pick.n > 0 then
+            for _, node in ipairs(pick.plan.nodes) do Go(node, E.Frac(node.n * pick.n, 1)) end
+        end
+    end
+    return used, order
 end
 
+local function Ceil(f) return math.ceil(f.n / f.d) end
+
 function P.Sum(picks, ways, stock, priceOf, listed)
-    local all, rest = P.Walk(picks, ways, nil), P.Walk(picks, ways, stock)
+    local E = LazyProf.ProfitEngine
+    local rest = P.Walk(picks, ways, stock)
+    local used, order = Used(picks, ways)
     local sum = { missing = {}, leftover = {}, items = rest.items, makes = rest.makes, short = rest.short,
                   order = rest.order, uses = rest.uses, lack = rest.lack, crafts = rest.crafts }
-    for itemId, make in pairs(all.makes) do
+    for itemId, make in pairs(rest.makes) do
         if make.leftover > 0 then sum.leftover[itemId] = make.leftover end
     end
 
-    local prices, kinds, asked = {}, {}, {}
-    local function Ask(itemId)
-        if asked[itemId] then return end
-        asked[itemId] = true
-        local price, kind = priceOf(itemId)
-        prices[itemId], kinds[itemId] = price, kind
-        if not price then sum.missing[#sum.missing + 1] = itemId end
+    local prices, kinds = {}, {}
+    for _, itemId in ipairs(order) do
+        prices[itemId], kinds[itemId] = priceOf(itemId)
+        if not prices[itemId] then sum.missing[#sum.missing + 1] = itemId end
     end
-    -- The walk over the stock can reach a material the other one does not: units left over
-    -- by an earlier craft are not there when the stock covered that craft.
-    EachFromOutside(all, Ask)
-    EachFromOutside(rest, Ask)
     if #sum.missing > 0 then return sum end
 
     local sale, unsold = 0, 0
@@ -451,20 +470,21 @@ function P.Sum(picks, ways, stock, priceOf, listed)
     end
 
     local maxes = P.Maxes(listed or picks, ways)
-    local cost, stillToBuy, atMost = 0, 0, 0
-    EachFromOutside(all, function(itemId, units)
-        cost = cost + units * prices[itemId]
+    local stillToBuy, exact, atMost = 0, E.Frac(0, 1), E.Frac(0, 1)
+    for _, itemId in ipairs(order) do
+        exact = E.Add(exact, E.Mul(used[itemId], E.Frac(prices[itemId], 1)))
         local highest = prices[itemId]
         if kinds[itemId] == "market" then highest = maxes[itemId] and maxes[itemId].max end
-        atMost = atMost and highest and atMost + units * highest
-    end)
+        atMost = atMost and highest and E.Add(atMost, E.Mul(used[itemId], E.Frac(highest, 1)))
+    end
+    local cost = Ceil(exact)
     for itemId, item in pairs(rest.items) do
         if item.buy > 0 then stillToBuy = stillToBuy + item.buy * prices[itemId] end
     end
     sum.sale, sum.unsold, sum.cost = sale, unsold, cost
     sum.profit, sum.unsoldProfit = sale - cost, unsold - cost
     sum.stillToBuy = stillToBuy
-    sum.atMax = atMost and sale - atMost
+    sum.atMax = atMost and sale - Ceil(atMost)
     return sum
 end
 

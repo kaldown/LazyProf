@@ -351,13 +351,46 @@ T.section("a maker of two", function()
         Recipe(2, 50, 2, { { 51, 2 } }) }, facts = Sells(400), minLeave = 0,
         prices = { [51] = market(100), [52] = market(50) } })
     T.eq("yield: a whole batch is two crafts", P.Batch(plan, {}), 2)
-    for _, c in ipairs({ { 1, "50=1/2/1", 1 }, { 2, "50=1/2/0" }, { 3, "50=2/4/1", 1 } }) do
-        local sum = P.Sum({ { plan = plan, n = c[1], sale = { S = row.S, vendorS = row.vendorS } } }, {}, {}, priceOf)
-        T.eq("yield: " .. c[1] .. " crafts, made", MakeText(sum.makes), c[2])
-        T.eq("yield: " .. c[1] .. " crafts, left over", sum.leftover[50], c[3])
+    local function SumOf(n, stock)
+        return P.Sum({ { plan = plan, n = n, sale = { S = row.S, vendorS = row.vendorS } } }, {}, stock, priceOf)
     end
+    -- A 50 costs the 100 of one 51: a craft 150, whether or not another uses the second 50.
+    for _, c in ipairs({ { 1, "50=1/2/1", 1, 250 }, { 2, "50=1/2/0", nil, 300 }, { 3, "50=2/4/1", 1, 550 } }) do
+        local n, sum = c[1], SumOf(c[1], {})
+        T.eq("yield: " .. n .. " crafts, made", MakeText(sum.makes), c[2])
+        T.eq("yield: " .. n .. " crafts, left over", sum.leftover[50], c[3])
+        T.eq("yield: " .. n .. " crafts, each pays for the units it uses", sum.cost, n * 150)
+        T.eq("yield: " .. n .. " crafts, each leaves the same", sum.profit, n * 250)
+        T.eq("yield: " .. n .. " crafts, whole crafts of the maker are bought for", sum.stillToBuy, c[4])
+        T.eq("yield: " .. n .. " crafts, at max prices each leaves the same", sum.atMax, n * SumOf(1, {}).atMax)
+    end
+    T.eq("yield: nothing left over of what is owned", next(SumOf(3, { [50] = 16 }).leftover), nil)
+    T.eq("yield: owned units change no cost", SumOf(3, { [50] = 16 }).cost, 450)
+    T.eq("yield: left over once the owned ones are used up", SumOf(3, { [50] = 2 }).leftover[50], 1)
     local pick = { plan = plan, n = 1 }
     T.eq("yield: what one recipe leaves over the next uses", MakeText(P.Walk({ pick, pick }, {}, {}).makes), "50=1/2/0")
+end)
+
+T.section("a share that is no whole copper", function()
+    -- A 50 costs a third of 100; the reagent table of three crafts is exact, of one it is rounded up once.
+    local plan, row, priceOf = PlanOf({ recipes = { Recipe(1, 90, 1, { { 50, 1 } }), Recipe(2, 50, 3, { { 51, 1 } }) },
+        facts = Sells(400), minLeave = 0, prices = { [51] = market(100) } })
+    local costs = {}
+    for n = 1, 6 do costs[n] = P.Sum({ { plan = plan, n = n, sale = { S = row.S, vendorS = row.vendorS } } }, {}, {}, priceOf).cost end
+    T.eq("share: rounded up once for all crafts", table.concat(costs, " "), "34 67 100 134 167 200")
+    T.eq("share: one craft costs what the list says", costs[1], row.C)
+end)
+
+T.section("a max price that rounds to nothing", function()
+    -- Under the wanted profit: 100 for a craft that costs 4 x 90 to make, 4 x 95 to buy. The 2-copper
+    -- thread of the maker would have to cost less than one.
+    local plan, row, priceOf = PlanOf({ recipes = { Recipe(1, 90, 1, { { 50, 4 } }), Recipe(2, 50, 1, { { 51, 1 }, { 52, 1 } }) },
+        facts = Sells(100), minLeave = 0, prices = { [50] = market(95), [51] = market(88), [52] = market(2) } })
+    T.check("tiny max: under the wanted profit, and making is cheaper", row.group == "falls" and row.choices[1].how == "make")
+    T.eq("tiny max: the plan gets it the way the list counts", P.Way(plan.nodes[1], {}), "make")
+    T.eq("tiny max: so both cost the same", P.Sum({ { plan = plan, n = 1, sale = { S = row.S, vendorS = row.vendorS } } },
+        {}, {}, priceOf).cost, row.C)
+    T.eq("tiny max: no max prices to promise, so not to be added", plan.can, false)
 end)
 
 T.section("whose the units are", function()
@@ -390,7 +423,8 @@ T.section("one item made in two manners", function()
     local prices = { [51] = 80, [52] = 20 }
     local function PriceOf(itemId) return prices[itemId], "market" end
     local sum = P.Sum(picks, {}, { [50] = 1 }, PriceOf)
-    T.check("one maker, two materials: each sum buys what its own walk needs", sum.cost == 80 and sum.stillToBuy == 60,
+    -- each uses half a craft of the maker: of 1 x 80, and of 3 x 20
+    T.check("one maker, two materials: each pays for its own, whole crafts are bought for", sum.cost == 70 and sum.stillToBuy == 60,
         tostring(sum.cost) .. " " .. tostring(sum.stillToBuy))
     prices[52] = nil
     sum = P.Sum(picks, {}, { [50] = 1 }, PriceOf)
@@ -663,7 +697,7 @@ T.section("random worlds", function()
     local seen = { rows = 0, otherWay = 0, mixes = 0, orders = 0, switches = 0, unkept = 0, made = 0, soulbound = 0,
         figures = 0, unbuyable = 0, makers = 0 }
     local bad = { walk = 0, cost = 0, batch = 0, promise = 0, noMax = 0, leftover = 0, order = 0, total = 0,
-                  moved = 0, short = 0, saved = 0, figure = 0, fits = 0, refused = 0 }
+                  moved = 0, short = 0, saved = 0, figure = 0, fits = 0, refused = 0, anyNumber = 0 }
     local function Bad(what, wrong) if wrong then bad[what] = bad[what] + 1 end end
 
     -- (b) the promise for one recipe, every mix of the ways its plan offers
@@ -726,9 +760,11 @@ T.section("random worlds", function()
                             Bad("walk", not SameWalk(P.Walk({ pick }, {}, stock), E.RowTotals(row, n, stock)))
                         end
                     end
-                    pick.n = row.batch
                     Bad("batch", P.Batch(plan, {}) ~= row.batch)
-                    Bad("cost", P.Sum({ pick }, {}, ctx.stock, priceOf).cost ~= row.F_b + row.M_b)
+                    for _, n in ipairs({ row.batch, 1, 2, 3, 7 }) do
+                        pick.n = n
+                        Bad("cost", P.Sum({ pick }, {}, ctx.stock, priceOf).cost ~= math.ceil(n * (row.F_b + row.M_b) / row.batch))
+                    end
                 else
                     seen.otherWay = seen.otherWay + 1
                 end
@@ -742,6 +778,10 @@ T.section("random worlds", function()
                     Bad("noMax", left == nil)
                     Bad("promise", left ~= nil and left < 0)
                     Bad("leftover", next(P.Sum({ pick }, ways, {}, priceOf).leftover) ~= nil)
+                    for n = 1, 3 do   -- any number of crafts, not only whole batches
+                        pick.n = n
+                        Bad("anyNumber", P.Sum({ pick }, ways, ctx.stock, priceOf).atMax < n * ctx.minLeave)
+                    end
                 end)
                 -- a way that is offered can be taken for a whole batch: what cannot be bought is there
                 for _, node in ipairs(plan.nodes) do
@@ -807,7 +847,8 @@ T.section("random worlds", function()
     T.check("random: enough makers were tried", seen.makers > 5000, seen.makers)
     None("a reagent's max is the engine's", "figure")
     None("needs, owned and bought units are the engine's", "walk")
-    None("a batch costs what the engine says", "cost")
+    None("any number of crafts costs that many times what the engine says", "cost")
+    None("... and leaves the wanted profit at the max prices", "anyNumber")
     None("the batch is the engine's", "batch")
     None("a craft leaves the wanted profit at the max prices, whichever offered ways", "promise")
     None("everything to buy at the auction house has a max", "noMax")

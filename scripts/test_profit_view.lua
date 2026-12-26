@@ -1400,6 +1400,10 @@ T.section("notes", function()
     T.eq("note: units left over", Notes(panel) .. ", step " .. panel.step, "1 Strap left over; cooldown, step 2")
     T.eq("made: units of whole crafts, only making possible", RowText(panel.rows[1]), "Strap: 0 | make 4 | no price(make 5s) | -")
     T.eq("made: the maker's station", TipText(panel.rows[1].tooltip), "needs Tanning Rack")
+    straps.stock = { [50] = 16 }
+    T.eq("note: nothing is left over while the owned ones last", Notes(Note(straps, { n = 3 })), "cooldown")
+    straps.stock = { [50] = 2 }
+    T.eq("note: units left over beside the owned ones", Notes(Note(straps, { n = 3 })), "1 Strap left over; cooldown")
 
     panel = Note({ recipes = { World.recipe(1, 90, 1, { { 51, 1 } }, { odd = "no item", output = nil }) }, judge = { 1 } })
     T.eq("note: read wrong", panel.note .. ", " .. #panel.rows .. ", " .. panel.cost.boxes[1].amount .. ", " .. ButtonText(panel),
@@ -1569,9 +1573,11 @@ T.section("random worlds: the table is the sum", function()
             total = 0, totalSum = 0, listed = 0, steps = 0, tick = 0 },
         { single = 0, tables = 0, several = 0, orders = 0, behind = 0, lower = 0, none = 0, ticks = 0, fetched = 0 }
     -- What is left with every needed unit at the max its row shows (a vendor's price, what an
-    -- unbuyable one is counted at); nil when one shows none.
+    -- unbuyable one is counted at), each craft paying its share of a whole batch; nil when one
+    -- shows none.
     local function LeftAtShown(panel, row, plan, priceOf)
-        local cost, walk = 0, P.Walk({ { plan = plan, n = panel.n } }, panel.ways, nil)
+        local batch = P.Batch(plan, panel.ways)
+        local cost, walk = 0, P.Walk({ { plan = plan, n = batch } }, panel.ways, nil)
         for itemId, item in pairs(walk.items) do
             local units, shown = item.buy + (walk.lack[itemId] or 0), nil
             local price, kind = priceOf(itemId)
@@ -1582,7 +1588,7 @@ T.section("random worlds: the table is the sum", function()
             if units > 0 and not shown then return nil end
             cost = cost + units * (shown or 0)
         end
-        return panel.n * row.S - cost
+        return panel.n * row.S - math.ceil(panel.n * cost / batch)
     end
     -- One recipe chosen, the other in the order (added at other prices).
     local function Behind(state, rows, ctx, chosen, other, ways)
@@ -1758,6 +1764,48 @@ T.section("random worlds: the table is the sum", function()
 end)
 
 local function BoxNote(panel, box) return panel.cost.boxes[box].notes[1] end
+
+-- Green Dragonscale Gauntlets as the game had them on 2026-12-26: one Cured Rugged Hide each,
+-- which is made two at a time. The profit went -2g 95s, 1g 97s, -98s, 3g 94s, 99s.
+T.section("the profit grows with the number of crafts", function()
+    local GLOVES, CURED = 24655, 15407
+    local function World16(hides)
+        return { mode = "auction", minLeave = 6000, judge = { GLOVES }, recipes = {
+                World.recipe(GLOVES, 20296, 1, { { 8170, 20 }, { 15412, 30 }, { CURED, 1 }, { 14341, 2 } }),
+                World.recipe(19047, CURED, 2, { { 8171, 1 }, { 15409, 1 } }) },
+            prices = { [8170] = World.market(1255), [15412] = World.market(500), [CURED] = World.market(43660),
+                [8171] = World.market(504), [15409] = World.market(78298), [14341] = World.fixed(4050) },
+            sales = { [20296] = World.market(102597) }, facts = { [20296] = { sell = 12590, bind = 2 } },
+            stock = { [8170] = 140, [CURED] = hides, [15409] = 1 }, names = { [CURED] = "Cured Rugged Hide" } }
+    end
+    local function Panels(hides)
+        local out = {}
+        for n = 1, 5 do out[n] = PanelOf(World16(hides), GLOVES, { n = n }) end
+        return out
+    end
+    local function Amounts(panels, read)
+        local out = {}
+        for n, panel in ipairs(panels) do out[n] = read(panel) end
+        return table.concat(out, ", ")
+    end
+    local function Profit(panel) return panel.cost.boxes[3].amount end
+    local function ToBuy(panel) return BoxNote(panel, 2).amount end
+    local owned, none = Panels(16), Panels(0)
+    local EVEN = "98s 66c, 1g 97s 32c, 2g 95s 98c, 3g 94s 64c, 4g 93s 30c"
+    T.eq("with 16 hides", Amounts(owned, Profit), EVEN)
+    T.eq("without any", Amounts(none, Profit), EVEN)
+    local _, rows = World.state(World16(16))
+    T.eq("one craft leaves what the list says", Profit(owned[1]), LazyProf.ProfitReport.Money(rows[GLOVES].leaves))
+    T.eq("with 16 hides none is left over", Amounts(owned, function(panel) return tostring(next(panel.sum.leftover)) end),
+        "nil, nil, nil, nil, nil")
+    T.eq("to buy, with 16 hides", Amounts(owned, ToBuy), "2g 31s, 4g 62s, 6g 93s, 9g 24s, 11g 55s")
+    -- 1, 1, 2, 2, 3 crafts of the hide, each a Rugged Hide of 5s 4c and a salt of 7g 82s 98c; one salt is owned
+    T.eq("to buy, without any: whole crafts", Amounts(none, ToBuy), "2g 36s 4c, 4g 67s 4c, 14g 86s 6c, 17g 17s 6c, 27g 36s 8c")
+    local TIP = "What the reagents you do not have yet cost at the prices shown."
+    T.eq("the hover on to buy, nothing left over", BoxNote(none[2], 2).tooltip, TIP)
+    T.eq("... and with a unit that is", BoxNote(none[1], 2).tooltip, TIP .. " The units left over after the last craft are "
+        .. "in it. They are not in the cost above: you keep them.")
+end)
 
 T.section("the small sums: tooltips, colours, a plain profit box", function()
     local panel = PanelOf(HisPrices(10000), LEGGINGS)

@@ -924,6 +924,8 @@ end
 -- The three boxes -------------------------------------------------------------------
 
 local TO_BUY_TIP = "What the reagents you do not have yet cost at the prices shown."
+local TO_BUY_SPARE_TIP = TO_BUY_TIP .. " The units left over after the last craft are in it. "
+    .. "They are not in the cost above: you keep them."
 local AT_MAX_TIP = "The profit if every reagent costs its max price. "
     .. "Pay at most the max prices and you keep at least this."
 local LEARNING_TIP = "What learning the recipes named below costs. It is not part of these sums."
@@ -942,7 +944,8 @@ function V.Boxes(sum, mode, saleCaption, wanted, plain, listing, learning, losin
     if sum and sum.profit and #sum.short == 0 then
         sale.amount, sale.amountColor = Money(sum.sale), auction and BLUE or GREEN
         cost.amount, cost.amountColor = Money(sum.cost), WHITE
-        cost.notes[1] = { label = "to buy", amount = Money(sum.stillToBuy), tooltip = TO_BUY_TIP }
+        cost.notes[1] = { label = "to buy", amount = Money(sum.stillToBuy),
+            tooltip = sum.leftover and next(sum.leftover) and TO_BUY_SPARE_TIP or TO_BUY_TIP }
         if learning and learning.gold then
             cost.notes[2] = { label = "plus learning", amount = Money(learning.gold), tooltip = LEARNING_TIP }
         elseif learning then

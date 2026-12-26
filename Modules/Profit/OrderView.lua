@@ -190,7 +190,8 @@ local function EachText(pick, row, sale, ways, ctx)
 end
 
 -- Of what this recipe buys, the one material that costs him the most above the max price
--- saved with it, in words; nil when none is above. sum: P.Sum of the recipe alone.
+-- saved with it, in words; nil when none is above. sum: P.Sum of whole batches of the recipe
+-- alone, where the units bought are those used.
 local function WorstMaterial(alone, sum, ctx)
     local Money = LazyProf.ProfitReport.Money
     local maxes, most, text = LazyProf.ProfitPlan.Maxes({ alone }), 0, nil
@@ -220,19 +221,19 @@ local function AllOfToday(sum, listing, ctx)
     return true
 end
 
--- A recipe that loses money: judged alone, every unit at its price of now, owned ones too.
--- Only when whole batches of it lose (then every number of crafts does): units left over
--- are no loss of the recipe. -> what to say, copper lost | nil. sale: as SaleOf gives it.
+-- A recipe that loses money: judged alone, every unit used at its price of now, owned ones
+-- too. (When one number of crafts loses, every number does.) -> what to say, copper lost | nil. sale: as SaleOf gives it.
 local function LossOf(pick, sale, ways, ctx)
     local P, V = LazyProf.ProfitPlan, LazyProf.ProfitView
     local function Alone(n) return { plan = pick.plan, n = n, ways = ways, sale = sale } end
-    local function SumOf(n) return P.Sum({ Alone(n) }, nil, nil, ctx.priceOf) end
-    local batch = SumOf(P.Batch(pick.plan, ways)).profit
-    if not batch or batch >= 0 then return nil end
-    local sum = SumOf(pick.n)
-    local when = AllOfToday(sum, sale.listing, ctx) and " at today's prices" or " at the last known prices"
+    local function SumOf(alone) return P.Sum({ alone }, nil, nil, ctx.priceOf) end
+    local sum = SumOf(Alone(pick.n))
+    if not sum.profit or sum.profit >= 0 then return nil end
+    local whole = Alone(P.Batch(pick.plan, ways))
+    local batch = SumOf(whole)
+    local when = AllOfToday(batch, sale.listing, ctx) and " at today's prices" or " at the last known prices"
     local how = pick.mode ~= "auction" and "" or sale.listing and ", even if it sells" or ", sold to a vendor"
-    local why = WorstMaterial(Alone(pick.n), sum, ctx)
+    local why = WorstMaterial(whole, batch, ctx)
     local tooltip = { { text = LOSS_TIP } }
     if sale.listing then   -- it can lose though it is listed above its cost
         tooltip[2] = { text = "The sale counts after the auction house's " .. V.CutPercent() .. "% cut." }
