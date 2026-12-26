@@ -156,15 +156,15 @@
 --     false when it does not say. other: those among them no `list` record of this character
 --     names, with what the list says; also any with another status (as it came), which are in
 --     neither up nor sold, even when a record names them.
---     asked: when the game was asked for it. Asked again before an answer: the first time, as
---     the list may be the answer to that; when that was over 60 seconds ago it is absent, also
---     with a newer question, as it is not known which of them was answered.
+--     asked: when the game was asked for it. Of questions without an answer the first one counts,
+--     as the list may be the answer to that, and only for 60 seconds: a question after them is a
+--     first one again. Absent when none counts.
 --     unread: rows that could not be read, absent for none; an auction that is not in the list
 --     may be one of them.
 --     Written when ids, status or unread differ from the last one of this character, or when
 --     this one has `asked` and that one has none, or a `list` record of this character was added
---     or got another auction since that one was asked for: then the same list shows that the new
---     auction is gone.
+--     or got another auction and this one was asked for over a minute (and a second a unit)
+--     after that post, as no list before: then the same list shows that the new auction is gone.
 --     (Not known after a reload: that a listing from before the last list got another auction.)
 --   (and time, char, house: History:Add; time is when it was taken.) daysLeft: of the mail,
 --   as the game gives it. Prices are copper and may be a fraction in `paid`.
@@ -662,8 +662,8 @@ end
 -- What this character's records say of auctions, read from the save once a session and kept
 -- up from then on: { listed = { [auction id] = true } of the `list` records, ended = { [EndKey] =
 -- time of the last such record }, holds = what the last `owned` record holds (Holds) | nil,
--- asked = whether that one says when it was asked for, posted = when a `list` record was
--- last added or got another auction, nil when that list was asked for after it }.
+-- asked = whether that one says when it was asked for, tells = the moment after which a list has
+-- to be asked for to tell that the auctions posted last are gone, nil when that list was }.
 local function Table(value) return type(value) == "table" and value or {} end
 
 -- { [auction id] = status, unread = n }: two lists that hold the same are the same list.
@@ -686,9 +686,12 @@ local function EndKey(record)
         .. tostring(record.auction)
 end
 
--- The last post, when it was made after the list was asked for: such a list may not have it yet.
-local function PostedSince(posted, asked)
-    return posted and asked and posted > asked and posted or nil
+-- The ledger takes a list that lacks an auction as telling that it is gone only when it was asked
+-- for this much later than the post (Ledger.lua, POST_TAKES).
+local POST_TAKES = 60
+local function TellsAfter(record)
+    return Sound(record.time) and record.time + POST_TAKES
+        + (Sound(record.posted) and record.posted or Sound(record.units) and record.units or 1) or nil
 end
 
 local function Index()
@@ -698,7 +701,7 @@ local function Index()
         if record.char ~= char then
             -- (Another character's.)
         elseif record.kind == "list" then
-            found.posted = Sound(record.time) and record.time or 0
+            found.tells = TellsAfter(record) or found.tells
             if Sound(record.auction) then found.listed[record.auction] = true end
             for _, id in ipairs(Table(record.auctions)) do
                 if Sound(id) then found.listed[id] = true end
@@ -707,17 +710,17 @@ local function Index()
             found.ended[EndKey(record)] = Sound(record.time) and record.time or 0
         elseif record.kind == "owned" then
             found.holds, found.asked = Holds(record), Sound(record.asked)
-            found.posted = PostedSince(found.posted, found.asked and record.asked)
+            if found.asked and found.tells and record.asked > found.tells then found.tells = nil end
         end
     end
     index = found
     return index
 end
 
--- A `list` record was added, or got this auction (nil: its id cannot be read).
-local function Listed(auctionId)
+-- This `list` record was added, or got this auction (nil: its id cannot be read).
+local function Listed(record, auctionId)
     local known = Index()
-    known.posted = LazyProf.Client:Now()
+    known.tells = TellsAfter(record)
     if auctionId then known.listed[auctionId] = true end
 end
 
@@ -914,7 +917,7 @@ function R:OnCreated(auctionId)
             wait.record.auctions = wait.record.auctions or {}
             table.insert(wait.record.auctions, auctionId)
             LazyProf.History:Touch()
-            Listed(auctionId)
+            Listed(wait.record, auctionId)
         end
         CountRow(wait)
         return self:Note(what .. " belongs to the listing before")
@@ -928,7 +931,7 @@ function R:OnCreated(auctionId)
     record.cost = Guard("what it had cost", CostOfNow, record.item)
     wait.record = LazyProf.History:Add(record)
     CountRow(wait)
-    Listed(auctionId)
+    Listed(record, auctionId)
     self:Note(what .. " recorded: " .. PostText(record))
 end
 
@@ -1009,11 +1012,13 @@ function R:OnOwned(rows, unread)
     local writable, reason = LazyProf.History:Writable()
     if not writable then return NoteOnce(what .. ", not kept: " .. reason) end
     local holds, last = Holds(record), Index()
-    if last.holds and Equal(holds, last.holds) and not (record.asked and (last.posted or not last.asked)) then
+    local tells = record.asked and last.tells and record.asked > last.tells
+    if last.holds and Equal(holds, last.holds) and not (record.asked and (tells or not last.asked)) then
         return NoteOnce(what .. ", the same as before")
     end
     LazyProf.History:Add(record)
-    last.holds, last.asked, last.posted = holds, record.asked ~= nil, PostedSince(last.posted, record.asked)
+    last.holds, last.asked = holds, record.asked ~= nil
+    if tells then last.tells = nil end
     self:Note(what .. ", kept")
 end
 

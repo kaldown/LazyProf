@@ -440,6 +440,15 @@ T.section("a mail that can be of an auction without a result", function()
         T.eq("in the list", HV.List(Build(World("expired", id or nil)), {}, Ui())[1].cells[3].text, "about 1")
     end
 
+    -- The listing is known, only its deposit was not recorded: the reason says that and nothing else.
+    local bare = List(1, T0, 5, 40000, { duration = 1 })
+    bare.deposit = nil
+    local came = Fact(Panel({ Craft(1, T0, 4, 20000), bare, Notice(1, T0 + 2 * HOUR, 5, 5) }, 1), "Came back")
+    T.eq("no deposit in the record", came.text .. "; " .. came.sub, "1 expired; deposits lost not known; listed at 4g")
+    T.eq("and why", Lines(came.tooltip), "The deposit of a listing that came back was not recorded.")
+    came = Fact(Panel({ Craft(1, T0, 4, 20000), Mail("expired", 1, T0 + 20 * HOUR) }, 1), "Came back")
+    T.check("no listing at all: not that several fit", Lines(came.tooltip):find("not recorded, or more than one fits", 1, true) ~= nil, Lines(came.tooltip))
+
     -- With both read nothing is open.
     local panel = Panel(World("expired", 6, { Mail("expired", 1, T0 + 21 * HOUR) }), 1)
     T.eq("both mails taken", Fact(panel, "Came back").text, "2 expired")

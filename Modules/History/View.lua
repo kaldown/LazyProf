@@ -338,15 +338,20 @@ local LOST_WHY = {
     parts = "How much of its deposit a stack that came back had left is not known.",
 }
 
+local function LostWhy(figures, why)
+    if figures.lost.unknown == 0 then return end
+    for _, one in ipairs({ "which", "unrecorded", "parts" }) do
+        if figures.lostWhy[one] then why[#why + 1] = LOST_WHY[one] end
+    end
+end
+
 local NOT_COUNTED = "A returned mail can be of an auction that is not counted here."
 
 local function EarnedFact(figures)
     local earned, lost, noCost, why, without = figures.earned, figures.lost, figures.noCost, {}, {}
     if lost.unknown > 0 then
         without[1] = Plural(lost.unknown, "lost deposit") .. " that " .. (lost.unknown == 1 and "is" or "are") .. " not known"
-        for _, one in ipairs({ "which", "unrecorded", "parts" }) do
-            if figures.lostWhy[one] then why[#why + 1] = LOST_WHY[one] end
-        end
+        LostWhy(figures, why)
     end
     if lost.noFee > 0 then
         without[#without + 1] = Plural(lost.noFee, "cancel fee") .. " that " .. (lost.noFee == 1 and "is" or "are") .. " not known"
@@ -391,9 +396,10 @@ local function Facts(figures, ui)
         if back.expired > 0 then kinds[1] = back.expired .. " expired" end
         if back.cancelled > 0 then kinds[#kinds + 1] = back.cancelled .. " cancelled" end
         local why = {}
-        if not figures.backPrices or figures.lost.unknown > 0 then
-            why[1] = "The game did not say which listings came back, and more than one can be meant."
+        if not figures.backPrices then
+            why[1] = "The price of a listing that came back is not known: it was not recorded, or more than one fits."
         end
+        LostWhy(figures, why)
         if back.apart then why[#why + 1] = NOT_COUNTED end
         local subs = { LostText(figures.lost, back.apart) }
         subs[2] = BackPrices(figures.backPrices)

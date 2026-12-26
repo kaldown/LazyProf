@@ -1783,9 +1783,18 @@ T.section("his list", function()
         if reload then env = Reload(env) end
         Same()
         T.eq(name .. "a post, and the same list without a question: one", #env.of("owned"), 1)
+        -- (The ledger takes a list as telling of a post only from a minute after it.)
         env.ends.onOwnedAsked()
         Same()
-        T.check(name .. "and with one: a second", #env.of("owned") == 2 and env.of("owned")[2].asked == START + 155)
+        env.advance(56)
+        env.ends.onOwnedAsked()
+        Same()
+        T.eq(name .. "with one, within a minute and a second a unit: one", #env.of("owned"), 1)
+        env.advance(1)
+        env.ends.onOwnedAsked()
+        Same()
+        T.check(name .. "and after it: a second", #env.of("owned") == 2 and env.of("owned")[2].asked == START + 212,
+            Facts(env.of("owned")[2] or {}))
         env.ends.onOwnedAsked()
         Same()
         T.eq(name .. "once", #env.of("owned"), 2)
@@ -1801,7 +1810,7 @@ T.section("his list", function()
         Same()
         T.eq("asked before the post, answered after it: kept", #env.of("owned"), 1)
         if reload then env = Reload(env) end
-        env.advance(5)
+        env.advance(65)
         env.ends.onOwnedAsked()
         Same()
         T.eq("the same list asked for after the post: a second" .. (reload and ", after a reload" or ""), #env.of("owned"), 2)
@@ -1820,9 +1829,20 @@ T.section("his list", function()
     env.ends.onOwnedAsked()
     Same()
     env.house.onCreated(2)
+    env.advance(70)
     env.ends.onOwnedAsked()
     Same()
     T.eq("another auction of a row is like a post", #env.of("owned"), 2)
+    -- A listing of a time to come (a damaged save, a clock set back) does not make every look one.
+    env = Setup()
+    env.H:Add({ kind = "list", item = LEGGINGS, units = 1, auction = 9 }).time = START + 100000
+    env = Reload(env)
+    for _ = 1, 10 do
+        env.advance(100)
+        env.ends.onOwnedAsked()
+        Same()
+    end
+    T.eq("a listing of a time to come: one", #env.of("owned"), 1)
 
     -- A question no list answers.
     for wait, asked in pairs({ [59] = START + 100, [60] = START + 100, [61] = false }) do

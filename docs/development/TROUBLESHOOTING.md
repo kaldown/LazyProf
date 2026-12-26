@@ -688,7 +688,7 @@ your characters. An item that was only crafted, or only sold to a vendor, has no
 vendor are not recorded.** Everything recorded counts: there is no period to choose. The account keeps at
 most 10,000 records; the oldest are dropped first, and the line at the bottom says how many there are
 and since when. Records that cannot be placed (no auction house, no item, no date, a listing that is not
-known) are counted there.
+known, or that does not say how many auctions it was) are counted there.
 
 **The boxes:** "Sold for" is what the sales brought after the 5% cut. "Spent" is what the sold items had
 cost you ("crafting") and the deposits of auctions that came back, with cancel fees ("deposits lost").
@@ -722,7 +722,7 @@ no hover for them.
 | "without 1 cancel fee that is not known" (or "... cancel fees that are not known") | It is left out of the figure. |
 | "without 2 sales for .. whose cost is not known"; on the hover "A sale counts only when it is known what all its units had cost." | Those sales are left out. In the boxes: "and 2 sales for .. whose cost is not known". |
 | "Returned mails can be one auction or several." | How many came back is not certain. |
-| "A returned mail can be of an auction that is not counted here." | The game said that one auction ended, and a returned mail fits that one and another auction without a result: one or two came back. |
+| "A returned mail can be of an auction that is not counted here." | The game said that one auction ended, and a returned mail fits that one and another auction, without a result or not recorded: one or two came back. |
 
 Under the boxes, "without 2 lost deposits not known" and "without 1 cancel fee not known" name what is
 left out.
@@ -742,11 +742,11 @@ left out.
 | `not known` for Earned | There are sales and none has a known cost, or all there is to count are lost deposits that are not known. |
 | "Sold 3 and an unknown number", `3+` in the list | A mail did not say how many were sold. |
 | "deposits lost not known", "1 not known", "1 cancel fee not known" under Came back | See the next three rows; a cancel fee is not known when the game did not say it. |
-| "Which listing came back is not known, so neither is its deposit." | More than one listing fits an expired or returned item. |
-| "The deposit of a listing that came back was not recorded." | The listing was made before LazyProf recorded it, or could not be read. |
-| "How much of its deposit a stack that came back had left is not known." | Part of a stack had sold, and it is not known what of the deposit went with it. |
+| "Which listing came back is not known, so neither is its deposit." | More than one listing fits an expired or returned item, or none that was recorded. |
+| "The deposit of a listing that came back was not recorded." | The listing is known, but the game gave no deposit for it. |
+| "How much of its deposit a stack that came back had left is not known." | Part of a stack had sold, or can have, and it is not known what of the deposit went with it. |
 | `listed at: not known` | Not every returned auction's price is known. |
-| "The game did not say which listings came back, and more than one can be meant." | The hover of Came back, when a price or a deposit of what came back is not known. |
+| "The price of a listing that came back is not known: it was not recorded, or more than one fits." | The hover of Came back, beside the reasons above for a deposit. |
 | On a listing's hover, "Its money was not taken from the mailbox yet." | Take the money from the mail of the character that listed it. |
 | "Which mail was its money is not known." | The money is not taken yet for one of several like auctions. |
 | "What it earned is not known: its mail can be that of another auction." | Mails of like auctions can have changed places, or the mail fits an auction without a result or one that was not recorded. |
@@ -756,7 +756,7 @@ left out.
 | Result `ended .., result not known` | It may be one of the auctions of this item whose listing is not known, or a mail that stands with another auction can be its own. |
 | Result `sold, all or a part` | A stack sold, and which of several mails with different numbers is its own is not known. |
 | "Which listing it was is not known" on a row | It was not recorded, or more than one fits. |
-| `What these took is not recorded.` | No craft of this item records its materials. |
+| `What these took is not recorded.` | The crafts counted here do not record their materials. |
 
 The totals of an item and of the boxes can be exact while one row is not: a sale that is counted can
 still say on its row that its own mail, or what it earned, is not known.
@@ -767,7 +767,7 @@ number (it does when you cancel; for an expiry it may not), or only one listing 
 **Two timings of auction mail are not confirmed in game yet** (how long such a mail lives, and how long
 the money of a sale takes), so until they are, no moment is taken from a mail: some figures read "not
 known" that will be known later, without anything being recorded again. Records made before this version
-hold no auction numbers for a row and nothing of how auctions ended: what sold, for how much and what it
+hold one auction number for a whole row and nothing of how auctions ended: what sold, for how much and what it
 cost is shown, while which listing came back, and so its price and deposit, can be "not known".
 
 **The two marks** are the only judgement the tab makes:
