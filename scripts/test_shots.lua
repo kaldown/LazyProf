@@ -2424,7 +2424,7 @@ T.section("the History tab: four scenes, what they say, and everything put back"
     T.check("its items and sort", has_line(first, "history: 2 items, sort item reversed"), first)
     T.check("the house", has_line(first, "history house: eu-pvp Horde, all your characters"), first)
     T.check("the titles, the search cleared",
-        has_line(first, "history titles: [] [sorted] | Sold | Usual price (each) | Came back | Earned"), first)
+        has_line(first, "history titles: []Item [sorted] | Sold | Usual price (each) | Came back | Earned"), first)
     T.check("the boxes", first:find("\nhistory sum: Sold for | ", 1, true) ~= nil
         and first:find("\nhistory sum: Spent | ", 1, true) ~= nil and first:find("\nhistory sum: Earned | ", 1, true) ~= nil, first)
     T.check("how many records", first:find("\nhistory foot: 6 of 10,000 records", 1, true) ~= nil, first)

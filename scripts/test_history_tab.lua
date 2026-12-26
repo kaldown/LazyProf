@@ -127,14 +127,15 @@ T.section("two items: boxes, list, the first one chosen", function()
     T.check("the leveling top is gone", not window.targetRow.shown and not window.moreBtn.shown
         and not window.costBlock.shown and not window.status.shown)
     T.check("three boxes", head.figures.shown and #head.sums.boxes == 3, #head.sums.boxes)
-    T.eq("the titles, the search over the names", titles(head.titles):match("^|") and #head.titles.columns, 5)
+    T.eq("the titles, the names' too", titles(head.titles), "Item|Sold|Usual price|Came back|Earned")
     T.eq("two rows, the most earned first", names(window), "Belt,Cap")
     T.eq("the first is chosen", chosen(window), "Belt")
     T.check("its panel", panel.shown and panel.name.text == "Belt" and panel.icon.texture == "icon1")
     local cells = panel.facts.rows[1]
     T.check("the counts on top of the figures", cells.desc.kind == "cells" and cells.cells[1].number.text == "2"
         and cells.cells[1].word.text == "Crafted", cells.desc.kind)
-    T.check("no mark: earned next", panel.data.marks == nil and panel.facts.rows[2].desc.lead == "Earned")
+    T.check("no mark: earned next", panel.data.marks == nil and panel.facts.rows[2].desc.lead == "Earned"
+        and panel.facts.rows[3].desc.kind == "sep")
     T.check("the listings", #panel.list.rows > 0 and panel.list.rows[1].desc.layout == "story")
     T.check("the foot", head.foot.text:find("6 of 10,000 records", 1, true) ~= nil, head.foot.text)
     T.check("the list is as tall as its rows, the panel under it",
@@ -171,7 +172,8 @@ T.section("the marks under the counts, what a sale earned beside the sum", funct
     local rows = docked(env).historyPanel.facts.rows
     T.check("one line, in orange", rows[2].desc.kind == "line" and rows[2].text.text == "1 listed under cost"
         and rows[2].desc.color == env.addon.HistoryView.ORANGE, rows[2].text.text)
-    T.check("a sale", rows[3].desc.lead == "Earned" and rows[3].desc.text == "2g 80s (1g 40s a sale)", rows[3].desc.text)
+    T.check("a sale", rows[3].desc.lead == "Earned" and rows[3].desc.text .. rows[3].desc.after == "2g 80s  (1g 40s a sale)",
+        rows[3].desc.text .. tostring(rows[3].desc.after))
 end)
 
 T.section("the sort is kept, nothing else is", function()
@@ -583,9 +585,434 @@ T.section("at the smallest size", function()
     window:Render()
     local panel = window.historyPanel
     T.check("the panel ends in the window", -top(panel) + panel:GetHeight() <= 660 - 20, -top(panel) + panel:GetHeight())
-    T.check("room for the search", window.historyHead.find.frame:GetWidth() >= 80)
+    T.eq("room for the search", window.historyHead.find.frame:GetWidth(), 190)
     env.ui.wrapped = nil
 end)
+
+-- The three blocks ---------------------------------------------------------------------
+-- `count` items with everything the story can tell: listings, sales, returns whose listing
+-- is not known, one that is up under its cost (the sales were read last: rows of one line on top). times: how much dearer; about: every cost an
+-- estimate.
+local function Stories(count, times, about)
+    times = times or 1
+    local now, records = T0 + 30 * DAY, {}
+    local function add(record) records[#records + 1] = record end
+    for i = 1, count do
+        local item, at = 100 + i, T0 + 28 * DAY
+        NAMES[item] = "Item " .. string.char(64 + i)
+        local made = Craft(item, at, 12, 5000 * times)
+        made.spent.about = about or false
+        add(made)
+        for k = 1, 5 do add(List(item, at + k * 60, i * 100 + k, 20000 * times + k * 100)) end
+        for k = 1, 4 do
+            local sale = Sold(item, now - 1800 + k * 60, 20000 * times + k * 100, 5000 * times)
+            sale.costAbout = about or false
+            add(sale)
+        end
+        for k = 1, 2 do add(Rec("expired", item, at + (25 + k) * HOUR, { units = 1, daysLeft = 30 })) end
+        local up = List(item, now - HOUR, i * 100 + 50, 5100 * times)
+        up.cost = { low = 5000 * times, high = 5000 * times, about = false }
+        add(up)
+    end
+    return records
+end
+local function sized(records, width, height, opts)
+    local env = load(records, opts)
+    env.ui.wrapped = true
+    env.stock = { [101] = 2 }
+    local window = docked(env)
+    window.frame:SetSize(width, height)
+    window:Render()
+    return env, window
+end
+-- Where a block stands: from the top of the window's body to its first and last unit.
+local function span(block) return top(block) and -top(block), -top(block) + block:GetHeight() end
+local function place(block) return table.concat({ span(block) }, "-") end
+-- The rows of the table that show whole.
+local function wholeRows(list)
+    local room, n = list.frame:GetHeight(), 0
+    for _, r in ipairs(list.rows) do
+        if -r.points[1][5] + r:GetHeight() <= room then n = n + 1 end
+    end
+    return n
+end
+local function range(list) return math.max(0, list.content:GetHeight() - list.frame:GetHeight()) end
+-- Everything of the item's block that a tab must not move.
+local function still(window)
+    local head, panel, parts = window.historyHead, window.historyPanel, {}
+    for _, frame in ipairs({ head.sales, head.items, head.titles, head.find.frame, window.list.frame, panel, panel.facts.frame,
+        panel.switch.frame, panel.tableBox, panel.hover, panel.titles, panel.list.frame }) do
+        local p = frame.points[1]
+        parts[#parts + 1] = table.concat({ #frame.points, p[1], p[3], tostring(p[4]), tostring(p[5]), frame.width, frame.height }, ",")
+    end
+    return table.concat(parts, " ")
+end
+-- The parts in their places: nothing over something else, every block in the window.
+local function sound(what, window)
+    local head, panel = window.historyHead, window.historyPanel
+    local salesTop, salesEnd = span(head.sales)
+    local itemsTop, itemsEnd = span(head.items)
+    local panelTop, panelEnd = span(panel)
+    local W1, H = window.frame:GetWidth(), window.frame:GetHeight()
+    T.eq(what .. ": 8 between the blocks", (itemsTop - salesEnd) .. " " .. (panelTop - itemsEnd), "8 8")
+    T.eq(what .. ": the item's reaches the foot", panelEnd, H - window.historyPlace.bottom)
+    for _, block in ipairs({ head.sales, head.items, panel }) do
+        T.check(what .. ": 6 of stone beside", block.points[1][4] == 6 and block:GetWidth() == W1 - 12)
+    end
+    local lowest = salesTop
+    for _, box in ipairs(head.sums.boxes) do lowest = math.max(lowest, -box.frame.points[1][5] + box.frame:GetHeight()) end
+    for i = 1, #head.sums.cost.footnotes do
+        local note = head.sums.footnotes[i]
+        lowest = math.max(lowest, -note.points[1][5] + note:GetStringHeight())
+    end
+    T.eq(what .. ": the sums end 4 before their block does", salesEnd - lowest, 4)
+    local listTop = -top(window.list.frame)
+    T.eq(what .. ": band, titles, list", (-top(head.titles) - itemsTop) .. " " .. (listTop + top(head.titles)) .. " "
+        .. (itemsEnd - listTop - window.list.frame:GetHeight()), "24 33 2")
+    -- The item's block, from its own top.
+    local factsEnd = select(2, span(panel.facts.frame))
+    local boxTop, boxEnd = span(panel.tableBox)
+    local tabsFoot = -panel.switch.frame.points[1][5]
+    T.eq(what .. ": the information under the band", -top(panel.facts.frame), 28)
+    T.check(what .. ": the tabs under the information", tabsFoot - panel.switch.height >= factsEnd and tabsFoot - 32 >= factsEnd,
+        tabsFoot .. " " .. factsEnd)
+    T.eq(what .. ": the tabs 3 over the table's edge", tabsFoot - boxTop, 3)
+    T.eq(what .. ": 6 under the table", panel:GetHeight() - boxEnd, 6)
+    T.check(what .. ": the rows inside the table's frame",
+        select(2, span(panel.list.frame)) == panel.tableBox:GetHeight() - 3, select(2, span(panel.list.frame)))
+    T.check(what .. ": four whole rows of the table", wholeRows(panel.list) >= math.min(4, #panel.list.rows)
+        and panel.list.frame:GetHeight() >= 4 * 22, wholeRows(panel.list))
+    T.check(what .. ": the information at least 54", panel.facts.frame:GetHeight() >= 54)
+end
+-- What is drawn wider than its room, in the information and the lists.
+local function cut(window)
+    local found = {}
+    local function fits(text, room, what)
+        if text:GetUnboundedStringWidth() > room + 0.01 then
+            found[#found + 1] = what .. " '" .. text.text .. "' " .. text:GetUnboundedStringWidth() .. " in " .. room
+        end
+    end
+    local function words(text, room, what)
+        for word in tostring(text.text):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "XX"):gmatch("%S+") do
+            if #word * 6 > room then found[#found + 1] = what .. " " .. word end
+        end
+    end
+    local facts = window.historyPanel.facts
+    for _, r in ipairs(facts.rows) do
+        if r.desc.kind == "cells" then
+            local last = r.cells[#r.desc.cells]
+            if last.number.points[1][4] + last.number.width + 6 > r:GetWidth() + 0.01 then found[#found + 1] = "cells" end
+            for i = 1, #r.desc.cells do
+                local cell = r.cells[i]
+                fits(cell.number, cell.number.width, "number")
+                fits(cell.word, cell.word.width, "word")
+                if cell.note.shown then words(cell.note, cell.note.width, "note") end
+            end
+        elseif r.desc.kind == "line" then
+            if r.desc.wrap then words(r.text, r.text.width, "line") else fits(r.text, r.text.width, "text") end
+            if r.desc.lead then fits(r.lead, r.desc.leadWidth, "label") end
+            if r.desc.after then
+                fits(r.after, r.after.width, "after")
+                if r.after.points[1][4] + r.after.width > r:GetWidth() then found[#found + 1] = "after leaves the row" end
+            end
+        end
+    end
+    for _, list in ipairs({ window.list, window.historyPanel.list }) do
+        for _, r in ipairs(list.rows) do
+            local kind = r.desc.kind == "entry" and "entry" or r.desc.layout
+            local widths, used = kind and list.columnWidths[kind], 0
+            for i, col in ipairs(widths and (r.cols or r.cells) or {}) do
+                if widths[i] then
+                    used = used + widths[i]
+                    if kind == "story" and i == 3 then words(col, widths[i], "story") else fits(col, widths[i], kind) end
+                end
+            end
+            if widths and used > r:GetWidth() then found[#found + 1] = kind .. " columns " .. used .. " of " .. r:GetWidth() end
+        end
+    end
+    return table.concat(found, "; ")
+end
+local MEASURED = {}
+local function measured(what, window)
+    local head, panel = window.historyHead, window.historyPanel
+    MEASURED[#MEASURED + 1] = string.format("%-34s sales %s, items %s (list %d), item %s = %d, information %d of %d, table rows %d (%d)",
+        what, place(head.sales), place(head.items), window.list.frame:GetHeight(), place(panel), panel:GetHeight(),
+        panel.facts.frame:GetHeight(), panel.facts.content:GetHeight(), wholeRows(panel.list), panel.list.frame:GetHeight())
+end
+
+T.section("three blocks at 600 x 811", function()
+    local _, window = sized(Stories(8), 600, 811)
+    local head, panel = window.historyHead, window.historyPanel
+    measured("600 x 811, 8 items", window)
+    sound("8 items", window)
+    T.eq("all sales", place(head.sales), "28-136")
+    T.eq("the items, all eight", place(head.items) .. " " .. range(window.list), "144-381 0")
+    T.eq("the item", place(panel), "389-787")
+    T.eq("all of the information shows", range(panel.facts), 0)
+    T.check("five rows of the table", wholeRows(panel.list) >= 5, wholeRows(panel.list))
+    T.eq("nothing cut", cut(window), "")
+    T.check("each with its band and edge", head.sales.style == "block" and head.items.style == "block" and panel.style == "blockGold"
+        and head.sales.band.shown and head.items.band.shown and panel.band.shown and panel.tableBox.style == "table")
+    T.eq("its heading", head.itemsTitle.text, "Items")
+    T.check("the chosen row in gold", window.list.rows[1].desc.selected and window.list.rows[1].desc.selectedStyle == "gold")
+    T.check("only the chosen tab over the table's edge", panel.switch.buttons.listings:GetFrameLevel() > panel.tableBox:GetFrameLevel()
+        and panel.switch.buttons.crafts:GetFrameLevel() < panel.tableBox:GetFrameLevel()
+        and panel.switch.buttons.materials:GetFrameLevel() > panel:GetFrameLevel())
+    T.check("the search in the band", head.find.frame:GetWidth() == 190 and head.find.frame.points[1][1] == "RIGHT"
+        and -head.find.frame.points[1][5] == 144 + 13)
+
+    _, window = sized(Stories(1), 600, 811)
+    measured("600 x 811, 1 item", window)
+    sound("1 item", window)
+    T.eq("1 item: the blocks", place(window.historyHead.items) .. " " .. place(window.historyPanel), "144-227 235-787")
+    T.eq("1 item: all of the information", range(window.historyPanel.facts), 0)
+
+    _, window = sized(Stories(20), 600, 811)
+    measured("600 x 811, 20 items", window)
+    sound("20 items", window)
+    T.eq("20 items: the item keeps 384", place(window.historyPanel), "403-787")
+    T.check("20 items: eight whole rows, the rest scrolls", wholeRows(window.list) == 8 and range(window.list) > 0, wholeRows(window.list))
+    -- (A wrapped line is 12 high here and about 10 in the game: a fifth row fits there.)
+    T.check("20 items: the information whole, four rows of the table", range(window.historyPanel.facts) == 0
+        and wholeRows(window.historyPanel.list) >= 4, wholeRows(window.historyPanel.list))
+end)
+
+T.section("three blocks at the smallest size", function()
+    for _, count in ipairs({ 1, 8, 20 }) do
+        local _, window = sized(Stories(count), 460, 660)
+        measured("460 x 660, " .. count .. " items", window)
+        sound(count .. " items", window)
+        T.eq(count .. ": the items", place(window.historyHead.items), count == 1 and "144-227" or "144-315")
+        T.eq(count .. ": the item", place(window.historyPanel), count == 1 and "235-636" or "323-636")
+        if count > 1 then T.eq(count .. ": five rows of the list", wholeRows(window.list), 5) end
+        T.eq(count .. ": nothing cut", cut(window), "")
+    end
+end)
+
+T.section("prices of a thousand gold, all about, at the smallest size", function()
+    for _, width in ipairs({ 460, 600 }) do
+        local env, window = sized(Stories(8, 1000.0678, true), width, width == 460 and 660 or 811)
+        measured(width .. ", thousands of gold", window)
+        sound(width .. " dear", window)
+        T.eq(width .. ": nothing cut", cut(window), "")
+        local rows = window.historyPanel.facts.rows
+        local fact = window.historyPanel.data.facts[1]
+        T.check(width .. ": about, thousands", fact.text:find("^about %d%d%d%dg %d+s %d+c$") ~= nil, fact.text)
+        T.eq(width .. ": Earned in the large font", rows[3].desc.lead .. " " .. rows[3].text.font .. " " .. rows[3].desc.text,
+            "Earned GameFontNormalLarge " .. fact.text)
+        if width == 460 then
+            T.check("its bracket whole on a line of its own", rows[3].desc.after == nil and rows[4].desc.sub
+                and rows[4].text.text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") == env.addon.Widgets.Coins(fact.more),
+                rows[4].text.text)
+            T.check("then what is left out", rows[5].desc.text:find("^without ") ~= nil and rows[6].desc.kind == "sep")
+        else
+            T.eq("there is room beside it", rows[3].desc.after, "  " .. fact.more)
+        end
+    end
+end)
+
+T.section("a planning view: the first block starts under the profession's row", function()
+    for _, height in ipairs({ 740, 660 }) do
+        for _, notes in ipairs({ 1, 3 }) do
+            local env = load(Stories(8))
+            env.ui.wrapped = true
+            local boxes = env.addon.HistoryView.Boxes
+            env.addon.HistoryView.Boxes = function(...)
+                local cost = boxes(...)
+                for i = #cost.footnotes + 1, notes do cost.footnotes[i] = { text = "without " .. i .. " cancel fees not known" } end
+                return cost
+            end
+            local window = env.window
+            window:OpenPlanning("tailoring")
+            window:OpenHistory()
+            window.frame:SetSize(460, height)
+            window:Render()
+            local what = height .. " high, " .. notes .. " footnotes"
+            measured("planning " .. what, window)
+            T.check(what .. ": the row is there", window.planRow.shown)
+            T.check(what .. ": the block under it", span(window.historyHead.sales) >= -window.planRow.points[1][5] + window.planRow:GetHeight(),
+                place(window.historyHead.sales))
+            T.check(what .. ": its words in its band", -window.historyHead.title.points[1][5] == span(window.historyHead.sales) + 10)
+            sound(what, window)
+            T.check(what .. ": three rows of the list", wholeRows(window.list) >= 3, wholeRows(window.list))
+        end
+    end
+end)
+
+T.section("the tabs move nothing, another item nothing above its information", function()
+    for _, size in ipairs({ { 600, 811 }, { 460, 660 } }) do
+        local env, window = sized(Stories(8), size[1], size[2])
+        local panel = window.historyPanel
+        panel.facts.frame:SetVerticalScroll(7)
+        panel.list.frame:SetVerticalScroll(9)
+        local before, drawn = still(window), env.opened
+        for _, key in ipairs({ "crafts", "materials", "listings" }) do
+            env.ui.fire(panel.switch.buttons[key], "OnClick")
+            T.eq(size[1] .. " " .. key .. ": nothing moves", still(window), before)
+            T.check(key .. ": the chosen tab is the table shown", panel.switch:GetSelected() == key and panel.data.view == key
+                and panel.switch.buttons[key]:GetFrameLevel() > panel.tableBox:GetFrameLevel())
+            T.eq(key .. ": the information keeps its scroll, the table starts at its top",
+                panel.facts.frame:GetVerticalScroll() .. " " .. panel.list.frame:GetVerticalScroll(), "7 0")
+        end
+        T.eq("the ledger as it was", env.opened, drawn)
+        local above = place(window.historyHead.items) .. place(panel) .. top(panel.facts.frame)
+        env.ui.fire(window.list.rows[2], "OnClick", "LeftButton")
+        T.eq("another item", place(window.historyHead.items) .. place(panel) .. top(panel.facts.frame), above)
+        T.eq("its information from the top", panel.facts.frame:GetVerticalScroll(), 0)
+    end
+end)
+
+T.section("an item without a sale, an end or a recorded listing", function()
+    local records = { Craft(BELT, T0, 1, 5000), List(BELT, T0 + 30 * DAY - HOUR, 11, 20000) }
+    local _, window = sized(records, 460, 660)
+    local panel = window.historyPanel
+    sound("only listed", window)
+    for _, r in ipairs(panel.facts.rows) do T.check("no thin line without Earned", r.desc.kind ~= "sep" and r.desc.lead ~= "Earned") end
+    T.eq("the counts, then the cost", panel.facts.rows[2].desc.lead, "Crafted for")
+    local env
+    env, window = sized({ Craft(BELT, T0, 1, 5000), Rec("expired", BELT, T0 + 26 * HOUR, { units = 1, daysLeft = 30 }) }, 460, 660)
+    panel = window.historyPanel
+    sound("only an end", window)
+    T.eq("nothing cut", cut(window), "")
+    local earned = panel.facts.rows[2]
+    T.check("Earned not known: small and grey", earned.desc.lead == "Earned" and earned.text.font ~= "GameFontNormalLarge"
+        and earned.desc.color == env.addon.HistoryView.DIM, earned.desc.text)
+    T.eq("one line, its reason, the thin line", panel.facts.rows[4].desc.kind, "sep")
+end)
+
+T.section("the words beside a figure are sand, only 'not known' is grey", function()
+    local env, window = sized(Stories(1), 600, 811)
+    local HV = env.addon.HistoryView
+    local function code(color)
+        return string.format("|cff%02x%02x%02x", math.floor(color[1] * 255 + 0.5), math.floor(color[2] * 255 + 0.5), math.floor(color[3] * 255 + 0.5))
+    end
+    local by = {}
+    for i, r in ipairs(window.historyPanel.facts.rows) do if r.desc.lead then by[r.desc.lead] = i end end
+    local rows = window.historyPanel.facts.rows
+    T.check("a part in brackets", rows[by["Sold for"]].desc.text:find(code(HV.SAND) .. "(2g 1s to 2g 4s)|r", 1, true) ~= nil,
+        rows[by["Sold for"]].desc.text)
+    local under = rows[by["Came back"] + 1].desc
+    T.eq("a second line", under.text, "deposits lost " .. code(HV.DIM) .. "not known|r; listed at: " .. code(HV.DIM) .. "not known|r")
+    T.eq("is sand", under.color, HV.SAND)
+    T.check("so is what stands beside Earned", rows[by.Earned].desc.afterColor == HV.SAND and rows[by.Earned].desc.after:find("a sale)", 1, true))
+    local foot = window.historyHead.sums.footnotes[1]
+    T.check("a footnote", foot.text == "without 2 lost deposits " .. code(HV.DIM) .. "not known|r" and foot.color[1] == HV.SAND[1], foot.text)
+    T.check("house and foot", window.historyHead.house.color[1] == HV.SAND[1] and window.historyHead.foot.color[1] == HV.SAND[1])
+end)
+
+T.section("every second row of a table is lighter, with the lines that belong to it", function()
+    local records = Stories(1)
+    for k = 1, 3 do
+        local made = Craft(101, T0 + k * HOUR, 1, 5000)
+        made.spent.about = true
+        records[#records + 1] = made
+    end
+    local env, window = sized(records, 600, 811)
+    for _, key in ipairs({ "listings", "crafts", "materials" }) do
+        env.ui.fire(window.historyPanel.switch.buttons[key], "OnClick")
+        local n, wrong, lighter, foot = 0, 0, 0, window.historyPanel.data.foot
+        for _, r in ipairs(window.historyPanel.list.rows) do
+            if r.desc.kind == "cols" then n = n + 1 end
+            local wanted = n % 2 == 0 and not (foot and r.desc.text == foot)
+            if (r.desc.bg ~= nil) ~= wanted or wanted and not r.desc.bgWide then wrong = wrong + 1 end
+            if r.desc.bg then lighter = lighter + 1 end
+        end
+        T.check(key, wrong == 0 and lighter > 0, wrong .. " wrong, " .. lighter .. " lighter")
+    end
+end)
+
+T.section("leaving the tab gives the window's list back as it was", function()
+    local env = load(Stories(8))
+    env.open = true
+    local window = env.window
+    window:Update(W.path())
+    -- (How a tab's list, its box and the parts under it stand.)
+    local function look()
+        local panel = window.profitPanel
+        return table.concat({ tostring(window.listBox.shown), window.list.content:GetHeight(), tostring(window.list.bottomRoom),
+            tostring(window.list.frame.points[1][5]), panel and panel.shown and panel.points[1] and tostring(panel.points[1][5]) or "-" }, " ")
+    end
+    for _, index in ipairs({ 1, 2, 3 }) do
+        env.ui.fire(window.tabs.buttons[index], "OnClick")
+        window:Render()
+        local before = look()
+        T.check(index .. ": in its dark box", window.listBox.shown)
+        env.ui.fire(window.tabs.buttons[4], "OnClick")
+        T.check(index .. ": not on History", not window.listBox.shown and window.historyHead.shown)
+        env.ui.fire(window.tabs.buttons[index], "OnClick")
+        T.eq(index .. ": as before", look(), before)
+        T.check(index .. ": the blocks are gone", not window.historyHead.shown and not window.historyPanel.shown)
+    end
+    env.ui.fire(window.tabs.buttons[4], "OnClick")
+    env.ui.event("PLAYER_REGEN_DISABLED")
+    env.ui.combat = true
+    T.check("hidden in combat", not window.frame.shown)
+    env.ui.combat = false
+    env.ui.event("PLAYER_REGEN_ENABLED")
+    T.check("after combat still the three blocks", shown(window) and not window.listBox.shown and window.historyPanel.shown)
+    env.ui.fire(window.frame.closeBtn, "OnClick")
+    env.shell:ResetClosed()
+    window:OnProfessionOpened()
+    window:Update(W.path())
+    T.check("closed and opened on it", shown(window) and not window.listBox.shown)
+    env.ui.fire(window.frame.closeBtn, "OnClick")
+    window:SelectTab("path")
+    env.shell:ResetClosed()
+    window:OnProfessionOpened()
+    window:Update(W.path())
+    T.check("closed on it, opened on another", window.frame.shown and window.tab == "path" and window.listBox.shown
+        and window.list.bottomRoom == nil)
+    window:SelectTab("history")
+    window:OpenPlanning("tailoring")
+    window:SelectTab("shopping")
+    T.check("another profession, another tab", window.listBox.shown and not window.historyPanel.shown)
+end)
+
+T.section("the foot, a search, and the tab without figures", function()
+    local env, window = sized(Stories(8), 460, 660)
+    local foot = env.addon.HistoryView.Foot
+    env.addon.HistoryView.Foot = function(...)
+        return foot(...) .. "; 3 records without an auction house, 2 mails without a date"
+    end
+    window:Render()
+    T.eq("two lines of foot: the item ends higher", select(2, span(window.historyPanel)), 660 - 36)
+    sound("a long foot", window)
+    env.addon.HistoryView.Foot = foot
+    window:Render()
+
+    local head, panel = window.historyHead, window.historyPanel
+    env.ui.fire(window.list.rows[3], "OnClick", "LeftButton")
+    local chosenName, blocks = panel.name.text, place(head.sales) .. " " .. place(panel)
+    head.find.frame.text = ""
+    head.find.frame:type("zzz")
+    T.check("typed in the band: no hit, no item's block", #window.list.rows == 1 and window.list.rows[1].desc.kind == "line"
+        and not panel.shown and head.items:IsVisible() and head.find.frame:IsVisible())
+    T.check("the items' block round the one line", select(1, span(head.items)) == 144 and select(2, span(head.items)) < 315, place(head.items))
+    head.find.frame:GetScript("OnEscapePressed")(head.find.frame)
+    T.eq("cleared: the item chosen before", panel.name.text .. " " .. place(head.sales) .. " " .. place(panel), chosenName .. " " .. blocks)
+    head.find.frame:type("item c")
+    T.eq("typing filters", names(window), "Item C")
+
+    -- One block down to the foot.
+    local function alone(what, e)
+        local w = e.window
+        T.eq(what .. ": one block", place(w.historyHead.sales), "28-636")
+        T.check(what .. ": no items, no item", not w.historyHead.items:IsVisible() and not w.historyHead.find.frame:IsVisible()
+            and not w.historyPanel.shown and not w.listBox.shown)
+        local first, last = span(w.list.frame)
+        T.check(what .. ": the line in it", #w.list.rows == 1 and first >= 50 and last <= 636, first .. "-" .. last)
+    end
+    env = sized({}, 460, 660)
+    alone("nothing recorded", env)
+    env = sized(Stories(8), 460, 660, { clock = 50 })
+    alone("being read", env)
+    env = load(Stories(8))
+    env.house = false
+    docked(env).frame:SetSize(460, 660)
+    env.window:Render()
+    alone("no auction house", env)
+end)
+for _, line in ipairs(MEASURED) do io.write(line, "\n") end
 
 -- Times: 10,000 records, 1,500 listings in 40 items ------------------------------------
 T.section("times", function()
