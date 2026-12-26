@@ -2321,4 +2321,254 @@ T.section("green recipes in the report", function()
     T.check("nothing to say, no line", walked("no"):find("greens:", 1, true) == nil)
 end)
 
+-- The History tab's scenes ------------------------------------------------------------
+
+local HOUSE, BELT, CAP, LEATHER = "eu-pvp Horde", 1, 2, 4304
+local HISTORY_NAMES = { [BELT] = "Belt", [CAP] = "Cap", [LEATHER] = "Thick Leather" }
+local HISTORY_SCENES = "history,history-item,history-crafts,history-materials"
+
+-- The Belt earned more than the Cap.
+local function records()
+    local serial = 0
+    local function rec(kind, item, time, fields)
+        local record = { kind = kind, item = item, time = time, house = HOUSE, char = "Player-1-WINDOW01" }
+        for key, value in pairs(fields) do record[key] = value end
+        return record
+    end
+    local function craft(item, time, units, each)
+        serial = serial + 1
+        return rec("craft", item, time, { id = serial, units = units, crafts = units, name = HISTORY_NAMES[item],
+            spent = { copper = units * each, about = false, parts = { { item = LEATHER, n = 10 * units, copper = units * each } } } })
+    end
+    local function list(item, time, id, price)
+        return rec("list", item, time, { units = 1, price = price, duration = 3, deposit = 720, auction = id,
+            auctions = { id }, several = false, posted = 1 })
+    end
+    local function sold(item, time, price, cost)
+        local cut = math.floor(price * 0.05)
+        return rec("sold", item, time, { units = 1, price = price, cut = cut, deposit = 720, received = price - cut + 720,
+            cost = cost, costAbout = false, daysLeft = 30 })
+    end
+    local t = 1000000
+    return { craft(BELT, t, 2, 5000), list(BELT, t + 3600, 11, 20000), sold(BELT, t + 18000, 20000, 5000),
+        craft(CAP, t, 1, 4000), list(CAP, t + 3600, 12, 9000), sold(CAP, t + 21600, 9000, 4000) }
+end
+
+local function withRecords(env, rows)
+    _G.LazyProfHistory = { version = 1, records = rows or records(), costs = {}, paid = {} }
+    env.addon.History:Open()
+    env.now = 1000000 + 30 * 86400
+    _G.date = function(format, at) return format == "*t" and os.date("*t", at) or "113026_181500" end
+    env.addon.Client.GetItemInfo = function(_, id)
+        local name = HISTORY_NAMES[id]
+        if name then return name, "link" .. id, nil, nil, nil, nil, nil, nil, nil, "icon" .. id end
+    end
+end
+
+local function historyState(env)
+    local window, ui = env.window, env.window.historyUi
+    local frame = window.list and window.list.frame
+    return dump({ ui = ui and { sel = ui.sel, view = ui.view, search = ui.search } or false,
+        settings = env.addon.db.profile.history, tab = window.tab, chosen = window.chosenTab,
+        lastTab = env.addon.CharStore:Get().lastTab, scroll = frame and frame:GetVerticalScroll() })
+end
+
+-- A walk of the history's scenes over a window with `rows` as its records.
+local function historyEnv(rows)
+    local env = setup()
+    env.walk.RUN = { "history", "history-*" }
+    for name in pairs(env.walk.EXTRAS) do env.walk.EXTRAS[name] = false end
+    withRecords(env, rows)
+    live(env)
+    return env
+end
+
+-- What was pressed: the tab's handlers by name.
+local function pressed(env)
+    local calls = {}
+    for _, name in ipairs({ "OnRow", "OnView", "OnSort", "OnFind" }) do
+        local handler = env.addon.HistoryTab[name]
+        env.addon.HistoryTab[name] = function(self, window, value)
+            calls[#calls + 1] = name .. ":" .. tostring(value)
+            return handler(self, window, value)
+        end
+    end
+    return calls
+end
+
+local function has_line(text, line) return text:find("\n" .. line .. "\n", 1, true) ~= nil end
+
+T.section("the History tab: four scenes, what they say, and everything put back", function()
+    local env = historyEnv()
+    env.addon.db.profile.history.sort, env.addon.db.profile.history.reversed = "item", true
+    env.window.historyUi = { sel = CAP, view = "crafts", search = "ca" }
+    env.addon.CharStore:Get().lastTab = "shopping"
+    local before, calls = historyState(env), pressed(env)
+    -- (The fake UI gives no place to a frame: the panel gets one, to be seen in the crop.)
+    env.addon.HistoryTab:Build(env.window)
+    env.window.historyPanel.GetRect = function() return 10, 20, 100, 50 end
+    env.window.historyPanel.GetEffectiveScale = function() return 1 end
+    local stamp = env.addon.History:Stamp()
+    for walk = 1, 2 do
+        T.check("walk " .. walk .. " starts", env.walk:Start({}))
+        T.check("walk " .. walk .. " ends", drive(env, function(n)
+            -- (A setting that moved meanwhile: the walk's own is what it found.)
+            if n == 2 then env.addon.db.profile.history.sort = "price" end
+            return "ok"
+        end))
+        T.eq("walk " .. walk .. ": everything as found", historyState(env), before)
+    end
+    local run = _G.LPShotsDB.run
+    T.eq("the scenes shot", names(run), HISTORY_SCENES)
+    local first = "\n" .. (scene(run, "history") or "")
+    T.check("its items and sort", has_line(first, "history: 2 items, sort item reversed"), first)
+    T.check("the house", has_line(first, "history house: eu-pvp Horde, all your characters"), first)
+    T.check("the titles, the search cleared",
+        has_line(first, "history titles: [] [sorted] | Sold | Usual price (each) | Came back | Earned"), first)
+    T.check("the boxes", first:find("\nhistory sum: Sold for | ", 1, true) ~= nil
+        and first:find("\nhistory sum: Spent | ", 1, true) ~= nil and first:find("\nhistory sum: Earned | ", 1, true) ~= nil, first)
+    T.check("how many records", first:find("\nhistory foot: 6 of 10,000 records", 1, true) ~= nil, first)
+    T.check("the list, by name the other way", first:find("entry h=22 | Cap | ", 1, true) ~= nil
+        and first:find("| Cap |", 1, true) < first:find("| Belt |", 1, true), first)
+    T.check("the first item's panel", has_line(first, "item panel: Cap"), first)
+    T.check("its counts", first:find("\nitem counts: Crafted 1 | Listed once, as far as recorded | Sold 1 | Came back 0", 1, true) ~= nil, first)
+    T.check("its figures", first:find("| Crafted for | ", 1, true) ~= nil, first)
+    T.check("its table", has_line(first, "item view: listings")
+        and has_line(first, "item titles: When | Units | Price each | What came of it"), first)
+    T.check("its frame is cropped with the window", first:find("\nframe: history panel px=", 1, true) ~= nil, first)
+    local second = "\n" .. (scene(run, "history-item") or "")
+    T.check("the second row clicked", has_line(second, "item panel: Belt"), second)
+    T.check("and chosen in the list", second:find("| Belt |[^\n]*%(chosen%)") ~= nil, second)
+    local crafts = "\n" .. (scene(run, "history-crafts") or "")
+    T.check("the crafts", has_line(crafts, "item view: crafts") and has_line(crafts, "item panel: Cap"), crafts)
+    local materials = "\n" .. (scene(run, "history-materials") or "")
+    T.check("the materials", has_line(materials, "item view: materials")
+        and materials:find("Thick Leather", 1, true) ~= nil, materials)
+    T.eq("pressed: a row and two views, a walk",
+        table.concat(calls, " "), "OnRow:1 OnView:crafts OnView:materials OnRow:1 OnView:crafts OnView:materials")
+    T.eq("nothing was recorded", env.addon.History:Stamp(), stamp)
+end)
+
+T.section("a History tab never drawn is left so, and one that was shown keeps its scroll", function()
+    local env = historyEnv()
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    T.check("no state of the session is left", env.window.historyUi == nil)
+    T.eq("the tab as it was", env.window.tab, "path")
+
+    env = historyEnv()
+    env.window:SelectTab("history")
+    env.addon.HistoryTab:OnRow(env.window, CAP)
+    env.addon.HistoryTab:OnView(env.window, "materials")
+    env.window.list.frame:SetVerticalScroll(3)
+    env.window.historyPanel.list.frame:SetVerticalScroll(2)
+    env.window.historyPanel.facts.frame:SetVerticalScroll(1)
+    local before = historyState(env)
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    T.eq("as found", historyState(env), before)
+    T.eq("the panel as found", env.window.historyPanel.name.text .. " " .. env.window.historyPanel.data.view, "Cap materials")
+    T.eq("its scroll offsets", env.window.historyPanel.list.frame:GetVerticalScroll() .. ","
+        .. env.window.historyPanel.facts.frame:GetVerticalScroll(), "2,1")
+end)
+
+T.section("combat on the History tab: stopped and put back", function()
+    local env = historyEnv()
+    env.window.historyUi = { sel = CAP, view = "crafts", search = "" }
+    local before = historyState(env)
+    env.walk:Start({})
+    driveTo(env, "history-item")
+    env.ui.event("PLAYER_REGEN_DISABLED")
+    T.check("stopped", not env.walk.running)
+    T.eq("as found", historyState(env), before)
+end)
+
+T.section("an empty history: the four scenes say why they are skipped", function()
+    local env = historyEnv({})
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local text = "\n" .. report(_G.LPShotsDB.run)
+    T.eq("no screenshot", env.shots, 0)
+    for name in HISTORY_SCENES:gmatch("[^,]+") do
+        T.check(name .. ": skipped",
+            has_line(text .. "\n", name .. ": skipped (nothing is crafted and put up for sale yet)"), text)
+    end
+end)
+
+T.section("no auction house: the grey line is shot, the rest skipped", function()
+    local env = historyEnv()
+    env.house = false
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local run = _G.LPShotsDB.run
+    T.eq("one picture", names(run), "history")
+    local text = "\n" .. (scene(run, "history") or "")
+    T.check("the line", has_line(text, "history: no figures (The game does not say which auction house is yours here.)"), text)
+    for _, name in ipairs({ "history-item", "history-crafts", "history-materials" }) do
+        T.check(name .. ": skipped", has_line("\n" .. report(run) .. "\n",
+            name .. ": skipped (the game does not say which auction house is yours)"), report(run))
+    end
+end)
+
+T.section("a build without the History tab: its scenes say so", function()
+    local env = historyEnv()
+    env.addon.HistoryTab = nil
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local text = report(_G.LPShotsDB.run) .. "\n"
+    for name in HISTORY_SCENES:gmatch("[^,]+") do
+        T.check(name .. ": skipped", has_line(text, name .. ": skipped (no history in this build)"), text)
+    end
+end)
+
+-- A ledger that takes `frames` slices (nil: it is never done), as a long history does in game.
+local function longHistory(env, frames)
+    local left, coming, clock = frames or math.huge, false, 0
+    local step = env.addon.HistoryTab.Continue
+    env.addon.HistoryTab.Continue = function(self, window, ms)
+        if left > 1 then
+            left = left - 1
+            return false
+        end
+        return step(self, window, ms)
+    end
+    env.addon.ScheduleHistorySlices = function()
+        if coming or not frames then return end
+        coming = true
+        C_Timer.After(0, function()
+            coming = false
+            if env.addon.HistoryTab:Continue(env.window, 8) then
+                env.window:Refresh()
+            else
+                env.addon:ScheduleHistorySlices()
+            end
+        end)
+    end
+end
+
+T.section("a long history is waited for; one that never ends is not", function()
+    local env = historyEnv()
+    longHistory(env, 8)
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local run = _G.LPShotsDB.run
+    T.eq("all four", names(run), HISTORY_SCENES)
+    T.check("shot with its figures", has_line("\n" .. scene(run, "history"), "history: 2 items, sort earned"),
+        scene(run, "history"))
+    T.check("nothing given up", report(run):find("gave up", 1, true) == nil, report(run))
+
+    env = historyEnv()
+    longHistory(env, nil)
+    env.walk:Start({})
+    T.check("never done: the walk ends", drive(env))
+    run = _G.LPShotsDB.run
+    local text = "\n" .. report(run) .. "\n"
+    T.check("said where", has_line(text, "history: gave up waiting for the history to be read, later views do not wait for it"), text)
+    local _, times = text:gsub("gave up waiting", "")
+    T.eq("said once", times, 1)
+    T.check("the first is shot as it is", has_line("\n" .. scene(run, "history"), "history: still being read"), text)
+    T.check("the others say why not",
+        has_line(text, "history-item: skipped (the history is still being read)"), text)
+end)
+
 T.finish()

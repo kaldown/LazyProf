@@ -17,7 +17,9 @@
 -- switch of a recipe that is not in the shopping order (the session's choice
 -- alone), and the button "Unlearned", turned on for the scenes
 -- "profit-unlearned" and "order-unlearned"; for "profit-hidden" the buttons "Hide" and
--- "Show hidden". On the Shopping
+-- "Show hidden". On the History tab: a row of the list and the buttons "Listings",
+-- "Crafts" and "Materials for one"; the session's chosen item, table and search, which it
+-- sets as its scenes need them. The sort and the records are left alone. On the Shopping
 -- tab: the shopping order instead of the leveling list, and for the scenes
 -- "order-50", "order-two", "order-made", "order-switch" and "order-unlearned" an order it
 -- fills itself with the add button (in "order-made" it counts crafts there as well) while
@@ -25,10 +27,11 @@
 -- the order).
 --
 -- A view of the Profit tab is set up and shot only once the tab has judged all it
--- shows (the recipes not learned follow the others over some frames). A judgement
--- that takes WAIT_TRIES waits is not waited for again in that walk: the report says at
--- which scene it gave up, the views from there on are shot as they are, and those of the
--- Profit tab say "pending yes".
+-- shows (the recipes not learned follow the others over some frames), and one of the
+-- History tab only once the history is read (a long one takes some frames as well).
+-- Either that takes WAIT_TRIES waits is not waited for again in that walk: the report says
+-- at which scene it gave up, the views from there on are shot as they are, those of the
+-- Profit tab say "pending yes" and the first of the History tab "still being read".
 --
 -- It never presses Use, Reset, a craft / buy choice, Buy or "Shopping list"
 -- (it sets the tab itself), and never changes the target, the strategy,
@@ -37,7 +40,8 @@
 --
 -- A walk runs the scenes Walk.RUN names, no other; after the last one the reports
 -- switched on in Walk.EXTRAS are added. The report's head says which these were.
--- The scene "history-tooltip" shows the game's tooltip of an item the player crafted.
+-- The scene "history-tooltip" shows the game's tooltip of an item the player crafted, the
+-- other "history" ones the History tab.
 --
 -- Without any walk: at every logout or reload the text of "/lp diag sales" of the character
 -- played is kept in LPShotsDB.sales, so a character without a profession only has to log out.
@@ -49,7 +53,8 @@
 -- views: More options, the open step, the scroll offsets, recipe details,
 -- the Other recipes panel and the Profit tab's chosen recipe, number, ways,
 -- folds and reagents' scroll offset (a price being typed in is lost: its box
--- is closed); which list the Shopping tab shows.
+-- is closed); the History tab's chosen item, table, search and its panel's scroll offsets;
+-- which list the Shopping tab shows.
 
 local ADDON_NAME, NS = ...
 
@@ -447,6 +452,20 @@ local function PutProfitSettingsBack(self)
     if changed and addon.Profit and addon.Profit.Invalidate then addon.Profit:Invalidate() end
 end
 
+-- The History tab's session state as found (none when it was never drawn), and its sort.
+local function PutHistoryBack(self)
+    local found, window = self.before.historyUi, self.window
+    if not found then
+        window.historyUi = nil
+    else
+        local ui = window.historyUi or {}
+        ui.sel, ui.view, ui.search = found.sel, found.view, found.search
+        window.historyUi = ui
+    end
+    local settings, sort = self.addon.db.profile.history, self.before.historySort
+    if type(settings) == "table" and sort then settings.sort, settings.reversed = sort.sort, sort.reversed end
+end
+
 -- Put the window in a known state: nothing hovered, nothing opened, no
 -- Other recipes panel, the Profit tab as found, the tab and More options as
 -- asked; the Shopping tab on the leveling list where there are both.
@@ -543,7 +562,9 @@ end
 --       orders the probe fills itself: seen 2026-12-23 and 2026-12-24
 --
 -- Run now: as-found; profit-hidden (faded rows, not seen in game yet); order (the player's
--- own, now with what is made of it); order-made (not seen in game yet); history*.
+-- own, now with what is made of it); order-made (not seen in game yet); history* (the
+-- tooltip, and since 2026-12-26 the History tab: history, history-item, history-crafts,
+-- history-materials, none seen in game yet).
 Walk.RUN = { "as-found", "profit-hidden", "order", "order-made", "history*" }
 
 -- What is added to the report after the last scene:
@@ -1115,6 +1136,62 @@ end, late = function(self)
     }
     return true
 end }
+-- The History tab: what was crafted and put up for sale, the story of one item, its crafts
+-- and its materials. Each starts with the first item chosen, its listings and no search;
+-- what it needs of the list is there only once the history is read, so it presses late.
+local NO_HISTORY_ITEMS = "nothing is crafted and put up for sale yet"
+local NO_HOUSE = "the game does not say which auction house is yours"
+local function HistoryBase(self)
+    local addon = self.addon
+    if not (addon.History and addon.HistoryTab) then return false, nil, "no history in this build" end
+    if not Base(self, "history", false) then return false, nil, "the History tab is not shown" end
+    local ui = self.window.historyUi
+    ui.sel, ui.view, ui.search = nil, "listings", ""
+    self.window:RenderTab(true)
+    return true
+end
+
+-- -> true when there is an item to show, else false and why not.
+local function HistoryItems(self)
+    if not self.addon.Client:AuctionHouseKey(false) then return false, NO_HOUSE end
+    local held = self.window.historyLedger
+    if not (held and held.ledger) then return false, "the history is still being read" end
+    if #held.ledger.ids == 0 then return false, NO_HISTORY_ITEMS end
+    return true
+end
+
+-- One of the buttons over the chosen item's table.
+local function ShowTable(self, view)
+    local ok, why = HistoryItems(self)
+    if not ok then return false, why end
+    local panel = self.window.historyPanel
+    if not (panel:IsShown() and RunScript(panel.switch.buttons[view], "OnClick", "LeftButton")) then
+        return false, "no item is chosen"
+    end
+    return true
+end
+
+SCENES[#SCENES + 1] = { name = "history", setup = HistoryBase, late = function(self)
+    local ok, why = HistoryItems(self)
+    -- (Without an auction house the tab is one grey line, and with a history that takes too
+    -- long it says so: both are worth a picture.)
+    if ok or why == NO_HOUSE or (why ~= NO_HISTORY_ITEMS and self.gaveUp.history) then return true end
+    return false, why
+end }
+-- The second item of the list, so that the click is seen to work.
+SCENES[#SCENES + 1] = { name = "history-item", setup = HistoryBase, late = function(self)
+    local ok, why = HistoryItems(self)
+    if not ok then return false, why end
+    local rows = EntryRows(self.window)
+    local row = rows[2] or rows[1]
+    if not (row and RunScript(row, "OnClick", "LeftButton")) then return false, "no item in the list" end
+    return true
+end }
+SCENES[#SCENES + 1] = { name = "history-crafts", setup = HistoryBase,
+    late = function(self) return ShowTable(self, "crafts") end }
+SCENES[#SCENES + 1] = { name = "history-materials", setup = HistoryBase,
+    late = function(self) return ShowTable(self, "materials") end }
+
 -- The shopping order on the Shopping tab (at the profession's cap that tab is
 -- the order anyway). No line in the report while the order is empty.
 SCENES[#SCENES + 1] = { name = "order", order = true, setup = function(self)
@@ -1443,6 +1520,34 @@ local function Describe(self)
             Add(self, "hide button:", Plain(window.profitPanel.hide:GetText()))
         end
     end
+    -- The History tab's head over the window's list: how many items and by what they are
+    -- sorted, whose history, the titles with the search box before them, the boxes and the
+    -- line at the bottom. Without figures, what the list says instead.
+    local onHistory = window.tab == "history" and window.historyHead and window.historyHead:IsShown()
+    local historySort
+    if onHistory then
+        local head, held = window.historyHead, window.historyLedger
+        local settings = self.addon.db.profile.history
+        historySort = select(2, self.addon.HistoryView.Columns(settings.sort, settings.reversed))
+        if not window.historyFigures then
+            local first = window.list and window.list.rows[1]
+            if not self.addon.Client:AuctionHouseKey(false) or (held and held.ledger) then
+                Add(self, "history: no figures (" .. Plain(first and first.desc.text) .. ")")
+            else
+                Add(self, "history: still being read")
+            end
+        else
+            Add(self, string.format("history: %d items, sort %s%s", #held.ledger.ids, historySort,
+                settings.reversed and " reversed" or ""))
+        end
+        Add(self, "history house:", shown(head.house) or "not known")
+        if window.historyFigures then
+            Add(self, "history titles:", "[" .. (head.find:GetText() or "") .. "]" .. titles(head.titles, historySort))
+            sums("history", head.sums)
+        end
+        local foot = shown(head.foot)
+        if foot then Add(self, "history foot:", foot) end
+    end
     -- The order's sums stand over the window's list.
     if window.orderShown and window.orderHead and window.orderHead:IsShown() then
         sums("order", window.orderHead.sums)
@@ -1464,6 +1569,25 @@ local function Describe(self)
         sums("chosen", chosen.sums)
         Add(self, "chosen titles:", titles(chosen.titles))
         ListLines(self, chosen.list)
+    end
+    -- The chosen item under the History tab's list: its name, the counts, the figures as a
+    -- list (with the reasons their hover gives), the table's name and titles, the table.
+    local item = onHistory and window.historyPanel
+    if item and item:IsShown() and item.data then
+        rect("history panel", item)
+        Add(self, "item panel:", shown(item.name) or "?")
+        local counts = {}
+        for _, fs in ipairs(item.counts) do counts[#counts + 1] = shown(fs) end
+        Add(self, "item counts:", table.concat(counts, " | "))
+        ListLines(self, item.facts)
+        for _, fact in ipairs(item.data.facts) do
+            local why = {}
+            for _, line in ipairs(fact.tooltip or {}) do why[#why + 1] = Plain(line[1]) end
+            if #why > 0 then Add(self, "why " .. fact.label .. ":", table.concat(why, " / ")) end
+        end
+        Add(self, "item view:", item.data.view)
+        if item.titles:IsShown() then Add(self, "item titles:", titles(item.titles)) end
+        ListLines(self, item.list)
     end
     -- The Other recipes panel beside the window, while it shows: its title,
     -- then its list the same way.
@@ -1522,6 +1646,7 @@ local function Restore(self)
     Step(self, "shopping order", function() PutOrderBack(self) end)
     Step(self, "hidden recipes", function() PutHiddenBack(self) end)
     Step(self, "Profit settings", function() PutProfitSettingsBack(self) end)
+    Step(self, "History state", function() PutHistoryBack(self) end)
     Step(self, "remembered tab", function()
         local store = addon.CharStore and addon.CharStore:Get()
         if store then store.lastTab = before.lastTab end
@@ -1592,6 +1717,13 @@ local function Restore(self)
     Step(self, "Profit reagents scroll", function()
         if before.reagentScroll and window.tab == "profit" then
             window.profitPanel.list.frame:SetVerticalScroll(before.reagentScroll)
+        end
+    end)
+    Step(self, "History scroll", function()
+        local scroll = before.historyScroll
+        if scroll and window.tab == "history" then
+            window.historyPanel.facts.frame:SetVerticalScroll(scroll.facts)
+            window.historyPanel.list.frame:SetVerticalScroll(scroll.list)
         end
     end)
     Step(self, "Other recipes scroll", function()
@@ -1788,28 +1920,45 @@ local function Skipped(self, scene, ok, err, why)
         or why and (" (" .. why .. ")") or ""))
 end
 
--- Are recipes of the Profit tab still to be judged?
+-- What the tab shown is still working out: "profit" (recipes to judge), "history" (the
+-- history to read), or nil.
 local function Pending(self)
     local window = self.window
-    return window.tab == "profit" and window.profitState ~= nil and window.profitState.pending == true
+    if window.tab == "profit" then
+        return window.profitState ~= nil and window.profitState.pending == true and "profit" or nil
+    end
+    if window.tab == "history" and self.addon.Client:AuctionHouseKey(false) then
+        local held = window.historyLedger
+        return held ~= nil and (held.run ~= nil or held.ledger == nil) and "history" or nil
+    end
+    return nil
 end
 
--- fn() once the Profit tab has judged all it shows; at once when nothing is pending, or
--- when a wait of this walk ran out before (said in the report, with `name`, the scene).
--- A walk stopped meanwhile does nothing.
-local function WhenJudged(self, name, fn, tries)
-    if (tries or 0) >= WAIT_TRIES and not self.gaveUp and Pending(self) then
-        self.gaveUp = true
+local GAVE_UP = { profit = "gave up waiting for the judgement", history = "gave up waiting for the history to be read" }
+
+-- Is there something to wait for that this walk has not given up on?
+local function Waits(self)
+    local what = Pending(self)
+    return what ~= nil and not self.gaveUp[what]
+end
+
+-- fn() once the tab shown has worked out all it shows; at once when nothing is pending, or
+-- when a wait of this walk for the same ran out before (said in the report, with `name`,
+-- the scene). A walk stopped meanwhile does nothing.
+local function WhenReady(self, name, fn, tries)
+    if (tries or 0) >= WAIT_TRIES and Waits(self) then
+        local what = Pending(self)
+        self.gaveUp[what] = true
         Add(self, "")
-        Add(self, name .. ": gave up waiting for the judgement, later views do not wait for it")
+        Add(self, name .. ": " .. GAVE_UP[what] .. ", later views do not wait for it")
     end
-    if self.gaveUp or not Pending(self) then
+    if not Waits(self) then
         fn()
         return
     end
     local run = self.run
     C_Timer.After(SETTLE, function()
-        if self.run == run and self.running then WhenJudged(self, name, fn, (tries or 0) + 1) end
+        if self.run == run and self.running then WhenReady(self, name, fn, (tries or 0) + 1) end
     end)
 end
 
@@ -1832,7 +1981,7 @@ local function Try(self, scene)
         if lateOk and lateShow then
             C_Timer.After(SETTLE, function()
                 if self.run == run and self.running then
-                    WhenJudged(self, scene.name, function() Shoot(self, scene) end)
+                    WhenReady(self, scene.name, function() Shoot(self, scene) end)
                 end
             end)
         else
@@ -1841,7 +1990,7 @@ local function Try(self, scene)
         end
     end
     C_Timer.After(SETTLE, function()
-        if self.run == run and self.running then WhenJudged(self, scene.name, Settled) end
+        if self.run == run and self.running then WhenReady(self, scene.name, Settled) end
     end)
     return true
 end
@@ -1871,8 +2020,8 @@ Next = function(self)
             -- A view of the Profit tab is set up from a list judged whole: the tab is
             -- shown as found, and the setup waits for what that leaves to be judged.
             if scene.profit then pcall(Base, self, "profit", false) end
-            if scene.profit and Pending(self) and not self.gaveUp then
-                WhenJudged(self, scene.name, function()
+            if scene.profit and Waits(self) then
+                WhenReady(self, scene.name, function()
                     if not Try(self, scene) then Next(self) end
                 end)
                 return
@@ -1927,7 +2076,7 @@ function Walk:Start(opts)
     self.hovered, self.detailsOpened, self.openedPlanning = nil, false, false
     self.waiting, self.shot, self.sceneLines, self.orderAside = nil, nil, nil, nil
     self.hiddenAside = nil
-    self.gaveUp = false
+    self.gaveUp = {}
     self.scenes = Asked()
     self.run = { lines = {}, shots = {} }
 
@@ -1963,7 +2112,14 @@ function Walk:Start(opts)
     local otherFrom = other and other:ShownFrom() or nil
     local otherList = otherFrom and other.list and other.list.frame
     local reagents = window.tab == "profit" and window.profitPanel and window.profitPanel.list.frame
+    local historyPanel = window.tab == "history" and window.historyPanel or nil
+    local historySettings = addon.db.profile.history
     self.before = {
+        historyUi = window.historyUi and Copy(window.historyUi) or false,
+        historySort = type(historySettings) == "table"
+            and { sort = historySettings.sort, reversed = historySettings.reversed } or nil,
+        historyScroll = historyPanel and { facts = historyPanel.facts.frame:GetVerticalScroll(),
+            list = historyPanel.list.frame:GetVerticalScroll() } or nil,
         reagentScroll = reagents and reagents:GetVerticalScroll() or nil,
         tab = window.tab,
         chosenTab = window.chosenTab,
