@@ -2548,7 +2548,7 @@ T.section("no auction house: the grey line is shot, the rest skipped", function(
     env.house = false
     env.addon.HistoryTab:Build(env.window)
     local head = env.window.historyHead
-    for _, block in ipairs({ head.sales, head.items }) do
+    for _, block in ipairs({ head.sales, head.items, env.window.historyPanel.tableBox }) do
         block.GetRect = function() return 10, 20, 100, 50 end
         block.GetEffectiveScale = function() return 1 end
     end

@@ -705,22 +705,23 @@ edge. A chosen item shows, from the top: its name, its counts side by side, the 
 under them, the table chosen by the tabs on its edge.
 
 **The counts:** "Crafted", "Listed", "Listed now", "Sold", "Came back" and "Have now", in this order.
-"Listed now" is there only while something is listed, and "Have now" only when it can be counted. The
-small line under "Sold" says since when and about how many a week. "Listed now" and "as far as recorded"
-mean what the record holds, not a fresh look at the auction house; "Listed" with `-` and "not recorded"
-means no listing of the item is known. "Have now" is your bags, bank, mail and alts without what is at
-auction, with Syndicator; else "(bags only)".
+"Listed now" is there only while something is listed. The small line under "Sold" says since when and
+about how many a week. "Listed now" and "as far as recorded" mean what the record holds, not a fresh look
+at the auction house; "Listed" with `-` and "not recorded" means no listing of the item is known. "Have
+now" is your bags, bank, mail and alts without what is at auction, with Syndicator; else "(bags only)".
 
-**The figures:** "Earned" first and larger (not there while nothing has sold or come back), then "Sold
-for", "Crafted for", "Came back" and "A sale took".
+**The figures:** "Earned", "Sold for", "Crafted for", "Came back" and "A sale took", in this order.
+"Earned" is larger unless it reads "not known", and is there once something has sold or come back. "Sold
+for" and "A sale took" need a sale, "Came back" a return; "Crafted for" is always there.
 
 **The tables:** "Listings" (one row an auction), "Crafts" (one row for each time you crafted), "Materials
 for one" (what one item took on average).
 
-**Colours:** in "What came of it" green is sold (all or a part), blue is still listed, tan is came back
-(expired or cancelled), and an orange "under cost" behind it is the mark below. Grey is only for what is
-not known: "not known", "?", and a result not read yet. "Earned" in the chosen item and in the boxes is
-green above zero and red for a loss. What is said beside a figure (notes, lines under a row) is in a
+**Colours:** in "What came of it" green is sold, also a stack sold in parts and one with a part sold and
+the rest come back. Blue is still listed, also with a part sold ("1 sold, listed until .."). Tan is came
+back (expired or cancelled), and an orange "under cost" behind a result is the mark below. Grey is only
+for what is not known: "not known", "?", and a result (or the rest of a stack) not read yet. "Earned" in
+the chosen item and in the boxes is green above zero and red for a loss. What is said beside a figure (notes, lines under a row) is in a
 sand colour.
 
 **Exact, "about", "not known":** a figure is exact, says "about", or says "not known". "about" means the
