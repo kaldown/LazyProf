@@ -578,7 +578,8 @@ end
 -- Run now: as-found; profit-hidden (faded rows, not seen in game yet); order (the player's
 -- own, now with what is made of it); order-made (not seen in game yet); history* (the
 -- tooltip, and since 2026-12-26 the History tab: history, history-item, history-crafts,
--- history-materials, none seen in game yet).
+-- history-materials: framed blocks, counts in cells, tabs on the table; none seen in game
+-- yet).
 Walk.RUN = { "as-found", "profit-hidden", "order", "order-made", "history*" }
 
 -- What is added to the report after the last scene:
@@ -1542,6 +1543,9 @@ local function Describe(self)
     if onHistory then
         local head, held = window.historyHead, window.historyLedger
         local settings = self.addon.db.profile.history
+        rect("history sales", head.sales)
+        -- (Without figures the items' block is not drawn, though its own shown flag stays.)
+        if window.historyFigures then rect("history items", head.items) end
         historySort = select(2, self.addon.HistoryView.Columns(settings.sort, settings.reversed))
         if not window.historyFigures then
             local first = window.list and window.list.rows[1]
@@ -1590,6 +1594,7 @@ local function Describe(self)
     local item = onHistory and window.historyPanel
     if item and item:IsShown() and item.data then
         rect("history panel", item)
+        rect("history table", item.tableBox)
         Add(self, "item panel:", shown(item.name) or "?")
         Add(self, "item counts:", table.concat(CountTexts(item.data.cells), " | "))
         if item.data.marks then Add(self, "item marks:", Plain(item.data.marks)) end

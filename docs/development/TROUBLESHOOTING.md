@@ -700,17 +700,34 @@ money.
 **The list:** Item, Sold, Usual price (the middle of your sale prices of one item, before the cut), Came
 back (expired or cancelled), Earned. Click a title to sort, again to turn the order. Only a loss is red.
 
-**A chosen item:** its counts, its figures (Sold, Sold for, A sale took, Crafted for, Earned, Came back,
-Listed now) and three tables: "Listings" (one row an auction), "Crafts" (one row for each time you
-crafted), "Materials for one" (what one item took on average). "Listed now" and "as far as recorded"
-mean what the record holds, not a fresh look at the auction house. "Have now" is your bags, bank, mail
-and alts without what is at auction, with Syndicator; else "(bags only)".
+**The layout:** three blocks: all sales (the boxes), the list of items, and the chosen item with a gold
+edge. A chosen item shows, from the top: its name, its counts side by side, the marks, its figures and,
+under them, the table chosen by the tabs on its edge.
+
+**The counts:** "Crafted", "Listed", "Listed now", "Sold", "Came back" and "Have now", in this order.
+"Listed now" is there only while something is listed, and "Have now" only when it can be counted. The
+small line under "Sold" says since when and about how many a week. "Listed now" and "as far as recorded"
+mean what the record holds, not a fresh look at the auction house; "Listed" with `-` and "not recorded"
+means no listing of the item is known. "Have now" is your bags, bank, mail and alts without what is at
+auction, with Syndicator; else "(bags only)".
+
+**The figures:** "Earned" first and larger (not there while nothing has sold or come back), then "Sold
+for", "Crafted for", "Came back" and "A sale took".
+
+**The tables:** "Listings" (one row an auction), "Crafts" (one row for each time you crafted), "Materials
+for one" (what one item took on average).
+
+**Colours:** in "What came of it" green is sold (all or a part), blue is still listed, tan is came back
+(expired or cancelled), and an orange "under cost" behind it is the mark below. Grey is only for what is
+not known: "not known", "?", and a result not read yet. "Earned" in the chosen item and in the boxes is
+green above zero and red for a loss. What is said beside a figure (notes, lines under a row) is in a
+sand colour.
 
 **Exact, "about", "not known":** a figure is exact, says "about", or says "not known". "about" means the
 figure can be off: an estimate is in it, something is left out of it, or the record allows more than
 one reading. "not known" means the record cannot settle it. In a chosen item, most reasons are on the
-hover of the figure, in the grey line under it, or on a line under a row; the list and the boxes have
-no hover for them.
+hover of the figure or the count, in the small line under it, or on a line under a row; the list and the
+boxes have no hover for them.
 
 `about` on **Earned** (box, list and item) has any of these causes, not only an estimated material:
 
@@ -741,7 +758,7 @@ left out.
 | `not known` for Crafted for or a cost; "no price for .." | A material had no recorded purchase and no price. "no price for a reagent": the record does not say which. |
 | `not known` in Paid each or Cost (Materials for one) | A craft that took this material has no recorded cost for it. The hover of its "Crafted for" row names the missing price. |
 | `not known` for Earned | There are sales and none has a known cost, or all there is to count are lost deposits that are not known. |
-| "Sold 3 and an unknown number", `3+` in the list | A mail did not say how many were sold. |
+| "and an unknown number" under "Sold", `3+` in the list | A mail did not say how many were sold. |
 | "deposits lost not known", "1 not known", "1 cancel fee not known" under Came back | See the next three rows; a cancel fee is not known when the game did not say it. |
 | "Which listing came back is not known, so neither is its deposit." | More than one listing fits an expired or returned item, or none that was recorded. |
 | "The deposit of a listing that came back was not recorded." | The game gave no deposit when it was posted, or it was put up before LazyProf recorded your auctions. |
@@ -777,7 +794,8 @@ cost is shown, while which listing came back, and so its price and deposit, can 
 - "over max" on a purchase, under the material in "Materials for one": you paid more for one than the
   max price of your shopping order at that moment. No order, no max, no mark.
 
-Both are also counted in the item's counts line ("N listed under cost", "N purchases over max").
+Both are also counted on a line of their own under the item's counts, in orange ("N listed under cost",
+"N purchases over max").
 
 ### Adding a new diagnostic
 

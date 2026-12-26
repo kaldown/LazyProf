@@ -2406,8 +2406,11 @@ T.section("the History tab: four scenes, what they say, and everything put back"
     local before, calls = historyState(env), pressed(env)
     -- (The fake UI gives no place to a frame: the panel gets one, to be seen in the crop.)
     env.addon.HistoryTab:Build(env.window)
-    env.window.historyPanel.GetRect = function() return 10, 20, 100, 50 end
-    env.window.historyPanel.GetEffectiveScale = function() return 1 end
+    local head, panel = env.window.historyHead, env.window.historyPanel
+    for _, block in ipairs({ head.sales, head.items, panel, panel.tableBox }) do
+        block.GetRect = function() return 10, 20, 100, 50 end
+        block.GetEffectiveScale = function() return 1 end
+    end
     local stamp = env.addon.History:Stamp()
     for walk = 1, 2 do
         T.check("walk " .. walk .. " starts", env.walk:Start({}))
@@ -2439,6 +2442,12 @@ T.section("the History tab: four scenes, what they say, and everything put back"
     T.check("its table", has_line(first, "item view: listings")
         and has_line(first, "item titles: When | Units | Price each | What came of it"), first)
     T.check("its frame is cropped with the window", first:find("\nframe: history panel px=", 1, true) ~= nil, first)
+    for name in HISTORY_SCENES:gmatch("[^,]+") do
+        local text = "\n" .. (scene(run, name) or "")
+        for _, frame in ipairs({ "history sales", "history items", "history panel", "history table" }) do
+            T.check(name .. ": the frame " .. frame, text:find("\nframe: " .. frame .. " px=", 1, true) ~= nil, text)
+        end
+    end
     local second = "\n" .. (scene(run, "history-item") or "")
     T.check("the second row clicked", has_line(second, "item panel: Belt"), second)
     T.check("and chosen in the list", second:find("| Belt |[^\n]*%(chosen%)") ~= nil, second)
@@ -2468,6 +2477,24 @@ T.section("the marks of an item and the reason of a count", function()
     local text = "\n" .. report(_G.LPShotsDB.run) .. "\n"
     T.check("the marks", has_line(text, "item marks: 1 listed under cost"), text)
     T.check("why", has_line(text, "why Sold: 1 mail did not say how many were sold."), text)
+end)
+
+T.section("a cut text in a count's cell is marked", function()
+    local env = historyEnv()
+    env.window:SelectTab("history")
+    local cells
+    for _, row in ipairs(env.window.historyPanel.facts.rows) do
+        if row.desc.kind == "cells" then cells = row.cells end
+    end
+    for _, text in ipairs({ cells[1].word, cells[3].note }) do
+        function text:IsTruncated() return true end
+    end
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local first = scene(_G.LPShotsDB.run, "history") or ""
+    local line = first:match("\n  %[%d+%] cells [^\n]*") or ""
+    T.check("the word", line:find('TRUNC:"Crafted"', 1, true) ~= nil, line)
+    T.check("the note", line:find('TRUNC:"since ', 1, true) ~= nil, line)
 end)
 
 T.section("a History tab never drawn is left so, and one that was shown keeps its scroll", function()
@@ -2519,12 +2546,22 @@ end)
 T.section("no auction house: the grey line is shot, the rest skipped", function()
     local env = historyEnv()
     env.house = false
+    env.addon.HistoryTab:Build(env.window)
+    local head = env.window.historyHead
+    for _, block in ipairs({ head.sales, head.items }) do
+        block.GetRect = function() return 10, 20, 100, 50 end
+        block.GetEffectiveScale = function() return 1 end
+    end
     env.walk:Start({})
     T.check("the walk ends", drive(env))
     local run = _G.LPShotsDB.run
     T.eq("one picture", names(run), "history")
     local text = "\n" .. (scene(run, "history") or "")
     T.check("the line", has_line(text, "history: no figures (The game does not say which auction house is yours here.)"), text)
+    -- (Without figures there is the first block only.)
+    T.check("the first block", text:find("\nframe: history sales px=", 1, true) ~= nil, text)
+    T.check("no frame of what is not drawn", text:find("\nframe: history items ", 1, true) == nil
+        and text:find("\nframe: history table ", 1, true) == nil, text)
     for _, name in ipairs({ "history-item", "history-crafts", "history-materials" }) do
         T.check(name .. ": skipped", has_line("\n" .. report(run) .. "\n",
             name .. ": skipped (the game does not say which auction house is yours)"), report(run))
