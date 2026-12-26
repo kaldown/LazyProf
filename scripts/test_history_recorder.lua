@@ -1790,6 +1790,25 @@ T.section("his list", function()
         Same()
         T.eq(name .. "once", #env.of("owned"), 2)
     end
+    -- The list on its way was asked for before the post, so it does not tell of that auction.
+    for _, reload in ipairs({ false, true }) do
+        env = Setup()
+        env.ends.onOwnedAsked()
+        env.advance(5)
+        env.house.onPost(ONE)
+        env.house.onCreated(2)
+        env.advance(1)
+        Same()
+        T.eq("asked before the post, answered after it: kept", #env.of("owned"), 1)
+        if reload then env = Reload(env) end
+        env.advance(5)
+        env.ends.onOwnedAsked()
+        Same()
+        T.eq("the same list asked for after the post: a second" .. (reload and ", after a reload" or ""), #env.of("owned"), 2)
+        env.ends.onOwnedAsked()
+        Same()
+        T.eq("once", #env.of("owned"), 2)
+    end
     env.H:Add({ kind = "list", item = LEGGINGS, units = 1, auction = 9, char = "Player-1-OTHER" })
     env = Reload(env)
     env.ends.onOwnedAsked()

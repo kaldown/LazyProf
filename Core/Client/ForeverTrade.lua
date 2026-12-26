@@ -531,7 +531,7 @@ end
 -- onCancelled(auctionId), onExpired(auctionId): it was cancelled, it ran out.
 -- onNotice(kind, text | nil, auctionId | nil): the game's own message about an auction, of every
 --          kind (Enum.AuctionHouseNotification: 0 bid placed, 1 removed, 2 won, 3 outbid, 4 sold,
---          5 expired). text = the name of the item.
+--          5 expired). text = as it came: taken for the name of the item, not seen in game yet.
 -- onOwnedAsked(): the list of his own auctions was asked for, by the game's window or another
 --          addon; never by LazyProf.
 -- onOwned(rows, unread): that list, when all of it is there. rows[i] = { auction = id, item | nil,

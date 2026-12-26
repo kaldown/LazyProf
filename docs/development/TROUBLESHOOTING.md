@@ -717,11 +717,12 @@ no hover for them.
 |---|---|
 | "An estimate is in the cost: a material had no recorded purchase and counts at that day's auction price." | Gathered, or bought before LazyProf recorded. |
 | "A sale's mail had no invoice: its deposit can be in what it brought." | The money is known, the split is not. |
-| "The deposits lost can be some coppers off." | Only shares of a row's deposit are known. |
+| "The deposits lost can be some coppers off." | Only shares of a row's deposit are known; or a stack sold in parts, a row was not created whole, or the money of a sale can be of an auction that was not recorded. |
 | "without 1 lost deposit that is not known" (or "... lost deposits that are not known") | It is left out of the figure. |
 | "without 1 cancel fee that is not known" (or "... cancel fees that are not known") | It is left out of the figure. |
 | "without 2 sales for .. whose cost is not known"; on the hover "A sale counts only when it is known what all its units had cost." | Those sales are left out. In the boxes: "and 2 sales for .. whose cost is not known". |
 | "Returned mails can be one auction or several." | How many came back is not certain. |
+| "A returned mail can be of an auction that is not counted here." | The game said that one auction ended, and a returned mail fits that one and another auction without a result: one or two came back. |
 
 Under the boxes, "without 2 lost deposits not known" and "without 1 cancel fee not known" name what is
 left out.
@@ -729,16 +730,16 @@ left out.
 | What else you see | Why |
 |---|---|
 | `about` on Sold for (item), Usual price, or the Sold for box | A sale's mail had no invoice. The hover of Sold for says "2 sales had no invoice that says the price and how many." |
-| `about` on Came back | Returned mails can be one auction or several. |
-| `about` on the Spent box or deposits lost | An estimate is in the crafting cost, or the deposits lost can be some coppers off. |
+| `about` on Came back | Returned mails can be one auction or several, or one can be of an auction that is not counted. |
+| `about` on the Spent box or deposits lost | An estimate is in the crafting cost, or the deposits lost can be some coppers off or miss an auction that is not counted. |
 | `about` on Crafted for | An estimate is in the cost, or some crafts have no known cost and are left out ("without 2 crafts whose cost is not known"). |
-| `about` in Crafts, Materials for one or "What you had then cost about up to .." | An estimate is in that cost. In Crafts the line under the row says so; with no cost for the craft, the largest material reads "about" too. |
+| `about` in Crafts, Materials for one or "What you had then cost about up to .." | An estimate is in that cost, or in the craft it comes from: the record does not say in which material. In Crafts the line under the row says so; with no cost for the craft, the largest material reads "about" too. |
 | `about` before a time, or "about 3 a week" | A rounded time or rate, not an estimate of money. |
 | `not known` for Usual price | "The mails of these sales had no invoice that says the price and how many." |
 | `not known` for A sale took | "The game did not say when it sold, or it is not known which listing it was." With "known for 2 of 5" under a time, the other three are like that. |
 | `not known` for Crafted for or a cost; "no price for .." | A material had no recorded purchase and no price. "no price for a reagent": the record does not say which. |
 | `not known` in Paid each or Cost (Materials for one) | A craft that took this material has no recorded cost for it. The hover of its "Crafted for" row names the missing price. |
-| `not known` for Earned | No sale has a known cost, or all there is to count are lost deposits that are not known. |
+| `not known` for Earned | There are sales and none has a known cost, or all there is to count are lost deposits that are not known. |
 | "Sold 3 and an unknown number", `3+` in the list | A mail did not say how many were sold. |
 | "deposits lost not known", "1 not known", "1 cancel fee not known" under Came back | See the next three rows; a cancel fee is not known when the game did not say it. |
 | "Which listing came back is not known, so neither is its deposit." | More than one listing fits an expired or returned item. |
@@ -748,11 +749,12 @@ left out.
 | "The game did not say which listings came back, and more than one can be meant." | The hover of Came back, when a price or a deposit of what came back is not known. |
 | On a listing's hover, "Its money was not taken from the mailbox yet." | Take the money from the mail of the character that listed it. |
 | "Which mail was its money is not known." | The money is not taken yet for one of several like auctions. |
-| "What it earned is not known: its mail can be that of another auction." | Mails of like auctions can have changed places. |
+| "What it earned is not known: its mail can be that of another auction." | Mails of like auctions can have changed places, or the mail fits an auction without a result or one that was not recorded. |
 | "What it earned is not known: its cost is not known." | The crafts it came from have no full cost, or what it brought was not read. |
 | "Deposit not known", `not known` in Price each or When, `?` in Units | It was not recorded or the game did not say it; `?` also when mails of like auctions can have changed places. |
 | Result `ended .., result not read yet` | The auction is over and nothing was read of it: open the mailbox on the character that listed it. |
-| Result `ended .., result not known` | It may be one of the auctions of this item whose listing is not known. |
+| Result `ended .., result not known` | It may be one of the auctions of this item whose listing is not known, or a mail that stands with another auction can be its own. |
+| Result `sold, all or a part` | A stack sold, and which of several mails with different numbers is its own is not known. |
 | "Which listing it was is not known" on a row | It was not recorded, or more than one fits. |
 | `What these took is not recorded.` | No craft of this item records its materials. |
 
