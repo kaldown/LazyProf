@@ -23,9 +23,10 @@
 --         counts = { { text, color }, ... }               one line; the marks last
 --         facts = { { label, text, sub, color, tooltip }, ... }
 --             sub: a small line under it. tooltip: { { text }, ... }, as RowList takes it
---         titles = { { key, text }, ... }                 the four columns of the table
---         rows    RowList rows: `cols` of layout "item" (the first column and three more), under
---                 one of them `line` rows that belong to it (sub = true)
+--         titles = { { key, text, align }, ... }          the four columns of the table
+--         rows    RowList rows: `cols` (the first column and three more) of layout "item", in
+--                 the first two views "story" (the last column is text, its title align =
+--                 "LEFT"), under one of them `line` rows that belong to it (sub = true)
 --         foot    a grey line under the table, or nil }
 --   HV.Views = { { key, text }, ... }   the switch over the table
 --   HV.Foot(ledger, most) -> text       how many records of the `most` that are kept
@@ -542,7 +543,7 @@ local function ListingTooltip(same, group)
 end
 
 local function Row(when, units, price, result, color, tooltip)
-    return { kind = "cols", layout = "item", text = when, cols = { units, price or UNKNOWN, result },
+    return { kind = "cols", layout = "story", text = when, cols = { units, price or UNKNOWN, result },
         colColors = { WHITE, price and WHITE or GREY, color }, tooltip = tooltip }
 end
 
@@ -643,7 +644,7 @@ local function Crafts(item, ui)
         local units = type(craft.units) == "number" and tostring(craft.units) or "?"
         local cost = each and (about and "about " or "") .. Each(each) or UNKNOWN
         -- (Without a sum the record does not say whether an estimate is in its parts.)
-        rows[#rows + 1] = { kind = "cols", layout = "item", text = Moment(craft.time) or UNKNOWN,
+        rows[#rows + 1] = { kind = "cols", layout = "story", text = Moment(craft.time) or UNKNOWN,
             cols = { units, cost, Largest(craft, about or not each, ui) }, colColors = { WHITE, each and WHITE or GREY, WHITE } }
         if not each then
             rows[#rows + 1] = SubLine(NoPrice(lacks, ui))
@@ -724,6 +725,7 @@ function HV.Panel(ledger, itemId, ui, have)
     end
     panel.titles = {}
     for i, text in ipairs(titles) do panel.titles[i] = { key = panel.view .. i, text = text } end
+    if panel.view ~= "materials" then panel.titles[4].align = "LEFT" end   -- (over a sentence)
     return panel
 end
 

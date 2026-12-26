@@ -21,7 +21,8 @@ local PROFESSION_ORDER = {
 
 function Browser:Initialize()
     self.frame = CreateFrame("Frame", "LazyProfBrowser", UIParent, "BackdropTemplate")
-    self.frame:SetSize(DROPDOWN_WIDTH, #PROFESSION_ORDER * ROW_HEIGHT + 16)
+    local history = LazyProf.ClientFamily == "forever"
+    self.frame:SetSize(DROPDOWN_WIDTH, (#PROFESSION_ORDER + (history and 1 or 0)) * ROW_HEIGHT + 16)
     self.frame:SetFrameStrata("DIALOG")
     self.frame:SetFrameLevel(200)
 
@@ -41,6 +42,9 @@ function Browser:Initialize()
     for i, profKey in ipairs(PROFESSION_ORDER) do
         local row = self:CreateProfessionRow(profKey, i)
         table.insert(self.rows, row)
+    end
+    if history then
+        self.historyRow = self:CreateHistoryRow(#PROFESSION_ORDER + 1)
     end
 
     -- Close when clicking outside
@@ -117,6 +121,42 @@ function Browser:CreateProfessionRow(profKey, index)
         end)
     end
 
+    row:Show()
+    return row
+end
+
+-- The last line (WoW Forever): the History tab, which needs no profession.
+function Browser:CreateHistoryRow(index)
+    local row = CreateFrame("Button", nil, self.frame, "BackdropTemplate")
+    row:SetSize(DROPDOWN_WIDTH - 8, ROW_HEIGHT)
+    row:SetPoint("TOPLEFT", 4, -4 - (index - 1) * ROW_HEIGHT)
+    row:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
+    row:SetBackdropColor(0, 0, 0, 0)
+
+    row.icon = row:CreateTexture(nil, "ARTWORK")
+    row.icon:SetSize(ICON_SIZE, ICON_SIZE)
+    row.icon:SetPoint("LEFT", 4, 0)
+    row.icon:SetTexture("Interface\\Icons\\INV_Misc_Book_09")
+
+    row.text = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    row.text:SetPoint("LEFT", row.icon, "RIGHT", 8, 0)
+    row.text:SetText("History")
+    row.text:SetTextColor(1, 1, 1)
+
+    row:SetScript("OnClick", function()
+        self:Hide()
+        if LazyProf.GuideWindow then
+            LazyProf.GuideWindow:OpenHistory()
+        end
+    end)
+    row:SetScript("OnEnter", function()
+        row:SetBackdropColor(0.3, 0.3, 0.3, 0.8)
+        row.text:SetTextColor(1, 0.82, 0)
+    end)
+    row:SetScript("OnLeave", function()
+        row:SetBackdropColor(0, 0, 0, 0)
+        row.text:SetTextColor(1, 1, 1)
+    end)
     row:Show()
     return row
 end

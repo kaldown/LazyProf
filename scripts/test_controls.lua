@@ -2203,6 +2203,38 @@ T.section("item and total: two tables in one list", function()
     T.eq("a floor of its own", list.columnWidths.total[1] .. " " .. (list.columnWidths.item[1] < 90 and "less" or "?"), "90 less")
 end)
 
+T.section("story: the last column is a sentence", function()
+    local ui, W, list = loadRows()
+    ui.wrapped = true
+    local LONG = "3 sold, listed until Dec 24, 18:40 and one more word after it"
+    local function row(last, layout)
+        return { kind = "cols", layout = layout or "story", text = "Dec 24, 18:40", cols = { "2", "12g 34s 56c", last } }
+    end
+    list:Render({ row("sold"), row(LONG), row("9s 90c", "item") })
+    local R, widths = list.rows, list.columnWidths.story
+    T.eq("three columns", #widths, 3)
+    local sum = widths[1] + widths[2] + widths[3]
+    T.check("the first column keeps its room", list.width - sum - 4 >= W.RowListMetrics.STORY_NAME, list.width - sum)
+    local short, long = R[1].cols[3], R[2].cols[3]
+    T.eq("from the left", short.justifyH .. " " .. long.justifyH, "LEFT LEFT")
+    T.eq("the figures from the right", R[1].cols[2].justifyH, "RIGHT")
+    T.eq("inside its column, clear of the line", short.width, widths[3] - W.COLUMN_AIR)
+    T.eq("one line: a plain row", R[1].height, 22)
+    T.check("a long one wraps and its row grows", R[2].height >= long:GetStringHeight() + 6 and R[2].height > 22, R[2].height)
+    T.eq("no gap under it", -R[3].points[1][5], -R[2].points[1][5] + R[2].height)
+    local pooled = R[1]
+    list:Render({ row("9s 90c", "item"), row("9s 90c", "item"), row("9s 90c", "item") })
+    T.eq("a reused row of another table is as ever", pooled.cols[3].justifyH .. " " .. pooled.height, "RIGHT 22")
+    -- its title stands over the text
+    local titles = W.CreateColumnTitles(ui.UIParent or UIParent, function() end)
+    titles:Set({ { key = "a", text = "When" }, { key = "b", text = "Price", width = 70 },
+        { key = "c", text = "What came of it", width = 150, align = "LEFT" } })
+    local cell = titles.cells[3].text
+    T.eq("a title from the left", cell.justifyH .. " " .. cell.points[1][1] .. " " .. cell.points[1][4], "LEFT BOTTOMLEFT " .. W.COLUMN_AIR)
+    titles:Set({ { key = "a", text = "Material" }, { key = "b", text = "Price", width = 70 }, { key = "c", text = "Cost", width = 60 } })
+    T.eq("and from the right again", cell.justifyH .. " " .. cell.points[1][1] .. " " .. cell.points[1][4], "RIGHT BOTTOMRIGHT 0")
+end)
+
 T.section("item and total: a name without the room for one line", function()
     local _, _, list = loadRows()
     local function rows(name)

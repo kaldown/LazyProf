@@ -222,6 +222,10 @@ function LazyProf:SlashCommand(input)
         -- with the settings.
         self:ResetSettings()
         self:Print(self.RESET_MESSAGE)
+    elseif cmd == "history" and self.ClientFamily == "forever" then
+        self.GuideWindow:OpenHistory()
+    elseif cmd == "history" then
+        self:Print(cmd .. " is not available on this client")
     elseif cmd == "resetpanels" then
         if self.PanelShell then
             self.PanelShell:ResetPositions()
@@ -265,7 +269,7 @@ function LazyProf:SlashCommand(input)
     elseif self.configRegistered then
         LibStub("AceConfigDialog-3.0"):Open("LazyProf")
     else
-        self:Print("Commands: /lp | /lp browse | /lp reset | /lp resetpanels | /lp log | /lp diag")
+        self:Print("Commands: /lp | /lp browse | /lp history | /lp reset | /lp resetpanels | /lp log | /lp diag")
     end
 end
 
@@ -340,7 +344,7 @@ function LazyProf:OnBagUpdate()
     -- DO NOT REVERT THIS to ScheduleRecalculation() - it causes severe FPS hitches
     -- during batch crafting as reported by users with both old and high-end hardware.
     if self.Client:IsOpen() or (self.GuideWindow and self.GuideWindow:PlanningPath())
-            or self:ProfitTabShown() then
+            or self:ProfitTabShown() or self:HistoryTabShown() then
         self:ScheduleShoppingListRefresh()
     end
     -- At a merchant: a purchase may have arrived
@@ -530,6 +534,12 @@ function LazyProf:ProfitTabShown()
     return (window and window.ProfitShown and window:ProfitShown()) and true or false
 end
 
+-- Is the History tab the tab the window shows?
+function LazyProf:HistoryTabShown()
+    local window = self.GuideWindow
+    return (window and window.HistoryShown and window:HistoryShown()) and true or false
+end
+
 function LazyProf:InvalidateProfit()
     if self.Profit and self.Profit.Invalidate then
         self.Profit:Invalidate()
@@ -574,6 +584,25 @@ function LazyProf:ProfitItemInfo(itemId, success)
     if arrived or (success and window.ProfitWaitsForIcon and window:ProfitWaitsForIcon(itemId)) then
         self:ScheduleIconRedraw()
     end
+end
+
+-- The History tab was drawn while its ledger is still in work: one slice of it a frame
+-- (HistoryTab:Continue), then one redraw. Stops while another tab is shown, the window is
+-- hidden and in combat; the next redraw of the tab asks again. Never two at a time.
+local historyComing = false
+function LazyProf:ScheduleHistorySlices()
+    if historyComing then return end
+    historyComing = true
+    C_Timer.After(0, function()
+        historyComing = false
+        if not LazyProf:HistoryTabShown() or InCombatLockdown() then return end
+        local window = LazyProf.GuideWindow
+        if LazyProf.HistoryTab:Continue(window, LazyProf.Constants.PROFIT_SLICE_MS) then
+            window:Refresh()
+        else
+            LazyProf:ScheduleHistorySlices()
+        end
+    end)
 end
 
 -- The Profit tab was drawn while recipes not learned are still to be judged: one slice of
@@ -655,7 +684,8 @@ function LazyProf:RefreshShoppingList()
         self.Profit:Defer()
     end
     if not (live or planning) then
-        if profit and not RecalcComing() then
+        -- (The History tab says how many of its item there are.)
+        if (profit or self:HistoryTabShown()) and not RecalcComing() then
             window:Refresh()
         end
         return

@@ -7,6 +7,8 @@
 --   L.Figures(item, opts) -> figures     opts = the ledger, of which it takes `now`, for the
 --       rate a week, and `slack`; without that 900
 --     It sets listing.under and buy.over of the item (below), and changes nothing else.
+--     An item of the ledger given is worked out once, then kept in ledger.figures: a ledger
+--     does not change once it is closed.
 --     A SALE here is an end `sold` whose money was taken. Which mail belongs to which of
 --     several sales (`either`) does not matter to a sum or a middle of all of them.
 -- figures = {
@@ -186,7 +188,7 @@ local function LostWhy(item)
     return why
 end
 
-function L.Figures(item, opts)
+local function Work(item, opts)
     local now, slack, lost = opts and Num(opts.now), opts and Num(opts.slack), item.lost
     local figures = { since = Num(item.since), crafted = 0, listed = #item.listings, up = 0, under = 0, over = 0,
                       backPrices = item.backPrices, lost = lost, lostWhy = LostWhy(item), listedLacks = Lacks(item), cost = Cost(item) }
@@ -256,6 +258,14 @@ function L.Figures(item, opts)
         or noCost.sales > 0 or item.open or false
     figures.earned = earned
     return figures
+end
+
+function L.Figures(item, opts)
+    local whole = opts and opts.items and opts.items[item.id] == item
+    if not whole then return Work(item, opts) end
+    opts.figures = opts.figures or {}
+    opts.figures[item.id] = opts.figures[item.id] or Work(item, opts)
+    return opts.figures[item.id]
 end
 
 function L.Totals(ledger)

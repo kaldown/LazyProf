@@ -75,6 +75,11 @@
 --                in "total" a name with a word wider than that room stands
 --                on a line of its own above its figures, row.nameAbove = true:
 --                all that belongs to the columns hangs below that line)
+--     "story"    When / units / price / what came of it (the History tab):
+--                as "item", but its last column is text: written from the
+--                left, never wider than what leaves the first column
+--                RowListMetrics.STORY_NAME; a longer one wraps and the row
+--                grows with it
 --   Per cell i: colFonts[i] (font object name of the value), colSubs[i]
 --   (small grey text under the value, may carry colour codes; the row is 30
 --   high when any cell has one, row.colSubs[i]), colChecks[i] (a green tick
@@ -183,8 +188,8 @@
 --   list:SetColumnFloor("order", { w1, w2, w3, w4 })  what the caller's titles
 --       need; "item" (3) and "total" (5) likewise. Never set:
 --       RowListMetrics.ENTRY_FLOORS (56 each), ORDER_FLOORS (36 / 56 / 60 / 60),
---       ITEM_FLOORS and TOTAL_FLOORS
---   list.columnWidths = { entry = { w1, w2, w3 }, order = { w1, w2, w3, w4 }, item, total }
+--       ITEM_FLOORS, TOTAL_FLOORS and STORY_FLOORS
+--   list.columnWidths = { entry = { w1, w2, w3 }, order = { w1, w2, w3, w4 }, item, total, story }
 --       what the last render used; nil for a kind it did not draw
 -- The name has all that is left. The columns are never narrowed for it, not
 -- even under RowListMetrics.NAME_FLOOR: a figure is never cut.
@@ -356,11 +361,15 @@ local ENTRY_FLOORS = { 56, 56, 56 }
 local ORDER_FLOORS = { COL_NUMBER_WIDTH, 56, 60, 60 }
 local ITEM_FLOORS = { 44, 56, 60 }
 local NAME_LINE = 18           -- a name's own line above its figures
+local STORY_FLOORS = { 44, 56, 90 }
+local STORY_NAME = 88          -- a day and a time
 local TOTAL_FLOORS = { 40, COL_NUMBER_WIDTH, 44, 60, 60 }
 Widgets.RowListMetrics.ENTRY_FLOORS = ENTRY_FLOORS
 Widgets.RowListMetrics.ORDER_FLOORS = ORDER_FLOORS
 Widgets.RowListMetrics.ITEM_FLOORS = ITEM_FLOORS
 Widgets.RowListMetrics.TOTAL_FLOORS = TOTAL_FLOORS
+Widgets.RowListMetrics.STORY_FLOORS = STORY_FLOORS
+Widgets.RowListMetrics.STORY_NAME = STORY_NAME
 Widgets.RowListMetrics.NAME_FLOOR = NAME_FLOOR
 Widgets.RowListMetrics.ENTRY_EDGE = COL_EDGE
 local MAX_INDENT_LEVEL = 3
@@ -374,7 +383,9 @@ local LAYOUTS = {
     order = Fitted("order", ORDER_FLOORS),
     item = Fitted("item", ITEM_FLOORS),
     total = Fitted("total", TOTAL_FLOORS),
+    story = Fitted("story", STORY_FLOORS),
 }
+LAYOUTS.story.wrapName, LAYOUTS.story.textCol = true, 3
 LAYOUTS.item.wrapName, LAYOUTS.total.wrapName = true, true
 LAYOUTS.total.nameAbove = true
 
@@ -1077,6 +1088,16 @@ KINDS.cols = {
             local needed = (row.text:GetStringHeight() or 0) + 6
             if above then nameLine = math.max(NAME_LINE, needed) else height = math.max(height, needed) end
         end
+        -- A column of text is measured at the width it is drawn at, too.
+        local textCol = not header and layout.textCol or nil
+        if textCol then
+            local col = row.cols[textCol]
+            col:SetFontObject(Font(desc.colFonts and desc.colFonts[textCol] or "GameFontHighlightSmall"))
+            col:SetWidth(math.max(1, widths[textCol] - FIT_PAD))
+            col:SetWordWrap(true)
+            col:SetText(Coins(desc.cols and desc.cols[textCol] or ""))
+            height = math.max(height, (col:GetStringHeight() or 0) + 6)
+        end
         local cellHeight = height
         height = height + nameLine
         local tagWidth = 0
@@ -1131,7 +1152,9 @@ KINDS.cols = {
                 col:SetFontObject(Font(desc.colFonts and desc.colFonts[i]
                     or (header and "GameFontNormalSmall" or "GameFontHighlightSmall")))
                 col:ClearAllPoints()
-                col:SetWidth((boxed and boxWidth - 2 * CELL_BOX_PAD or widths[i] - inset) - checkRoom)
+                col:SetJustifyH(i == textCol and "LEFT" or "RIGHT")
+                col:SetWidth((boxed and boxWidth - 2 * CELL_BOX_PAD or widths[i] - inset) - checkRoom
+                    - (i == textCol and FIT_PAD or 0))
                 col:SetPoint("RIGHT", row, "RIGHT", -(inner + checkRoom), y)
                 col:SetText(Coins(value))
                 SetColor(col, desc.colColors and desc.colColors[i], header and { 1, 0.82, 0 } or { 1, 1, 1 })
@@ -1934,6 +1957,7 @@ local FITS = {
     order = { floors = ORDER_FLOORS, measure = TableCellWidth },
     item = { floors = ITEM_FLOORS, measure = TableCellWidth },
     total = { floors = TOTAL_FLOORS, measure = TableCellWidth },
+    story = { floors = STORY_FLOORS, measure = TableCellWidth },
 }
 
 local function FitName(desc)
@@ -1945,7 +1969,7 @@ end
 local function FitColumns(list, descriptors)
     local fitted = {}
     -- Of each table the columns with a box in any row.
-    list.boxedColumns = { order = {}, item = {}, total = {} }
+    list.boxedColumns = { order = {}, item = {}, total = {}, story = {} }
     for _, desc in ipairs(descriptors) do
         local boxed = list.boxedColumns[FitName(desc)]
         for i, box in pairs(boxed and desc.colBoxes or {}) do
@@ -1969,10 +1993,16 @@ local function FitColumns(list, descriptors)
             end
         end
     end
+    -- The text of a story wraps before it takes the first column's room.
+    local story = fitted.story
+    if story then
+        local room = (list.width or list.frame:GetWidth() or 0) - LAYOUTS.story.trailing - STORY_NAME - story[1] - story[2]
+        story[3] = math.max(STORY_FLOORS[3], math.min(story[3], room))
+    end
     return fitted
 end
 
--- The least widths of the fitted columns of `name` ("entry", "order", "item" or "total").
+-- The least widths of the fitted columns of `name` ("entry", "order", "item", "total" or "story").
 function RowList:SetColumnFloor(name, widths)
     local kept = {}
     for i, width in ipairs(widths) do kept[i] = width end

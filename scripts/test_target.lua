@@ -259,6 +259,18 @@ T.section("settings migration", function()
         T.eq("migrate: the order by " .. sort .. " stays", sv5.profiles[sort].profit.sort, sort)
     end
     T.eq("defaults: the most profit first", LazyProf.defaults.profile.profit.sort, "profit")
+    local sv6 = { profiles = { Gone = { history = { sort = "day", reversed = true } }, Damaged = { history = { sort = 5 } },
+        None = { history = { reversed = true } }, Junk = { history = "x" } } }
+    for _, sort in ipairs({ "item", "sold", "price", "back", "earned" }) do sv6.profiles[sort] = { history = { sort = sort } } end
+    migrate(sv6)
+    T.eq("migrate: an unknown order of the history becomes the one by earned", sv6.profiles.Gone.history.sort, "earned")
+    T.eq("migrate: and one that is no text", sv6.profiles.Damaged.history.sort, "earned")
+    T.eq("migrate: none saved: none written", sv6.profiles.None.history.sort, nil)
+    for _, sort in ipairs({ "item", "sold", "price", "back", "earned" }) do
+        T.eq("migrate: the history by " .. sort .. " stays", sv6.profiles[sort].history.sort, sort)
+    end
+    T.eq("defaults: the most earned first", LazyProf.defaults.profile.history.sort, "earned")
+    T.eq("defaults: not turned round", LazyProf.defaults.profile.history.reversed, false)
     T.check("no saved data: no error", pcall(migrate, nil) and pcall(migrate, {}))
 
     -- The bags and banks an unreleased build remembered itself are dropped,

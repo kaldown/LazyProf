@@ -649,9 +649,12 @@ function Widgets.CreateColumnTitles(parent, onClick)
             cell.sub:SetText(column.sub or "")
             cell.sub:SetShown(column.sub ~= nil)
             -- (Titles without a small line stand on the bottom line.)
-            local side = i == 1 and "LEFT" or "RIGHT"
+            -- (align = "LEFT": over a column of text, clear of the line before it.)
+            local fromLeft = i > 1 and column.align == "LEFT"
+            local side = (i == 1 or fromLeft) and "LEFT" or "RIGHT"
+            cell.text:SetJustifyH(side)
             cell.text:ClearAllPoints()
-            cell.text:SetPoint("BOTTOM" .. side, cell, "BOTTOM" .. side, 0,
+            cell.text:SetPoint("BOTTOM" .. side, cell, "BOTTOM" .. side, fromLeft and Widgets.COLUMN_AIR or 0,
                 TITLE_PAD + (column.sub and TITLE_SUB_LINE or 0))
             cell:Show()
         end

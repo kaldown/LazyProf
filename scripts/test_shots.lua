@@ -2119,6 +2119,7 @@ T.section("which item's tooltip it is, and what is not known of it", function()
     local env = setup()
     env.walk.RUN = { "history-tooltip" }
     live(env)
+    env.addon.History, env.addon.HistoryCosts = nil, nil
     env.walk:Start({})
     drive(env)
     text = report(_G.LPShotsDB.run)

@@ -1649,6 +1649,8 @@ local function JudgeItem(run, group)
     return item
 end
 
+-- One item, whole: an item is not cut in two, so one with thousands of records is one long
+-- step (all 10,000 of them: 0.3 to 1 s headless).
 function L.Step(run)
     while run.order[run.next] do
         local group = run.groups[run.order[run.next]]
