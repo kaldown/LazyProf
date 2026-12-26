@@ -2517,4 +2517,199 @@ T.section("column titles: natural widths", function()
     T.check("natural: the columns set last only", again.name == 55 and again.cost == nil and again.price == nil)
 end)
 
+T.section("entry rows: a gold selection", function()
+    local _, _, list = loadRows()
+    local function render(extra)
+        local desc = { kind = "entry", text = "Hat", cells = { { text = "1g" } } }
+        for key, value in pairs(extra) do desc[key] = value end
+        list:Render({ desc })
+        return list.rows[1]
+    end
+    local function tint(row) return table.concat(row.selected.colorTexture, ",") end
+    local row = render({ selected = true })
+    T.check("usual: the light band, no bar", row.selected.shown and tint(row) == "1,1,1,0.09"
+        and not (row.selectedBar and row.selectedBar.shown), tint(row))
+    T.check("gold: the same row", render({ selected = true, selectedStyle = "gold" }) == row)
+    T.eq("gold: its tint", tint(row), "1,0.82,0,0.16")
+    local bar = row.selectedBar
+    T.check("gold: a bar 2 wide", bar.shown and bar.width == 2 and table.concat(bar.colorTexture, ",") == "1,0.82,0,1")
+    T.check("gold: at the left edge, the row high", bar.points[1][1] == "TOPLEFT" and bar.points[1][4] == 0
+        and bar.points[2][1] == "BOTTOMLEFT" and bar.points[2][4] == 0)
+    render({ selected = true })
+    T.check("reused, the usual selection: its tint, no bar", tint(row) == "1,1,1,0.09" and row.selected.shown and not bar.shown, tint(row))
+    render({ selected = true, selectedStyle = "gold" })
+    render({ selectedStyle = "gold" })
+    T.check("not selected: neither tint nor bar", not row.selected.shown and not bar.shown)
+end)
+
+T.section("line: the text after, and a wrapped line's room", function()
+    local _, _, list = loadRows()
+    local function render(desc)
+        desc.kind = "line"
+        list:Render({ desc })
+        return list.rows[1]
+    end
+    local function look(row) return row.after.font .. " " .. table.concat({ row.after.color[1], row.after.color[2], row.after.color[3] }, ",") end
+    local row = render({ text = "2g", after = "a sale", font = "GameFontNormalLarge", color = { 0.4, 1, 0.4 } })
+    T.eq("after: the line's font and colour", look(row), "GameFontNormalLarge 0.4,1,0.4")
+    render({ text = "2g", after = "a sale", font = "GameFontNormalLarge", color = { 0.4, 1, 0.4 },
+        afterFont = "GameFontHighlightSmall", afterColor = { 0.78, 0.73, 0.63 } })
+    T.eq("after: its own", look(row), "GameFontHighlightSmall 0.78,0.73,0.63")
+    T.check("after: the text keeps the line's", row.text.font == "GameFontNormalLarge" and row.text.color[1] == 0.4)
+    render({ text = "2g", after = "a sale", color = { 0.4, 1, 0.4 } })
+    T.eq("after: reused without: the line's again", look(row), "GameFontHighlightSmall 0.4,1,0.4")
+
+    row.text.stringHeight = 36
+    render({ text = "long", wrap = true })
+    T.eq("wrapped: 6 higher than its text", row.height, 42)
+    render({ text = "long", wrap = true, pad = 2 })
+    T.eq("wrapped: by the pad given", row.height, 38)
+    render({ text = "long", wrap = true, pad = 0 })
+    T.eq("wrapped: also none", row.height, 36)
+    render({ text = "long", wrap = true })
+    T.eq("wrapped: reused without: 6 again", row.height, 42)
+end)
+
+T.section("the room under the last row", function()
+    local _, _, list = loadRows()
+    local rows = { { kind = "line", text = "a" }, { kind = "line", text = "b" } }
+    local function height()
+        list:Render(rows)
+        return list.content.height
+    end
+    T.eq("8 as it is", height(), 48)
+    list:SetBottomRoom(2)
+    T.eq("2: the content 6 lower", height(), 42)
+    T.eq("kept for the next render", height(), 42)
+    list:SetBottomRoom(0)
+    T.eq("none", height(), 40)
+    list:SetBottomRoom(nil)
+    T.eq("nil: 8 again", height(), 48)
+end)
+
+T.section("a row of cells", function()
+    local ui, W, list = loadRows()
+    local SAND = { 0.78, 0.73, 0.63 }
+    local LONG = "since 26 Dec (about 3 a week)"
+    local function six(soldNote)
+        return { kind = "cells", cells = {
+            { number = "24", word = "Crafted" },
+            { number = "22", word = "Listed", note = "as far as recorded" },
+            { number = "6", word = "Listed now", note = "as far as recorded" },
+            { number = "11", word = "Sold", note = soldNote or "since 26 Dec", tooltip = { { text = "2 mails did not say." }, { text = "5g" } } },
+            { number = "|cffc7baa1about|r 13", word = "Came back" },
+            { number = "-", numberColor = SAND, word = "Have now", note = "(bags only)" },
+        } }
+    end
+    local function render(width, desc)
+        list:SetWidth(width)
+        list:Render({ desc })
+        return list.rows[1]
+    end
+    -- The cells' edges as the lines between them and the row's end give them.
+    local function widths(row, count)
+        local out, from = {}, 0
+        for i = 1, count do
+            local to = i < count and row.cellLines[i].points[1][4] or row.width
+            out[i], from = to - from, to
+        end
+        return out
+    end
+    -- Each text 6 inside its cell, centred in it, and (`bounded`) no wider than that when on one line.
+    local function sound(row, count, bounded)
+        local from = 0
+        for i, width in ipairs(widths(row, count)) do
+            local cell = row.cells[i]
+            if width < 13 or (i < count and width ~= math.floor(width)) then return false, i .. " is " .. width end
+            for _, key in ipairs({ "number", "word", "note" }) do
+                local text = cell[key]
+                if text.shown then
+                    if text.points[1][4] ~= from + 6 or text.width ~= width - 12 or text.justifyH ~= "CENTER" then
+                        return false, i .. " " .. key .. " at " .. text.points[1][4] .. ", " .. text.width .. " of " .. width
+                    end
+                    if (bounded or key ~= "note") and text:GetUnboundedStringWidth() > text.width then return false, i .. " " .. key end
+                end
+            end
+            from = from + width
+        end
+        return from == row.width, from
+    end
+
+    ui.wrapped = true
+    local row = render(560, six())
+    T.eq("560: as wide as the list", row.width, 560)
+    T.check("560: the cells fill the row, every text on one line in its cell", sound(row, 6, true))
+    T.eq("560: 34 and a line of notes", row.height, 46)
+    T.eq("fonts", row.cells[1].number.font .. " " .. row.cells[1].word.font .. " " .. row.cells[2].note.font,
+        "GameFontHighlight GameFontNormalSmall GameFontHighlightSmall")
+    T.eq("colours", table.concat(row.cells[1].number.color, ",") .. " " .. table.concat(row.cells[1].word.color, ",") .. " "
+        .. table.concat(row.cells[2].note.color, ","), "1,1,1 1,0.82,0 0.78,0.73,0.63")
+    T.eq("a number's own colour", table.concat(row.cells[6].number.color, ","), "0.78,0.73,0.63")
+    T.eq("a number keeps the colours in it", row.cells[5].number.text, "|cffc7baa1about|r 13")
+    T.eq("number, word and note from the top", row.cells[2].number.points[1][5] .. " " .. row.cells[2].word.points[1][5] .. " "
+        .. row.cells[2].note.points[1][5], "-3 -19 -31")
+    T.check("a line 1 wide between two, none after the last", #row.cellLines == 5 and row.cellLines[1].width == 1
+        and table.concat(row.cellLines[1].colorTexture, ",") == "0.36,0.3,0.18,1")
+
+    row = render(560, six(LONG))
+    T.eq("560, a long note: one line higher", row.height, 58)
+    T.check("560, a long note: still filled", sound(row, 6))
+    T.check("560, a long note: only that cell gave way", widths(row, 6)[2] >= 120 and widths(row, 6)[3] >= 120
+        and widths(row, 6)[4] < #LONG * 6 + 12, table.concat(widths(row, 6), " "))
+
+    row = render(408, six())
+    T.check("408: higher than at 560", row.height > 46, row.height)
+    T.check("408: filled, numbers and words whole", sound(row, 6))
+    local at408 = widths(row, 6)
+    T.check("408: the widest cut to one width", at408[2] == at408[3] and at408[2] == at408[4], table.concat(at408, " "))
+
+    -- At 300 not even the numbers and words of six fit: the row is filled and nothing leaves its cell.
+    row = render(300, six())
+    local sum, least = 0, math.huge
+    for i, width in ipairs(widths(row, 6)) do
+        sum, least = sum + width, math.min(least, width)
+        T.check("300: cell " .. i .. ": its texts inside it", row.cells[i].word.width == width - 12 and row.cells[i].word.wordWrap == false)
+    end
+    T.check("300: filled", sum == 300 and least >= 36, sum .. " " .. least)
+    T.check("300: three cells: numbers and words whole", sound(render(300, { kind = "cells", cells = {
+        { number = "2", word = "Crafted" }, { number = "1", word = "Listed", note = "as far as recorded" },
+        { number = "1", word = "Sold", note = LONG } } }), 3))
+
+    local same = { number = "2", word = "Sold", note = "today" }
+    row = render(300, { kind = "cells", cells = { same, same, same } })
+    T.eq("equal texts: equal cells", table.concat(widths(row, 3), " "), "100 100 100")
+    row = render(302, { kind = "cells", cells = { same, same, same } })
+    T.eq("the last takes the remainder", table.concat(widths(row, 3), " "), "100 100 102")
+
+    row = render(560, six())
+    local hover = row.cells[4].hover
+    T.check("a tooltip: a mouse area over its cell", hover.shown and hover.mouse == true
+        and hover.width == widths(row, 6)[4] and hover.points[1][4] == row.cellLines[3].points[1][4] and hover.height == row.height)
+    T.check("without one: none", not (row.cells[1].hover and row.cells[1].hover.shown))
+    ui.fire(hover, "OnEnter")
+    T.eq("its lines, money as coins", ui.tooltip:Text(), "2 mails did not say.\n" .. W.Coins("5g"))
+    T.check("beside it", ui.tooltip.shown and ui.tooltip.owner == hover and ui.tooltip.anchor == "ANCHOR_RIGHT")
+    ui.fire(hover, "OnLeave")
+    T.check("gone after", not ui.tooltip.shown)
+    local window = CreateFrame("Frame", nil, UIParent)
+    list:SetTooltipAnchor(window)
+    ui.fire(hover, "OnEnter")
+    T.check("beside the list's anchor", ui.tooltip.anchor == "ANCHOR_NONE" and ui.tooltip.points[2][2] == window)
+    ui.fire(hover, "OnLeave")
+
+    local before = row
+    row = render(560, { kind = "cells", cells = { { number = "1", word = "a" }, { number = "1", word = "b" }, { number = "1", word = "c" },
+        { number = "1", word = "d" }, { number = "7", word = "e" } } })
+    T.check("reused: the same row", row == before)
+    T.eq("reused: without notes 34 high", row.height, 34)
+    T.check("reused: no note, no mouse area", not row.cells[2].note.shown and not row.cells[4].note.shown and not hover.shown)
+    T.check("reused: no cell and no line too many", not row.cells[6].number.shown and not row.cells[6].word.shown
+        and not row.cells[6].note.shown and row.cellLines[4].shown and not row.cellLines[5].shown)
+    row = render(560, { kind = "cells", cells = { { number = "1", word = "a" }, { number = "1", word = "b" }, { number = "1", word = "c" },
+        { number = "1", word = "d" }, { number = "7", word = "e" }, { number = "3", word = "f" } } })
+    T.eq("reused: a number is white again", table.concat(row.cells[6].number.color, ","), "1,1,1")
+    list:Render({ { kind = "cells", cells = {} }, { kind = "line", text = "x" } })
+    T.check("no cells: nothing drawn, the next row under it", not list.rows[1].cells[1].number.shown and list.rows[2].points[1][5] == -34)
+end)
+
 T.finish()

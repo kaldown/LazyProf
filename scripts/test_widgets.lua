@@ -1259,6 +1259,113 @@ section("sum boxes: a plain result, notes with a colour and a tooltip", function
     check("note: a note no longer there leaves no mouse area", note.hover.shown == false)
 end)
 
+section("sum boxes: a look of their own", function()
+    local _, W, parent = loadKit()
+    local SAND, GOLD, WHITE = { 0.78, 0.73, 0.63 }, { 1, 0.82, 0 }, { 1, 1, 1 }
+    local function rgb(region) return table.concat({ region.color[1], region.color[2], region.color[3] }, ",") end
+    local cost = {
+        boxes = {
+            { key = "sale", caption = "Sold for", amount = "5g", notes = { { text = "11 sales" } } },
+            { key = "cost", caption = "Spent", amount = "3g", notes = { { label = "crafting", amount = "2g" },
+                { label = "fees", amount = "1g", amountColor = { 1, 0, 0 } } } },
+            { key = "profit", caption = "Earned", amount = "2g", strong = true, notes = {} },
+            { key = "profit", caption = "Beside", amount = "2g", strong = true, plain = true, notes = {} },
+        },
+        operators = { "-", "=", "=" }, footnotes = { { text = "a", color = { 0, 0, 1 } }, { text = "b" } },
+    }
+    local function draw(sums)
+        sums:Fill(cost)
+        return sums:Layout(0, 0, 560)
+    end
+    local function styles(sums)
+        local out = {}
+        for i, box in ipairs(sums.boxes) do out[i] = box.frame.style end
+        return table.concat(out, ",")
+    end
+
+    local sums = W.CreateSumBoxes(parent)
+    local plain = draw(sums)
+    local plainRow, plainTop = sums.boxes[1].frame.height, sums.boxes[1].caption.points[1][5]
+    local function today(name)
+        check(name .. ": the usual frames", styles(sums) == "plain,plain,current,plain", styles(sums))
+        check(name .. ": a grey caption, the result's gold", rgb(sums.boxes[1].caption) == "0.7,0.7,0.7"
+            and rgb(sums.boxes[3].caption) == "1,0.82,0" and rgb(sums.boxes[4].caption) == "0.7,0.7,0.7")
+        check(name .. ": grey notes", rgb(sums.boxes[1].notes[1].label) == "0.7,0.7,0.7"
+            and rgb(sums.boxes[2].notes[1].amount) == "0.7,0.7,0.7")
+        check(name .. ": the usual room", sums.boxes[1].frame.height == plainRow
+            and sums.boxes[1].caption.points[1][5] == plainTop and plainTop == -6, tostring(plainTop))
+    end
+    today("no look")
+
+    sums:SetLook({ box = "sum", strong = "sumGold", caption = GOLD, note = SAND, noteAmount = WHITE, padY = 4 })
+    local low = draw(sums)
+    check("look: the frames given", styles(sums) == "sum,sum,sumGold,sum", styles(sums))
+    check("look: every caption in its colour", rgb(sums.boxes[1].caption) == "1,0.82,0" and rgb(sums.boxes[3].caption) == "1,0.82,0"
+        and rgb(sums.boxes[4].caption) == "1,0.82,0")
+    check("look: notes", rgb(sums.boxes[1].notes[1].label) == "0.78,0.73,0.63" and rgb(sums.boxes[2].notes[1].label) == "0.78,0.73,0.63")
+    check("look: a note's amount", rgb(sums.boxes[2].notes[1].amount) == "1,1,1", rgb(sums.boxes[2].notes[1].amount))
+    check("look: an amount's own colour wins", rgb(sums.boxes[2].notes[2].amount) == "1,0,0")
+    check("look: the row 4 lower", sums.boxes[1].frame.height == plainRow - 4 and low == plain - 4, low .. " vs " .. plain)
+    check("look: 4 of room above", sums.boxes[1].caption.points[1][5] == -4)
+    check("look: the footnotes keep the caller's colour", rgb(sums.footnotes[1]) == "0,0,1" and rgb(sums.footnotes[2]) == "0.7,0.7,0.7")
+
+    sums:SetLook({ box = "well" })
+    draw(sums)
+    check("look: what it does not name is as without", styles(sums) == "well,well,current,well"
+        and rgb(sums.boxes[1].caption) == "0.7,0.7,0.7" and sums.boxes[1].frame.height == plainRow, styles(sums))
+    sums:SetLook(nil)
+    draw(sums)
+    today("look taken back")
+end)
+
+section("blocks", function()
+    local _, W, parent = loadKit()
+    local function style(name)
+        local s = W.BOX_STYLES[name]
+        return s and table.concat(s.fill, ",") .. " / " .. table.concat(s.edge, ",") or "none"
+    end
+    for name, want in pairs({
+        current = "0.35,0.28,0.05,0.3 / 1,0.82,0,1",
+        plain = "1,1,1,0.04 / 0.45,0.4,0.33,1",
+        well = "0,0,0,0.28 / 0.3,0.27,0.2,1",
+        block = "0.05,0.043,0.035,0.82 / 0.45,0.4,0.33,1",
+        blockGold = "0.05,0.043,0.035,0.82 / 0.8,0.66,0.2,1",
+        table = "0.03,0.027,0.024,1 / 0.8,0.66,0.2,1",
+        sum = "0.04,0.035,0.027,0.9 / 0.36,0.32,0.25,1",
+        sumGold = "0.067,0.055,0.027,0.9 / 0.8,0.66,0.2,1",
+    }) do
+        check("box style " .. name, style(name) == want, style(name))
+    end
+
+    local box = W.CreateBlock(parent, "blockGold")
+    check("block: a box of the style", box.parent == parent and box.style == "blockGold" and box.backdrop ~= nil)
+    check("block: `block` when none is named", W.CreateBlock(parent).style == "block")
+    box:SetBand(nil)
+    check("block: no band to hide is no error", not (box.band and box.band.shown))
+    local function at(region, i)
+        local p = region.points[i]
+        return p[1] .. " " .. tostring(p[2] == box) .. " " .. p[3] .. " " .. p[4] .. " " .. p[5]
+    end
+    box:SetBand(26, { 0.23, 0.17, 0.067 })
+    check("band: 3 inside the left, top and right edge", at(box.band, 1) == "TOPLEFT true TOPLEFT 3 -3"
+        and at(box.band, 2) == "TOPRIGHT true TOPRIGHT -3 -3", at(box.band, 1))
+    check("band: down to its height below the top", box.band.height == 23, tostring(box.band.height))
+    check("band: its colour", table.concat(box.band.colorTexture, ",") == "0.23,0.17,0.067,1")
+    check("band: a line 1 high under it", at(box.bandLine, 1) == "TOPLEFT true TOPLEFT 3 -26"
+        and at(box.bandLine, 2) == "TOPRIGHT true TOPRIGHT -3 -26" and box.bandLine.height == 1, at(box.bandLine, 1))
+    check("band: the line's colour", table.concat(box.bandLine.colorTexture, ",") == "0.36,0.3,0.18,1")
+    check("band: both over the ground, which is in that layer too", box.band.layer == "BACKGROUND" and box.band.subLevel == 1
+        and box.bandLine.layer == "BACKGROUND" and box.bandLine.subLevel == 1)
+    local band = box.band
+    box:SetBand(20, { 0.15, 0.12, 0.075 })
+    check("band: set again: the same one, placed anew", box.band == band and band.height == 17 and #band.points == 2
+        and at(box.bandLine, 1) == "TOPLEFT true TOPLEFT 3 -20" and #box.bandLine.points == 2)
+    box:SetBand(nil)
+    check("band: nil hides both", band.shown == false and box.bandLine.shown == false)
+    box:SetBand(20, { 0.15, 0.12, 0.075 })
+    check("band: and back", band.shown and box.bandLine.shown)
+end)
+
 section("quiet button", function()
     local ui, W, parent = loadKit()
     local button = W.CreateQuietButton(parent, "Buy", 34, 16)

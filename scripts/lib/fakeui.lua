@@ -180,9 +180,9 @@ function M.install(opts)
             self.regions[#self.regions + 1] = r
             return r
         end
-        function f:CreateTexture(_, layer)
+        function f:CreateTexture(_, layer, _, subLevel)
             local r = newRegion("Texture", self)
-            r.layer = layer
+            r.layer, r.subLevel = layer, subLevel
             self.regions[#self.regions + 1] = r
             return r
         end

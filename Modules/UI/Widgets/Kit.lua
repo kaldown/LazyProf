@@ -9,7 +9,13 @@
 --   Widgets.Coin(unit)                        "g" | "s" | "c" -> that coin's icon
 --   Widgets.BOX_STYLES, Widgets.CreateBox(parent, style)
 --                                             styles current, plain, gap, learn,
---                                             ready, well, potential, warn
+--                                             ready, well, potential, warn, and for framed
+--                                             blocks block, blockGold, table, sum, sumGold
+--   Widgets.CreateBlock(parent, style)        a box (style "block" when none is named) with
+--                                             box:SetBand(height, color): a heading band inside
+--                                             its top edge, down to `height` below the box's top,
+--                                             and a thin line under it (box.band, box.bandLine);
+--                                             box:SetBand(nil) hides both
 --   Widgets.CreateBadge(parent, size)         badge:Set(text, "current" | "plain")
 --   Widgets.CreateButton(parent, text, onClick), Widgets.SetButton(button, text, pressed)
 --   Widgets.CreateQuietButton(parent, text, width, height), Widgets.SetQuietSelected(button, selected)
@@ -121,14 +127,22 @@ Widgets.BOX_STYLES = {
     -- An outcome that holds only if the auction sale happens.
     potential = { fill = { 0.10, 0.25, 0.45, 0.30 }, edge = { 0.40, 0.70, 1, 1 } },
     warn    = { fill = { 0.40, 0.22, 0.02, 0.30 }, edge = { 1, 0.55, 0.10, 1 } },
+    -- Dark blocks on the window's stone, a table's frame and the sums in them.
+    block     = { fill = { 0.05, 0.043, 0.035, 0.82 },  edge = { 0.45, 0.40, 0.33, 1 } },
+    blockGold = { fill = { 0.05, 0.043, 0.035, 0.82 },  edge = { 0.80, 0.66, 0.20, 1 } },
+    table     = { fill = { 0.03, 0.027, 0.024, 1 },     edge = { 0.80, 0.66, 0.20, 1 } },
+    sum       = { fill = { 0.04, 0.035, 0.027, 0.90 },  edge = { 0.36, 0.32, 0.25, 1 } },
+    sumGold   = { fill = { 0.067, 0.055, 0.027, 0.90 }, edge = { 0.80, 0.66, 0.20, 1 } },
 }
 
+local BOX_INSET = 3
 local BOX_BACKDROP = {
     bgFile = "Interface\\Buttons\\WHITE8x8",
     edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
     tile = true, tileSize = 16, edgeSize = 12,
-    insets = { left = 3, right = 3, top = 3, bottom = 3 },
+    insets = { left = BOX_INSET, right = BOX_INSET, top = BOX_INSET, bottom = BOX_INSET },
 }
+local BAND_LINE = { 0.36, 0.30, 0.18, 1 }
 
 local function setBoxStyle(box, style)
     if not Widgets.BOX_STYLES[style] then style = "plain" end
@@ -143,6 +157,41 @@ function Widgets.CreateBox(parent, style)
     box:SetBackdrop(BOX_BACKDROP)
     box.SetStyle = setBoxStyle
     box:SetStyle(style)
+    return box
+end
+
+-- (One above the backdrop's ground, which is in the BACKGROUND layer too:
+-- WoW Forever, Blizzard_SharedXML/Backdrop.lua:326.)
+local function setBand(box, height, color)
+    if not height then
+        if box.band then
+            box.band:Hide()
+            box.bandLine:Hide()
+        end
+        return
+    end
+    if not box.band then
+        box.band = box:CreateTexture(nil, "BACKGROUND", nil, 1)
+        box.bandLine = box:CreateTexture(nil, "BACKGROUND", nil, 1)
+        box.bandLine:SetColorTexture(BAND_LINE[1], BAND_LINE[2], BAND_LINE[3], BAND_LINE[4])
+    end
+    local function place(region, top)
+        region:ClearAllPoints()
+        region:SetPoint("TOPLEFT", box, "TOPLEFT", BOX_INSET, -top)
+        region:SetPoint("TOPRIGHT", box, "TOPRIGHT", -BOX_INSET, -top)
+        region:Show()
+    end
+    place(box.band, BOX_INSET)
+    box.band:SetHeight(height - BOX_INSET)
+    box.band:SetColorTexture(color[1], color[2], color[3], color[4] or 1)
+    place(box.bandLine, height)
+    -- (One pixel at every UI scale, as the lines between a table's columns.)
+    if PixelUtil and PixelUtil.SetHeight then PixelUtil.SetHeight(box.bandLine, 1, 1) else box.bandLine:SetHeight(1) end
+end
+
+function Widgets.CreateBlock(parent, style)
+    local box = Widgets.CreateBox(parent, style or "block")
+    box.SetBand = setBand
     return box
 end
 
