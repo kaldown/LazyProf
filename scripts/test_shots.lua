@@ -2413,7 +2413,7 @@ T.section("the History tab: four scenes, what they say, and everything put back"
         T.check("walk " .. walk .. " starts", env.walk:Start({}))
         T.check("walk " .. walk .. " ends", drive(env, function(n)
             -- (A setting that moved meanwhile: the walk's own is what it found.)
-            if n == 2 then env.addon.db.profile.history.sort = "price" end
+            if n == 2 then env.addon.db.profile.history.sort, env.addon.db.profile.history.reversed = "price", false end
             return "ok"
         end))
         T.eq("walk " .. walk .. ": everything as found", historyState(env), before)
