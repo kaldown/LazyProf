@@ -295,6 +295,8 @@ T.section("the report: how auctions ended", function()
         return record
     end
     T.eq("a cancel", Words(Bare("ended", { via = "cancel", auction = 77, fee = 1200 })), at .. " cancelled: auction 77, fee 12s")
+    T.eq("asked for, no fee told", Words(Bare("ended", { via = "cancel", auction = 77, asked = true })), at .. " cancelled: auction 77")
+    T.eq("not asked for", Words(Bare("ended", { via = "cancel", auction = 77 })), at .. " cancelled or run out: auction 77")
     T.eq("with its item", Words(Bare("ended", { via = "cancel", auction = 77, fee = 1200, item = LEGGINGS })),
         at .. " cancelled: auction 77, fee 12s, Blue Leggings")
     T.eq("run out", Words(Bare("ended", { via = "expire", auction = 88 })), at .. " expired: auction 88")

@@ -74,10 +74,11 @@ local function PriceOf(listing) return listing.price or listing.bid end
 -- What an end is known by
 ---------------------------------------------------------------------------
 -- When the auction of a mail ended; nil when that cannot be told. The mail of a cancelled one can
--- come any time after the cancel, so it tells no moment.
+-- come any time after the cancel, so it tells no moment. Nor does one with all its days left: that of
+-- goods that stack has them whenever it is looked at (seen in game 2026-12-26).
 local function MailMoment(e, opts, slack)
     local life, delay, days = Num(opts.mailLife), Num(opts.moneyDelay), Num(e.daysLeft)
-    if not (life and delay and days and e.taken) or e.how == "cancelled" then return nil end
+    if not (life and delay and days and e.taken) or e.how == "cancelled" or days * DAY >= life then return nil end
     local sent = e.taken - (life - days * DAY)
     if sent > e.taken + slack then return nil end
     return e.how == "sold" and sent - delay or sent

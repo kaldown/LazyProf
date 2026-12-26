@@ -141,9 +141,11 @@
 --     A post the game asked back or refused leaves none, but for one that cannot be read.
 -- What the game said of an auction that was there, as it said it. What follows from it is not
 -- worked out here, and nothing is brought together with a listing or a mail:
--- { kind = "ended", via = "cancel" | "expire" | "notice", auction, item, name, fee, notice }
---     cancel: it was cancelled; fee = copper on top of the deposit, and item, both only when he
---     asked for it in this session at most 10 seconds before and the game told them.
+-- { kind = "ended", via = "cancel" | "expire" | "notice", auction, item, name, fee, notice, asked }
+--     cancel: the game's word for it, which it also says of an auction that ran out, in the
+--     second of the notice of its expiry (seen in game 2026-12-26). asked = true: he asked for it in
+--     this session at most 10 seconds before; only then fee = copper on top of the deposit, and
+--     item, when the game told them.
 --     expire: it ran out. notice: the game's message, notice = its kind (1 removed, 4 sold,
 --     5 expired; no others are kept), name = its text as it came, item by that name as for a
 --     sale. auction is absent when the game told none that can be read.
@@ -1014,10 +1016,12 @@ function R:OnCancelAsked(auctionId, fee, itemId)
 end
 
 function R:OnCancelled(auctionId)
-    local ask = auctionId and asks[auctionId] or {}
+    local asked = auctionId and asks[auctionId]
+    local ask = asked or {}
     if auctionId then asks[auctionId] = nil end
-    Ended({ via = "cancel", auction = auctionId, fee = ask.fee, item = ask.item },
-        "cancelled: auction " .. tostring(auctionId) .. With("fee", ask.fee) .. With("item", ask.item))
+    Ended({ via = "cancel", auction = auctionId, asked = asked and true or nil, fee = ask.fee, item = ask.item },
+        "cancelled" .. (asked and "" or ", not asked for") .. ": auction " .. tostring(auctionId)
+            .. With("fee", ask.fee) .. With("item", ask.item))
 end
 
 function R:OnExpired(auctionId)

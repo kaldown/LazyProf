@@ -389,7 +389,7 @@ of another player is kept.
 | `  not sold or used yet, as far as recorded: 5, crafted for ..` | The items whose cost the tooltip still tells, and that cost. |
 | `largest days left seen: sold 29.5, expired 29.9, cancelled not seen` | The most days a mail of each kind had left when you took it. It shows how long such a mail lives. |
 | `listing not recorded (..)` | Something was put up, or an auction created, that no listing record tells of: `no sure answer came`, `the post could not be read`, `no post is known for it`, `more than one post waited`, `its post could not be read`. |
-| `cancelled: auction 123, fee ..`, `expired: auction 123` | The game said that this auction of yours ended. `notice of a sale`, `of an expiry`, `of a removal`: the game's own message. |
+| `cancelled: auction 123, fee ..`, `expired: auction 123` | The game said that this auction of yours ended. `cancelled or run out: auction 123`: the game said "cancelled" and LazyProf did not see you cancel it; the game says that of an auction that ran out, too. `notice of a sale`, `of an expiry`, `of a removal`: the game's own message. |
 | `own auctions seen: 3 up, 1 sold, 0 not recorded` | The list of your auctions as the game showed it. `not recorded`: auctions in it that no listing record names (also any with another status). `not read`: rows that could not be read. `not known when asked for`: the list came without the question for it being seen, so its moment is not known. |
 | `== The last 40 records (oldest first) ==` | Each with its time. A craft tells what each material cost, and after `at that time:` what one craft was expected to cost (only in the order), what a vendor pays and the auction price of one item then. A run of crafts of one recipe is one record. |
 | `mailbox this session: asked for N things, ...` | Stands first under the next heading when something was taken from mail of the auction house. A thing counts as taken only when the inbox shows it gone ("shown as taken"). "still waiting" after the mailbox was closed: those were taken or refused without the game showing it, and are not in the history. |
@@ -764,10 +764,10 @@ still say on its row that its own mail, or what it earned, is not known.
 
 **Why a failed auction's price can read "not known":** a mail carries no auction number. An expired or
 returned item is tied to its listing only when the records allow one answer: the game gave the auction's
-number (it does when you cancel; for an expiry it may not), or only one listing can fit.
-**Two timings of auction mail are not confirmed in game yet** (how long such a mail lives, and how long
-the money of a sale takes), so until they are, no moment is taken from a mail: some figures read "not
-known" that will be known later, without anything being recorded again. Records made before this version
+number (it does when you cancel, and when an auction runs out while you are online), or only one
+listing can fit.
+The days a mail has left tell when the auction ended (such a mail lives 30 days), but not for goods that
+stack: a mail of their sale always comes with all its days left. Records made before this version
 hold one auction number for a whole row and nothing of how auctions ended: what sold, for how much and what it
 cost is shown, while which listing came back, and so its price and deposit, can be "not known".
 

@@ -738,6 +738,26 @@ local function First(records)
     return first
 end
 
+-- How the auction of these words ended, all of them saying that it came back. The game says
+-- "cancelled" also of one that ran out, in the second of the notice of its expiry (seen in game
+-- 2026-12-26). So that word holds when he asked for it (then the record says so, or has the fee or the
+-- item), or when no other word and not its time says that it ran out.
+local function CameBack(records, listing)
+    local over = listing and listing.at and L.SECONDS[listing.duration] and listing.at + L.SECONDS[listing.duration]
+    local cancelled, asked, ranOut = false, false, false
+    for _, record in ipairs(records) do
+        if HowEnded(record) == "cancelled" then
+            local time = Num(record.time)
+            cancelled = true
+            asked = asked or record.via == "cancel" and (record.asked == true or Num(record.fee) or Whole(record.item)) and true or false
+            ranOut = ranOut or over and time and time >= over - SAME_MOMENT or false
+        else
+            ranOut = true
+        end
+    end
+    return cancelled and (asked or not ranOut) and "cancelled" or "expired"
+end
+
 -- The ends with an auction id. closes = { [listing] = the end after which nothing is left }.
 local function EndsById(part, char, stacks, byId, lowest, ends, words, seenSold, soldLast, closes, like)
     local order, heard = {}, {}
@@ -790,11 +810,7 @@ local function EndsById(part, char, stacks, byId, lowest, ends, words, seenSold,
         end
         -- (What sold did not come back: only the rest of a stack can.)
         if #of.back > 0 and (parts or not last) then
-            local how = "expired"
-            for _, record in ipairs(of.back) do
-                if HowEnded(record) == "cancelled" then how = "cancelled" end
-            end
-            last = Add(how, of.back)
+            last = Add(CameBack(of.back, listing), of.back)
             if last.listing then closes[listing] = last end
         elseif last and last.listing and (not parts or of.list) then
             closes[listing] = last
@@ -927,8 +943,8 @@ local function JoinSales(part, records, all, ends, soldLast, like, limit, looks)
         local listing = e.listing or like[e]
         return not listing or FitsListing(mail, listing)
     end
-    -- ASSUMED, until it is seen in game: a sold auction stays in the list only until its money is
-    -- there. So a mail taken before a list still showed it sold is not its mail. That decides
+    -- ASSUMED: a sold auction stays in the list only until its money is there, an hour after the
+    -- sale (seen in game 2026-12-26 of two auctions, too few to call it proven). So a mail taken before a list still showed it sold is not its mail. That decides
     -- which mail joins which end, but what rests on it is not given out as proven (`either`).
     local function TooEarly(mail, e)
         return not e.at and soldLast[e] ~= nil and mail.time ~= nil and mail.time < soldLast[e]

@@ -319,7 +319,9 @@ local NOTICE = { "a removal", [4] = "a sale", [5] = "an expiry" }
 
 function WORDS.ended(record, nameOf)
     local auction, name = Num(record.auction), NameOfRecord(record, nameOf)
-    local parts = { (ENDED[record.via] or "notice of " .. (NOTICE[record.notice] or "an unknown kind"))
+    -- (The game says "cancelled" of an auction that ran out, too.)
+    local unsure = record.via == "cancel" and not (record.asked == true or Num(record.fee) or Num(record.item))
+    local parts = { (unsure and "cancelled or run out" or ENDED[record.via] or "notice of " .. (NOTICE[record.notice] or "an unknown kind"))
         .. ": auction " .. (auction or "not known") }
     Add(parts, ", fee ", record.fee)
     if name then parts[#parts + 1] = ", " .. name end

@@ -151,10 +151,12 @@ LazyProf.Constants = {
     },
 
     -- The history. How long a mail of the auction house lies in the mailbox, and how long after a
-    -- sale its money is sent, in seconds: nil until seen in game, and while either is nil no
-    -- moment is worked out from a mail.
-    HISTORY_MAIL_LIFE = nil,
-    HISTORY_MONEY_DELAY = nil,
+    -- sale its mail is dated, in seconds; while either is nil no moment is worked out from a mail.
+    -- Seen in game 2026-12-26: 38 mails of expired auctions, dated 3 to 20 seconds after the time
+    -- was over; a sale's mail is dated at the sale (listed 13:57:19, dated 13:58:05), though its
+    -- money can be taken only an hour later.
+    HISTORY_MAIL_LIFE = 30 * 24 * 3600,
+    HISTORY_MONEY_DELAY = 0,
     -- How far, in seconds, a moment may be off when an end is held against an auction.
     HISTORY_RETURN_SLACK = 900,
     -- How many steps the searches for all ways to tie ends to auctions may take, all those of one

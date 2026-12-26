@@ -261,6 +261,32 @@ T.section("by number", function()
     T.eq("a cancel nobody knows more of ends nothing", #item.ends, 0)
 end)
 
+-- As the game does it (seen 2026-12-26): of an auction that runs out it says "expired" and, in the same
+-- second, "cancelled".
+T.section("cancelled is said of one that ran out, too", function()
+    local list = List(T0, { auction = 77, auctions = { 77 }, duration = 1 })
+    local OVER = T0 + 2 * HOUR + 1
+    local function How(records)
+        local item = Item(records)
+        local e = item.ends[1]
+        return #item.ends .. " " .. e.how .. " " .. item.lost.noFee .. " " .. tostring(e.listing == item.listings[1])
+    end
+    local notice, cancel = Notice(5, OVER, 77), Ended("cancel", OVER, { auction = 77 })
+    T.eq("both words: it expired, no fee is missing", How({ list, notice, cancel }), "1 expired 0 true")
+    T.eq("in the other order", How({ list, cancel, notice }), "1 expired 0 true")
+    T.eq("with its mail", How({ list, notice, cancel, Mail("expired", OVER + 60) }), "1 expired 0 true")
+    T.eq("the one word alone, when its time was over", How({ list, cancel }), "1 expired 0 true")
+    T.eq("before its time: cancelled, the fee not known", How({ list, Ended("cancel", T0 + HOUR, { auction = 77 }) }), "1 cancelled 1 true")
+    T.eq("asked for at the last moment: cancelled",
+        How({ list, Ended("cancel", OVER - 2, { auction = 77, asked = true }) }), "1 cancelled 1 true")
+    T.eq("asked for, and an expiry is told as well: cancelled",
+        How({ list, Notice(5, T0 + HOUR, 77), Ended("cancel", T0 + HOUR, { auction = 77, asked = true, fee = 0 }) }), "1 cancelled 0 true")
+    T.eq("asked for by an older record: it has the item",
+        How({ list, Notice(5, T0 + HOUR, 77), Ended("cancel", T0 + HOUR, { auction = 77, item = LEGGINGS }) }), "1 cancelled 1 true")
+    local item = Item({ Craft(LEGGINGS), notice, cancel })
+    T.check("without a record of the listing", #item.ends == 1 and item.ends[1].how == "expired")
+end)
+
 T.section("several notices of one auction", function()
     local single = List(T0, { auction = 91, auctions = { 91 } })
     local item = Item({ single, Notice(4, T0 + 100, 91), Notice(4, T0 + 200, 91), Notice(5, T0 + 300, 91) })
@@ -937,6 +963,19 @@ local function Back(item) return Count(item.ends, "how", "expired") + Count(item
 local function Told(item)
     return table.concat({ Prices(item), item.lost.copper, item.lost.unknown, item.lost.noFee, #item.listings, #item.ends, Back(item) }, "|")
 end
+
+-- The mail of goods that stack comes with all its days left whenever it is looked at (seen
+-- 2026-12-26: four sales, 30 days to the last digit): it tells no moment.
+T.section("a mail with all its days left tells no moment", function()
+    -- Two listings, the second one up when the mail is taken.
+    local function World(days)
+        return Facts({ List(T0, { duration = 1 }), List(T0 + 19 * HOUR, { duration = 1, deposit = 700 }),
+            Sold(T0 + 20 * HOUR, 14450, { daysLeft = days, deposit = 700 }) }).ends[1]
+    end
+    local e = World(Left(60))
+    T.check("one that tells it: the listing up then", e.listing and e.listing.at == T0 + 19 * HOUR and e.sure == "facts")
+    T.eq("all days left: which one is not known", World(LIFE / (24 * HOUR)).listing, nil)
+end)
 
 T.section("a row of five at one price", function()
     local records = {
