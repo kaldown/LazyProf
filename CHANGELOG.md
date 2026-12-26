@@ -4,6 +4,20 @@ All notable changes to LazyProf will be documented in this file.
 
 ## [Unreleased]
 
+**A History tab for what you craft and sell (WoW Forever).** After the update quit the game and start it again: `/reload` does not load new files.
+
+### Added
+
+- A History tab: what you crafted and put up for sale at your auction house, for all your characters. It shows what sold and for how much, what it cost you and what you earned, and each item opens into its listings, its crafts and its materials. `/lp history` or "History" in the minimap list opens it, also for a character without a profession.
+- Two marks in an item's story, in orange: "under cost" on a listing priced under what would give your cost back after the 5% cut, and "over max" on a purchase above the max price of your shopping order.
+- More is recorded from now on: the number of every auction in a row of single items, how each auction ended when the game says so (sold, expired or cancelled) with the cancel fee, the list of your own auctions when the game shows it, which crafts a sold item came from, and the price of a listing with what the item had cost you at that moment. Nothing is bought, posted or cancelled.
+- A figure the record cannot settle reads "not known"; in an item's story, hover it for the reason.
+
+### Changed
+
+- `/lp diag sales` has new lines: how auctions ended, the list of your own auctions, listings that were not recorded, the most days a mail had left, and the last 80 notes of the session instead of 40.
+- Going back to an older version after this one is not supported for the history.
+
 ## [0.20.0] - 2026-12-25
 
 **Your crafts count, and are remembered (WoW Forever).** After the update quit the game and start it again: `/reload` does not load new files.
