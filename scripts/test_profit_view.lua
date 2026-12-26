@@ -1803,8 +1803,8 @@ T.section("the profit grows with the number of crafts", function()
     T.eq("to buy, without any: whole crafts", Amounts(none, ToBuy), "2g 36s 4c, 4g 67s 4c, 14g 86s 6c, 17g 17s 6c, 27g 36s 8c")
     local TIP = "What the reagents you do not have yet cost at the prices shown."
     T.eq("the hover on to buy, nothing left over", BoxNote(none[2], 2).tooltip, TIP)
-    T.eq("... and with a unit that is", BoxNote(none[1], 2).tooltip, TIP .. " The units left over after the last craft are "
-        .. "in it. They are not in the cost above: you keep them.")
+    T.eq("... and with a unit that is", BoxNote(none[1], 2).tooltip, TIP .. " Some made units will be left over: what you buy "
+        .. "for them is in this sum, not in the cost above, as you keep them.")
 end)
 
 T.section("the small sums: tooltips, colours, a plain profit box", function()

@@ -366,6 +366,10 @@ T.section("a maker of two", function()
     end
     T.eq("yield: nothing left over of what is owned", next(SumOf(3, { [50] = 16 }).leftover), nil)
     T.eq("yield: owned units change no cost", SumOf(3, { [50] = 16 }).cost, 450)
+    local done = { plan = plan, n = 0, sale = { S = row.S, vendorS = row.vendorS } }
+    local sum = P.Sum({ done, { plan = { id = 3, out = 91, can = true, nodes = { { item = 60, n = 2, way = "buy", max = 9 } } },
+        n = 1, sale = { S = 50, vendorS = 50 } } }, {}, {}, function(itemId) if itemId == 60 then return 7, "market" end end)
+    T.check("yield: a finished recipe needs no price and costs nothing", #sum.missing == 0 and sum.cost == 14, sum.cost)
     T.eq("yield: left over once the owned ones are used up", SumOf(3, { [50] = 2 }).leftover[50], 1)
     local pick = { plan = plan, n = 1 }
     T.eq("yield: what one recipe leaves over the next uses", MakeText(P.Walk({ pick, pick }, {}, {}).makes), "50=1/2/0")

@@ -331,9 +331,9 @@ whose sale price two sources disagree on comes last.
 | `  for N crafts: <reagent> need .. have .. to buy ..` | With `x<N>`: the totals, `to make ..` for a reagent you make. |
 | `  You spend now: ..` | With `x<N>`: what the units still to buy cost at the prices above. `without <item>`: that one cannot be bought and is not in the sum. |
 | `  left over: ..`, `  cannot be bought: ..` | With `x<N>`: made reagents not used up, and bound reagents you are short of. |
-| `  the figures of a craft do not hold for N crafts: ..` | With `x<N>`: why the cost of one craft times N is not what N crafts cost. |
+| `  the figures of a craft do not hold for N crafts: ..` | With `x<N>`: what you own of a reagent that cannot be bought does not last for N crafts. |
 | `  reagents worth more than the craft: ..` | You own some of the reagents, and those of one craft would bring more at auction than the crafted item does, if they sell. |
-| `  tags: ..` | `cooldown`; `makes 1-3` (the lowest number is counted); `figures hold for crafts in multiples of N` (a made reagent comes several at a time); `needs: Anvil` (a tool or place). |
+| `  tags: ..` | `cooldown`; `makes 1-3` (the lowest number is counted); `nothing made is left over for crafts in multiples of N` (a made reagent comes several at a time; the cost of a craft counts only what it uses); `needs: Anvil` (a tool or place). |
 
 **How to read "pay at most"**
 
@@ -508,7 +508,8 @@ list is chosen instead; one in your order stays, with the max prices it was adde
   at a time each craft pays for the units it uses, so 5 crafts leave 5 times what the list says of
   one. Under the reagents: `to buy`, what the units you lack cost at the prices of now. It is for
   whole crafts of what you make: when units will be left over, a note says so (`1 Cured Rugged Hide
-  left over`), and they are in `to buy`, not in the reagents or the profit. Under the profit:
+  left over`), and what you buy for them is in `to buy`, not in the reagents or the profit. Under
+  the profit:
   `at max prices`, what is left when every unit is bought at its max price; at auction instead
   `unsold`, what is left when the crafts go to a vendor. A box reads `-` when a
   price is missing: a sum is never shown smaller than it is.
@@ -595,8 +596,7 @@ counts them all the same.
   when all are at or under it. `(your own price)` follows a price you typed.
   `..., sold to a vendor`: the recipe was added for the auction house, but no listing counts there
   (none, too old, or a vendor pays more). A recipe that earns less than your `Min profit` has no such
-  line, nor one that is under zero only because a maker gives more than an odd number of crafts uses,
-  nor one with an orange line. With more than one recipe in the order, `1 recipe loses 30g 84s 80c`
+  line, nor one with an orange line. With more than one recipe in the order, `1 recipe loses 30g 84s 80c`
   under the profit adds up the losses; it is there also when the boxes show `-`. Nothing is removed or
   changed by it.
 - The max prices of a recipe are fixed when you add it. New prices move `Price`, the reagents'
@@ -653,8 +653,9 @@ frames; when they are done a second line adds `K more in J slices, longest L ms,
 (P: grouping all of them into one result; the redraw after it is in none of the figures). A recipe
 you click before its turn is judged at once: it counts among the K, its time in no figure.
 
-A reagent that is made, such as a bolt of cloth, is counted in whole crafts wherever the recipe
-uses it, including when it is used at two places of one recipe.
+What there is to buy and to make is counted in whole crafts of a made reagent, such as a bolt of
+cloth, wherever the recipe uses it, also at two places of one recipe. The cost and the profit count
+only the units the crafts use.
 
 ### The Profit tab is missing
 

@@ -103,8 +103,8 @@
 --   atMax        what is left with every auction-priced unit at its max; nil when one has none.
 --   missing      items without a price; then, and when a pick has no sale, every money
 --                field is nil.
---   leftover     { [itemId] = units } made beside the stock and not used: in `stillToBuy`, not
---                in `cost`.
+--   leftover     { [itemId] = units } made beside the stock and not used. What is bought
+--                for them is in `stillToBuy`, not in `cost`.
 --   items, makes, short, order, uses, lack, crafts   P.Walk over the stock.
 --
 -- P.Same: everything but the `way` of the recipe's own reagents (a scan can turn which one

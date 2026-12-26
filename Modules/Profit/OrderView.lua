@@ -222,7 +222,8 @@ local function AllOfToday(sum, listing, ctx)
 end
 
 -- A recipe that loses money: judged alone, every unit used at its price of now, owned ones
--- too. (When one number of crafts loses, every number does.) -> what to say, copper lost | nil. sale: as SaleOf gives it.
+-- too. (When one number of crafts loses, every number does.) -> what to say, copper lost |
+-- nil. sale: as SaleOf gives it.
 local function LossOf(pick, sale, ways, ctx)
     local P, V = LazyProf.ProfitPlan, LazyProf.ProfitView
     local function Alone(n) return { plan = pick.plan, n = n, ways = ways, sale = sale } end
