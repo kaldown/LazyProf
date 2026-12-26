@@ -16,6 +16,7 @@
 --                        each, broken between words) at the width it was given
 --   ui.event("PLAYER_REGEN_DISABLED")   deliver an event to registered frames
 --   ui.tabAnchors[name]  a tab button's anchors as text (see newFrame)
+--   ui.topTabArt         heights of a top tab's art, { active, plain }; false: a template without it
 --
 -- Unknown CamelCase methods are no-ops; unknown lowercase fields stay nil, so
 -- `if frame.someChild then` behaves as in game.
@@ -30,7 +31,8 @@ end
 
 function M.install(opts)
     opts = opts or {}
-    local ui = { frames = {}, named = {}, combat = false, tooltip = nil, sounds = {}, timers = {}, tabAnchors = {} }
+    local ui = { frames = {}, named = {}, combat = false, tooltip = nil, sounds = {}, timers = {}, tabAnchors = {},
+        topTabArt = { 31.5, 27 } }
 
     local function newRegion(kind, parent)
         local r = setmetatable({ kind = kind, parent = parent, points = {}, alpha = 1, shown = true },
@@ -307,6 +309,21 @@ function M.install(opts)
             rawset(parent, "Tabs", tabs)
             tabs[#tabs + 1] = f
         end
+        -- The top tab is the same template turned upside down: it joins the
+        -- parent's Tabs too, stands four levels higher once made, and has
+        -- its art under the keys the select helpers show and hide.
+        if template == "PanelTopTabButtonTemplate" then
+            local tabs = rawget(parent, "Tabs") or {}
+            rawset(parent, "Tabs", tabs)
+            tabs[#tabs + 1] = f
+            f.level, f.height, f.isTopTab = f.level + 4, 32, true
+            local art = ui.topTabArt
+            for _, key in ipairs({ "Left", "Middle", "Right" }) do
+                -- (false, not nil: an unknown capitalised key reads as a method.)
+                f[key], f[key .. "Active"] = art and newRegion("Texture", f), art and newRegion("Texture", f)
+                if art then f[key .. "Active"].height, f[key].height = art[1], art[2] end
+            end
+        end
         -- A tab button of either family keeps its anchors as text in
         -- ui.tabAnchors[<name>] ("TOPLEFT TestWindow BOTTOMLEFT 11 2", the
         -- frame anchored to by its name), cleared by ClearAllPoints; whether
@@ -472,6 +489,18 @@ function M.install(opts)
         frame.selectedTab = id
         ui.tabCalls.setTab[#ui.tabCalls.setTab + 1] = id
     end
+    -- One tab alone: its bright art or its dark art, and a selected tab takes no click.
+    local function tabState(tab, selected)
+        for _, key in ipairs({ "Left", "Middle", "Right" }) do
+            if tab[key] then
+                tab[key]:SetShown(not selected)
+                tab[key .. "Active"]:SetShown(selected)
+            end
+        end
+        tab:SetEnabled(not selected)
+    end
+    _G.PanelTemplates_SelectTab = function(tab) tabState(tab, true) end
+    _G.PanelTemplates_DeselectTab = function(tab) tabState(tab, false) end
     -- (As wide as the text and 20 more, and no narrower or wider than asked.)
     _G.PanelTemplates_TabResize = function(tab, padding, _, minWidth, maxWidth)
         ui.tabCalls.resize = ui.tabCalls.resize + 1

@@ -1138,6 +1138,99 @@ T.section("scroll bar only when something scrolls", function()
     T.eq("no bar key: the handler is left alone", ui.scrollRangeCalls, 0)
 end)
 
+-- Tabs that stand on a frame's top edge.
+T.section("top tabs", function()
+    local OPTIONS = {
+        { text = "Listings", value = "listings" }, { text = "Crafts", value = "crafts" },
+        { text = "Materials", value = "materials" },
+    }
+    local ui, W = load("forever")
+    local window = CreateFrame("Frame", "TopTabWindow", UIParent)
+    local bottom = W.CreateTabs(window, { "Crafts", "History" }, function() end)
+    bottom:Select(2)
+    local setTabs, setNums = #ui.tabCalls.setTab, ui.tabCalls.setNumTabs
+    local picked = {}
+    local tabs = W.CreateTopTabs(window, OPTIONS, function(value) picked[#picked + 1] = value end)
+    local b = tabs.buttons
+
+    -- "listings- crafts+ materials-": which tab shows the bright art alone and takes no click.
+    local function state()
+        local out = {}
+        for i, option in ipairs(OPTIONS) do
+            local button = b[option.value]
+            local on = button.LeftActive.shown and not button.Left.shown and not button.enabled
+            local off = button.Left.shown and not button.LeftActive.shown and button.enabled
+            out[i] = option.value .. (on and "+" or off and "-" or "?")
+        end
+        return table.concat(out, " ")
+    end
+    local function levels() return b.listings.level .. " " .. b.crafts.level .. " " .. b.materials.level end
+
+    for _, option in ipairs(OPTIONS) do
+        local button = b[option.value]
+        T.check(option.value .. ": the game's top tab, no global name, its text",
+            button.template == "PanelTopTabButtonTemplate" and button.name == nil and button.text == option.text)
+        T.eq(option.value .. ": as wide as its text needs", button.width, 6 * #option.text + 20)
+        T.check(option.value .. ": in the holder", button.parent == tabs.frame)
+    end
+    T.check("the holder is a frame of its own on the parent", tabs.frame ~= window and tabs.frame.parent == window
+        and tabs.frame.name == nil and tabs.frame.template == nil)
+    T.eq("the first at the holder's bottom left", table.concat({ b.listings.points[1][1], b.listings.points[1][3],
+        b.listings.points[1][4], b.listings.points[1][5] }, " "), "BOTTOMLEFT BOTTOMLEFT 0 0")
+    T.check("(of the holder)", b.listings.points[1][2] == tabs.frame)
+    T.check("each next one 3 beside the one before", b.crafts.points[1][2] == b.listings and b.materials.points[1][2] == b.crafts)
+    T.eq("(at its foot)", table.concat({ b.crafts.points[1][1], b.crafts.points[1][3],
+        b.crafts.points[1][4], b.crafts.points[1][5] }, " "), "BOTTOMLEFT BOTTOMRIGHT 3 0")
+    T.eq("the height is the art's, whole", tabs.height, 32)
+    T.eq("the holder has it", tabs.frame.height, 32)
+    local wide = b.listings.width + b.crafts.width + b.materials.width + 6
+    T.eq("the holder is as wide as its tabs", tabs.frame.width, wide)
+    b.crafts:SetWidth(b.crafts.width + 10)
+    ui.fire(b.crafts, "OnSizeChanged")
+    T.eq("and follows a tab the client sizes again", tabs.frame.width, wide + 10)
+
+    T.eq("the first is selected at first", tabs:GetSelected() .. ": " .. state(), "listings: listings+ crafts- materials-")
+    T.eq("levels are the template's until they are set", levels(), "5 5 5")
+    tabs:SetSelected("crafts")
+    T.eq("SetSelected selects one and deselects two", tabs:GetSelected() .. ": " .. state(), "crafts: listings- crafts+ materials-")
+    tabs:SetLevels(10, 20)
+    T.eq("levels at once", levels(), "10 20 10")
+    T.eq("SetSelected calls nothing and makes no sound", #picked + #ui.sounds, 0)
+    tabs:SetSelected("nothing")
+    T.eq("a value without a tab is skipped", tabs:GetSelected() .. ": " .. state(), "crafts: listings- crafts+ materials-")
+
+    ui.fire(b.materials, "OnClick")
+    T.eq("a click selects", tabs:GetSelected() .. ": " .. state(), "materials: listings- crafts- materials+")
+    T.eq("and calls back once with the value", table.concat(picked, ","), "materials")
+    T.eq("with the bottom tabs' sound", table.concat(ui.sounds, ","), tostring(SOUNDKIT.IG_CHARACTER_INFO_TAB))
+    T.eq("levels after a click", levels(), "10 10 20")
+    ui.fire(b.materials, "OnClick")
+    T.eq("a click on the chosen one does nothing", #picked .. " " .. #ui.sounds, "1 1")
+    ui.fire(b.listings, "OnClick")
+    T.eq("levels after another click", levels(), "20 10 10")
+    tabs:SetSelected("crafts")
+    T.eq("levels after SetSelected", levels(), "10 20 10")
+
+    T.check("the window's own tabs are its own", #window.Tabs == 2 and window.Tabs[1] == bottom.buttons[1]
+        and window.Tabs[2] == bottom.buttons[2])
+    T.eq("their count and selection too", window.numTabs .. " " .. window.selectedTab .. " " .. bottom:GetSelected(), "2 2 2")
+    T.eq("the helpers that go by the window are not called", #ui.tabCalls.setTab .. " " .. ui.tabCalls.setNumTabs,
+        setTabs .. " " .. setNums)
+
+    local function height(art)
+        ui.topTabArt = art
+        local made = W.CreateTopTabs(window, OPTIONS, function() end)
+        T.eq("the holder is as high as said", made.frame.height, made.height)
+        return made.height
+    end
+    T.eq("height: the larger of the two", height({ 27, 30.2 }), 30)
+    T.eq("height: no less than 24", height({ 12, 10 }), 24)
+    T.eq("height: no more than 36", height({ 48, 40 }), 36)
+    T.eq("height: 32 when the art says 0", height({ 0, 0 }), 32)
+    -- (The client's helpers need the art; here only the reading of it matters.)
+    T.eq("height: 32 without art", height(false), 32)
+end)
+
 -- A tab's text changes (the number of recipes in "Shopping (2)"): the button
 -- takes the new text's width, no tab is anchored again.
 for _, family in ipairs({ "forever", "classic" }) do
