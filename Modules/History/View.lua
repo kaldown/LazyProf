@@ -269,9 +269,9 @@ local function Weekly(sold)
     return " (about " .. math.floor(sold.weekly + 0.5) .. " a week)"
 end
 
-local function LostText(lost)
+local function LostText(lost, apart)
     local parts = {}
-    if lost.copper > 0 or lost.unknown == 0 then parts[1] = About(lost.copper, lost.about) end
+    if lost.copper > 0 or lost.unknown == 0 then parts[1] = About(lost.copper, lost.about or apart) end
     if lost.unknown > 0 then parts[#parts + 1] = parts[1] and lost.unknown .. " not known" or UNKNOWN end
     if lost.noFee > 0 then parts[#parts + 1] = Plural(lost.noFee, "cancel fee") .. " not known" end
     return "deposits lost " .. table.concat(parts, ", ")
@@ -338,6 +338,8 @@ local LOST_WHY = {
     parts = "How much of its deposit a stack that came back had left is not known.",
 }
 
+local NOT_COUNTED = "A returned mail can be of an auction that is not counted here."
+
 local function EarnedFact(figures)
     local earned, lost, noCost, why, without = figures.earned, figures.lost, figures.noCost, {}, {}
     if lost.unknown > 0 then
@@ -359,7 +361,8 @@ local function EarnedFact(figures)
         why[#why + 1] = "A sale's mail had no invoice: its deposit can be in what it brought."
     end
     if lost.about then why[#why + 1] = "The deposits lost can be some coppers off." end
-    if figures.back.about then why[#why + 1] = "Returned mails can be one auction or several." end
+    if figures.back.several then why[#why + 1] = "Returned mails can be one auction or several." end
+    if figures.back.apart then why[#why + 1] = NOT_COUNTED end
     local sub = #without > 0 and "without " .. table.concat(without, ", ") or nil
     if not earned.copper then return UNKNOWN, GREY, why, sub end
     local text = About(earned.copper, earned.about)
@@ -387,11 +390,14 @@ local function Facts(figures, ui)
         local kinds = {}
         if back.expired > 0 then kinds[1] = back.expired .. " expired" end
         if back.cancelled > 0 then kinds[#kinds + 1] = back.cancelled .. " cancelled" end
-        local why = (not figures.backPrices or figures.lost.unknown > 0)
-            and { "The game did not say which listings came back, and more than one can be meant." } or nil
-        local subs = { LostText(figures.lost) }
+        local why = {}
+        if not figures.backPrices or figures.lost.unknown > 0 then
+            why[1] = "The game did not say which listings came back, and more than one can be meant."
+        end
+        if back.apart then why[#why + 1] = NOT_COUNTED end
+        local subs = { LostText(figures.lost, back.apart) }
         subs[2] = BackPrices(figures.backPrices)
-        Add("Came back", (back.about and "about " or "") .. table.concat(kinds, ", "), nil, why, table.concat(subs, "; "))
+        Add("Came back", (back.about and "about " or "") .. table.concat(kinds, ", "), nil, #why > 0 and why or nil, table.concat(subs, "; "))
     end
     if figures.up > 0 then Add("Listed now", figures.up .. ", as far as recorded") end
     return facts
@@ -404,7 +410,8 @@ end
 -- same(e, field): whether this end has that field whichever of them is its own. For sales
 -- also "money": all of it; never of one with a listing while another listing without an end
 -- can be the one such a mail is of (CanBeOf), as that one's own is not there to compare. (An
--- end without a listing tells of its own mail.)
+-- end without a listing tells of its own mail, unless a word of the game stands with it that can
+-- be another auction's: `apart`.)
 local MONEY = { "price", "cut", "deposit", "received", "cost", "costAbout", "units" }
 
 -- Whether the mail of a sale can be of a listing, by what is recorded of both: what is not
@@ -449,6 +456,7 @@ local function Alike(item)
         return false
     end
     return function(e, field)
+        if field == "money" and e.apart then return false end
         if field == "money" and e.either and e.listing and Another(e) then return false end
         local set = e.either and differs[tostring(e.char) .. "|" .. e.how]
         return not (set and set[field])
@@ -494,20 +502,26 @@ local function Outcome(listing, now, untied, slack)
     if #all == 1 and listing["end"] then return EndText(all[1], listing, slack) end
     if #all > 0 then
         -- A stack that sold in parts.
-        local units, whole, rest = 0, true, nil
+        local units, whole, rest, unsized = 0, true, nil, false
         for _, e in ipairs(all) do
+            unsized = unsized or e.unsized
             if e.how ~= "sold" then rest = e.how
-            elseif e.units then units = units + e.units
+            elseif e.units and not e.unsized then units = units + e.units
             elseif not e.covered then whole = false end
+            whole = whole and not e.unsized
         end
         local text = whole and units > 0 and units .. " sold" or "a part sold"
         if rest then return text .. ", the rest " .. rest, WHITE end
         if listing["end"] then return "sold in parts", WHITE end
+        if unsized then return "sold, all or a part", WHITE, "Its mail can be that of another auction, with another number sold." end
         if listing.state == "up" then return text .. (last and ", listed until " .. Moment(last) or ", still listed"), GREY end
         return text .. ", the rest not read yet", GREY
     end
     if listing.state == "up" then return last and "listed until " .. Moment(last) or "still listed", GREY end
     local text = "ended" .. (last and last <= now and " " .. Moment(last) or "")
+    if listing.maybe then
+        return text .. ", result not known", GREY, "A mail that stands with another auction here can be its own."
+    end
     if untied[tostring(listing.char)] then
         return text .. ", result not known", GREY, "It may be one of the auctions here whose listing is not known."
     end

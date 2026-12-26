@@ -26,8 +26,10 @@
 --   took = { mid, low, high, known, of }
 --       seconds from the listing to the sale, of the `known` of `of` sales the game told the
 --       moment of, and whose listing's moment is proven
---   back = { expired, cancelled, about }
---       auctions. about: returned mails can be one auction or several (item.open)
+--   back = { expired, cancelled, about, several, apart }
+--       auctions. about: returned mails can be one auction or several (several: item.open), or
+--       one can be of an auction that is not counted (apart: item.apart). The deposits lost are
+--       those of the auctions counted, so they are `about` then as well
 --   backPrices, lost = { copper, unknown, noFee, about }     as the item has them
 --   lostWhy = { which, unrecorded, parts }     why lost deposits are not known: which listing came
 --       back is not known, its deposit was not recorded, or what parts that sold gave back of it
@@ -204,7 +206,8 @@ local function Work(item, opts)
 
     ---- the ends
     local sold = { units = 0, sales = 0, uncounted = 0 }
-    local back = { expired = 0, cancelled = 0, about = item.open or nil }
+    local back = { expired = 0, cancelled = 0, about = item.open or item.apart or nil,
+                   several = item.open, apart = item.apart }
     local noCost = { sales = 0, copper = 0, unread = 0, about = false }
     local prices, times, missing = {}, {}, 0
     local brought, crafting, sales, units, soldAbout, costAbout = 0, 0, 0, 0, false, false
@@ -255,7 +258,7 @@ local function Work(item, opts)
         if sales > 0 then earned.each = earned.copper / sales end
     end
     earned.about = soldAbout or costAbout or lost.about or lost.unknown > 0 or lost.noFee > 0
-        or noCost.sales > 0 or item.open or false
+        or noCost.sales > 0 or back.about or false
     figures.earned = earned
     return figures
 end
@@ -279,10 +282,10 @@ function L.Totals(ledger)
             all.sold, all.sales = all.sold + earned.sold, all.sales + earned.sales
             all.crafting, all.lost = all.crafting + earned.crafting, all.lost + lost
             all.earned = all.earned + earned.copper
-            all.lostAbout = all.lostAbout or figures.lost.about or false
+            all.lostAbout = all.lostAbout or figures.lost.about or figures.back.apart or false
         else
             noCost.lost = noCost.lost + lost
-            noCost.lostAbout = noCost.lostAbout or figures.lost.about or false
+            noCost.lostAbout = noCost.lostAbout or figures.lost.about or figures.back.apart or false
         end
         all.soldAbout = all.soldAbout or earned.soldAbout
         noCost.about = noCost.about or figures.noCost.about

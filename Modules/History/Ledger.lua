@@ -38,6 +38,7 @@
 --          got = { [material] = true }: of these the ones a purchase or a craft is recorded of; all
 --              when a record of one can be missing (opts.oldest, or records that could not be placed),
 --          unlisted = true: an `unlisted` record of any character names it, whose auction is in no listing,
+--          apart = true: one that came back has `apart`,
 --          lost, backPrices, holes, open, capped, lostApart: LedgerTies.lua }
 --
 -- A LISTING is one auction. A `list` record of n units of an item that does not stack is n
@@ -46,7 +47,7 @@
 -- its own with what that list gives; but a row with fewer ids than units takes such auctions
 -- of the same item and price first (older records have one id for a row of n).
 -- listing = { char, at, units, price, bid, deposit, duration, auction, cost, market,
---             marketDays, record, state, ["end"], ends, seen, gone, either }
+--             marketDays, record, state, ["end"], ends, seen, gone, either, maybe }
 --     at: when it was put up; nil when only an `owned` list tells of it. seen: when such a
 --     list first showed it, nil when none did. units: nil when not known.
 --     price, bid: of one unit. Of a stack only an `owned` list tells of, neither: it is not
@@ -69,6 +70,8 @@
 --     all is sold. As long as neither is so ["end"] is nil.
 --     either = true: more than one row could have taken its auction id. The number of
 --     listings is right, but no end is tied by that id (the end has it as `auction`).
+--
+--     maybe = true: it has no end, but a mail that was put to another auction can be its own.
 --
 -- A `list` record says whether it is a row (`several`). When a row does not say how many were
 -- created, its listings are those with an id (one at least, as the record was made for one)
@@ -93,7 +96,7 @@
 -- The order of the records of one moment changes nothing in a listing or an end.
 -- end = { how = "sold" | "expired" | "cancelled", char, units, taken, at, price, cut, deposit,
 --         received, cost, costAbout, from, fee, auction, buyers, daysLeft, listing, sure,
---         either, covered, records }
+--         either, apart, unsized, covered, records }
 --     at: the moment it ended by an `ended` record, the first when several tell of it; else nil.
 --     taken: when its mail was taken; nil while there is none, and with it all a mail tells:
 --     price (of ALL its units, before the cut), cut, deposit (what came back), received, cost,
@@ -114,6 +117,14 @@
 --     Counts and sums hold, but for two cases: attachments that can be read in more than one way
 --     (they are taken for one auction when they can be); and when only an assumption about the own
 --     list keeps a mail and an end apart (TooEarly): both have `either`, and can be one sale.
+--     Of what came back also when an end has `apart`.
+--     apart = true: of an end with a word of the game (or a list that showed it sold) and a mail:
+--     these can be two auctions, as the mail fits another listing that no end is left for, or a
+--     post that was lost. More can have come back then than there are ends, and the money
+--     of a sale is not proven to be this one's. (That the mail is of an auction put up before
+--     anything was recorded is not asked: nothing could ever be told then.)
+--     unsized = true: of a sale with `either`: the mail that can be its own instead is of another
+--     number of units, so whether all of a stack sold is not known.
 --     covered = true: a part of a stack that sold, without units or price, while the mails of
 --     the stack's other ends hold all its units: parts that share one mail give a sold end each,
 --     and only one of them has the mail. It is no sale of its own to count, nor one not read yet.
@@ -134,6 +145,7 @@ local TOLERANCE = 900     -- seconds the times of an `owned` list and of a post 
 local POST_TAKES = 60     -- seconds a post may take until the list has it, and one more a unit
 local STEPS = 20000       -- how far the ways to give mails a place are followed, without opts.steps
 local LOOKS = 2000000     -- how much finding what fits may cost for one item, whatever opts.steps is
+local PROVED = 200000     -- how often an end is held against a listing without one, for one character (Prove)
 local ONE_MAIL = 64       -- more attachments than this that nothing tells apart are not read in other ways
 local ROW_MOST = 200      -- more units than this are no row of single auctions
 
@@ -1023,6 +1035,10 @@ local function JoinSales(part, records, all, ends, soldLast, like, limit, looks)
             ends[#ends + 1] = e
         end
         e.either = e.either or either
+        -- (Of a stack: whether as many units sold is only as sure as the mail.)
+        e.unsized = either and mail.units and (looks.over or MailFor(e, function(other)
+            return other ~= mail and other.units ~= mail.units and CanBe(other, e)
+        end) ~= nil) or nil
         Take(e, mail)
     end
     for _, e in ipairs((over or looks.over) and ends or {}) do
@@ -1507,6 +1523,7 @@ local function JoinReturns(part, char, bundles, all, ends, closes, like, stacks,
     for _, group in ipairs(groups) do
         local bundle = group.bundle
         if over or not slotOf[group] and #bundle.records > 1 then bundle.either = true end
+        part.grouped = part.grouped or bundle.either and #bundle.records > 1
     end
     -- (An end without a mail is open too when one that is elsewhere could be its own.)
     local least = {}
@@ -1559,7 +1576,7 @@ local function Judge(listing, char, closing, now)
     if listing.ends and not closing and listing.units then
         local sold, last = 0, nil
         for _, e in ipairs(listing.ends) do
-            sold, last = sold + (e.units or 0), e
+            sold, last = sold + (not e.unsized and e.units or 0), e
         end
         if sold >= listing.units then closing = last end
     end
@@ -1583,6 +1600,109 @@ local function Judge(listing, char, closing, now)
     local up = over and now < over and not listing.gone
     listing.state = up and "up" or "over"
     return up and over or nil
+end
+
+-- A word of the game and the mail put beside it are one auction only as long as the mail can be of
+-- no other. Asked last, when all that can be tied is: every end without a listing gets a place
+-- that fits it, a listing without an end or a post that was not recorded, as many as can. When
+-- the mail fits a place that is left then, or one whose end can move on to one that is left, the
+-- word and it can be two auctions: e.apart, and `maybe` of the listings it can be of.
+local function Prove(item, listings, ends, char, byId, slack)
+    ---- the places
+    local places, looked = {}, 0
+    for _, listing in ipairs(listings) do
+        if not listing["end"] then
+            local shown = listing.auction and char.shown[listing.auction]
+            places[#places + 1] = { listing = listing, at = listing.at, last = L.SECONDS[listing.duration], cap = 1,
+                                    parts = listing.units ~= 1, active = shown and shown.status == "active" and shown.last or 0 }
+        end
+    end
+    for _, record in ipairs(char.unlisted) do
+        local id = Whole(record.auction)
+        local of = record.item or id and char.auctions[id]
+        if (of == nil or of == item.id) and not (id and byId[id]) then
+            places[#places + 1] = { listing = {}, at = (Num(record.time) or 0) - slack, cap = Whole(record.units) or HUGE, active = 0 }
+        end
+    end
+    if #places == 0 then return end
+    local function MailFits(e, place)
+        looked = looked + 1
+        local back = e.how ~= "sold"
+        -- (One that is still up has sent no item back.)
+        if back and (place.listing.state == "up" or place.active >= e.taken) or place.at and place.at > e.taken then return false end
+        return FitsListing({ how = e.how, time = e.taken, units = e.units, records = { { price = e.price } } }, place.listing)
+    end
+    local function Fits(e, place)
+        if not e.at then return not e.taken or MailFits(e, place) end
+        looked = looked + 1
+        return not place.at or e.at >= place.at and e.at <= place.at + (place.last or L.SECONDS[3]) + 2 * slack
+    end
+
+    ---- a place for each end without a listing: one that is free, else over ends that can move on
+    local function Room(place, e) return #place < place.cap or place.parts and e.how == "sold" end
+    for _, e in ipairs(ends) do
+        if not e.listing and not e.covered and looked <= PROVED then
+            local queue, from, at, found = { e }, {}, 1, nil
+            local seen = {}
+            while queue[at] and not found and looked <= PROVED do
+                for _, place in ipairs(places) do
+                    if not seen[place] and Fits(queue[at], place) then
+                        seen[place], from[place] = true, queue[at]
+                        if Room(place, queue[at]) then
+                            found = place
+                            break
+                        end
+                        for _, other in ipairs(place) do queue[#queue + 1], from[other] = other, place end
+                    end
+                end
+                at = at + 1
+            end
+            while found do
+                local mover = from[found]
+                table.insert(found, mover)
+                found = from[mover]
+                for i, other in ipairs(found or {}) do
+                    if other == mover then
+                        table.remove(found, i)
+                        break
+                    end
+                end
+            end
+        end
+    end
+
+    ---- the places that are left, and those whose end can move on
+    local left, queue, at = {}, {}, 1
+    for _, place in ipairs(places) do
+        if #place < place.cap or place.parts then left[place], queue[#queue + 1] = true, place end
+    end
+    while queue[at] and looked <= PROVED do
+        for _, place in ipairs(places) do
+            for _, e in ipairs(left[place] and {} or place) do
+                if Fits(e, queue[at]) then
+                    left[place], queue[#queue + 1] = true, place
+                    break
+                end
+            end
+        end
+        at = at + 1
+    end
+
+    ---- the mails beside a word
+    for _, e in ipairs(ends) do
+        if e.taken and not e.covered and (e.at or e.auction) then
+            local open = looked > PROVED
+            for _, place in ipairs(open and {} or places) do
+                if left[place] and place.listing ~= e.listing and MailFits(e, place) then
+                    open, place.listing.maybe = true, true
+                end
+            end
+            if open then
+                e.apart = true
+                if e.how ~= "sold" then item.apart = true end
+            end
+        end
+    end
 end
 
 -- The purchases of the materials the crafts name, and of which of them the records tell where they came from.
@@ -1637,12 +1757,14 @@ local function JudgeItem(run, group)
         JoinReturns(part, char, returns, all, ends, closes, like, stacks, limit, { n = 0, most = most })
         for _, listing in ipairs(all) do L.Cover(listing) end
         L.TieByFacts(item, { key = part.key, char = char, lists = part.lists, listings = all, ends = ends, closes = closes }, run.opts)
+        if part.grouped then item.open = true end
         numbers[part.key] = byId
         for _, listing in ipairs(all) do
             local over = Judge(listing, char, closes[listing], run.now)
             if over and not (run.turns and run.turns <= over) then run.turns = over end
             item.listings[#item.listings + 1] = listing
         end
+        Prove(item, all, ends, char, byId, Num(run.opts.slack) or SLACK)
         for _, e in ipairs(ends) do item.ends[#item.ends + 1] = e end
     end
     for _, lost in ipairs(run.unlisted[item.id] or {}) do

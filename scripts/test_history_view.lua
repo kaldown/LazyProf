@@ -408,6 +408,89 @@ T.section("the materials", function()
     T.check("a vendor's price", panel.rows[1].colSubs and panel.rows[1].colSubs[2] == "vendor")
 end)
 
+-- A word of the game and a mail are put together as one auction. The mail can be another's when
+-- one is over that nothing was read of, or when a post was not recorded.
+T.section("a mail that can be of an auction without a result", function()
+    local function World(how, id, more)
+        local records = { Craft(1, T0, 4, 20000), List(1, T0, 5, 40000, { duration = 1 }), List(1, T0 + 10 * HOUR, 6, 40000, { duration = 1 }) }
+        if how == "sold" then
+            records[4], records[5] = Notice(1, T0 + 11 * HOUR, 4, id), Sold(1, T0 + 20 * HOUR, 40000, 20000)
+        else
+            records[4], records[5] = Notice(1, T0 + 12 * HOUR, 5, id), Mail("expired", 1, T0 + 20 * HOUR)
+        end
+        for _, record in ipairs(more or {}) do records[#records + 1] = record end
+        return records
+    end
+    local OTHER = "What it earned is not known: its mail can be that of another auction."
+    for _, id in ipairs({ false, 6 }) do
+        local name = id and ", with its number" or ", without a number"
+        local panel = Panel(World("sold", id or nil), 1)
+        T.eq("sold" .. name, Texts(panel.rows)[1], "25 Nov 20:00 | 1 | 4g | sold after about 1 h")
+        T.check("its money is not told", Lines(panel.rows[1].tooltip):find(OTHER, 1, true) ~= nil, Lines(panel.rows[1].tooltip))
+        T.eq("the other one: not that nothing was read", Texts(panel.rows)[2], "25 Nov 10:00 | 1 | 4g | ended 25 Nov 12:00, result not known")
+        T.check("the sum holds", Fact(panel, "Earned").text == "1g 80s", Fact(panel, "Earned").text)
+
+        panel = Panel(World("expired", id or nil), 1)
+        local back, earned = Fact(panel, "Came back"), Fact(panel, "Earned")
+        T.eq("came back" .. name, back.text, "about 1 expired")
+        T.check("its deposit", back.sub:find("deposits lost about 7s 20c", 1, true) ~= nil, back.sub)
+        T.eq("earned", earned.text, "about -7s 20c")
+        T.check("why", Lines(earned.tooltip):find("A returned mail can be of an auction that is not counted here.", 1, true) ~= nil
+            and not Lines(earned.tooltip):find("some coppers off", 1, true), Lines(earned.tooltip))
+        T.eq("in the list", HV.List(Build(World("expired", id or nil)), {}, Ui())[1].cells[3].text, "about 1")
+    end
+
+    -- With both read nothing is open.
+    local panel = Panel(World("expired", 6, { Mail("expired", 1, T0 + 21 * HOUR) }), 1)
+    T.eq("both mails taken", Fact(panel, "Came back").text, "2 expired")
+    panel = Panel(World("sold", 6, { Sold(1, T0 + 21 * HOUR, 40000, 20000) }), 1)
+    T.check("both sales", Lines(panel.rows[1].tooltip):find("Earned 1g 80s", 1, true) ~= nil, Lines(panel.rows[1].tooltip))
+
+    -- One still listed has not come back.
+    local records = World("expired", 6)
+    records[2].duration = 3
+    T.eq("the other one is up", Fact(Panel(records, 1, nil, nil, T0 + 21 * HOUR), "Came back").text, "1 expired")
+
+    -- A post that was not recorded has no listing.
+    local lost = Rec("unlisted", 1, T0 + 1, { why = "unread" })
+    local function One(how)
+        local all = World(how, 6, { lost })
+        table.remove(all, 2)
+        return all
+    end
+    panel = Panel(One("sold"), 1)
+    T.check("a sale beside a lost post", Lines(panel.rows[1].tooltip):find(OTHER, 1, true) ~= nil, Lines(panel.rows[1].tooltip))
+    T.eq("a return beside one", Fact(Panel(One("expired"), 1), "Came back").text, "about 1 expired")
+end)
+
+T.section("how many units a stack sold, and how many stacks came back, when mails can be swapped", function()
+    -- Two stacks sold at one price of a unit, 20 of one and all 60 of the other; both mails were taken at once.
+    local function Stack(time, id) return List(1, time, id, 110, { units = 60, posted = 60 }) end
+    local records = { Craft(1, T0, 120, 35), Stack(T0, 5), Stack(T0 + 24 * HOUR, 6), Notice(1, T0 + 20 * HOUR, 4, 5), Notice(1, T0 + 30 * HOUR, 4, 6) }
+    local function Mails(a, b)
+        records[6], records[7] = Sold(1, T0 + 50 * HOUR, a * 110, a * 35, { units = a }), Sold(1, T0 + 50 * HOUR, b * 110, b * 35, { units = b })
+        return Texts(Panel(records, 1).rows)
+    end
+    for _, order in ipairs({ { 20, 60 }, { 60, 20 } }) do
+        local rows = Mails(order[1], order[2])
+        T.eq("which sold whole is not told", rows[1], "26 Nov 10:00 | 60 | 1s 10c | sold, all or a part")
+        T.eq("of neither", rows[2], "25 Nov 10:00 | 60 | 1s 10c | sold, all or a part")
+    end
+    T.eq("both whole: no matter whose mail is whose", Mails(60, 60)[1], "26 Nov 10:00 | 60 | 1s 10c | sold after about 6 h")
+
+    -- Three attachments in one mail, and no stack is known they can be of.
+    local function Back() return Mail("expired", 1, T0 + 60 * HOUR) end
+    records = { Craft(1, T0, 120, 35), Stack(T0 + 70 * HOUR, 7), Back(), Back(), Back() }
+    for i = 3, 5 do records[i].units = 20 end
+    records[6] = Rec("unlisted", 1, T0 + HOUR, { why = "unread" })
+    T.eq("one or three of a lost post", Fact(Panel(records, 1), "Came back").text, "about 3 expired")
+    records[6] = nil
+    local panel = Panel(records, 1)
+    T.eq("one auction or three", Fact(panel, "Came back").text, "about 3 expired")
+    T.check("why", Lines(Fact(panel, "Earned").tooltip):find("Returned mails can be one auction or several.", 1, true) ~= nil,
+        Lines(Fact(panel, "Earned").tooltip))
+end)
+
 T.section("the foot", function()
     T.eq("how many", HV.Foot(Build({ Craft(1, T0, 1, 5), List(1, T0, 5, 100) }), 10000), "2 of 10,000 records, the oldest of 25 Nov")
     local lost = Rec("sold", 1, T0, {})
