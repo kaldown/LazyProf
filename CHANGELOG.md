@@ -11,7 +11,7 @@ All notable changes to LazyProf will be documented in this file.
 - A History tab: what you crafted and put up for sale at your auction house, for all your characters. It shows what sold and for how much, what it cost you and what you earned, and each item opens into its listings, its crafts and its materials. `/lp history` or "History" in the minimap list opens it, also for a character without a profession.
 - Two marks in an item's story, in orange: "under cost" on a listing priced under what would give your cost back after the 5% cut, and "over max" on a purchase above the max price of your shopping order.
 - More is recorded from now on: the number of every auction in a row of single items, how each auction ended when the game says so (sold, expired or cancelled) with the cancel fee, the list of your own auctions when the game shows it, which crafts a sold item came from, and the price of a listing with what the item had cost you at that moment. Nothing is bought, posted or cancelled.
-- A figure the record cannot settle reads "not known"; in an item's story, hover it for the reason.
+- A figure the record cannot settle reads "not known"; in an item's story, the reason usually stands on the figure's hover, in the grey line under it or on a line under a row.
 
 ### Changed
 

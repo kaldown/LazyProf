@@ -390,7 +390,7 @@ of another player is kept.
 | `largest days left seen: sold 29.5, expired 29.9, cancelled not seen` | The most days a mail of each kind had left when you took it. It shows how long such a mail lives. |
 | `listing not recorded (..)` | Something was put up, or an auction created, that no listing record tells of: `no sure answer came`, `the post could not be read`, `no post is known for it`, `more than one post waited`, `its post could not be read`. |
 | `cancelled: auction 123, fee ..`, `expired: auction 123` | The game said that this auction of yours ended. `notice of a sale`, `of an expiry`, `of a removal`: the game's own message. |
-| `own auctions seen: 3 up, 1 sold, 0 not recorded` | The list of your auctions as the game showed it. `not recorded`: auctions in it that no listing record names (also any with another status). `not read`: rows that could not be read. |
+| `own auctions seen: 3 up, 1 sold, 0 not recorded` | The list of your auctions as the game showed it. `not recorded`: auctions in it that no listing record names (also any with another status). `not read`: rows that could not be read. `not known when asked for`: the list came without the question for it being seen, so its moment is not known. |
 | `== The last 40 records (oldest first) ==` | Each with its time. A craft tells what each material cost, and after `at that time:` what one craft was expected to cost (only in the order), what a vendor pays and the auction price of one item then. A run of crafts of one recipe is one record. |
 | `== What the game said this session ... ==` | The last 80 casts, results, mails, posts, purchases, cancels, expiries and notices with their values, and for each whether it was recorded or why not. Not saved: gone after a `/reload`. |
 | `SECTION ERROR: sales: ..` | The report could not be made; the line says where it failed. Paste it. |
@@ -700,27 +700,59 @@ crafted), "Materials for one" (what one item took on average). "Listed now" and 
 mean what the record holds, not a fresh look at the auction house. "Have now" is your bags, bank, mail
 and alts without what is at auction, with Syndicator; else "(bags only)".
 
-**Exact, "about", "not known":** a figure is one of the three. "about" means an estimate is in it.
-"not known" means the record cannot settle it; in a chosen item, hover the figure for the reason.
+**Exact, "about", "not known":** a figure is exact, says "about", or says "not known". "about" means the
+figure can be off: an estimate is in it, something is left out of it, or the record allows more than
+one reading. "not known" means the record cannot settle it. In a chosen item, most reasons are on the
+hover of the figure, in the grey line under it, or on a line under a row; the list and the boxes have
+no hover for them.
 
-| What you see | Why |
+`about` on **Earned** (box, list and item) has any of these causes, not only an estimated material:
+
+| What the tab says | Why Earned reads "about" |
 |---|---|
-| `about` on a cost or on Earned | A material had no recorded purchase (gathered, or bought before LazyProf recorded) and counts at that day's auction price. |
-| `about` on Usual price or on what a sale brought | A sale's mail had no invoice that says the price and how many. |
+| "An estimate is in the cost: a material had no recorded purchase and counts at that day's auction price." | Gathered, or bought before LazyProf recorded. |
+| "A sale's mail had no invoice: its deposit can be in what it brought." | The money is known, the split is not. |
+| "The deposits lost can be some coppers off." | Only shares of a row's deposit are known. |
+| "without 1 lost deposit that is not known" (or "... lost deposits that are not known") | It is left out of the figure. |
+| "without 1 cancel fee that is not known" (or "... cancel fees that are not known") | It is left out of the figure. |
+| "without 2 sales for .. whose cost is not known"; on the hover "A sale counts only when it is known what all its units had cost." | Those sales are left out. In the boxes: "and 2 sales for .. whose cost is not known". |
+| "Returned mails can be one auction or several." | How many came back is not certain. |
+
+Under the boxes, "without 2 lost deposits not known" and "without 1 cancel fee not known" name what is
+left out.
+
+| What else you see | Why |
+|---|---|
+| `about` on Sold for (item), Usual price, or the Sold for box | A sale's mail had no invoice. The hover of Sold for says "2 sales had no invoice that says the price and how many." |
 | `about` on Came back | Returned mails can be one auction or several. |
-| `about` on deposits lost | Only shares of a row's deposit are known, so they can be some coppers off. |
-| `not known` for Usual price | No mail of these sales had an invoice with the price and how many. |
-| `not known` for A sale took | The game did not say when it sold, or it is not known which listing it was. "known for 2 of 5" means the other three are like that. |
-| `not known` for Crafted for or a cost, `no price for ..` | A material had no recorded purchase and no price. |
-| `not known` for Earned, "without ..." under it | A sale counts only when all its items' cost is known. Lost deposits and cancel fees that are not known are left out and named. |
+| `about` on the Spent box or deposits lost | An estimate is in the crafting cost, or the deposits lost can be some coppers off. |
+| `about` on Crafted for | An estimate is in the cost, or some crafts have no known cost and are left out ("without 2 crafts whose cost is not known"). |
+| `about` in Crafts, Materials for one or "What you had then cost about up to .." | An estimate is in that cost. In Crafts the line under the row says so; with no cost for the craft, the largest material reads "about" too. |
+| `about` before a time, or "about 3 a week" | A rounded time or rate, not an estimate of money. |
+| `not known` for Usual price | "The mails of these sales had no invoice that says the price and how many." |
+| `not known` for A sale took | "The game did not say when it sold, or it is not known which listing it was." With "known for 2 of 5" under a time, the other three are like that. |
+| `not known` for Crafted for or a cost; "no price for .." | A material had no recorded purchase and no price. "no price for a reagent": the record does not say which. |
+| `not known` in Paid each or Cost (Materials for one) | A craft that took this material has no recorded cost for it. The hover of its "Crafted for" row names the missing price. |
+| `not known` for Earned | No sale has a known cost, or all there is to count are lost deposits that are not known. |
+| "Sold 3 and an unknown number", `3+` in the list | A mail did not say how many were sold. |
+| "deposits lost not known", "1 not known", "1 cancel fee not known" under Came back | See the next three rows; a cancel fee is not known when the game did not say it. |
 | "Which listing came back is not known, so neither is its deposit." | More than one listing fits an expired or returned item. |
 | "The deposit of a listing that came back was not recorded." | The listing was made before LazyProf recorded it, or could not be read. |
 | "How much of its deposit a stack that came back had left is not known." | Part of a stack had sold, and it is not known what of the deposit went with it. |
-| `listed at: not known` | The price of every auction that came back is not known. |
+| `listed at: not known` | Not every returned auction's price is known. |
+| "The game did not say which listings came back, and more than one can be meant." | The hover of Came back, when a price or a deposit of what came back is not known. |
+| On a listing's hover, "Its money was not taken from the mailbox yet." | Take the money from the mail of the character that listed it. |
+| "Which mail was its money is not known." | The money is not taken yet for one of several like auctions. |
+| "What it earned is not known: its mail can be that of another auction." | Mails of like auctions can have changed places. |
+| "What it earned is not known: its cost is not known." | The crafts it came from have no full cost, or what it brought was not read. |
+| "Deposit not known", `not known` in Price each or When, `?` in Units | It was not recorded or the game did not say it; `?` also when mails of like auctions can have changed places. |
 | Result `ended .., result not read yet` | The auction is over and nothing was read of it: open the mailbox on the character that listed it. |
 | Result `ended .., result not known` | It may be one of the auctions of this item whose listing is not known. |
 | "Which listing it was is not known" on a row | It was not recorded, or more than one fits. |
 | `What these took is not recorded.` | No craft of this item records its materials. |
+
+The totals of an item and of the boxes can be exact while one row is not: a sale that is counted can
+still say on its row that its own mail, or what it earned, is not known.
 
 **Why a failed auction's price can read "not known":** a mail carries no auction number. An expired or
 returned item is tied to its listing only when the records allow one answer: the game gave the auction's
