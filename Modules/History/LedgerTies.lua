@@ -182,8 +182,12 @@ end
 -- class = { listing = one of them, list = all, left = how many, single, low = the lowest deposit,
 --           shares = { [k] = the deposits of the first k }, active = when an own list last had it up,
 --           units, known, deposit, closed (of a stack: Rest) }
-local function Classes(of, Own)
+-- Of one row the auction with a number is equal to those without, unless an end of `untied` has a
+-- number: then it is not that one's (Fits).
+local function Classes(of, Own, untied)
     local classes, byKey, number = {}, {}, {}
+    local byId = false
+    for _, e in ipairs(untied) do byId = byId or e.auction ~= nil end
     for i, record in ipairs(of.lists) do number[record] = i end
     for _, listing in ipairs(of.listings) do
         local single = listing.units == 1
@@ -192,7 +196,7 @@ local function Classes(of, Own)
             local shown = listing.auction and not listing.either and of.char.shown[listing.auction]
             local active = shown and shown.status == "active" and shown.last or nil
             local key = single and listing.record and table.concat({ number[listing.record], tostring(active),
-                tostring(listing.auction ~= nil), tostring(listing.either) }, " ")
+                tostring(byId and listing.auction ~= nil), tostring(byId and listing.either) }, " ")
             local class = key and byKey[key]
             if not class then
                 class = rest or {}
@@ -771,7 +775,7 @@ function L.TieByFacts(item, of, opts)
         if open then
             components, why = nil, "open"
         else
-            components, why = Components(untied, of.ends, Classes(of, Alone), Missing, opts, slack)
+            components, why = Components(untied, of.ends, Classes(of, Alone, untied), Missing, opts, slack)
         end
         for _, component in ipairs(components or {}) do
             component.result = Search(component, limit)

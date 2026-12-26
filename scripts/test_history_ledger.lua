@@ -959,6 +959,34 @@ T.section("a row of five at one price", function()
     T.check("a deposit that does not divide: lost to the copper", item.lost.copper == 667 and item.lost.unknown == 0 and not item.lostApart, item.lost.copper)
 end)
 
+-- The game can give one number for a whole row: the auction that has it is one of the row like the others.
+T.section("a row with one number", function()
+    local function World(back, more)
+        local records = { List(T0, { units = 5, posted = 5, several = true, deposit = 709, auction = 100, auctions = { 100 }, duration = 1 }) }
+        for _ = 1, back do
+            records[#records + 1] = Mail("expired", T0 + 2 * HOUR + 1200, { daysLeft = Left(1200) })
+        end
+        for _, record in ipairs(more or {}) do records[#records + 1] = record end
+        return Facts(records, T0 + 3 * HOUR)
+    end
+    local function Again(id) return List(T0 + 2 * HOUR + 1260, { units = 5, posted = 5, several = true, deposit = 2839,
+        auction = id, auctions = { id }, duration = 2 }) end
+    for _, again in ipairs({ false, true }) do
+        local name = again and "listed again: " or ""
+        local item = World(5, again and { Again(200) } or nil)
+        T.check(name .. "all came back: each is one of the row", Count(item.ends, "sure", "facts") == 5
+            and Count(item.listings, "state", "ended") == 5, Told(item))
+        T.check(name .. "and the whole deposit is lost", item.lost.copper == 709 and item.lost.unknown == 0 and not item.lost.about, item.lost.copper)
+        item = World(4, again and { Again(200) } or nil)
+        T.check(name .. "four came back: four of the row", Count(item.ends, "sure", "facts") == 4
+            and Count(item.listings, "state", "ended") == 4, Told(item))
+        T.check(name .. "their deposit but for a copper", item.lost.copper == 568 and item.lost.unknown == 0 and item.lost.about, item.lost.copper)
+    end
+    -- With the number of an end the one that has a number is not like the others.
+    local item = World(0, { Ended("expire", T0 + 2 * HOUR, { auction = 104, item = LEGGINGS }), Mail("expired", T0 + 2 * HOUR + 1200, { daysLeft = Left(1200) }) })
+    T.check("another number: not the one of 100", #item.ends == 1 and item.ends[1].listing and item.ends[1].listing.auction ~= 100, Told(item))
+end)
+
 -- Two of one moment, at 4g and at 4g 20s.
 local function TwoPrices(first, second)
     return { List(T0, { price = 40000, deposit = 500 }), List(T0, { price = 42000, deposit = 700 }), first, second }
