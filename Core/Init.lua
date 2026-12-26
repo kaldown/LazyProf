@@ -1087,6 +1087,7 @@ function LazyProf:RunSalesDiagnostic()
         local _, reason = H:Writable()
         return self.HistoryReport.Sales(H:Records(), H:Costs(), self.Recorder:Notes(), {
             now = self.Client:Now(), house = self.Client:AuctionHouseKey(false), reason = reason,
+            mailbox = self.Recorder:Mailbox(),
             nameOf = function(itemId) return (self.Client:GetItemInfo(itemId)) end,
         })
     end)

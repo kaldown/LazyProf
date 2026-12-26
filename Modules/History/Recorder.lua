@@ -20,6 +20,8 @@
 --   R:OnPaid(paid)       a purchase there went through: its price waits in the save for the
 --                        mail (History:NotePaid)
 --   R:Note(text)         adds to the notes of this session, with the time of day
+--   R:Mailbox() -> text | nil   what was asked for in the mailbox this session, what the game
+--                        answered and what still waits; nil when nothing was asked for
 --   R:Notes() -> list    the last 80 notes as text, the oldest first; not to be changed
 --
 -- A craft, step by step:
@@ -162,9 +164,9 @@
 --     unread: rows that could not be read, absent for none; an auction that is not in the list
 --     may be one of them.
 --     Written when ids, status or unread differ from the last one of this character, or when
---     this one has `asked` and that one has none, or a `list` record of this character was added
---     or got another auction and this one was asked for over a minute (and a second a unit)
---     after that post, as no list before: then the same list shows that the new auction is gone.
+--     this one has `asked` and that one has none, or it lacks an auction of a `list` record of
+--     this character and was asked for over a minute (and a second a unit) after that post, as no
+--     list before: then the same list shows that the new auction is gone.
 --     (Not known after a reload: that a listing from before the last list got another auction.)
 --   (and time, char, house: History:Add; time is when it was taken.) daysLeft: of the mail,
 --   as the game gives it. Prices are copper and may be a fraction in `paid`.
@@ -188,6 +190,7 @@ local FLUSH_AFTER = 1.1   -- a little over the second HistoryCrafts waits for a 
 local notes = {}
 local log = LazyProf.HistoryCrafts.New()
 local takes = LazyProf.HistoryTakes.New()
+local mailbox = { asked = 0, again = 0, recorded = 0, looks = 0, done = 0, refused = 0, closed = 0 }   -- of this session
 local flushPending = false
 local captured = {}       -- [profKey] = true: its book was looked at for an unknown spell
 local purchases = nil     -- his `buy` records of the last 10 minutes, the oldest first; nil
@@ -616,22 +619,35 @@ local function RecordTake(take)
     R:Note(table.concat(text, ", "))
 end
 
+local function TakeText(take)
+    return "mail (" .. take.mail.type .. ", " .. tostring(take.mail.name) .. ", " .. take.slot .. ")"
+end
+
 local function NoteDropped(dropped, why)
-    for _, take in ipairs(dropped) do
-        R:Note("mail (" .. take.mail.type .. ", " .. tostring(take.mail.name) .. ", " .. take.slot
-            .. ") not recorded: " .. why)
-    end
+    for _, take in ipairs(dropped) do R:Note(TakeText(take) .. " not recorded: " .. why) end
+end
+
+function R:Mailbox()
+    if mailbox.asked == 0 then return nil end
+    local text = "mailbox this session: asked for " .. mailbox.asked .. " things, " .. mailbox.again .. " of them again; shown as taken "
+        .. mailbox.recorded .. "; the inbox changed " .. mailbox.looks .. " times; the game said done " .. mailbox.done .. ", refused "
+        .. mailbox.refused .. ", closed " .. mailbox.closed
+    local waiting = {}
+    for i, take in ipairs(takes:Waiting()) do waiting[i] = TakeText(take) end
+    return text .. "; still waiting " .. #waiting .. (waiting[1] and ": " .. table.concat(waiting, ", ") or "")
 end
 
 function R:OnTake(take)
     if take.mail.type == "bought" then take.opened = Opened(take) end
     local waits, old = takes:Take(take, GetTime())
+    mailbox.asked, mailbox.again = mailbox.asked + 1, mailbox.again + (waits and 0 or 1)
     NoteDropped(old, "no answer came")
     if not waits then NoteDropped({ take }, "asked for already") end
 end
 
 function R:OnInbox(inbox)
     local done, old = takes:Update(inbox, GetTime())
+    mailbox.looks, mailbox.recorded = mailbox.looks + 1, mailbox.recorded + #done
     for _, take in ipairs(done) do Guard("keeping the mail", RecordTake, take) end
     NoteDropped(old, "no answer came")
 end
@@ -662,8 +678,9 @@ end
 -- What this character's records say of auctions, read from the save once a session and kept
 -- up from then on: { listed = { [auction id] = true } of the `list` records, ended = { [EndKey] =
 -- time of the last such record }, holds = what the last `owned` record holds (Holds) | nil,
--- asked = whether that one says when it was asked for, tells = the moment after which a list has
--- to be asked for to tell that the auctions posted last are gone, nil when that list was }.
+-- asked = whether that one says when it was asked for, tells = { [moment] = { [auction id |
+-- "not known"] = true } }: a list has to be asked for after that moment to tell that these auctions
+-- are gone; only what no kept list was asked for late enough to tell }.
 local function Table(value) return type(value) == "table" and value or {} end
 
 -- { [auction id] = status, unread = n }: two lists that hold the same are the same list.
@@ -694,23 +711,54 @@ local function TellsAfter(record)
         + (Sound(record.posted) and record.posted or Sound(record.units) and record.units or 1) or nil
 end
 
+-- An auction of this record (nil: its id is not known) was put up.
+local function Await(of, record, auctionId)
+    local moment = TellsAfter(record)
+    if not moment then return end
+    of.tells[moment] = of.tells[moment] or {}
+    of.tells[moment][auctionId or "not known"] = true
+end
+
+-- Whether a list asked for then that holds this tells that an auction is gone of which no kept
+-- list tells it.
+local function Tells(of, asked, holds)
+    for moment, ids in pairs(of.tells) do
+        if asked > moment then
+            for id in pairs(ids) do
+                if not holds[id] then return true end
+            end
+        end
+    end
+    return false
+end
+
+-- A list asked for then was kept.
+local function Told(of, asked)
+    for moment in pairs(of.tells) do
+        if asked > moment then of.tells[moment] = nil end
+    end
+end
+
 local function Index()
     if index then return index end
-    local found, char = { listed = {}, ended = {} }, LazyProf.CharStore:Guid()
+    local found, char = { listed = {}, ended = {}, tells = {} }, LazyProf.CharStore:Guid()
     for _, record in ipairs(LazyProf.History:Records()) do
         if record.char ~= char then
             -- (Another character's.)
         elseif record.kind == "list" then
-            found.tells = TellsAfter(record) or found.tells
+            Await(found, record, Sound(record.auction) and record.auction or nil)
             if Sound(record.auction) then found.listed[record.auction] = true end
             for _, id in ipairs(Table(record.auctions)) do
-                if Sound(id) then found.listed[id] = true end
+                if Sound(id) then
+                    found.listed[id] = true
+                    Await(found, record, id)
+                end
             end
         elseif record.kind == "ended" and record.auction then
             found.ended[EndKey(record)] = Sound(record.time) and record.time or 0
         elseif record.kind == "owned" then
             found.holds, found.asked = Holds(record), Sound(record.asked)
-            if found.asked and found.tells and record.asked > found.tells then found.tells = nil end
+            if found.asked then Told(found, record.asked) end
         end
     end
     index = found
@@ -720,7 +768,7 @@ end
 -- This `list` record was added, or got this auction (nil: its id cannot be read).
 local function Listed(record, auctionId)
     local known = Index()
-    known.tells = TellsAfter(record)
+    Await(known, record, auctionId)
     if auctionId then known.listed[auctionId] = true end
 end
 
@@ -1012,13 +1060,12 @@ function R:OnOwned(rows, unread)
     local writable, reason = LazyProf.History:Writable()
     if not writable then return NoteOnce(what .. ", not kept: " .. reason) end
     local holds, last = Holds(record), Index()
-    local tells = record.asked and last.tells and record.asked > last.tells
-    if last.holds and Equal(holds, last.holds) and not (record.asked and (tells or not last.asked)) then
+    if last.holds and Equal(holds, last.holds) and not (record.asked and (Tells(last, record.asked, holds) or not last.asked)) then
         return NoteOnce(what .. ", the same as before")
     end
     LazyProf.History:Add(record)
     last.holds, last.asked = holds, record.asked ~= nil
-    if tells then last.tells = nil end
+    if record.asked then Told(last, record.asked) end
     self:Note(what .. ", kept")
 end
 
@@ -1106,8 +1153,15 @@ function R:Start()
     Listen("StartMail", {
         onTake = function(take) Guard("a take of the mailbox", R.OnTake, R, take) end,
         onUpdate = function(inbox) Guard("the inbox", R.OnInbox, R, inbox) end,
-        onFailed = function() NoteDropped(takes:Failed(), "the game refused it") end,
-        onClosed = function() NoteDropped(takes:Close(), "the mailbox was closed before the inbox showed it") end,
+        onFailed = function()
+            mailbox.refused = mailbox.refused + 1
+            NoteDropped(takes:Failed(), "the game refused it")
+        end,
+        onClosed = function()
+            mailbox.closed = mailbox.closed + 1
+            NoteDropped(takes:Close(), "the mailbox was closed before the inbox showed it")
+        end,
+        onSucceeded = function() mailbox.done = mailbox.done + 1 end,
         onSkip = OnSkip,
     })
     local auctions = Listen("StartAuctions", {

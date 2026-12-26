@@ -20,7 +20,7 @@
 --       costs    the cost state of opts.house (History:Costs)
 --       notes    Recorder:Notes()
 --       opts = { now = server time, house = auction house key | nil, nameOf,
---                reason = why the history cannot be written | nil }
+--                reason = why the history cannot be written | nil, mailbox = Recorder:Mailbox() }
 --     1. How many records, since when, and whose auction house's costs are meant. The most
 --        days a mail of a sale, an expired and a cancelled auction had left when it was taken,
 --        which shows how long such a mail lives; only once a record of today's kind is there,
@@ -420,6 +420,7 @@ function Report.Sales(records, costs, notes, opts)
     add("")
     -- (The recorder keeps 80; older reports said 40, and so does one that has no more.)
     add("== What the game said this session (the last " .. math.max(40, #notes) .. ", oldest first) ==")
+    if opts.mailbox then add(opts.mailbox) end
     if not notes[1] then add("nothing yet") end
     for _, note in ipairs(notes) do add(note) end
     return lines

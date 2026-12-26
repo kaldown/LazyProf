@@ -918,6 +918,23 @@ T.section("expired and cancelled", function()
     T.eq("ten equal ones: ten", #env.H:Records(), 10)
 end)
 
+T.section("what the mailbox did", function()
+    local env = Setup()
+    T.eq("nothing asked for", env.R:Mailbox(), nil)
+    env.mails = { SoldMail(), SoldMail() }
+    env.inbox()
+    env.take(1, "money")
+    env.gone(1)
+    env.mailbox.onSucceeded()
+    env.take(1, "money")
+    env.take(1, "money")
+    T.eq("one done, one asked for twice", env.R:Mailbox(), "mailbox this session: asked for 3 things, 1 of them again; shown as taken 1; "
+        .. "the inbox changed 2 times; the game said done 1, refused 0, closed 0; still waiting 1: mail (sold, Wild Leather Leggings, money)")
+    env.mailbox.onFailed()
+    env.mailbox.onClosed()
+    T.check("refused, then closed", env.R:Mailbox():find("refused 1, closed 1; still waiting 0$"), env.R:Mailbox())
+end)
+
 T.section("a take that is no record", function()
     local env = Setup()
     env.mails = { SoldMail() }
@@ -1833,6 +1850,23 @@ T.section("his list", function()
     env.ends.onOwnedAsked()
     Same()
     T.eq("another auction of a row is like a post", #env.of("owned"), 2)
+    -- Two posts: each is told of by the first list asked for late enough after it, not after the last one.
+    for name, posts in pairs({ ["the smaller one first"] = { ONE, ROW }, ["the larger one first"] = { ROW, ONE } }) do
+        env = Setup()
+        env.ends.onOwnedAsked()
+        Same()
+        env.house.onPost(posts[1])
+        for i = 1, posts[1].units do env.house.onCreated(10 + i) end
+        env.advance(40)
+        env.house.onPost(posts[2])
+        for i = 1, posts[2].units do env.house.onCreated(20 + i) end
+        for _, step in ipairs({ { 18 + posts[1].units, 1 }, { 5, 2 }, { 10, 2 }, { 40, 3 }, { 100, 3 } }) do
+            env.advance(step[1])
+            env.ends.onOwnedAsked()
+            Same()
+            T.eq(name .. ", " .. step[1] .. " s on", #env.of("owned"), step[2])
+        end
+    end
     -- A listing of a time to come (a damaged save, a clock set back) does not make every look one.
     env = Setup()
     env.H:Add({ kind = "list", item = LEGGINGS, units = 1, auction = 9 }).time = START + 100000
