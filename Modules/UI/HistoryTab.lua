@@ -22,10 +22,11 @@
 --
 -- window.historyUi = { sel, view, search }: the chosen item, the table shown, the search. The
 --   session's, never saved. Only the sort is a setting (profile.history).
--- window.historyLedger = { ledger, stamp, house; run, closed, next, runStamp, runHouse }: worked out when
---   the tab is drawn and kept until the store's stamp (History:Stamp) moves; nothing is
---   worked out while the tab is hidden. A long history does not fit one frame: what is not
---   done in the first PROFIT_SLICE_MS goes on in slices (LazyProf:ScheduleHistorySlices),
+-- window.historyLedger = { ledger, stamp, house; run, closed, next, runStamp, runHouse }: worked
+--   out when the tab is drawn and kept until the store's stamp (History:Stamp) moves or a
+--   listing runs out (ledger.turns). Nothing is worked out while the tab or the window is
+--   hidden: a redraw then has what there was. A long history does not fit one frame: what is
+--   not done in the first PROFIT_SLICE_MS goes on in slices (LazyProf:ScheduleHistorySlices),
 --   and until then the old ledger stands, or a line that says so.
 local ADDON_NAME, LazyProf = ...
 
@@ -136,10 +137,13 @@ local function LedgerNow(self, window)
         held = {}
         window.historyLedger = held
     end
-    local stamp = LazyProf.History:Stamp()
-    if held.ledger and held.stamp == stamp and held.house == house then
+    local old = held.house == house and held.ledger or nil
+    -- (Drawn before it is shown, closed by the player, in combat: the redraw at its show does it.)
+    if not window.frame:IsShown() then return old, house end
+    local stamp, turns = LazyProf.History:Stamp(), old and old.turns
+    if old and held.stamp == stamp and not (turns and LazyProf.Client:Now() >= turns) then
         held.run, held.closed = nil, nil   -- (one begun for another house)
-        return held.ledger, house
+        return old, house
     end
     if not (held.run and held.runStamp == stamp and held.runHouse == house) then
         local clock = Clock()
@@ -150,7 +154,7 @@ local function LedgerNow(self, window)
         if self:Continue(window, LazyProf.Constants.PROFIT_SLICE_MS) then return held.ledger, house end
     end
     LazyProf:ScheduleHistorySlices()
-    return held.house == house and held.ledger or nil, house
+    return old, house
 end
 
 -- Frames ---------------------------------------------------------------------------------

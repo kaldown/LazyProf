@@ -414,6 +414,121 @@ T.section("a long history: in slices", function()
     T.eq("then it is done", window.historyLedger.stamp, env.addon.History:Stamp())
 end)
 
+T.section("a listing that runs out while the ledger is kept", function()
+    local posted = T0 + 30 * DAY - HOUR
+    local env = load({ Craft(BELT, T0, 1, 5000), List(BELT, posted, 11, 20000) })
+    local window = docked(env)
+    local function told()
+        local panel, parts = window.historyPanel, {}
+        local function take(value)
+            if type(value) == "table" then for _, v in pairs(value) do take(v) end
+            elseif type(value) == "string" then parts[#parts + 1] = value end
+        end
+        for _, r in ipairs(panel.facts.rows) do take(r.desc) end
+        for _, r in ipairs(panel.list.rows) do take(r.desc) end
+        return table.concat(parts, " ")
+    end
+    T.check("up", told():find("Listed now", 1, true) and told():find("listed until", 1, true), told())
+    local opened = env.opened
+    env.now = posted + DAY - 1
+    window:Refresh()
+    T.eq("a second before its end: kept", env.opened, opened)
+    env.now = posted + DAY
+    env.ui.fire(window.tabs.buttons[1], "OnClick")
+    T.eq("on another tab: nothing", env.opened, opened)
+    env.ui.fire(window.tabs.buttons[4], "OnClick")
+    T.eq("back on it: worked out again", env.opened, opened + 1)
+    T.check("ended", not told():find("Listed now", 1, true) and not told():find("listed until", 1, true)
+        and told():find("ended", 1, true), told())
+    env.now = env.now + 9 * DAY
+    window:Refresh()
+    T.eq("nothing up any more: kept", env.opened, opened + 1)
+end)
+
+T.section("a hidden window works nothing out", function()
+    local env = load(TwoItems())
+    local window = docked(env)
+    env.ui.fire(window.frame.closeBtn, "OnClick")
+    T.check("closed with its X", not window.frame.shown)
+    for id = 30, 32 do
+        env.addon.History:Add(Craft(id, T0, 1, 100))
+        window:Update(W.path())
+    end
+    T.eq("closed: records and plans open nothing", env.opened, 1)
+    env.addon.History:Add(Craft(BOOTS, T0, 1, 100))
+    env.addon.History:Add(List(BOOTS, T0 + HOUR, 77, 500))
+    env.shell:ResetClosed()   -- (the profession window opens again)
+    window:OnProfessionOpened()
+    window:Update(W.path())
+    T.check("opened again: filled", shown(window) and names(window):find("Boots", 1, true) ~= nil, names(window))
+    T.eq("by one ledger", env.opened, 2)
+
+    env.ui.event("PLAYER_REGEN_DISABLED")
+    env.ui.combat = true
+    env.addon.History:Touch()
+    window:Update(W.path())
+    window:Refresh()
+    T.eq("in combat: nothing", env.opened, 2)
+    env.ui.combat = false
+    env.ui.event("PLAYER_REGEN_ENABLED")
+    T.check("after it: back and up to date", shown(window) and env.opened == 3
+        and window.historyLedger.stamp == env.addon.History:Stamp(), env.opened)
+
+    -- The first show of all is filled by the redraw at its show.
+    env = load(TwoItems())
+    env.window:OpenHistory()
+    T.check("the history alone: filled at once", names(env.window) == "Belt,Cap" and env.window.historyHead.figures.shown
+        and env.window.historyPanel.shown, names(env.window))
+    T.eq("by one ledger", env.opened, 1)
+    env = load(TwoItems())
+    env.addon.CharStore:Get().lastTab = "history"
+    env.window.chosenTab = "history"
+    env.open = true
+    env.window:Update(W.path())
+    T.check("docked, first shown on the tab: filled", shown(env.window) and names(env.window) == "Belt,Cap"
+        and env.window.historyPanel.shown and env.opened == 1, names(env.window))
+end)
+
+T.section("a ledger in work when the window is hidden", function()
+    local records = TwoItems()
+    for id = 20, 27 do
+        records[#records + 1] = Craft(id, T0, 1, 100)
+        records[#records + 1] = List(id, T0 + HOUR, 100 + id, 500)
+    end
+    local env = load(records, { clock = 5 })
+    local window = docked(env)
+    env.ui.fire(window.frame.closeBtn, "OnClick")
+    local steps = env.steps
+    window:Update(W.path())
+    for _ = 1, 5 do env.ui.runTimers() end
+    T.eq("not gone on with", env.steps, steps)
+    env.shell:ResetClosed()   -- (the profession window opens again)
+    window:OnProfessionOpened()
+    window:Update(W.path())
+    for _ = 1, 20 do env.ui.runTimers() end
+    T.check("shown again: done, from where it stood", #window.list.rows == 10 and env.opened == 1, env.opened)
+end)
+
+T.section("the other recipes panel waits for its icons on this tab too", function()
+    local env = load(TwoItems())
+    local window = docked(env)
+    env.addon.OtherRecipes = env.addon.OtherRecipes or {}
+    env.addon.OtherRecipes.WaitsForIcon = function(_, id) return id == 555 end
+    T.check("its item", window:WaitsForIcon(555) == true)
+    T.check("not another", not window:WaitsForIcon(556))
+end)
+
+T.section("the bags change while a recalculation is on its way", function()
+    local env = load(TwoItems())
+    local window = env.window
+    window:OpenHistory()
+    local redraws, render = 0, window.Render
+    window.Render = function(...) redraws = redraws + 1; return render(...) end
+    env.addon:ScheduleRecalculation("test")
+    env.addon:RefreshShoppingList()
+    T.eq("the history alone: drawn, that recalculation does not", redraws, 1)
+end)
+
 T.section("/lp history and the profession list", function()
     for _, family in ipairs({ "forever", "classic" }) do
         local env = load(TwoItems(), { family = family })

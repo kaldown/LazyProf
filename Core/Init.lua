@@ -684,8 +684,10 @@ function LazyProf:RefreshShoppingList()
         self.Profit:Defer()
     end
     if not (live or planning) then
-        -- (The History tab says how many of its item there are.)
-        if (profit or self:HistoryTabShown()) and not RecalcComing() then
+        -- (The History tab says how many of its item there are. With the history alone
+        -- a recalculation on its way does not draw the window.)
+        local alone = self:HistoryTabShown() and window.mode == "history"
+        if alone or (profit or self:HistoryTabShown()) and not RecalcComing() then
             window:Refresh()
         end
         return

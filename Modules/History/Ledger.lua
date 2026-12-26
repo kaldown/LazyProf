@@ -19,7 +19,9 @@
 -- ledger = { items = { [itemId] = item }, ids = { itemId, ... },
 --            unplaced = { noHouse, noItem, noDate, noUnits, unlisted },
 --            records = how many there are, oldest = opts.oldest or the first moment of any,
---            now = opts.now or the last moment of any, slack = opts.slack or 900 }
+--            now = opts.now or the last moment of any, slack = opts.slack or 900,
+--            turns = the first moment at which a listing that is `up` is so no more, nil when none
+--            is: until then every state holds, from then on the ledger is to be built again }
 --     Only items with a `craft` record that were put up at least once: with a listing or an
 --     end. ids: in the order the records first name them.
 --     unplaced: records without an auction house; without an item, by id or by name; and
@@ -1552,7 +1554,7 @@ function L.Cover(listing)
     end
 end
 
--- Whether a listing is up, over, or ended.
+-- Whether a listing is up, over, or ended. -> up: the moment at which it is so no more
 local function Judge(listing, char, closing, now)
     if listing.ends and not closing and listing.units then
         local sold, last = 0, nil
@@ -1574,11 +1576,13 @@ local function Judge(listing, char, closing, now)
         listing.gone = true
     end
     local longest = L.SECONDS[listing.duration] or L.SECONDS[3]
-    local up = listing.at and now < listing.at + longest
+    local over = listing.at and listing.at + longest
     if shown and shown.last == char.newest and shown.status ~= "sold" then
-        up = up or now < shown.last + (shown.left or longest)
+        over = math.max(over or 0, shown.last + (shown.left or longest))
     end
-    listing.state = up and not listing.gone and "up" or "over"
+    local up = over and now < over and not listing.gone
+    listing.state = up and "up" or "over"
+    return up and over or nil
 end
 
 -- The purchases of the materials the crafts name, and of which of them the records tell where they came from.
@@ -1635,7 +1639,8 @@ local function JudgeItem(run, group)
         L.TieByFacts(item, { key = part.key, char = char, lists = part.lists, listings = all, ends = ends, closes = closes }, run.opts)
         numbers[part.key] = byId
         for _, listing in ipairs(all) do
-            Judge(listing, char, closes[listing], run.now)
+            local over = Judge(listing, char, closes[listing], run.now)
+            if over and not (run.turns and run.turns <= over) then run.turns = over end
             item.listings[#item.listings + 1] = listing
         end
         for _, e in ipairs(ends) do item.ends[#item.ends + 1] = e end
@@ -1672,7 +1677,7 @@ end
 
 function L.Close(run)
     local ledger = { items = {}, ids = {}, unplaced = run.unplaced, records = run.records,
-                     oldest = run.oldest, now = run.now, slack = Num(run.opts.slack) or SLACK }
+                     oldest = run.oldest, now = run.now, slack = Num(run.opts.slack) or SLACK, turns = run.turns }
     for i, item in ipairs(run.judged) do
         ledger.items[item.id], ledger.ids[i] = item, item.id
     end

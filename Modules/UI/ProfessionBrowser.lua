@@ -44,7 +44,9 @@ function Browser:Initialize()
         table.insert(self.rows, row)
     end
     if history then
-        self.historyRow = self:CreateHistoryRow(#PROFESSION_ORDER + 1)
+        -- The last line: the History tab, which needs no profession.
+        self.historyRow = self:CreateRow(#PROFESSION_ORDER + 1, "Interface\\Icons\\INV_Misc_Book_09", "History",
+            function(window) window:OpenHistory() end)
     end
 
     -- Close when clicking outside
@@ -66,10 +68,8 @@ function Browser:Initialize()
     Utils.AddCombatLockdown(self.frame)
 end
 
-function Browser:CreateProfessionRow(profKey, index)
-    local profInfo = Constants.PROFESSIONS[profKey]
-    if not profInfo then return end
-
+-- One line of the list. onClick nil: a line that cannot be chosen (no hover either).
+function Browser:CreateRow(index, icon, name, onClick)
     local row = CreateFrame("Button", nil, self.frame, "BackdropTemplate")
     row:SetSize(DROPDOWN_WIDTH - 8, ROW_HEIGHT)
     row:SetPoint("TOPLEFT", 4, -4 - (index - 1) * ROW_HEIGHT)
@@ -77,39 +77,20 @@ function Browser:CreateProfessionRow(profKey, index)
     row:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
     row:SetBackdropColor(0, 0, 0, 0)
 
-    -- Icon
     row.icon = row:CreateTexture(nil, "ARTWORK")
     row.icon:SetSize(ICON_SIZE, ICON_SIZE)
     row.icon:SetPoint("LEFT", 4, 0)
-    row.icon:SetTexture(profInfo.icon)
+    row.icon:SetTexture(icon)
 
-    -- Name
     row.text = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     row.text:SetPoint("LEFT", row.icon, "RIGHT", 8, 0)
-    row.text:SetText(profInfo.name)
+    row.text:SetText(name)
     row.text:SetTextColor(1, 1, 1)
 
-    -- Check if profession is available in CraftLib
-    local profData = LazyProf.Professions:Get(profKey)
-    if not profData then
-        row.text:SetTextColor(0.5, 0.5, 0.5)
-        row:SetScript("OnEnter", function()
-            row:SetBackdropColor(0.2, 0.2, 0.2, 0.5)
-            GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
-            GameTooltip:AddLine(profInfo.name, 1, 1, 1)
-            GameTooltip:AddLine("Data not available", 1, 0.3, 0.3)
-            GameTooltip:Show()
-        end)
-        row:SetScript("OnLeave", function()
-            row:SetBackdropColor(0, 0, 0, 0)
-            GameTooltip:Hide()
-        end)
-    else
+    if onClick then
         row:SetScript("OnClick", function()
             self:Hide()
-            if LazyProf.GuideWindow then
-                LazyProf.GuideWindow:OpenPlanning(profKey)
-            end
+            if LazyProf.GuideWindow then onClick(LazyProf.GuideWindow) end
         end)
         row:SetScript("OnEnter", function()
             row:SetBackdropColor(0.3, 0.3, 0.3, 0.8)
@@ -120,44 +101,31 @@ function Browser:CreateProfessionRow(profKey, index)
             row.text:SetTextColor(1, 1, 1)
         end)
     end
-
     row:Show()
     return row
 end
 
--- The last line (WoW Forever): the History tab, which needs no profession.
-function Browser:CreateHistoryRow(index)
-    local row = CreateFrame("Button", nil, self.frame, "BackdropTemplate")
-    row:SetSize(DROPDOWN_WIDTH - 8, ROW_HEIGHT)
-    row:SetPoint("TOPLEFT", 4, -4 - (index - 1) * ROW_HEIGHT)
-    row:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
-    row:SetBackdropColor(0, 0, 0, 0)
+function Browser:CreateProfessionRow(profKey, index)
+    local profInfo = Constants.PROFESSIONS[profKey]
+    if not profInfo then return end
 
-    row.icon = row:CreateTexture(nil, "ARTWORK")
-    row.icon:SetSize(ICON_SIZE, ICON_SIZE)
-    row.icon:SetPoint("LEFT", 4, 0)
-    row.icon:SetTexture("Interface\\Icons\\INV_Misc_Book_09")
-
-    row.text = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    row.text:SetPoint("LEFT", row.icon, "RIGHT", 8, 0)
-    row.text:SetText("History")
-    row.text:SetTextColor(1, 1, 1)
-
-    row:SetScript("OnClick", function()
-        self:Hide()
-        if LazyProf.GuideWindow then
-            LazyProf.GuideWindow:OpenHistory()
-        end
-    end)
+    -- Check if profession is available in CraftLib
+    if LazyProf.Professions:Get(profKey) then
+        return self:CreateRow(index, profInfo.icon, profInfo.name, function(window) window:OpenPlanning(profKey) end)
+    end
+    local row = self:CreateRow(index, profInfo.icon, profInfo.name)
+    row.text:SetTextColor(0.5, 0.5, 0.5)
     row:SetScript("OnEnter", function()
-        row:SetBackdropColor(0.3, 0.3, 0.3, 0.8)
-        row.text:SetTextColor(1, 0.82, 0)
+        row:SetBackdropColor(0.2, 0.2, 0.2, 0.5)
+        GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+        GameTooltip:AddLine(profInfo.name, 1, 1, 1)
+        GameTooltip:AddLine("Data not available", 1, 0.3, 0.3)
+        GameTooltip:Show()
     end)
     row:SetScript("OnLeave", function()
         row:SetBackdropColor(0, 0, 0, 0)
-        row.text:SetTextColor(1, 1, 1)
+        GameTooltip:Hide()
     end)
-    row:Show()
     return row
 end
 

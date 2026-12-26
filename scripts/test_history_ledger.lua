@@ -1549,4 +1549,28 @@ T.section("figures of damaged and old records", function()
     T.check("and materials", #L.Materials((Of({ Rec("craft", T0, { item = LEGGINGS, spent = "x" }), List(T0) }))).rows == 0)
 end)
 
+T.section("until when the states of a ledger hold", function()
+    local DAY = 24 * HOUR
+    local function At(records, now) return Build(records, now) end
+    local function State(ledger, i) return ledger.items[LEGGINGS].listings[i].state end
+    local two = { Craft(LEGGINGS), List(T0, { auction = 1, duration = 1 }), List(T0 + 10, { auction = 2, duration = 3 }) }
+    local ledger = At(two, T0 + 60)
+    T.eq("the one that runs out first", ledger.turns, T0 + 2 * HOUR)
+    T.eq("a second before: up", State(At(two, ledger.turns - 1), 1), "up")
+    local later = At(two, ledger.turns)
+    T.check("at that moment: over, the other still up", State(later, 1) == "over" and State(later, 2) == "up")
+    T.eq("then the other one's", later.turns, T0 + 10 + DAY)
+    T.eq("nothing up: none", At(two, T0 + 3 * DAY).turns, nil)
+    T.eq("sold while it was up: none", At({ Craft(LEGGINGS), List(T0, { auction = 1 }),
+        Notice(4, T0 + HOUR, 1), Sold(T0 + 2 * HOUR, 14450) }, T0 + 3 * HOUR).turns, nil)
+
+    -- Both a recorded posting and the game's own list say how long: the later one keeps it up.
+    local seen = { Craft(LEGGINGS), List(T0, { auction = 1, duration = 1 }), Owned(T0 + HOUR, { up = { [1] = 5 * HOUR } }) }
+    ledger = At(seen, T0 + HOUR)
+    T.eq("the list's word, when it is later", ledger.turns, T0 + 6 * HOUR)
+    T.check("up until then", State(At(seen, ledger.turns - 1), 1) == "up" and State(At(seen, ledger.turns), 1) == "over")
+    seen[3] = Owned(T0 + HOUR, { up = { [1] = 60 } })
+    T.eq("the posting's, when that is later", At(seen, T0 + HOUR).turns, T0 + 2 * HOUR)
+end)
+
 T.finish()

@@ -1537,7 +1537,7 @@ end
 -- other recipe the Other recipes panel shows, whichever tab is chosen: the
 -- redraw draws the panel too.
 function GuideWindow:WaitsForIcon(itemId)
-    if self:HistoryShown() then return LazyProf.HistoryTab:WaitsFor(self, itemId) end
+    if self:HistoryShown() and LazyProf.HistoryTab:WaitsFor(self, itemId) then return true end
     local other = LazyProf.OtherRecipes
     if self.frame and other and other:WaitsForIcon(itemId) then return true end
     local view = self.view
