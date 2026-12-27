@@ -1309,7 +1309,8 @@ section("recipe book", function()
     check(p .. "nil with the window closed", closedClient:RecipeBook() == nil and closedClient:RecipeCount() == nil)
     _G.ProfessionsFrame.visible = true
 
-    -- Item facts: vendor sell value (11th) and bind type (14th), once cached.
+    -- Item facts: vendor sell value (11th), bind type (14th), quality (3rd),
+    -- item level (4th) and class (12th), once cached.
     local loads, cached = {}, { [8212] = true }
     _G.C_Item.IsItemDataCachedByID = function(id) return cached[id] == true end
     _G.C_Item.RequestLoadItemDataByID = function(id) loads[#loads + 1] = id end
@@ -1322,6 +1323,8 @@ section("recipe book", function()
     local facts = Client:ItemFacts(8212)
     check(p .. "item facts: sell and bind", facts and facts.sell == 11585 and facts.bind == 2,
         facts and (tostring(facts.sell) .. "/" .. tostring(facts.bind)))
+    check(p .. "item facts: quality, item level, class", facts and facts.quality == 2 and facts.level == 45
+        and facts.class == 4)
     check(p .. "item facts: a cached item asks for nothing", #loads == 0)
     check(p .. "item facts: not cached -> nil", Client:ItemFacts(4304) == nil)
     check(p .. "item facts: not cached -> the data is requested once", #loads == 1 and loads[1] == 4304)

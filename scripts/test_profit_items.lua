@@ -1,6 +1,7 @@
 -- scripts/test_profit_items.lua
 --
--- Vendor sell value and bind type per item, remembered per game build.
+-- Vendor sell value, bind type, quality, item level and class per item, remembered per
+-- game build.
 --
 -- Run from the addon root:  lua5.1 scripts/test_profit_items.lua
 
@@ -53,6 +54,31 @@ T.section("items", function()
     facts[6666] = { sell = 40, bind = 0 }
     local late = Items:Facts(6666)
     T.check("items: and it is asked again", late and late.sell == 40 and calls == 2)
+
+    -- All five facts, from the adapter and from the save.
+    reset()
+    facts[8347] = { sell = 11601, bind = 2, quality = 3, level = 45, class = 4 }
+    local function five(f)
+        return f and table.concat({ f.sell, f.bind, f.quality, f.level, f.class }, " ")
+    end
+    T.eq("items: all five facts", five(Items:Facts(8347)), "11601 2 3 45 4")
+    T.eq("items: all five from the save", five(Items:Facts(8347)), "11601 2 3 45 4")
+    T.eq("items: asked once for them", calls, 1)
+
+    -- An entry saved before quality, level and class were kept.
+    reset()
+    LazyProf.db.global.profitItems = { build = build, items = { [8347] = { sell = 11601, bind = 2 },
+        [5555] = { sell = 7, bind = 0 } } }
+    T.eq("items: an entry of before is read again", five(Items:Facts(8347)), "11601 2 3 45 4")
+    Items:Facts(8347)
+    T.eq("items: and then not any more", calls, 1)
+    T.check("items: an entry of before still loading", Items:Facts(5555) == nil and Items:IsLoading(5555))
+
+    -- What the client leaves out is kept as -1: asked once, not forever.
+    reset()
+    T.eq("items: left out by the client", five(Items:Facts(8170)), "120 0 -1 -1 -1")
+    T.eq("items: left out, from the save", five(Items:Facts(8170)), "120 0 -1 -1 -1")
+    T.check("items: left out, asked once", calls == 1 and Items:LoadingCount() == 0)
 
     T.check("items: bound kinds", Items.Bound({ bind = 1 }) and Items.Bound({ bind = 4 })
         and Items.Bound({ bind = 7 }) and Items.Bound({ bind = 8 }) and Items.Bound({ bind = 9 })

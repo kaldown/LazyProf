@@ -334,6 +334,8 @@ section("classic", function()
     end
     local facts = Client:ItemFacts(8212)
     check(p .. "ItemFacts -> sell (11th) and bind (14th)", facts and facts.sell == 11585 and facts.bind == 2)
+    check(p .. "ItemFacts -> quality (3rd), item level (4th), class (12th)", facts and facts.quality == 2
+        and facts.level == 45 and facts.class == 4)
     check(p .. "ItemFacts uncached -> nil", Client:ItemFacts(1) == nil)
     _G.GetItemInfo = savedItemInfo
     local savedBuild = _G.GetBuildInfo
