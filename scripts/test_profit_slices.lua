@@ -199,7 +199,7 @@ local function Dump(v, depth)
     if type(v) == "function" then return "f" end
     if type(v) ~= "table" then return tostring(v) end
     if type(v.reagents) == "table" then return "recipe " .. v.id .. (v.toLearn and " to learn: " .. v.toLearn.proof or "") end
-    assert((depth or 0) < 14, "too deep")
+    assert((depth or 0) < 16, "too deep")
     local keys, out = {}, {}
     for k in pairs(v) do if not SKIP[k] then keys[#keys + 1] = k end end
     table.sort(keys, function(a, b)

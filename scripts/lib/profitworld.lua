@@ -13,6 +13,7 @@
 --                             overrides also `scan` (default: no time noted, prices of the day),
 --                             `breakdown`, `names`
 --   World.engine           -> the engine the world is judged with
+--   World.bands            -> what gear disenchants into (ProfitDisenchantData.bands)
 --   World.recipe(id, output, yield, { { itemId, count }, ... }, extra), World.market(copper, ageDays),
 --   World.toLearn(source, answers) -> what the `toLearn` of a recipe is, for `extra`: its bundled
 --       data has this `source`, `answers` (location, auction, fee) are ProfitUnlearned.Facts' ask;
@@ -23,12 +24,20 @@
 -- `prices`, `sales` (the auction side of crafted items) and `facts`, by item, laid over
 -- the world's own (false = none: no price, item data still loading); `mode`, `minLeave`,
 -- `judge`, `stock`, `crafts` replace the world's.
+-- `facts` may also carry quality, level and class (without them an item is no gear and
+-- disenchants into nothing); `materials` = PriceInfo by item of what disenchanting gives (an
+-- item it does not name has no price; `prices` are not read for it); `enchanting` = true: the
+-- character has Enchanting.
 local M = {}
 
 local addon = {}
+assert(loadfile("Modules/Profit/Items.lua"))("LazyProf", addon)
+assert(loadfile("Modules/Profit/DisenchantData.lua"))("LazyProf", addon)
+assert(loadfile("Modules/Profit/Disenchant.lua"))("LazyProf", addon)
 assert(loadfile("Modules/Profit/Engine.lua"))("LazyProf", addon)
 assert(loadfile("Modules/Profit/Unlearned.lua"))("LazyProf", addon)
 M.engine = addon.ProfitEngine
+M.bands = addon.ProfitDisenchantData.bands
 
 function M.toLearn(source, answers)
     answers = answers or {}
@@ -106,6 +115,8 @@ function M.ctx(overrides)
         end,
         bound = function(f) return f ~= nil and f.bind == 1 end,
         stock = o.stock or M.STOCK, crafts = o.crafts,
+        disenchant = function(itemId, f) return addon.ProfitDisenchant.Of(itemId, f, o.enchanting) end,
+        material = function(itemId) return o.materials and o.materials[itemId] or NONE end,
     }
 end
 
