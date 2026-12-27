@@ -18,6 +18,10 @@ All notable changes to LazyProf will be documented in this file.
 - `/lp diag sales` has new lines: how auctions ended, the list of your own auctions, listings that were not recorded, the most days a mail had left, and the last 80 notes of the session instead of 40.
 - Going back to an older version after this one is not supported for the history.
 
+### Fixed
+
+- In the smallest window every name on the Profit tab and in the shopping order can be read, beside prices of many gold as well: a name without the room stands on a line of its own above its numbers.
+
 ## [0.20.1] - 2026-12-26
 
 ### Fixed

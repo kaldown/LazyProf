@@ -76,7 +76,7 @@ local MIN_ROWS, LEAST_ROWS = 5, 3        -- of the list
 local ICON_SIZE, ICON_LEFT = 20, 6
 local SCROLL_ROOM = 24
 local LABEL = 84                         -- the figures' label column
-local LINE_EDGE = 4                      -- a line row's text from the row's edges
+local LINE_EDGE = 4                      -- a row's text from the row's edges
 local FACT, FACT_STRONG, FACT_SUB, MARKS = 16, 20, 13, 16
 local FACT_PAD = 2
 local MIN_FACTS = 54
@@ -232,12 +232,14 @@ local function BuildHead(self, window)
     head.figures = CreateFrame("Frame", nil, head)
     head.figures:SetAllPoints(head)
     head.sums = Widgets.CreateSumBoxes(head.figures)
-    head.sums:SetLook({ box = "sum", strong = "sumGold", caption = GOLD, note = SAND, noteAmount = WHITE, padY = 4 })
+    head.sums:SetLook({ box = "sum", strong = "sumGold", caption = GOLD, note = SAND, noteAmount = WHITE, padY = 4,
+        footX = MARGIN - SIDE - SUMS_EDGE })
     head.sums:SetTooltipAnchor(window.frame)
     head.items = Widgets.CreateBlock(head.figures)
     head.items:SetBand(BAND_ITEMS, BAND_COLOR)
     head.itemsTitle = Text(head.figures, "title", TEXT.items)
     head.titles = Widgets.CreateColumnTitles(head.figures, function(key) self:OnSort(window, key) end)
+    head.titles:SetInset(MARGIN - LIST_LEFT)
     head.find = Widgets.CreateSearchBox(head.figures, "LazyProfHistoryFind", TEXT.find,
         function(text) self:OnFind(window, text) end)
     head.find.frame:SetWidth(FIND_WIDTH)
@@ -291,6 +293,7 @@ local function BuildPanel(self, window)
     panel.tableBox = Widgets.CreateBox(panel, "table")
     panel.tableBox:SetFrameLevel((panel:GetFrameLevel() or 1) + 3)
     panel.titles = Widgets.CreateColumnTitles(panel.tableBox, function() end)
+    panel.titles:SetInset(LINE_EDGE)
     panel.list = Widgets.CreateRowList(panel.tableBox, "LazyProfHistoryTable")
     panel.list:SetTooltipAnchor(window.frame)
     panel.list:SetBottomRoom(0)

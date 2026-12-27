@@ -690,6 +690,18 @@ local function sound(what, window)
     if panel.data.view == "listings" then
         T.check(what .. ": four whole rows of the listings", wholeRows(panel.list) >= math.min(4, #panel.list.rows), wholeRows(panel.list))
     end
+    -- (What is written begins clear of the frames: under the band's text, over the rows' own.)
+    local function begins(text, parent) return text.points[1][4] + (parent and parent.points[1][4] or 0) end
+    T.eq(what .. ": the first title under the band's", begins(head.titles.cells[1].text, head.titles), begins(head.title))
+    for i = 1, #head.sums.cost.footnotes do
+        local note = head.sums.footnotes[i]
+        T.check(what .. ": footnote " .. i .. " too, inside the block", begins(note) == begins(head.title)
+            and begins(note) + note:GetWidth() <= W1 - 12)
+    end
+    if panel.titles.shown and panel.list.rows[1] and panel.list.rows[1].text then
+        T.eq(what .. ": the table's title over its rows' names", begins(panel.titles.cells[1].text, panel.titles),
+            panel.list.rows[1].icon.shown and 7 or begins(panel.list.rows[1].text, panel.list.frame))
+    end
     T.check(what .. ": the information at least 54", panel.facts.frame:GetHeight() >= 54)
 end
 -- What is drawn wider than its room, in the information and the lists.

@@ -68,18 +68,18 @@
 --                Have / Buy / Price / Max price, up to the right edge,
 --                no mark; the columns are fitted (see "Fitted columns");
 --                `indent` counts levels (0 to 3, 14 pixels each); rows are
---                22 high, never dimmed below alpha 0.55, and a name that is
---                cut is in the tooltip (unless the item's tooltip is)
+--                22 high, never dimmed below alpha 0.55. A name without
+--                the room for one line wraps and the row grows with it (but
+--                for a row with a tag); one with a word wider than that room
+--                stands on a line of its own above its figures,
+--                row.nameAbove = true: all that belongs to the columns hangs
+--                below that line. One that wraps is in the tooltip as well
+--                (unless the item's tooltip is)
 --     "item"     the same with three columns: for 1 / for N / Price (the
 --                materials of one item of an order)
 --     "total"    the same with five: Need / Have / Buy / Price / Max price
---                (in these two a name without the room for one line wraps and
---                the row grows with it, but for a row with a switch or a tag;
---                in "total" a name with a word wider than that room stands
---                on a line of its own above its figures, row.nameAbove = true:
---                all that belongs to the columns hangs below that line)
 --     "story"    When / units / price / what came of it (the History tab):
---                as "item", but its last column is text: written from the
+--                as "item", but no name stands above its figures, and its last column is text: written from the
 --                left, never wider than what leaves the first column
 --                RowListMetrics.STORY_NAME; a longer one wraps and the row
 --                grows with it
@@ -110,12 +110,12 @@
 --                a two-part control after the name (row.switch, its parts
 --                row.switch.buy and row.switch.make), the part named by `way`
 --                selected; a click on the other one calls onWay with it, a
---                click on the selected one does nothing. The name gives way to
---                the switch and is cut; cut to less than SWITCH_NAME_FLOOR,
---                it has its line to itself and the switch stands under it
---                (row.switchBelow = true, the row 40 high at least). Name, icon
---                and switch hang from the row's top, so a row that grows does
---                not move them
+--                click on the selected one does nothing. Without the room
+--                for both the switch stands under the name (row.switchBelow =
+--                true, the row 40 high at least); without the room for the
+--                name alone both stand on a line above the figures
+--                (row.nameAbove). Name, icon and switch hang from the row's
+--                top, so a row that grows does not move them
 --   The text ends where the first column that has something in it begins, so
 --   a row that only fills its last column has the room of the empty ones.
 --   More on "line" rows: box (a Widgets.BOX_STYLES name: a tinted, bordered
@@ -160,13 +160,15 @@
 --   right edge (row.cells[i]; a text may be empty). selected = true puts a
 --   quiet light band behind the row (row.selected), with selectedStyle = "gold"
 --   a gold one and a gold bar at the row's left edge (row.selectedBar). A name without the room for one line wraps and
---   the row grows with it; it is also the first line of the tooltip, before
+--   the row grows with it; one with a word wider than that room stands on a line of its
+--   own above the cells (row.nameAbove = true); one that wraps is also the first line of the tooltip, before
 --   the caller's `tooltip` lines (on a row with an itemId the item's tooltip
 --   names it, and nothing is added).
--- "picked" (a recipe of an order): 26 high: icon, text (the name), tag (a
+-- "picked" (a recipe of an order): 26 high: icon, text (the name; it wraps in the room it has, and
+--   what stands under it moves down), tag (a
 --   small grey plate after it), made = { text, done } (a line straight under the name,
 --   grey, green when done: how many of it are made; row.made), info (a grey
---   line under them, may carry colour codes; it has the row's whole width and the row grows with it), loss = { text,
+--   line under them, may carry colour codes; it has the row's whole width, under the number when it is too long to end before it, and the row grows with it), loss = { text,
 --   tooltip } (a red line under that, wrapping; row.loss. Its own hover shows
 --   `tooltip`, a click there is the row's: row.lossHover), learn = { { text }, ... }
 --   (white lines under that, each wrapping; row.learn[i]), sub (an orange line, the last; the row grows
@@ -174,7 +176,7 @@
 --   Widgets.CreateStepper), action = { text, onClick } (a text button at the
 --   right end, row.action), update = { text, tooltip, onClick } (a text button on a
 --   line of its own under everything else, row.update), recipeId (whose number it is: a row reused for
---   another recipe starts its stepper afresh). A cut name is in the tooltip,
+--   another recipe starts its stepper afresh). A name that wraps is in the tooltip,
 --   as on "entry". A render takes the
 --   keyboard from the stepper's box: a caller that draws again while the
 --   player may be typing reads row.stepper:Typing() before Render and calls
@@ -342,7 +344,6 @@ local BOX_SUB_DROP = 9         -- that line's distance below the middle
 local SWITCH_PART_WIDTH = 36
 local SWITCH_HEIGHT = 16
 local SWITCH_GAP = 6           -- between the name and the switch
-local SWITCH_NAME_FLOOR = 70   -- a name cut to less has the switch under it
 local SWITCH_DROP = 18         -- how far under the name the switch stands then
 local SWITCH_BOTTOM = 3        -- and the room the row keeps under it
 local PICKED_HEIGHT = DEFAULT_HEIGHT.picked
@@ -411,8 +412,9 @@ local LAYOUTS = {
     story = Fitted("story", STORY_FLOORS),
 }
 LAYOUTS.story.wrapName, LAYOUTS.story.textCol = true, 3
-LAYOUTS.item.wrapName, LAYOUTS.total.wrapName = true, true
-LAYOUTS.total.nameAbove = true
+for _, name in ipairs({ "order", "item", "total" }) do
+    LAYOUTS[name].wrapName, LAYOUTS[name].nameAbove = true, true
+end
 
 local function Font(name)
     return _G[name] or name
@@ -1097,8 +1099,14 @@ KINDS.cols = {
         local nameRoom = width - x - textEnd - 2
         local wraps = layout.wrapName and not switch and not desc.tag
             and Widgets.OneLineWidth(row.text) > nameRoom
-        -- A name with a word that does not fit has the row's width to itself.
-        local above = wraps and layout.nameAbove and LongestWord(row.text) > nameRoom or nil
+        -- A name with a word that does not fit has the row's width to itself, or shares it with
+        -- its switch.
+        local above = nil
+        if layout.nameAbove and switch then
+            above = not desc.tag and fullName > nameRoom or nil
+        elseif layout.nameAbove and wraps then
+            above = LongestWord(row.text) > nameRoom or nil
+        end
         row.nameAbove = above
         if above then
             textEnd = layout.trailing - 2
@@ -1107,7 +1115,7 @@ KINDS.cols = {
             wraps = false
         end
         row.text:SetWordWrap(wraps and true or false)
-        local nameLine = 0   -- the height of that line
+        local nameLine = above and NAME_LINE or 0   -- the height of that line
         if wraps then
             row.text:SetWidth(math.max(1, nameRoom))   -- (measured at the width it is drawn at)
             local needed = (row.text:GetStringHeight() or 0) + 6
@@ -1132,10 +1140,10 @@ KINDS.cols = {
             nameRoom = nameRoom - tagWidth - TAG_GAP
         end
         row.switchBelow = nil
-        local switchY = firstLine
+        local switchY = above and -nameLine / 2 or firstLine
         if switch then
             local beside = nameRoom - SWITCH_GAP - 2 * SWITCH_PART_WIDTH
-            if beside < SWITCH_NAME_FLOOR and beside < fullName then
+            if beside < fullName and not above then
                 row.switchBelow = true
                 switchY = firstLine - SWITCH_DROP
                 -- Clear of the lines under the values where those columns
@@ -1152,7 +1160,7 @@ KINDS.cols = {
         -- under the name made the row grow, down by the name's line above them,
         -- and beside a switch level with it.
         local rise = (height - cellHeight) / 2 - nameLine
-        local level = switch and (height / 2 + firstLine) or rise
+        local level = switch and not above and (height / 2 + firstLine) or rise
 
         -- Columns from the right edge inwards. A ticked cell keeps the tick's
         -- room right of its number, a figure in a column with boxes the box's
@@ -1689,17 +1697,7 @@ KINDS.entry = {
             row.cells[i]:Hide()
             Widgets.SetColumnLine(row, i, nil)
         end
-        for i = #widths, 1, -1 do
-            local cell, spec = row.cells[i], desc.cells and desc.cells[i]
-            cell:ClearAllPoints()
-            cell:SetWidth(widths[i])
-            cell:SetPoint("RIGHT", row, "RIGHT", -right, 0)
-            cell:SetText(Coins(spec and spec.text or ""))
-            SetColor(cell, spec and spec.color, { 1, 1, 1 })
-            cell:Show()
-            right = right + widths[i]
-            Widgets.SetColumnLine(row, i, right)
-        end
+        for _, cellWidth in ipairs(widths) do right = right + cellWidth end
         local suffixW = 0
         row.suffix:SetText(Coins(desc.suffix or ""))
         if desc.suffix and desc.suffix ~= "" then
@@ -1707,22 +1705,47 @@ KINDS.entry = {
             row.suffix:SetWidth(suffixW)
         end
         -- The name takes what the mark, the suffix and the cells leave.
-        local room = width - x - right
-            - (desc.mark and MARK_GAP + MARK_SIZE or 0)
-            - (suffixW > 0 and SUFFIX_GAP + suffixW or 0)
+        local after = (desc.mark and MARK_GAP + MARK_SIZE or 0) + (suffixW > 0 and SUFFIX_GAP + suffixW or 0)
+        local room = width - x - right - after
         row.text:SetText(Coins(desc.text or ""))
         SetColor(row.text, desc.color, { 1, 1, 1 })
         local full = math.ceil(Widgets.OneLineWidth(row.text))
+        row.nameAbove = full > room and LongestWord(row.text) > room or nil
+        if row.nameAbove then room = width - x - COL_EDGE - after end
         local nameW = math.max(1, math.min(full, room))
-        row.text:ClearAllPoints()
-        row.text:SetPoint("LEFT", row, "LEFT", x, 0)
         row.text:SetWidth(nameW)
         row.text:SetWordWrap(full > room)
-        if full > room then height = math.max(height, (row.text:GetStringHeight() or 0) + 6) end
+        local needed = full > room and (row.text:GetStringHeight() or 0) + 6 or 0
+        local nameLine = 0
+        if row.nameAbove then
+            nameLine = math.max(NAME_LINE, needed)
+            height = height + nameLine
+        else
+            height = math.max(height, needed)
+        end
+        right = COL_EDGE
+        for i = #widths, 1, -1 do
+            local cell, spec = row.cells[i], desc.cells and desc.cells[i]
+            cell:ClearAllPoints()
+            cell:SetWidth(widths[i])
+            cell:SetPoint("RIGHT", row, "RIGHT", -right, -nameLine / 2)
+            cell:SetText(Coins(spec and spec.text or ""))
+            SetColor(cell, spec and spec.color, { 1, 1, 1 })
+            cell:Show()
+            right = right + widths[i]
+            Widgets.SetColumnLine(row, i, right, nameLine)
+        end
+        -- The name's line: the row's middle, or that of the line above the cells.
+        local from, y = "LEFT", 0
+        if row.nameAbove then from, y = "TOPLEFT", -nameLine / 2 end
+        row.icon:ClearAllPoints()
+        row.icon:SetPoint("LEFT", row, from, 2, y)
+        row.text:ClearAllPoints()
+        row.text:SetPoint("LEFT", row, from, x, y)
         local cursor = x + nameW
         if desc.mark then
             row.mark:ClearAllPoints()
-            row.mark:SetPoint("LEFT", row, "LEFT", cursor + MARK_GAP, 0)
+            row.mark:SetPoint("LEFT", row, from, cursor + MARK_GAP, y)
             row.mark:Show()
             cursor = cursor + MARK_GAP + MARK_SIZE
         else
@@ -1730,7 +1753,7 @@ KINDS.entry = {
         end
         if suffixW > 0 then
             row.suffix:ClearAllPoints()
-            row.suffix:SetPoint("LEFT", row, "LEFT", cursor + SUFFIX_GAP, 0)
+            row.suffix:SetPoint("LEFT", row, from, cursor + SUFFIX_GAP, y)
             row.suffix:Show()
         else
             row.suffix:Hide()
@@ -1821,7 +1844,7 @@ KINDS.picked = {
         row.icon:SetSize(PICKED_ICON, PICKED_ICON)
         row.text = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
         row.text:SetJustifyH("LEFT")
-        row.text:SetWordWrap(false)
+        row.text:SetJustifyV("TOP")
         row.tag = MakeTag(row, "well")
         row.made = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
         row.info = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
@@ -1888,9 +1911,12 @@ KINDS.picked = {
         SetColor(row.text, desc.color, { 1, 1, 1 })
         local full = math.ceil(Widgets.OneLineWidth(row.text))
         local nameW = math.max(1, math.min(full, room))
+        -- (Its first line stays level with the icon and the number.)
         row.text:ClearAllPoints()
-        row.text:SetPoint("LEFT", row, "TOPLEFT", x, middle)
+        row.text:SetPoint("TOPLEFT", row, "TOPLEFT", x, middle + PICKED_SUB_LINE / 2)
         row.text:SetWidth(nameW)
+        row.text:SetWordWrap(full > room)
+        local more = full > room and math.max(0, (row.text:GetStringHeight() or 0) - PICKED_SUB_LINE) or 0
         if desc.tag then
             row.tag:ClearAllPoints()
             row.tag:SetPoint("LEFT", row, "TOPLEFT", x + nameW + TAG_GAP, middle)
@@ -1899,7 +1925,9 @@ KINDS.picked = {
             row.tag:Hide()
         end
         if full > room then NameInTooltip(row, desc, desc.text) end
-        local top = PICKED_SUB_TOP
+        height = height + more
+        local under = PICKED_SUB_TOP + more
+        local top = under
         local function Under(line, text, color, lineWidth)
             line:SetText(Coins(text or ""))
             if not text or text == "" then
@@ -1917,6 +1945,9 @@ KINDS.picked = {
         local function Room() return width - x - (top == PICKED_SUB_TOP and right or 4) end
         local made = desc.made
         Under(row.made, made and made.text, made and made.done and MADE_GREEN or INFO_GREY, Room())
+        -- (This one has the whole width: too long for that room it starts under the number.)
+        row.info:SetText(Coins(desc.info or ""))
+        if desc.info and top < height and Widgets.OneLineWidth(row.info) > Room() then top = math.max(top, PICKED_HEIGHT - 1) end
         Under(row.info, desc.info, INFO_GREY, width - x - 4)
         Under(row.loss, desc.loss and desc.loss.text, LOSS_RED, Room())
         ApplyLossHover(row, desc)
@@ -1928,7 +1959,7 @@ KINDS.picked = {
         end
         Under(row.sub, desc.sub, ORANGE, Room())
         top = ApplyUpdate(row, desc.update, x, top)
-        if top == PICKED_SUB_TOP then return height end
+        if top == under then return height end
         return math.max(height, top + PICKED_BOTTOM)
     end,
 }

@@ -34,6 +34,7 @@
 --     note         of the notes (a footnote's colour is the caller's)
 --     noteAmount   of a note's amount without an amountColor
 --     padY         the room above and below what is in a box (default 6)
+--     footX        the footnotes begin and end this far inside the row (default 0)
 --   sums.boxes[i]      { frame, caption, amount, notes = { { label, amount, hover } } }
 --                      (a note that is only a text uses its label; its amount
 --                      is hidden. hover: the mouse area of a note with a
@@ -322,11 +323,12 @@ function SumBoxes:Layout(left, top, width)
     local y = top + rowHeight
     if #cost.footnotes > 0 then
         y = y + FOOT_TOP
+        local inset = self.look.footX or 0
         for i = 1, #cost.footnotes do
             local line = self.footnotes[i]
             line:ClearAllPoints()
-            line:SetWidth(width)
-            line:SetPoint("TOPLEFT", block, "TOPLEFT", left, -y)
+            line:SetWidth(width - 2 * inset)
+            line:SetPoint("TOPLEFT", block, "TOPLEFT", left + inset, -y)
             y = y + math.max(LINE, line:GetStringHeight() or 0) + SPACING
         end
         y = y - SPACING

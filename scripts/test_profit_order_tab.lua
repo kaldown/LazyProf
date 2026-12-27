@@ -1019,6 +1019,20 @@ T.section("item data the order waits for", function()
     env = load()
     both(env)
     T.check("all there: nothing waits", not env.window:ProfitWaitsForIcon(4304))
+
+    -- A name that comes late: its number until then, waited for, and there after the redraw.
+    local opts = { noItems = true }
+    env = load(opts)
+    env.realItems = {}
+    env.addon.Profit:Invalidate()
+    both(env)
+    T.check("nameless: its number, twice", item(env, "item 8153") ~= nil and total(env, "item 8153") ~= nil)
+    T.check("waited for", env.window:ProfitWaitsForIcon(8153))
+    opts.noItems = nil
+    env.addon.Profit:Invalidate()
+    env.window:Refresh()
+    T.check("drawn with its name and icon", item(env, "Wildvine") ~= nil and total(env, "Wildvine").desc.icon == "icon8153")
+    T.check("no number left", total(env, "item 8153") == nil and not env.window:ProfitWaitsForIcon(8153))
 end)
 
 T.section("what the merchant panel is given", function()
@@ -1095,9 +1109,9 @@ end)
 
 local function Whole(fs) return fs.width == nil or fs.width == 0 or fs.width >= fs:GetUnboundedStringWidth() end
 
--- What is wrong with a row of the order's total: a word of its name broken, a text or a box
--- over another or past the row.
-local function TotalRowFaults(row, frame)
+-- What is wrong with a row of a table of materials: a word of its name broken, a text, a box
+-- or its switch over another or past the row.
+local function TableRowFaults(row, frame)
     local faults, parts = {}, {}
     local name, text, longest = row.text, row.text.text, 0
     local left, _, right = Rect(name, frame)
@@ -1108,7 +1122,7 @@ local function TotalRowFaults(row, frame)
     name:SetText(text)
     if os.getenv("WIDTHS") then
         print(("%s: room %d, longest word %d, above %s: %s / %s"):format(text, right - left, longest,
-            tostring(row.nameAbove), plain(row.cols[3].text or ""), plain(row.colSubs[3].text or "")))
+            tostring(row.nameAbove), plain(row.cols[3].text or ""), plain(row.colSubs[3] and row.colSubs[3].text or "")))
     end
     if longest > right - left then faults[1] = "a word of a name broken: " .. text end
 
@@ -1131,6 +1145,7 @@ local function TotalRowFaults(row, frame)
     Add("name", name, math.min(right - left, name:GetUnboundedStringWidth()), name:GetStringHeight())
     name.width = 0
     if row.icon.shown then Add("icon", row.icon, 14, 14) end
+    if row.desc.switch then Add("switch", row.switch, row.switch.width, row.switch.height) end
     for i, value in ipairs(row.cols) do
         if (value.text or "") ~= "" then
             Add("figure " .. i, value, value:GetUnboundedStringWidth(), 12, true, i)
@@ -1143,6 +1158,22 @@ local function TotalRowFaults(row, frame)
         if box and box.shown then Add("box " .. i, box, box.width, box.height, true, i) end
     end
     return faults
+end
+
+-- Is a word of a name cut in the room it was given? (What stands on one line has to fit whole.)
+local function NameCut(row, frame)
+    local name, text = row.text, row.text.text
+    local left, _, right = Rect(name, frame)
+    local longest = name:GetUnboundedStringWidth()
+    if name.wordWrap then
+        longest = 0
+        for word in text:gmatch("%S+") do
+            name:SetText(word)
+            longest = math.max(longest, name:GetUnboundedStringWidth())
+        end
+        name:SetText(text)
+    end
+    return longest > right - left
 end
 
 local function CheckLayout(name, env)
@@ -1184,13 +1215,15 @@ local function CheckLayout(name, env)
         if t < below then bad[#bad + 1] = "row over row: " .. tostring(row.desc.text) end
         below = b
         if l < 0 or r > window.list.width then bad[#bad + 1] = "row outside: " .. tostring(row.desc.text) end
+        if (row.desc.kind == "cols" or row.desc.kind == "picked") and NameCut(row, frame) then
+            bad[#bad + 1] = "name cut: " .. row.text.text
+        end
         if row.desc.kind == "cols" then
             local name = row.text
             local full = name:GetUnboundedStringWidth()
             local _, _, nameEnd = Rect(name, frame)
-            if row.desc.switch and name.width < math.min(60, full) then bad[#bad + 1] = "no room for a name: " .. name.text end
-            if row.desc.layout == "total" then
-                for _, fault in ipairs(TotalRowFaults(row, frame)) do bad[#bad + 1] = fault end
+            if row.desc.layout then
+                for _, fault in ipairs(TableRowFaults(row, frame)) do bad[#bad + 1] = fault end
             end
             for i, fs in ipairs(row.cols) do
                 if fs.shown ~= false and not Whole(fs) then bad[#bad + 1] = "figure cut: " .. fs.text end
@@ -1202,6 +1235,15 @@ local function CheckLayout(name, env)
             local stepLeft, _, stepRight = Rect(row.stepper, frame)
             local actionLeft = Rect(row.action, frame)
             if nameEnd > stepLeft or stepRight > actionLeft then bad[#bad + 1] = "a recipe's parts overlap" end
+            for _, key in ipairs({ "made", "info", "loss", "sub" }) do
+                local line = row[key]
+                local lineLeft, lineTop = Rect(line, frame)
+                local _, _, _, stepEnd = Rect(row.stepper, frame)
+                if line.shown and row.stepper.shown and lineTop < stepEnd
+                        and lineLeft + math.min(line.width, line:GetUnboundedStringWidth()) > stepLeft then
+                    bad[#bad + 1] = key .. " under the number: " .. row.text.text
+                end
+            end
         end
     end
     T.eq(name, table.concat(bad, "; "), "")
@@ -1265,6 +1307,24 @@ local function Step(env, name)
 end
 local DEAR = 129148   -- 12g 91s 48c
 
+-- As the owner's order looked in the smallest window: names, and what each costs and sells for.
+T.section("long names beside prices of many gold", function()
+    for _, width in ipairs({ 460, 520, 600 }) do
+        for _, price in ipairs({ 1261, DEAR, 1129999 }) do
+            local env = load()
+            env.ui.wrapped = true
+            env.window.frame:SetSize(width, 660)
+            local name = width .. " wide, " .. price .. " copper"
+            fill(env, { RECIPES[COAT].name, 3 }, { "Wild Leather Leggings", 20 }, { "Wild Leather Vest", 99 })
+            T.eq(name .. ": three", #order(env).picks, 3)
+            for id in pairs(NAMES) do env.prices[id] = Today(price) end
+            env.addon.Profit:Invalidate()
+            env.window:Refresh()
+            CheckLayout(name, env)
+        end
+    end
+end)
+
 -- The widest the To do cell gets, beside prices of more than ten gold.
 T.section("the widest steps to fetch", function()
     -- each item with its own places; Cured Thick Hide: fetched and made
@@ -1324,14 +1384,16 @@ T.section("a recipe that loses money, in the window", function()
         fill(env, { "Wild Leather Leggings", 370 }, { "Wild Leather Vest", 100 })
         local name = width .. " wide: "
         local row = pickRow(env, "Wild Leather Leggings")
-        local bare, sums = row.height, env.window.orderHead.height
+        local bare, sums, infoAt = row.height, env.window.orderHead.height, -row.info.points[1][5]
         T.check(name .. "none loses", not row.loss.shown and row.desc.loss == nil)
         env.prices[4304] = Today(800)
         env.addon.Profit:Invalidate()
         env.window:Refresh()
         row = pickRow(env, "Wild Leather Leggings")
-        T.check(name .. "the red line, wrapped, and the frame grows", row.loss.shown
-            and row.loss:GetStringHeight() >= 24 and row.height == bare + row.loss:GetStringHeight(), row.height .. " " .. bare)
+        -- (The line over it can have moved down, clear of the number: it got longer.)
+        local moved = -row.info.points[1][5] - infoAt
+        T.check(name .. "the red line, wrapped, and the frame grows", row.loss.shown and (moved == 0 or moved == 4)
+            and row.loss:GetStringHeight() >= 24 and row.height == bare + moved + row.loss:GetStringHeight(), row.height .. " " .. bare)
         T.check(name .. "says what and why", plain(row.desc.loss.text):find("^Loses .- at today's prices%. "
             .. "Thick Leather costs 8s, your max price is ") ~= nil, row.desc.loss.text)
         local notes = env.window.orderHead.sums.boxes[3].notes

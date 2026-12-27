@@ -34,6 +34,10 @@ function M.install(opts)
     local ui = { frames = {}, named = {}, combat = false, tooltip = nil, sounds = {}, timers = {}, tabAnchors = {},
         topTabArt = { 31.5, 27 } }
 
+    local edges
+    -- (ui.places: see GetRect.)
+    local function leftOf(region) return ui.places and (edges(region, 0)) or nil end
+
     local function newRegion(kind, parent)
         local r = setmetatable({ kind = kind, parent = parent, points = {}, alpha = 1, shown = true },
             { __index = methodFallback })
@@ -82,6 +86,7 @@ function M.install(opts)
         function r:SetFontObject(f) self.font = f end
         function r:SetParent(p) self.parent = p end
         function r:GetParent() return self.parent end
+        function r:GetLeft() return leftOf(self) end
         function r:GetObjectType() return self.kind end
         function r:SetJustifyH(j) self.justifyH = j end
         function r:SetWordWrap(w) self.wordWrap = w end
@@ -90,7 +95,7 @@ function M.install(opts)
 
     -- Where a region is drawn, worked out from its anchors as the client does: left, bottom,
     -- right, top from the bottom left of the screen; nil for one that is not anchored.
-    local function edges(region, depth)
+    function edges(region, depth)
         if region == _G.UIParent then return 0, 0, region.width, region.height end
         if depth > 40 or type(region.points) ~= "table" then return nil end
         local left, right, top, bottom, centreX, centreY
@@ -176,7 +181,7 @@ function M.install(opts)
         function f:GetWidth() return self.width end
         function f:GetHeight() return self.height end
         function f:GetSize() return self.width, self.height end
-        function f:GetLeft() return self.left end
+        function f:GetLeft() return self.left or leftOf(self) end
         function f:GetTop() return self.top end
         function f:GetName() return self.name end
         function f:GetParent() return self.parent end
