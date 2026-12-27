@@ -26,12 +26,18 @@
 --   V.Unsold(row) -> vendorS - C: what a craft leaves when it does not sell at auction
 --   V.Listing(row) -> copper | nil, counts   the auction house's price of one crafted item,
 --       before the cut, in either mode; counts = false when a vendor pays more
+--   V.IfSold(row) -> copper | nil   what a craft leaves sold at auction instead, in any mode: the
+--       auction mode's "If sold"; nil where no listing counts and for a row without figures
 --   V.AuctionTip() -> text   what selling at auction counts, for that button's tooltip
+--   V.DisenchantTip() -> text   the same of disenchanting
+--   V.Resell(mode, savedMode) -> text, tooltip   the button of a recipe that is in Shopping
+--       sold the way `savedMode`, on a tab that sells the way `mode`
 --   V.Columns(mode, sort, reversed) -> columns, sortShown, "up" | "down"
 --       for CreateColumnTitles, without widths; "up": the lowest first
---       { key, text, sub, sortable, tooltip }; keys name, cost, sale, profit (vendor) or name,
---       cost, sale, profit, unsold (auction: there `sale` is V.Listing, for one item). A sort the mode has no column for shows as profit,
---       and then `reversed` (the other way round than the column starts) does not count.
+--       { key, text, sub, sortable, tooltip }; keys name, cost, sale, profit (vendor), then also
+--       unsold (auction: there `sale` is V.Listing, for one item) or ifsold (disenchant:
+--       V.IfSold). A sort the mode has no column for shows as profit, and then `reversed` (the
+--       other way round than the column starts) does not count.
 --   V.List(state, prefs, ui) -> rows, firstId        state as Profit:TabState gives it;
 --       prefs = { sort, reversed, mode } (mode only when head.mode says none)
 --       ui = { sel, folds = { unjudged }, search (text | nil), order, icon(itemId), names(itemId) (else
@@ -48,7 +54,11 @@
 --       of his own count, with an action that clears them: one of them may be what keeps a
 --       recipe, and with it the box to clear the price in, off the list.
 --       Cost: lowest first; the others highest first (prefs.reversed: the other way round);
---       then the higher `leaves`, name, id; a sale price two sources disagree on last.
+--       then the higher `leaves`, name, id; a sale price two sources disagree on last. Without
+--       a value for the column (sale at auction, ifsold): after those that have one, either way round.
+--       In mode "disenchant" what has nothing to disenchant (reason `noDisenchant`) is in no
+--       fold: one line at the end (note = "noDisenchant") counts what the list would else show,
+--       its tooltip by the reasons; not while state.pending, nor in a search.
 --       A recipe he has not learned stands among the others with color = V.UNLEARNED; its
 --       tooltip is a function (how to get it is worked out at the hover). A row that is there
 --       for the shopping order alone (row.orderOnly) is not drawn. At the end one line: while
@@ -62,8 +72,9 @@
 --       firstId: the first recipe drawn, nil when none is.
 --       With a search of more than spaces: of all recipes only those whose name has it: what
 --       leaves Min profit, then under a line (note = "under") what does not, in the same
---       order, then under a line (note = "unpriced") those without figures; no fold, no
---       word on what leaves most. None at all: one line (note = "notFound").
+--       order, then under a line (note = "unpriced") those without figures, then under a
+--       line (note = "cannot") those with nothing to disenchant; no fold, no word on what
+--       leaves most. None at all: one line (note = "notFound").
 --   V.Matches(row, text) -> bool    is the text in the recipe's name? Upper and lower case are
 --       the same, spaces at its ends do not count, no text is in every name
 --   V.Listed(row, state) -> bool     whether the list has a place for a judged row (above)
@@ -72,7 +83,7 @@
 --   V.DayText(now, ageDays) -> "21 Dec"              local time
 --   V.Notes(row, sum, plan, n, ctx) -> { text, ... } what to know, the most pressing first
 --       ctx = { nameOf, scan, stock (as judged with), ways, priceOf, loading, changed, unread,
---       mode, recipeOf (V.RecipeReader's; without it no maker is named) }. A list row has
+--       mode, minLeave, recipeOf (V.RecipeReader's; without it no maker is named) }. A list row has
 --       neither sum nor plan (n = 1): then the judged row's own figures speak.
 --       After a missing price: "Learn <maker> first", for a maker he has not learned that the
 --       ways (of a list row: the figures) use. "or buy it ready" follows when that leaves Min
@@ -92,15 +103,17 @@
 --   V.LoadingReader(state, rows, priceOf) -> function(itemId) -> bool   whether an item's data
 --       is still on its way, as far as these judged rows wait for it
 --   V.CutPercent() -> 5   what the auction house keeps of a sale
---   V.Boxes(sum, mode, saleCaption, wanted, plain, listing, learning, losing) -> cost  for CreateSumBoxes; keys sale,
---       cost, profit. `wanted`: copper all crafts together are to leave (under it the profit is
---       pale). "-" in all three without a sum, or when something that cannot be bought is
---       short. saleCaption nil: "Vendor pays" / "If sold". plain: no gold frame for the profit.
+--   V.Boxes(sum, mode, saleCaption, wanted, plain, listing, learning, losing, ifSold) -> cost
+--       for CreateSumBoxes; keys sale, cost, profit. `wanted`: copper all crafts together are
+--       to leave (under it a sure profit is pale). "-" in all three without a sum, or when something that cannot be bought is
+--       short. saleCaption nil: "Vendor pays" / "If sold" / "Disenchants for" (with a note
+--       "on average" whatever the caption). plain: no gold frame for the profit.
 --       listing: V.Listing's price, a note under the sale. learning = { gold = copper | nil when
 --       not known }: a note under the cost, "plus learning 3g 20s", which is in no sum; none
 --       without a sum. losing = { count, copper }: a red note under the profit, "2 recipes lose
---       4g 22s 70c", also without a sum. The notes under the cost and the profit carry a tooltip,
---       and that of the listing.
+--       4g 22s 70c", also without a sum. ifSold (mode "disenchant" only): what all crafts leave
+--       sold at auction, a note under the profit. The notes under the cost and the profit carry a tooltip,
+--       and so do that of the listing and "on average".
 --   V.ReagentColumns(scan, inOrder) -> columns, sortedKey     titles of the reagent table;
 --       inOrder: of the order's, whose max prices are those each recipe was added with
 --   V.Reagents(picks, ways, sum, ctx) -> rows        the reagent table of the chosen recipe
@@ -167,7 +180,15 @@
 --       button = { text, enabled, action = "add" | "count" | "update" | nil,
 --                  tooltip = lines | nil }; "update": sold the way this tab sells from now
 --                  on (new max prices alone are taken in the order: ProfitOrderView),
---       plan = the plan of now, to add or update with, ways = the ways shown, to add with }
+--       plan = the plan of now, to add or update with, ways = the ways shown, to add with,
+--       outcomes = { titles, rows, foot } | nil }
+--       outcomes: what the item disenchants into, in mode "disenchant", also when a price is
+--       missing (nil when that is not known or nothing). titles for CreateColumnTitles, keys
+--       name, chance, gives, price; rows: `cols` rows of layout "item", priceCol = 3, place =
+--       "out/<itemId>", the Price cell and its box as in V.Reagents but "-" without a price,
+--       the tooltip how many come from the crafts chosen; it counts at the auction house's
+--       price or his own, also where a vendor sells it. foot: a line on what sometimes comes
+--       besides | nil (also while its name loads).
 --       A recipe in the order shows the order's plan and ways, also a finished one (its
 --       button puts n back as what is left). One whose saved plan no
 --       longer fits the game's recipes is shown as if it were not there.
@@ -214,12 +235,23 @@ local function Report() return LazyProf.ProfitReport end
 local function Money(copper) return Report().Money(copper) end
 
 -- A row whose sale is a vendor's: vendor mode, or no auction price counted.
-local function SoldToVendor(row, mode) return mode ~= "auction" or row.saleInfo == nil end
+local function SoldToVendor(row, mode)
+    return mode ~= "disenchant" and (mode ~= "auction" or row.saleInfo == nil)
+end
+
+-- A row that has nothing to disenchant.
+local function LeftOut(row) return row.reason ~= nil and row.reason.kind == "noDisenchant" end
 
 function V.Listing(row)
     local auction = row.auction
     if not (auction and auction.listing) then return nil, false end
     return auction.listing, auction.info ~= nil
+end
+
+function V.IfSold(row)
+    local auction = row.auction
+    if not (row.C and auction and auction.info) then return nil end
+    return auction.S - row.C
 end
 
 local function CutPercent() return math.floor((LazyProf.Constants.AUCTION_CUT or 0) * 100 + 0.5) end
@@ -234,6 +266,23 @@ function V.AuctionTip()
     return "Potential, not sure. Counts the lowest listing less the " .. cut ..
         "% cut; one of an earlier day says so. It cannot tell one stray listing from a market, " ..
         "nor whether yours will sell. Unsold, the deposit is lost."
+end
+
+function V.DisenchantTip()
+    return "What the dust, essences and shards bring on average, after the " .. CutPercent() ..
+        "% cut. One craft can bring much less or more; over many it evens out."
+end
+
+local WAYS_SOLD = {   -- the button, and how Shopping counts it
+    vendor = { "Sell to a vendor", "sold to a vendor" },
+    auction = { "Sell at auction", "sold at auction" },
+    disenchant = { "Disenchant", "disenchanted" },
+}
+
+function V.Resell(mode, savedMode)
+    local new, now = WAYS_SOLD[mode] or WAYS_SOLD.vendor, WAYS_SOLD[savedMode] or WAYS_SOLD.vendor
+    return new[1], "In Shopping this recipe counts as " .. now[2] .. ". Press to count it as " .. new[2]
+        .. ", with new max prices."
 end
 
 local function Line(text, color)
@@ -305,6 +354,13 @@ local COLUMNS = {
         { key = "sale", text = "AH price", sub = "each", sortable = true },
         { key = "profit", text = "If sold", sortable = true },
         { key = "unsold", text = "If unsold", sortable = true },
+    },
+    disenchant = {
+        { key = "name", text = "Recipe", sub = "per craft" },
+        { key = "cost", text = "Cost", sortable = true },
+        { key = "sale", text = "Disenchant", sub = "on average", sortable = true },
+        { key = "profit", text = "Profit", sortable = true },
+        { key = "ifsold", text = "If sold", sortable = true },
     },
 }
 
@@ -457,6 +513,12 @@ local MARK_DAYS = 2
 -- The recipe's plan as of now: what the panel shows and adds, and what the list asks.
 local function LivePlan(row, stock) return Plans().Build(row, stock) end
 
+-- An item's name; nil while there is none yet (nameOf then gives what stands for it).
+local function KnownName(itemId, nameOf)
+    local name = nameOf and nameOf(itemId)
+    return name and name:lower() ~= "item " .. itemId and name or nil
+end
+
 -- Recipes not learned ---------------------------------------------------------------
 
 function V.LearnLines(recipe, ui, leaves)
@@ -464,8 +526,7 @@ function V.LearnLines(recipe, ui, leaves)
     if not toLearn then return nil end
     local function NameOf(itemId)
         if ui.patternName then return ui.patternName(itemId) end
-        local name = ui.names and ui.names(itemId)
-        return name and name:lower() ~= "item " .. itemId and name or nil   -- (what stands for no name)
+        return KnownName(itemId, ui.names)
     end
     -- A maker can be of another profession than the one shown.
     local info = LazyProf.Constants.PROFESSIONS[toLearn.profKey or ""]
@@ -634,11 +695,16 @@ local function CollectNotes(row, sum, plan, n, ctx)
     for _, text in ipairs(MakerNotes(row, plan, ctx)) do Add(text) end
     if changed then Add(changed) end
     if ctx.noMax and row.leaves then   -- found by its name: why it cannot be added
-        local sure = SoldToVendor(row, ctx.mode)
+        local loses, leaves = " even if it sells", " if it sells"
+        if ctx.mode == "disenchant" then
+            loses, leaves = " at today's prices, on average", " on average"
+        elseif SoldToVendor(row, ctx.mode) then
+            loses, leaves = " at today's prices", ""
+        end
         if row.leaves < 0 then
-            Add("Loses " .. Money(-row.leaves) .. (sure and " at today's prices" or " even if it sells"))
+            Add("Loses " .. Money(-row.leaves) .. loses)
         else
-            Add("Leaves " .. Money(row.leaves) .. (sure and "" or " if it sells") .. ", under your Min profit of "
+            Add("Leaves " .. Money(row.leaves) .. leaves .. ", under your Min profit of "
                 .. Money(ctx.minLeave or 0))
         end
     end
@@ -661,6 +727,11 @@ local function CollectNotes(row, sum, plan, n, ctx)
         end
     end
     if row.group ~= "unjudged" and IsOlder(row.saleInfo, scan) then From(row.recipe.output, row.saleInfo) end
+    if row.group ~= "unjudged" and ctx.mode == "disenchant" then
+        for _, outcome in ipairs(row.disenchant and row.disenchant.outcomes or {}) do
+            if IsOlder(outcome.info, scan) then From(outcome.itemId, outcome.info) end
+        end
+    end
     AddDated(false)
 
     -- crafts the stock allows
@@ -678,6 +749,9 @@ local function CollectNotes(row, sum, plan, n, ctx)
     -- (Not in the list: only a recipe of the order is still shown.)
     if (row.group == "falls" or row.group == "never") and not ctx.noMax then
         Add("under Min profit at today's prices", nil, true)
+    end
+    if ctx.mode == "disenchant" and (row.S or 0) > 0 and row.vendorS > row.S then
+        Add("A vendor pays " .. Money(row.vendorS) .. ", more than disenchanting.", nil, true)
     end
     if sum then
         local ids = {}
@@ -713,6 +787,7 @@ local function SortValue(row, sort, mode)
     if sort == "cost" then return row.C end
     if sort == "sale" then return row.S end
     if sort == "unsold" then return V.Unsold(row) end
+    if sort == "ifsold" then return V.IfSold(row) end
     return row.leaves
 end
 
@@ -722,7 +797,7 @@ local function InOrderOf(sort, direction, mode)
         if da ~= db then return db end
         local va, vb = SortValue(a, sort, mode), SortValue(b, sort, mode)
         if va ~= vb then
-            if not (va and vb) then return va ~= nil end   -- without a listing: last
+            if not (va and vb) then return va ~= nil end   -- without a value: last
             if direction == "up" then return va < vb end
             return va > vb
         end
@@ -739,19 +814,22 @@ function V.Matches(row, text)
 end
 
 function V.Listed(row, state)
-    return not row.orderOnly and not IsAway(state, row) and (row.group == "earns" or row.group == "unjudged")
+    return not row.orderOnly and not IsAway(state, row) and not LeftOut(row)
+        and (row.group == "earns" or row.group == "unjudged")
 end
 
 -- The rows drawn, each part in its order, and the one that leaves most of those that leave
--- less than Min profit.
+-- less than Min profit; last the rows with nothing to disenchant.
 local function Sections(state, sort, direction, mode, search)
-    local top, unjudged, under, best = {}, {}, {}, nil
+    local top, unjudged, under, leftOut, best = {}, {}, {}, {}, nil
     local more = InOrderOf("profit", "down")
     for _, row in ipairs(state.result and state.result.rows or {}) do
         if row.orderOnly or IsAway(state, row) or not V.Matches(row, search) then
             -- (there for the order, hidden, or not asked for)
         elseif row.group == "earns" then
             top[#top + 1] = row
+        elseif LeftOut(row) then
+            leftOut[#leftOut + 1] = row
         elseif row.group == "unjudged" then
             unjudged[#unjudged + 1] = row
         else
@@ -762,7 +840,24 @@ local function Sections(state, sort, direction, mode, search)
     table.sort(top, InOrderOf(sort, direction, mode))
     table.sort(under, InOrderOf(sort, direction, mode))
     table.sort(unjudged, ByName)
-    return top, unjudged, best, under
+    table.sort(leftOut, ByName)
+    return top, unjudged, best, under, leftOut
+end
+
+-- Why rows have nothing to disenchant, as tooltip lines: how many for each reason that has any.
+local function LeftOutLines(rows)
+    local counts, lines = { ["not"] = 0, bound = 0, unknown = 0, nothing = 0 }, {}
+    for _, row in ipairs(rows) do
+        local why = counts[row.reason.why] and row.reason.why or "unknown"   -- (as ReasonText words it)
+        counts[why] = counts[why] + 1
+    end
+    local function Say(n, one, many) if n > 0 then lines[#lines + 1] = { Plural(n, one, many) } end end
+    Say(counts["not"], "cannot be disenchanted", "cannot be disenchanted")
+    Say(counts.bound, "binds when picked up, and you have no Enchanting",
+        "bind when picked up, and you have no Enchanting")
+    Say(counts.unknown, "not known yet", "not known yet")
+    Say(counts.nothing, "brings less than a copper", "bring less than a copper")
+    return lines
 end
 
 -- How many of the hidden recipes that are away have the search text in their name.
@@ -791,6 +886,7 @@ local function MoneyCells(row, mode, Z)
     listing = listing and { text = Money(listing), color = counts and WHITE or GREY } or none
     if row.group == "unjudged" then
         if mode == "auction" then return { none, listing, none, none } end
+        if mode == "disenchant" then return { none, none, none, none } end
         return { none, none, none }
     end
     local cost = { text = Money(row.C), color = WHITE }
@@ -800,7 +896,14 @@ local function MoneyCells(row, mode, Z)
     else
         profit.color = row.leaves < 0 and RED or BLUE
     end
-    if mode ~= "auction" then return { cost, { text = Money(row.S), color = WHITE }, profit } end
+    if mode ~= "auction" then
+        local cells = { cost, { text = Money(row.S), color = WHITE }, profit }
+        if mode == "disenchant" then
+            local ifSold = V.IfSold(row)
+            cells[4] = ifSold and { text = Money(ifSold), color = ifSold < 0 and RED or BLUE } or none
+        end
+        return cells
+    end
     local unsold = V.Unsold(row)
     return { cost, listing, profit, { text = Money(unsold), color = unsold < 0 and RED or GREEN } }
 end
@@ -859,7 +962,7 @@ function V.List(state, prefs, ui)
         }
     end
     local searching = Trimmed(ui.search) ~= ""
-    local top, unjudged, best, under = Sections(state, sort, direction, mode, ui.search)
+    local top, unjudged, best, under, leftOut = Sections(state, sort, direction, mode, ui.search)
     local function Note(note, text)
         local line = Line(text)
         line.note = note
@@ -867,13 +970,13 @@ function V.List(state, prefs, ui)
         return line
     end
     local hiddenMatches = searching and HiddenMatches(state, ui.search) or 0
-    if searching and #top + #unjudged + #under == 0 then
+    if searching and #top + #unjudged + #under + #leftOut == 0 then
         if not state.pending and hiddenMatches == 0 then
             Note("notFound", "No recipe" .. (head.unlearned and "" or " you know") .. " has this in its name.")
         end
     elseif #top == 0 and not searching and best and (head.loading or 0) == 0 and not state.pending then
         local text = (Z > 0 and "Nothing leaves " .. Money(Z) or "Nothing earns") .. " at today's prices"
-            .. (mode == "auction" and ", even if it sells." or ".")
+            .. (mode == "auction" and ", even if it sells." or mode == "disenchant" and ", on average." or ".")
         if best.leaves > 0 then
             text = text .. " The most is " .. Money(best.leaves) .. ": " .. RecipeName(best.recipe) .. "."
         end
@@ -888,6 +991,10 @@ function V.List(state, prefs, ui)
         if #unjudged > 0 then
             Note("unpriced", "Without a price")
             for _, row in ipairs(unjudged) do Recipe(row) end
+        end
+        if #leftOut > 0 then
+            Note("cannot", "Cannot be disenchanted")
+            for _, row in ipairs(leftOut) do Recipe(row) end
         end
     elseif #unjudged > 0 then
         local open = ui.folds and ui.folds.unjudged
@@ -911,6 +1018,10 @@ function V.List(state, prefs, ui)
         Note("hiddenToLearn", toLearn == 1 and "1 hidden recipe is not learned: switch on Unlearned to see it."
             or toLearn .. " hidden recipes are not learned: switch on Unlearned to see them.")
     end
+    if #leftOut > 0 and not searching and not state.pending then
+        Note("noDisenchant", Plural(#leftOut, "recipe", "recipes") .. " left out: nothing to disenchant.").tooltip =
+            LeftOutLines(leftOut)
+    end
     local unproven = head.unlearned and head.unlearned.unproven or 0
     if state.pending then
         if state.grey == "none" then Note("pending", "Looking at recipes you have not learned ...") end
@@ -932,17 +1043,23 @@ local LEARNING_TIP = "What learning the recipes named below costs. It is not par
 local LEARNING_PART_TIP = LEARNING_TIP .. " Not known in gold for all of them."
 local LOSING_TIP = "Each judged alone. A red line under the recipe's name says how much it loses."
 local UNSOLD_TIP = "What the vendor's price leaves if it does not sell."
+local IF_SOLD_TIP = "What it leaves sold at the auction house instead, if it sells."
+local SALE_CAPTIONS = { vendor = "Vendor pays", auction = "If sold", disenchant = "Disenchants for" }
 
-function V.Boxes(sum, mode, saleCaption, wanted, plain, listing, learning, losing)
-    local auction = mode == "auction"
-    local sale = { key = "sale", caption = saleCaption or (auction and "If sold" or "Vendor pays"), notes = {} }
+function V.Boxes(sum, mode, saleCaption, wanted, plain, listing, learning, losing, ifSold)
+    local auction, disenchant = mode == "auction", mode == "disenchant"
+    local potential = auction or disenchant
+    local sale = { key = "sale", caption = saleCaption or SALE_CAPTIONS[mode] or SALE_CAPTIONS.vendor, notes = {} }
     if listing then sale.notes[1] = { label = "AH price each", amount = Money(listing), tooltip = ListingTip() } end
     local cost = { key = "cost", caption = "Reagents", notes = {} }
     local profit = { key = "profit", caption = "Profit", strong = true, plain = plain or nil, notes = {} }
     local boxes = { sale, cost, profit }
     -- (Crafts that cannot be made for want of something nobody sells have no sum.)
     if sum and sum.profit and #sum.short == 0 then
-        sale.amount, sale.amountColor = Money(sum.sale), auction and BLUE or GREEN
+        sale.amount, sale.amountColor = Money(sum.sale), potential and BLUE or GREEN
+        if disenchant then
+            sale.notes[#sale.notes + 1] = { text = "on average", tooltip = V.DisenchantTip() }
+        end
         cost.amount, cost.amountColor = Money(sum.cost), WHITE
         cost.notes[1] = { label = "to buy", amount = Money(sum.stillToBuy),
             tooltip = sum.leftover and next(sum.leftover) and TO_BUY_SPARE_TIP or TO_BUY_TIP }
@@ -952,15 +1069,19 @@ function V.Boxes(sum, mode, saleCaption, wanted, plain, listing, learning, losin
             cost.notes[2] = { text = "plus learning", tooltip = LEARNING_PART_TIP }
         end
         profit.amount = Money(sum.profit)
-        if auction then
+        if potential then
             profit.amountColor = sum.profit < 0 and RED or BLUE
-            profit.notes[1] = { label = "unsold", amount = Money(sum.unsoldProfit), tooltip = UNSOLD_TIP }
         else
             profit.amountColor = SureColor(sum.profit, wanted or 0)
-            if sum.atMax then
-                profit.notes[1] = { label = "at max prices", amount = Money(sum.atMax), amountColor = GOLD,
-                    tooltip = AT_MAX_TIP }
-            end
+        end
+        if auction then
+            profit.notes[1] = { label = "unsold", amount = Money(sum.unsoldProfit), tooltip = UNSOLD_TIP }
+        elseif disenchant and ifSold then
+            profit.notes[1] = { label = "if sold", amount = Money(ifSold), tooltip = IF_SOLD_TIP }
+        end
+        if not auction and sum.atMax then
+            profit.notes[#profit.notes + 1] = { label = "at max prices", amount = Money(sum.atMax), amountColor = GOLD,
+                tooltip = AT_MAX_TIP }
         end
     else
         for _, box in ipairs(boxes) do box.amount, box.amountColor = "-", GREY end
@@ -976,12 +1097,6 @@ end
 
 local MAX_TIP = "The most to pay for one, so that a craft still leaves your Min profit."
 local ORDER_MAX_TIP = "The most to pay for one, so that a craft still leaves the Min profit it was added with."
-local RESELL = {   -- by the way the tab sells: the button and its hover
-    vendor = { "Sell to a vendor", "In Shopping this recipe counts as sold at auction. "
-        .. "Press to count it as sold to a vendor, with new max prices." },
-    auction = { "Sell at auction", "In Shopping this recipe counts as sold to a vendor. "
-        .. "Press to count it as sold at auction, with new max prices." },
-}
 local SWITCH_TIP = "Buy it ready, or make it from the reagents listed under it."
 local HIDE_TIP = "Take this recipe off the list. It is not worked out again until you press Show hidden."
 local UNHIDE_TIP = "Put this recipe back into the list for good."
@@ -1696,6 +1811,43 @@ local function LearnBlock(state, row, plan, ctx, ui)
     return #out > 0 and out or nil
 end
 
+-- The block on what the crafted item disenchants into, for n crafts. (Not by ctx.priceOf: a
+-- reagent counts at a vendor's price, what is to be sold never does.)
+local function Outcomes(row, n, ctx)
+    local side = row.disenchant
+    if ctx.mode ~= "disenchant" or not (side and side.outcomes) then return nil end
+    local E, stale, prices = LazyProf.ProfitEngine, { staleDays = LazyProf.Constants.PRICE_STALE_DAYS }, {}
+    ctx = setmetatable({ loading = false, priceOf = function(itemId)
+        local price, info = prices[itemId].price, prices[itemId].info
+        local old = price ~= nil and E.TooOld(info, stale)
+        return not old and price or nil, price and "market" or "none", { info = info, old = old }
+    end }, { __index = ctx })
+
+    local rows, items = {}, n * math.max(1, row.recipe.qmin or 1)
+    for i, outcome in ipairs(side.outcomes) do
+        local itemId, from, to = outcome.itemId, outcome.from, outcome.to
+        prices[itemId] = outcome
+        local desc = TableRow("item", itemId, ctx, { place = "out/" .. itemId, priceCol = 3, noMake = true, indent = 0 })
+        desc.cols[1], desc.cols[2] = outcome.chance .. "%", from == to and tostring(from) or from .. "-" .. to
+        PutPrice(desc, { item = itemId, nodes = {}, depth = 0, parts = {} }, {}, ctx, 0, nil, false)
+        if not outcome.price then desc.cols[3] = "-" end
+        local units = LazyProf.ProfitDisenchant.Expected({ itemId, outcome.chance, from, to }, items)
+        desc.tooltip = { { (units < 1 and "Less than 1" or "About " .. math.floor(units + 0.5)) .. " from "
+            .. Plural(n, "craft", "crafts") .. "." } }
+        rows[i] = desc
+    end
+    local also = side.also and KnownName(side.also, ctx.nameOf)
+    return {
+        titles = {
+            { key = "name", text = "Disenchants into" },
+            { key = "chance", text = "Chance" },
+            { key = "gives", text = "Gives" },
+            { key = "price", text = "Price" },
+        },
+        rows = rows, foot = also and "Sometimes also gives " .. also .. ". Not counted." or nil,
+    }
+end
+
 function V.Panel(state, row, ui)
     local P, head = Plans(), state.head or {}
     local id, n, mode = row.recipe.id, WholeCrafts(ui.n), head.mode or "vendor"
@@ -1727,7 +1879,7 @@ function V.Panel(state, row, ui)
     end
 
     -- at auction, a row that sells better to a vendor has a sure sum
-    local toVendor = mode ~= "auction" or (row.group ~= "unjudged" and SoldToVendor(row, mode))
+    local soldAs = mode == "auction" and row.group ~= "unjudged" and SoldToVendor(row, mode) and "vendor" or mode
     local recipeOf = ui.recipeOf or V.RecipeReader(state)
     local ctx = {
         recipeOf = recipeOf, ways = ways,
@@ -1764,8 +1916,8 @@ function V.Panel(state, row, ui)
     elseif resell then
         -- (A changed recipe too: Shopping has no button for one that earns only this way.
         -- Under Min profit today its max prices would ask for prices nobody sells at.)
-        button = { text = RESELL[mode][1], enabled = row.group == "earns", action = "update",
-            tooltip = { { RESELL[mode][2] } } }
+        local text, tip = V.Resell(mode, saved.mode)
+        button = { text = text, enabled = row.group == "earns", action = "update", tooltip = { { tip } } }
     elseif inOrder then
         button = { text = "In Shopping", enabled = false }
     else
@@ -1778,6 +1930,7 @@ function V.Panel(state, row, ui)
         tooltip = { { isHidden and UNHIDE_TIP or HIDE_TIP } } }
     local titles, sorted = V.ReagentColumns(head.scan)
     if ctx.noMax and sum then sum.atMax = nil end
+    local ifSold = sum and sum.cost and V.IfSold(row) and n * row.auction.S - sum.cost or nil
     local output = row.recipe.output
     return {
         id = id, itemId = output, icon = output and ui.icon and ui.icon(output) or nil, name = recipeNames[id],
@@ -1785,8 +1938,9 @@ function V.Panel(state, row, ui)
         learn = LearnBlock(state, row, plan, ctx, ui),
         tooltip = NoteLines(notes, { { recipeNames[id] } }), note = notes[1] and notes[1].text or nil,
         n = n, step = step, mode = mode, inOrder = inOrder,
-        cost = V.Boxes(sum, toVendor and "vendor" or "auction", nil, n * (head.minLeave or 0), true,
-            mode == "auction" and V.Listing(row) or nil),
+        cost = V.Boxes(sum, soldAs, nil, n * (head.minLeave or 0), true,
+            mode == "auction" and V.Listing(row) or nil, nil, nil, ifSold),
+        outcomes = Outcomes(row, n, ctx),
         titles = titles, titlesSorted = sorted, rows = rows, button = button, hide = hide, plan = live, ways = ways,
         sum = sum,
     }
