@@ -449,7 +449,7 @@ T.section("disenchant mode", function()
         Outcome(14343, 3, 1, 1, 30050, "your price, typed 2026-12-27"),
     } } })
     local function Left(why, extra)
-        local left = { recipe = { id = 1, name = "Left " .. why }, group = "unjudged", items = {}, made = {}, tags = {},
+        local left = { recipe = { id = 1, name = "Left " .. tostring(why) }, group = "unjudged", items = {}, made = {}, tags = {},
                        reason = { kind = "noDisenchant", why = why, itemId = 8212 } }
         for k, v in pairs(extra or {}) do left[k] = v end
         return left
@@ -482,6 +482,8 @@ T.section("disenchant mode", function()
     T.check("then its reagents", lines[at + 4]:find("^  16 x Thick Leather"))
     T.check("under a copper: counted when there is one", Has(R.Lines(Result({ unjudged = { Left("nothing") } }), Head(DIS)),
         "left out: cannot be disenchanted 0, bind when picked up 0, not known yet 0, under a copper 1"))
+    T.check("a reason nobody named counts as not known", Has(R.Lines(Result({ unjudged = { Left("new"), Left(nil) } }), Head(DIS)),
+        "left out: cannot be disenchanted 0, bind when picked up 0, not known yet 2"))
     for _, mode in ipairs({ "vendor", "auction" }) do
         local other = R.Lines(Result({ earns = { row } }), Head({ mode = mode }))
         T.check(mode .. ": not a word of it", not Contains(other, "disenchant") and not Contains(other, "check against")

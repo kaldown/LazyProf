@@ -21,7 +21,7 @@
 --          hidden = how many the player's hiding leaves out | nil for none,
 --          check = our figures beside Auctionator's, in mode "disenchant" | nil when it has
 --          none: { compared, near, ratio (nil when none was compared),
---                  apart = { { itemId, ours, theirs }, ... } },
+--                  apart = { { itemId, ours, theirs, ratio (theirs / ours) }, ... } },
 --          loading, cooldownCalls = { recipe, spell }, names(itemId) -> s,
 --          facts = { withOutput, several, range, cooldown,
 --                    cooldowns = { { name, by }, ... }, notItem, has10482,
@@ -189,7 +189,10 @@ local function DisenchantHead(result, head, out)
         LazyProf.ProfitView.CutPercent() .. "% cut; one craft can bring much less or more"
     local left = { ["not"] = 0, bound = 0, unknown = 0, nothing = 0 }
     for _, row in ipairs(result.groups.unjudged) do
-        if LeftOut(row) and not row.orderOnly then left[row.reason.why] = left[row.reason.why] + 1 end
+        if LeftOut(row) and not row.orderOnly then
+            local why = left[row.reason.why] and row.reason.why or "unknown"   -- (as ReasonText words it)
+            left[why] = left[why] + 1
+        end
     end
     out[#out + 1] = "left out: cannot be disenchanted " .. left["not"] .. ", bind when picked up " .. left.bound ..
         ", not known yet " .. left.unknown .. (left.nothing > 0 and ", under a copper " .. left.nothing or "")

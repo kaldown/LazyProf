@@ -773,10 +773,11 @@ end
 -- one Auctionator has for it, to find an item in a wrong band. Both without a cut taken and
 -- ours from Auctionator's prices alone, whatever their age: like with like. An item without
 -- all prices is not compared, nor one that either says is worth nothing.
---   { compared, near, ratio, apart = { { itemId, ours, theirs }, ... } } | nil without that call
--- ratio: the middle one of theirs / ours (nil when nothing was compared): Auctionator taking
--- the cut off first shows there. apart: more than CHECK_APART off that ratio, furthest first;
--- near: the others, counted.
+--   { compared, near, ratio, apart = { { itemId, ours, theirs, ratio }, ... } } | nil without
+--   that call
+-- ratio: an item's is theirs / ours; the check's own is the middle one of them (nil when
+-- nothing was compared): Auctionator taking the cut off first shows there. apart: more than
+-- CHECK_APART off that ratio, furthest first; near: the others, counted.
 local CHECK_APART = 0.05
 local function CheckAuctionator(rows)
     local Prices = LazyProf.ProfitPrices
