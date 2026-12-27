@@ -10,6 +10,9 @@ LazyProf.defaults = {
         -- reversed (true | nil): the other way round than that column starts
         -- unlearned: recipes not learned are judged and listed as well
         profit = { minLeave = 1000, mode = "vendor", sort = "profit", unlearned = true },
+        -- The History tab's list: the column it is ordered by (item | sold | price | back |
+        -- earned), and whether the other way round than that column starts
+        history = { sort = "earned", reversed = false },
         -- Pathfinding
         strategy = Constants.STRATEGY.CHEAPEST,
         materialResolution = Constants.MATERIAL_RESOLUTION.COST_COMPARE,
@@ -602,6 +605,8 @@ LazyProf.options = {
 
 -- The orders of the Profit tab's list (profile.profit.sort).
 local PROFIT_SORTS = { cost = true, sale = true, profit = true, unsold = true }
+-- ... and of the History tab's (profile.history.sort).
+local HISTORY_SORTS = { item = true, sold = true, price = true, back = true, earned = true }
 
 -- Settings an older version saved under names that are gone. `sv` is the raw
 -- saved table (LazyProfDB), which holds only values that differ from the
@@ -620,6 +625,8 @@ local PROFIT_SORTS = { cost = true, sale = true, profit = true, unsold = true }
 --   An order of the Profit tab's list that is gone (profit.sort) becomes the
 --     order by profit; the "Skip crafts that cost over" amount (profit.maxCost)
 --     is dropped.
+--   An order of the History tab's list that is not known (history.sort) becomes
+--     the order by what was earned.
 function LazyProf.MigrateSettings(sv)
     if type(sv) ~= "table" then return end
     if type(sv.global) == "table" then
@@ -653,6 +660,10 @@ function LazyProf.MigrateSettings(sv)
                 profit.view = nil
                 profit.maxCost = nil
                 if profit.sort ~= nil and not PROFIT_SORTS[profit.sort] then profit.sort = "profit" end
+            end
+            local history = profile.history
+            if type(history) == "table" and history.sort ~= nil and not HISTORY_SORTS[history.sort] then
+                history.sort = "earned"
             end
             if type(profile.panelPositions) == "table" then
                 profile.panelPositions.milestone = nil

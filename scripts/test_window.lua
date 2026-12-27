@@ -221,25 +221,27 @@ for _, family in ipairs({ "forever", "classic" }) do
         ui.fire(window.tabs.buttons[1], "OnClick")
         T.eq(p .. "back on Crafts: the line is back", env.window.nextBlock.shown, true)
 
-        -- Two tabs; the path list first
-        T.eq(p .. "three tabs", #window.TABS, 3)
-        T.eq(p .. "a tab button per tab", #window.tabs.buttons, 3)
-        -- Classic: two buttons shown, the third hidden, the two with the
+        -- The tabs; the path list first
+        T.eq(p .. "four tabs", #window.TABS, 4)
+        T.eq(p .. "a tab button per tab", #window.tabs.buttons, 4)
+        -- Classic: two buttons shown, the others hidden, the two with the
         -- anchors the tab widget gave them. WoW Forever: the Profit tab too,
-        -- always (below the cap after Shopping).
+        -- always (below the cap after Shopping), and History last.
         local tb = window.tabs.buttons
         if family == "forever" then
-            T.check(p .. "Crafts, Shopping and Profit shown", tb[1].shown and tb[2].shown and tb[3].shown)
+            T.check(p .. "Crafts, Shopping, Profit and History shown", tb[1].shown and tb[2].shown and tb[3].shown
+                and tb[4].shown)
         else
-            T.check(p .. "Crafts and Shopping shown, Profit hidden", tb[1].shown and tb[2].shown and not tb[3].shown)
+            T.check(p .. "Crafts and Shopping shown, Profit and History hidden", tb[1].shown and tb[2].shown
+                and not tb[3].shown and not tb[4].shown)
         end
         local a1 = tb[1].points
         T.check(p .. "Crafts anchored to the window as before", #a1 == 1 and a1[1][1] == "TOPLEFT"
             and a1[1][2] == window.frame and a1[1][3] == "BOTTOMLEFT" and a1[1][4] == 11 and a1[1][5] == 2)
         local a2 = tb[2].points
         if family == "forever" then
-            T.check(p .. "Shopping after Crafts, Profit after Shopping", #a2 == 1 and a2[1][2] == tb[1]
-                and tb[3].points[1][2] == tb[2])
+            T.check(p .. "Shopping after Crafts, Profit after Shopping, then History", #a2 == 1 and a2[1][2] == tb[1]
+                and tb[3].points[1][2] == tb[2] and tb[4].points[1][2] == tb[3])
         else
             T.check(p .. "Shopping after Crafts as before", #a2 == 1 and a2[1][1] == "LEFT" and a2[1][2] == tb[1]
                 and a2[1][3] == "RIGHT" and a2[1][4] == -16 and a2[1][5] == 0)
@@ -2717,7 +2719,7 @@ T.section("requirement: the live notice drops the merchant path", function()
 end)
 
 -- The Profit tab (WoW Forever only, always there): below the
--- cap Crafts, Shopping, Profit; at the cap Profit, Shopping. "At the cap" is
+-- cap Crafts, Shopping, Profit; at the cap Profit, Shopping; History last. "At the cap" is
 -- read from the character's skill, never from the path.
 -- The labels of the tab buttons shown, left to right: the one anchored to the
 -- window first, then each one anchored to the one before. (A button the
@@ -2754,8 +2756,8 @@ T.section("profit tab: on WoW Forever without any setting", function()
     local env = W.load("forever")
     local window = env.window
     window:Update(W.path())
-    T.eq("three tabs shown", tabStrip(window), "Crafts,Shopping,Profit")
-    T.eq("shown tabs", table.concat(window:ShownTabs(), ","), "path,shopping,profit")
+    T.eq("four tabs shown", tabStrip(window), "Crafts,Shopping,Profit,History")
+    T.eq("shown tabs", table.concat(window:ShownTabs(), ","), "path,shopping,profit,history")
     T.check("a profit profession", window:ProfitProfession() ~= nil)
     T.eq("no Profit view setting", env.addon.db.profile.profit and env.addon.db.profile.profit.view, nil)
     window:SelectTab("profit")
@@ -2775,8 +2777,8 @@ T.section("profit tab: below the cap", function()
     local env = profitEnv("forever", 282, 300)
     local window = env.window
     window:Update(W.path({ actualSkill = 282, currentSkill = 282 }))
-    T.eq("three tabs", tabStrip(window), "Crafts,Shopping,Profit")
-    T.eq("shown tabs", table.concat(window:ShownTabs(), ","), "path,shopping,profit")
+    T.eq("four tabs", tabStrip(window), "Crafts,Shopping,Profit,History")
+    T.eq("shown tabs", table.concat(window:ShownTabs(), ","), "path,shopping,profit,history")
     T.eq("the profit profession", window:ProfitProfession(), "tailoring")
     T.eq("not at the cap", window:AtCap("tailoring"), false)
     T.eq("opens on Crafts", window.tab, "path")
@@ -2800,15 +2802,15 @@ T.section("profit tab: below the cap", function()
     env.skill = 280
     window:Update(W.path({ steps = {}, gaps = {}, totalCost = 0, actualSkill = 280, currentSkill = 280, targetSkill = 280 }))
     T.eq("target reached at 280: Crafts kept", window.tab, "path")
-    T.eq("three tabs still", tabStrip(window), "Crafts,Shopping,Profit")
+    T.eq("four tabs still", tabStrip(window), "Crafts,Shopping,Profit,History")
 end)
 
 T.section("profit tab: at the cap", function()
     local env = profitEnv("forever", 300, 300)
     local window = env.window
     window:Update(W.path({ steps = {}, gaps = {}, totalCost = 0, nothingLeft = true, actualSkill = 300, currentSkill = 300 }))
-    T.eq("Profit, Shopping", tabStrip(window), "Profit,Shopping")
-    T.eq("shown tabs", table.concat(window:ShownTabs(), ","), "profit,shopping")
+    T.eq("Profit, Shopping, History", tabStrip(window), "Profit,Shopping,History")
+    T.eq("shown tabs", table.concat(window:ShownTabs(), ","), "profit,shopping,history")
     T.eq("at the cap", window:AtCap("tailoring"), true)
     T.eq("Profit selected", window.tab, "profit")
     T.eq("its button selected", window.tabs:GetSelected(), 3)
@@ -2835,7 +2837,7 @@ T.section("profit tab: at the cap with only a notice", function()
     local env = profitEnv("forever", 300, 300)
     local window = env.window
     window:ShowRequirementNotice("LazyProf needs Auctionator or TSM for prices.")
-    T.eq("no path, still Profit, Shopping", tabStrip(window), "Profit,Shopping")
+    T.eq("no path, still Profit, Shopping, History", tabStrip(window), "Profit,Shopping,History")
     T.eq("Profit selected", window.tab, "profit")
     env.ui.fire(window.tabs.buttons[2], "OnClick")
     T.eq("Shopping shows the notice", W.rowTexts(window)[1], "LazyProf needs Auctionator or TSM for prices.")
@@ -2846,7 +2848,7 @@ T.section("profit tab: the milestones decide the cap", function()
     local window = env.window
     window:Update(W.path({ actualSkill = 225, currentSkill = 225 }))
     T.eq("at 225 of a 225 cap the last milestone is 300: below the cap", window:AtCap("tailoring"), false)
-    T.eq("three tabs", tabStrip(window), "Crafts,Shopping,Profit")
+    T.eq("four tabs", tabStrip(window), "Crafts,Shopping,Profit,History")
 end)
 
 for _, saved in ipairs({ "path", "shopping", "profit" }) do
@@ -2877,7 +2879,7 @@ T.section("profit tab: a skill-up to the cap", function()
     T.eq("at 299: Crafts", window.tab, "path")
     env.skill = 300
     window:Update(W.path({ steps = {}, gaps = {}, totalCost = 0, nothingLeft = true, actualSkill = 300, currentSkill = 300 }))
-    T.eq("at 300: Profit, Shopping", tabStrip(window), "Profit,Shopping")
+    T.eq("at 300: Profit, Shopping, History", tabStrip(window), "Profit,Shopping,History")
     T.eq("Profit selected", window.tab, "profit")
     T.eq("not saved as the last tab", env.addon.CharStore:Get().lastTab, nil)
 end)
@@ -2916,7 +2918,7 @@ T.section("profit tab: a forced move is not the choice", function()
     T.eq("Tailoring at the cap shows Profit", window.tab, "profit")
     T.eq("the choice is still Crafts", window.chosenTab or "path", "path")
     openAlchemy(env, window)
-    T.eq("Alchemy below the cap: three tabs", tabStrip(window), "Crafts,Shopping,Profit")
+    T.eq("Alchemy below the cap: four tabs", tabStrip(window), "Crafts,Shopping,Profit,History")
     T.eq("Alchemy opens on Crafts", window.tab, "path")
     T.eq("nothing saved", env.addon.CharStore:Get().lastTab, nil)
 end)
@@ -2928,7 +2930,7 @@ T.section("profit tab: the first open in planning keeps a saved Profit", functio
     env.playerSkill, env.playerCap = 143, 300
     env.addon.CharStore:Get().lastTab = "profit"
     window:OpenPlanning("tailoring")
-    T.eq("three tabs", tabStrip(window), "Crafts,Shopping,Profit")
+    T.eq("four tabs", tabStrip(window), "Crafts,Shopping,Profit,History")
     T.eq("opens on Profit", window.tab, "profit")
     T.eq("saved value kept", env.addon.CharStore:Get().lastTab, "profit")
 end)
@@ -2975,10 +2977,10 @@ T.section("profit tab: the strip follows the path shown until the new one arrive
     env.playerSkill, env.playerCap = 300, 300
     env.addon.Client.GetLine = function() return "alchemy", 150, 225 end
     window:Render()
-    T.eq("still Tailoring's strip", tabStrip(window), "Profit,Shopping")
+    T.eq("still Tailoring's strip", tabStrip(window), "Profit,Shopping,History")
     T.eq("its profession", window:ProfitProfession(), "tailoring")
     openAlchemy(env, window)
-    T.eq("Alchemy's path: its strip", tabStrip(window), "Crafts,Shopping,Profit")
+    T.eq("Alchemy's path: its strip", tabStrip(window), "Crafts,Shopping,Profit,History")
 end)
 
 T.section("profit tab: no Plan from skill 1 in planning at the cap", function()
@@ -3007,16 +3009,16 @@ T.section("profit tab: planning", function()
     env.open = false
     env.playerSkill, env.playerCap = 0, nil
     window:OpenPlanning("alchemy")
-    T.eq("a profession the character does not have: no Profit tab", tabStrip(window), "Crafts,Shopping")
+    T.eq("a profession the character does not have: no Profit tab", tabStrip(window), "Crafts,Shopping,History")
     T.eq("no profit profession", window:ProfitProfession(), nil)
     env.playerSkill, env.playerCap = 143, 300
     window:OpenPlanning("tailoring")
-    T.eq("a profession the character has: three tabs", tabStrip(window), "Crafts,Shopping,Profit")
+    T.eq("a profession the character has: four tabs", tabStrip(window), "Crafts,Shopping,Profit,History")
     T.eq("its profit profession", window:ProfitProfession(), "tailoring")
     env.playerSkill = 300
     env.planPath = function() return nil, "noAddon" end
     window:OpenPlanning("tailoring")
-    T.eq("at the cap in planning (rank 300): Profit, Shopping", tabStrip(window), "Profit,Shopping")
+    T.eq("at the cap in planning (rank 300): Profit, Shopping, History", tabStrip(window), "Profit,Shopping,History")
     T.check("the profession dropdown stays", window.planRow.shown)
 end)
 

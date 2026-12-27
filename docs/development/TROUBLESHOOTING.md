@@ -17,6 +17,7 @@ Run these in-game to check addon health:
 /lp diag forever       -- Dump WoW Forever client facts and adapter results (copyable window)
 /lp diag profit [auction] [x<N>] [<amount>] -- Your recipes of the open (or last read) profession judged for profit (copyable window; WoW Forever)
 /lp diag sales         -- What you crafted, listed and sold, as LazyProf recorded it (copyable window; WoW Forever)
+/lp history            -- What you crafted and put up for sale (WoW Forever)
 /lp diag prices        -- List every reagent price of the path, where it came from and which route was kept (copyable window)
 /lp diag merchant      -- At a merchant: what it sells as LazyProf reads it, and what would be bought (copyable window)
 /lp diag trainer       -- At a profession trainer: what it lists as LazyProf reads it, and what is remembered (copyable window)
@@ -364,10 +365,13 @@ item's tooltip looks wrong or a craft, purchase or sale is missing. WoW Forever 
 client the command prints one line and does nothing. It works anywhere, with every window closed.
 
 **What is recorded:** each craft when it is finished; a listing when the game says the auction was
-created; a purchase, a sale, and an expired or cancelled auction when you **take the money or the item
-out of the mail** (by hand, with "Open all" or with another addon). An auction that only stands in the
-mailbox is not recorded yet. In doubt nothing is recorded: a missed mail is better than one
-counted twice.
+created (every auction of a row of single items with its own number, and the price with what the item
+had cost you then); how an auction ended when the game says so (sold, expired or cancelled, with the
+cancel fee); the list of your own auctions when the game shows it; a purchase, a sale with the crafts its
+items came from, and an expired or cancelled auction when you **take the money or the item out of the
+mail** (by hand, with "Open all" or with another addon). An auction that only stands in the mailbox is
+not recorded yet. In doubt nothing is recorded: a missed mail is better than one counted twice. No name
+of another player is kept.
 
 | Line | Meaning |
 |------|---------|
@@ -383,8 +387,15 @@ counted twice.
 | `an unknown number` | The game did not say how many. |
 | `<name> (<auction house>): ..` | Records of a character at another auction house. |
 | `  not sold or used yet, as far as recorded: 5, crafted for ..` | The items whose cost the tooltip still tells, and that cost. |
+| `largest days left seen: sold 29.5, expired 29.9, cancelled not seen` | The most days a mail of each kind had left when you took it. It shows how long such a mail lives. |
+| `listing not recorded (..)` | Something was put up, or an auction created, that no listing record tells of: `no sure answer came`, `the post could not be read`, `no post is known for it`, `more than one post waited`, `its post could not be read`. |
+| `cancelled: auction 123, fee ..`, `expired: auction 123` | The game said that this auction of yours ended. `cancelled or run out: auction 123`: the game said "cancelled" and LazyProf did not see you cancel it; the game says that of an auction that ran out, too. `notice of a sale`, `of an expiry`, `of a removal`: the game's own message. |
+| `own auctions seen: 3 up, 1 sold, 0 not recorded` | The list of your auctions as the game showed it. `not recorded`: auctions in it that no listing record names (also any with another status). `not read`: rows that could not be read. `not known when asked for`: the list came without the question for it being seen, so its moment is not known. |
 | `== The last 40 records (oldest first) ==` | Each with its time. A craft tells what each material cost, and after `at that time:` what one craft was expected to cost (only in the order), what a vendor pays and the auction price of one item then. A run of crafts of one recipe is one record. |
-| `== What the game said this session ... ==` | The last 40 casts, results, mails, posts and purchases with their values, and for each whether it was recorded or why not. Not saved: gone after a `/reload`. |
+| `mailbox this session: asked for N things, ...` | Stands first under the next heading when something was taken from mail of the auction house. A thing counts as taken only when the inbox shows it gone ("shown as taken"). "still waiting" after the mailbox was closed: those were taken or refused without the game showing it, and are not in the history. |
+| `== What the game said this session ... ==` | The last 80 casts, results, mails, posts, purchases, cancels, expiries and notices with their values, and for each whether it was recorded or why not. Not saved: gone after a `/reload`. |
+| `cancelled, not asked for: 477 auctions that no record names, not recorded: ..` | Among those lines. The game also says "cancelled" of auctions that are not yours. One you did not cancel yourself is recorded only when a record names it, or as soon as one does; the others are counted in this one line, with the first and the last of them. |
+| `removed from the history: 1301 cancelled auctions that no other record names` | Among those lines, once: such cancels were recorded before, and were taken out of the saved history at this login. |
 | `SECTION ERROR: sales: ..` | The report could not be made; the line says where it failed. Paste it. |
 
 **The tooltip of an item you crafted**
@@ -405,6 +416,7 @@ counted twice.
   tooltip keeps its lines.
 - When several items at different costs are left, the oldest are taken to be sold or used first.
 - As with every addon, a crash of the game loses what was recorded since the last `/reload` or logout.
+- Going back to an older version of LazyProf after this one is not supported for the history.
 - The history is in `LazyProf.lua` in SavedVariables, beside the settings. `/lp reset` leaves it
   alone; deleting that file deletes it too.
 
@@ -667,6 +679,126 @@ only the units the crafts use.
 - LazyProf was just updated and the tab is still missing: quit and start the game again. `/reload`
   does not load files added by an update.
 - Still nothing: the tab is only for a profession your character has.
+
+### The History tab
+
+**When to use:** a figure on the History tab looks wrong, reads "not known", or an item you sold is
+missing. WoW Forever only. It shows what was recorded and nothing else; `/lp diag sales` prints the
+records behind it.
+
+**What it shows:** the items you crafted and put up for sale at this character's auction house, of all
+your characters. An item that was only crafted, or only sold to a vendor, has no line. **Sales to a
+vendor are not recorded.** Everything recorded counts: there is no period to choose. The account keeps at
+most 10,000 records; the oldest are dropped first, and the line at the bottom says how many there are
+and since when. Records that cannot be placed (no auction house, no item, no date, a listing that is not
+known, or that does not say how many auctions it was) are counted there.
+
+**The boxes:** "Sold for" is what the sales brought after the 5% cut. "Spent" is what the sold items had
+cost you ("crafting") and the deposits of auctions that came back, with cancel fees ("deposits lost").
+"Earned" is the first less the second. They cover only the sales whose cost is known; a line under them
+says how many sales have no known cost. A deposit of a sold auction is no cost: it comes back with the
+money.
+
+**The list:** Item, Sold, Usual price (the middle of your sale prices of one item, before the cut), Came
+back (expired or cancelled), Earned. Click a title to sort, again to turn the order. Only a loss is red.
+
+**The layout:** three blocks: all sales (the boxes), the list of items, and the chosen item with a gold
+edge. A chosen item shows, from the top: its name, its counts side by side, the marks, its figures and,
+under them, the table chosen by the tabs on its edge.
+
+**The counts:** "Crafted", "Listed", "Listed now", "Sold", "Came back" and "Have now", in this order.
+"Listed now" is there only while something is listed. The small line under "Sold" says since when and
+about how many a week. "Listed now" and "as far as recorded" mean what the record holds, not a fresh look
+at the auction house; "Listed" with `-` and "not recorded" means no listing of the item is known. "Have
+now" is your bags, bank, mail and alts without what is at auction, with Syndicator; else "(bags only)".
+
+**The figures:** "Earned", "Sold for", "Crafted for", "Came back" and "A sale took", in this order.
+"Earned" is larger unless it reads "not known", and is there once something has sold or come back. "Sold
+for" and "A sale took" need a sale, "Came back" a return; "Crafted for" is always there.
+
+**The tables:** "Listings" (one row an auction), "Crafts" (one row for each time you crafted), "Materials
+for one" (what one item took on average).
+
+**Colours:** in "What came of it" green is sold, also a stack sold in parts and one with a part sold and
+the rest come back. Blue is still listed, also with a part sold ("1 sold, listed until .."). Tan is came
+back (expired or cancelled), and an orange "under cost" behind a result is the mark below. Grey is only
+for what is not known: "not known", "?", and a result (or the rest of a stack) not read yet. "Earned" in
+the chosen item and in the boxes is green above zero and red for a loss. What is said beside a figure (notes, lines under a row) is in a
+sand colour.
+
+**Exact, "about", "not known":** a figure is exact, says "about", or says "not known". "about" means the
+figure can be off: an estimate is in it, something is left out of it, or the record allows more than
+one reading. "not known" means the record cannot settle it. In a chosen item, most reasons are on the
+hover of the figure or the count, in the small line under it, or on a line under a row; the list and the
+boxes have no hover for them.
+
+`about` on **Earned** (box, list and item) has any of these causes, not only an estimated material:
+
+| What the tab says | Why Earned reads "about" |
+|---|---|
+| "An estimate is in the cost: a material had no recorded purchase and counts at that day's auction price." | Gathered, or bought before LazyProf recorded. |
+| "A sale's mail had no invoice: its deposit can be in what it brought." | The money is known, the split is not. |
+| "The deposits lost can be some coppers off." | Only shares of a row's deposit are known; or a stack sold in parts, a row was not created whole, or the money of a sale can be of an auction that was not recorded. |
+| "without 1 lost deposit that is not known" (or "... lost deposits that are not known") | It is left out of the figure. |
+| "without 1 cancel fee that is not known" (or "... cancel fees that are not known") | It is left out of the figure. |
+| "without 2 sales for .. whose cost is not known"; on the hover "A sale counts only when it is known what all its units had cost." | Those sales are left out. In the boxes: "and 2 sales for .. whose cost is not known". |
+| "Returned mails can be one auction or several." | How many came back is not certain. |
+| "A returned mail can be of an auction that is not counted here." | The game said that one auction ended, and a returned mail fits that one and another auction, without a result or not recorded: one or two came back. |
+
+Under the boxes, "without 2 lost deposits not known" and "without 1 cancel fee not known" name what is
+left out.
+
+| What else you see | Why |
+|---|---|
+| `about` on Sold for (item), Usual price, or the Sold for box | A sale's mail had no invoice. The hover of Sold for says "2 sales had no invoice that says the price and how many." |
+| `about` on Came back | Returned mails can be one auction or several, or one can be of an auction that is not counted. |
+| `about` on the Spent box or deposits lost | An estimate is in the crafting cost, or the deposits lost can be some coppers off or miss an auction that is not counted. |
+| `about` on Crafted for | An estimate is in the cost, or some crafts have no known cost and are left out ("without 2 crafts whose cost is not known"). |
+| `about` in Crafts, Materials for one or "What you had then cost about up to .." | An estimate is in that cost, or in the craft it comes from: the record does not say in which material. In Crafts the line under the row says so; with no cost for the craft, the largest material reads "about" too. |
+| `about` before a time, or "about 3 a week" | A rounded time or rate, not an estimate of money. |
+| `not known` for Usual price | "The mails of these sales had no invoice that says the price and how many." |
+| `not known` for A sale took | "The game did not say when it sold, or it is not known which listing it was." With "known for 2 of 5" under a time, the other three are like that. |
+| `not known` for Crafted for or a cost; "no price for .." | A material had no recorded purchase and no price. "no price for a reagent": the record does not say which. |
+| `not known` in Paid each or Cost (Materials for one) | A craft that took this material has no recorded cost for it. The hover of its "Crafted for" row names the missing price. |
+| `not known` for Earned | There are sales and none has a known cost, or all there is to count are lost deposits that are not known. |
+| "and an unknown number" under "Sold", `3+` in the list | A mail did not say how many were sold. |
+| "deposits lost not known", "1 not known", "1 cancel fee not known" under Came back | See the next three rows; a cancel fee is not known when the game did not say it. |
+| "Which listing came back is not known, so neither is its deposit." | More than one listing fits an expired or returned item, or none that was recorded. |
+| "The deposit of a listing that came back was not recorded." | The game gave no deposit when it was posted, or it was put up before LazyProf recorded your auctions. |
+| "How much of its deposit a stack that came back had left is not known." | Part of a stack had sold, or can have, and it is not known what of the deposit went with it. |
+| `listed at: not known` | Not every returned auction's price is known. |
+| "The price of a listing that came back is not known: it was not recorded, or more than one fits." | The hover of Came back, beside the reasons above for a deposit. |
+| On a listing's hover, "No mail with its money is recorded: it was not taken yet, or LazyProf did not see it." | Take the money from the mail of the character that listed it. When it was taken already, the game did not show LazyProf that the mail was emptied: see the line `mailbox this session` of `/lp diag sales`. |
+| "Which mail was its money is not known." | The money is not taken yet for one of several like auctions. |
+| "What it earned is not known: its mail can be that of another auction." | Mails of like auctions can have changed places, or the mail fits an auction without a result or one that was not recorded. |
+| "What it earned is not known: its cost is not known." | The crafts it came from have no full cost, or what it brought was not read. |
+| "Deposit not known", `not known` in Price each or When, `?` in Units | It was not recorded or the game did not say it; `?` also when mails of like auctions can have changed places. |
+| Result `ended .., result not read yet` | The auction is over and nothing was read of it: open the mailbox on the character that listed it. |
+| Result `ended .., result not known` | It may be one of the auctions of this item whose listing is not known, or a mail that stands with another auction can be its own. |
+| Result `sold, all or a part` | A stack sold, and which of several mails with different numbers is its own is not known. |
+| "Which listing it was is not known" on a row | It was not recorded, or more than one fits. |
+| `What these took is not recorded.` | The crafts counted here do not record their materials. |
+
+The totals of an item and of the boxes can be exact while one row is not: a sale that is counted can
+still say on its row that its own mail, or what it earned, is not known.
+
+**Why a failed auction's price can read "not known":** a mail carries no auction number. An expired or
+returned item is tied to its listing only when the records allow one answer: the game gave the auction's
+number (it does when you cancel, and when an auction runs out while you are online), or only one
+listing can fit.
+The days a mail has left tell when the auction ended (such a mail lives 30 days), but not for goods that
+stack: a mail of their sale always comes with all its days left. Records made before this version
+hold one auction number for a whole row and nothing of how auctions ended: what sold, for how much and what it
+cost is shown, while which listing came back, and so its price and deposit, can be "not known".
+
+**The two marks** are the only judgement the tab makes:
+- "under cost" on a listing: its price for one item was under what gives back the cost of the dearest
+  crafted item you had then, after the 5% cut (the figure of the tooltip's "List for at least").
+- "over max" on a purchase, under the material in "Materials for one": you paid more for one than the
+  max price of your shopping order at that moment. No order, no max, no mark.
+
+Both are also counted on a line of their own under the item's counts, in orange ("N listed under cost",
+"N purchases over max").
 
 ### Adding a new diagnostic
 

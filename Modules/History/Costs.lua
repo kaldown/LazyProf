@@ -7,9 +7,11 @@
 --   state = { [itemId] = { bought = { n = units, copper = paid for all of them },
 --                          lots = { { n = units, each = copper for one | nil,
 --                                     about = bool, lacks = itemId | true | nil,
---                                     at = time of its last craft | nil }, ... } } }
---     lots: the crafted units, the oldest first. Neighbours with equal each, about
---     and lacks are one lot. At most 200 an item: the oldest goes first.
+--                                     at = time of its last craft | nil,
+--                                     craft = id of the craft record they are of | nil }, ... } } }
+--     lots: the crafted units, the oldest first. Neighbours with equal each, about,
+--     lacks and craft are one lot. At most 200 an item: the oldest goes first. Lots
+--     saved before crafts had ids have no craft.
 --     about: an estimate is in the cost (a reagent counted at the price of that
 --     moment, not at one paid). lacks: why the cost is not known: the item id of a
 --     reagent nobody had a price for, or true when it is not known which. Here and in
@@ -21,18 +23,21 @@
 --
 --   C.Buy(state, itemId, n, copper)   n units bought for copper together
 --   C.Use(state, itemId, n, now)      n units go into a craft
---       -> { copper = for all n | nil, about = bool, lacks = itemId | true | nil }
+--       -> { copper = for all n | nil, about = bool, lacks = itemId | true | nil, from }
+--       from = { { craft = id, n = units }, ... }: the crafts the units came from, one entry
+--       a craft, the oldest first. Units bought, of an old lot or not recorded are in none;
+--       absent when that is all of them.
 --       now = { price = copper for one | nil, paid = bool } | nil: what the units
 --       nothing is known of count at; paid: that is what he pays (a vendor's price),
 --       else it is an estimate. Without a price the cost is not known.
---   C.Craft(state, itemId, n, uses, at)   n units crafted at that time, all crafts together;
---       adds the lot
+--   C.Craft(state, itemId, n, uses, at, craftId)   n units crafted at that time, all crafts
+--       together; adds the lot. craftId: the id of their craft record, nil without one
 --       uses = what C.Use gave for each reagent -> { copper, about, lacks } of them all.
 --       A use with neither copper nor lacks, or no use at all: not known, lacks = true.
 --       n nil: the cost alone, no lot.
 --   C.Leave(state, itemId, n)         n units sold; takes only what is there
---       -> { copper, about, lacks, n }: the cost of the n units covered, which may be
---       fewer than asked for. n = 0: no copper (not known is not free).
+--       -> { copper, about, lacks, n, from }: the cost of the n units covered, which may be
+--       fewer than asked for; from as for Use. n = 0: no copper (not known is not free).
 --   C.Of(state, itemId)               the crafted lots left -> nil without one, else
 --       { n = units, low, high = copper for one, about, lacks, last }. last: when the newest
 --       of them was crafted, nil when that is not known. low and high are
@@ -71,6 +76,7 @@ local function Mend(lot)
     if not lot.each then lot.lacks = lot.lacks or true end
     lot.about = lot.each ~= nil and lot.about == true
     if not Sound(lot.at) then lot.at = nil end
+    if not Sound(lot.craft) then lot.craft = nil end
     return true
 end
 
@@ -105,6 +111,19 @@ local function Add(total, copper, about, lacks)
     end
 end
 
+-- Notes in `total` that n of its units came from this craft.
+local function Came(total, craft, n)
+    if not craft then return end
+    total.from = total.from or {}
+    for _, part in ipairs(total.from) do
+        if part.craft == craft then
+            part.n = part.n + n
+            return
+        end
+    end
+    total.from[#total.from + 1] = { craft = craft, n = n }
+end
+
 -- Takes up to n units out of the state into `total`; returns how many it did not find.
 local function Take(state, itemId, n, total)
     local entry = Entry(state, itemId)
@@ -114,6 +133,7 @@ local function Take(state, itemId, n, total)
         local lot = lots[1]
         local units = math.min(n, lot.n)
         Add(total, lot.each and lot.each * units, lot.about, lot.lacks)
+        Came(total, lot.craft, units)
         lot.n = lot.n - units
         n = n - units
         if lot.n <= 0 then table.remove(lots, 1) end
@@ -150,7 +170,7 @@ function C.Use(state, itemId, n, now)
     return total
 end
 
-function C.Craft(state, itemId, n, uses, at)
+function C.Craft(state, itemId, n, uses, at, craftId)
     local total = Total()
     if not uses[1] then Add(total, nil) end
     for _, use in ipairs(uses) do Add(total, use.copper, use.about, use.lacks) end
@@ -159,10 +179,11 @@ function C.Craft(state, itemId, n, uses, at)
     local each = total.copper and total.copper / n
     local lots = Entry(state, itemId, true).lots
     local last = lots[#lots]
-    if last and last.each == each and last.about == total.about and last.lacks == total.lacks then
+    if last and last.each == each and last.about == total.about and last.lacks == total.lacks
+            and last.craft == craftId then
         last.n, last.at = last.n + n, at
     else
-        lots[#lots + 1] = { n = n, each = each, about = total.about, lacks = total.lacks, at = at }
+        lots[#lots + 1] = { n = n, each = each, about = total.about, lacks = total.lacks, at = at, craft = craftId }
         while #lots > MAX_LOTS do table.remove(lots, 1) end
     end
     return total

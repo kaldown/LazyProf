@@ -4,7 +4,8 @@
 -- report.txt (what every view showed) and shots.tsv (one line per
 -- screenshot: index, scene, result, clock, crop x y w h, screen w h), and into
 -- sales.txt the sales reports kept when a character logged out, the newest
--- first. A file with these and no walk gives sales.txt alone.
+-- first. A file with these and no walk gives sales.txt alone. The report's
+-- "== checks ==" part is printed as well: what is wrong is read there first.
 --
 --   lua5.1 scripts/shots/report.lua <folder with LPShots.lua>
 
@@ -83,3 +84,9 @@ end
 write(dir .. "/shots.tsv", table.concat(rows, "\n") .. "\n")
 
 print(string.format("report: %d lines, %d screenshots listed", #lines, #(run.shots or {})))
+
+local inside = false
+for _, line in ipairs(lines) do
+    if line == "== checks ==" then inside = true elseif inside and line == "" then break end
+    if inside then print(line) end
+end

@@ -11,6 +11,7 @@
 --
 --   Client:StartMail({ onTake = function(take) end, onUpdate = function(inbox) end,
 --                      onFailed = function() end, onClosed = function() end,
+--                      onSucceeded = function() end | nil,
 --                      onSkip = function(why) end | nil })
 --                                  what is taken out of mail of the auction house
 --   Client:StartAuctions({ onPost = function(post, why) end, onCreated = function(auctionId) end,
@@ -18,6 +19,11 @@
 --                          onRow = function(count, total) end, onRowStopped = function() end,
 --                          onPaid = function(paid) end })
 --                                  what is put up at the auction house and what a purchase cost
+--   Client:StartAuctionEnds({ onCancelAsked = function(auctionId, fee, itemId) end,
+--                             onCancelled = function(auctionId) end, onExpired = function(auctionId) end,
+--                             onNotice = function(kind, text, auctionId) end,
+--                             onOwnedAsked = function() end, onOwned = function(rows, unread) end })
+--                                  how an auction of his ends, and the list of them
 --   Client:StartItemTooltip(function(itemId) return { { title, color },
 --                           { left, right, color }, ... } | nil end)
 --                                  a block of our own at the end of an item's tooltip, asked for
@@ -140,6 +146,9 @@ end
 --           name = the item's, units | nil = of the whole mail as the invoice or the
 --                 subject says it, bid | nil = the price of all units together,
 --           cut | nil, deposit | nil (of an invoice), money = in the mail now,
+--           buyout | nil, delay | nil = the invoice's buyout and moneyDelay as they come,
+--           buyers = false | nil: the invoice names no other player, so there were several
+--                 (MailFrame.lua:792-794); a name itself is never handed over,
 --           invoice = true | nil: it has one that can be read; count | nil = the number of
 --                 units as that invoice gives it, for a note,
 --           daysLeft | nil, items = { [slot] = { item = id, n = units } } = in it now }
@@ -217,17 +226,21 @@ local SLOTS = 16   -- ATTACHMENTS_MAX_RECEIVE (Blizzard_MailFrame/MailFrame.lua:
 --   GetInboxInvoiceInfo: invoiceType, itemName, playerName, bid, buyout, deposit,
 --     consignment, moneyDelay, etaHour, etaMin, count, commerceAuction (MailFrame.lua:790;
 --     nothing for mail without an invoice). bid is the price of all units together, and a
---     sale brings bid + deposit - consignment (:832-836). The player's name is not read.
+--     sale brings bid + deposit - consignment (:832-836). Of the player's name only
+--     whether there is one is looked at. No code of Blizzard's uses buyout and moneyDelay:
+--     one that cannot be read is left out, the mail counts all the same.
 -- GetInboxText is never asked: it may mark the mail as read.
 local function ReadHead(index)
     local _, _, sender, subject, money, cod, daysLeft, itemCount = GetInboxHeaderInfo(index)
     if not Want(subject, "string") then return nil end
-    local kind, name, _, bid, _, deposit, cut, _, _, _, count = GetInboxInvoiceInfo(index)
+    local kind, name, player, bid, buyout, deposit, cut, delay, _, _, count = GetInboxInvoiceInfo(index)
+    local named = (issecretvalue and issecretvalue(player)) or player ~= nil
     local head = {
         subject = subject, money = Want(money, "number") or 0, cod = Want(cod, "number") or 0,
         daysLeft = Want(daysLeft, "number"), hasItems = (Want(itemCount, "number") or 0) > 0,
         invoice = Want(kind, "string"), name = Want(name, "string"), bid = Want(bid, "number"),
         deposit = Want(deposit, "number"), cut = Want(cut, "number"), count = Want(count, "number"),
+        buyout = Number(buyout), delay = Number(delay), named = named,
     }
     head.key = table.concat({ subject, Want(sender, "string") or "", head.invoice or "", head.bid or "",
         head.count or "" }, "\n")
@@ -258,6 +271,8 @@ local function ReadMail(index)
     if head.invoice then
         mail.bid, mail.cut, mail.deposit = head.bid, head.cut, head.deposit
         mail.invoice, mail.count = true, head.count
+        mail.buyout, mail.delay = head.buyout, head.delay
+        if not head.named then mail.buyers = false end
         if head.count then mail.units = Units(head.count) else mail.units = not units and 1 or nil end
     end
     for slot = 1, SLOTS do
@@ -304,7 +319,10 @@ end
 -- the mail still holds everything. Were it gone already there would be no take.
 --   MAIL_INBOX_UPDATE: the inbox changed. MAIL_FAILED (itemID | nil): a take was refused,
 --   as with full bags (:1668), but a letter that could not be sent has it too (:151).
---   MAIL_CLOSED. (MailInfoDocumentation.lua:94-118)
+--   MAIL_CLOSED. (MailInfoDocumentation.lua:94-118) MAIL_SUCCESS (itemID | nil, :147-155): a
+--   request was done; it does not say which, a letter sent has it too (MailFrame.lua:153).
+--   Not settled in game: whether MAIL_CLOSED comes at all (Blizzard's own window does not
+--   listen to it any more), and whether each thing taken brings an update.
 function Client:StartMail(callbacks)
     local function Skip(why)
         if callbacks.onSkip then callbacks.onSkip(why) end
@@ -326,9 +344,10 @@ function Client:StartMail(callbacks)
         end
     end
 
-    local missing = Listen({ { "MAIL_INBOX_UPDATE" }, { "MAIL_FAILED" }, { "MAIL_CLOSED" } }, function(_, event)
+    local missing = Listen({ { "MAIL_INBOX_UPDATE" }, { "MAIL_FAILED" }, { "MAIL_CLOSED" }, { "MAIL_SUCCESS" } }, function(_, event)
         if event == "MAIL_FAILED" then return callbacks.onFailed() end
         if event == "MAIL_CLOSED" then return callbacks.onClosed() end
+        if event == "MAIL_SUCCESS" then return callbacks.onSucceeded and callbacks.onSucceeded() end
         local inbox = Inbox()
         if inbox then callbacks.onUpdate(inbox) end
     end)
@@ -507,6 +526,105 @@ function Client:StartAuctions(callbacks)
             buyouts[id] = ok and item and buyout and buyout == total and { item = item, units = 1, total = total } or nil
         end,
     }, missing, "C_AuctionHouse")
+    return missing
+end
+
+-- How an auction ends -----------------------------------------------------------
+
+-- onCancelAsked(auctionId, fee | nil, itemId | nil): he asked to cancel this one. fee = copper
+--          on top of the deposit, which is lost as well. It can still be refused.
+-- onCancelled(auctionId), onExpired(auctionId): it was cancelled, it ran out.
+-- onNotice(kind, text | nil, auctionId | nil): the game's own message about an auction, of every
+--          kind (Enum.AuctionHouseNotification: 0 bid placed, 1 removed, 2 won, 3 outbid, 4 sold,
+--          5 expired). text = as it came: taken for the name of the item, not seen in game yet.
+-- onOwnedAsked(): the list of his own auctions was asked for, by the game's window or another
+--          addon; never by LazyProf.
+-- onOwned(rows, unread): that list, when all of it is there. rows[i] = { auction = id, item | nil,
+--          status = "active" | "sold" | what else came | nil, units | nil, left | nil = seconds,
+--          bid | nil, buyout | nil = copper as the list has them }. A row without a readable id
+--          is left out; unread = how many those were: with any, an auction that is not in rows
+--          can be there all the same. The bidder is not read.
+-- A value of an event that cannot be read is nil, the auction's id too: that something ended is
+-- told all the same.
+--
+-- AHD as above:
+--   CancelAuction(ownedAuctionID), GetCancelCost(ownedAuctionID) (AHD:60, :225; asked by
+--   Blizzard's dialog just before, Blizzard_AuctionHouseFrame.lua:77-98).
+--   AUCTION_CANCELED, AUCTION_HOUSE_AUCTIONS_EXPIRED (auctionID; AHD:1104, :1125),
+--   AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION (notification, text, auctionID | nil; AHD:1262),
+--   which comes with the auction house closed too (Blizzard_ChatFrameUtil.lua:3-20).
+--   QueryOwnedAuctions(sorts) asks the server (AHD:914), OWNED_AUCTIONS_UPDATED (no values;
+--   AHD:1485) answers, HasFullOwnedAuctionResults() says whether that is all (AHD:761),
+--   GetOwnedAuctions() gives the rows (OwnedAuctionInfo; AHD:591, :1687-1701).
+-- Verify in game: that the fee is still told right after the cancel was sent, whether a notice
+-- of a sale or an expiry has its id, and whether buyoutAmount is for one unit or for all.
+
+-- The item of an auction, or nil. Raises when it cannot be read.
+local function ReadAuctionItem(auctionId)
+    local info = Want(C_AuctionHouse.GetAuctionInfoByID(auctionId), "table")
+    return info and Units(Want(info.itemKey, "table").itemID)
+end
+
+local function ReadStatus(status)
+    if (issecretvalue and issecretvalue(status)) or status == nil then return nil end
+    if status == Enum.AuctionStatus.Sold then return "sold" end
+    if status == Enum.AuctionStatus.Active then return "active" end
+    return status
+end
+
+-- One row as described above; nil without a readable id. Raises when it is no row.
+local function ReadOwnedRow(info)
+    local auction = Number(Want(info, "table").auctionID)
+    if not auction then return nil end
+    local ok, item = pcall(function() return Number(Want(info.itemKey, "table").itemID) end)
+    return { auction = auction, item = ok and item or nil, status = ReadStatus(info.status),
+             units = Number(info.quantity), left = Number(info.timeLeftSeconds),
+             bid = Number(info.bidAmount), buyout = Number(info.buyoutAmount) }
+end
+
+-- All rows and how many were left out, or nil while the list is not complete. Raises when it
+-- cannot be read.
+local function ReadOwned()
+    if not Want(C_AuctionHouse.HasFullOwnedAuctionResults(), "boolean") then return nil end
+    local rows, unread = {}, 0
+    for _, info in ipairs(Want(C_AuctionHouse.GetOwnedAuctions(), "table")) do
+        local ok, row = pcall(ReadOwnedRow, info)
+        if ok and row then rows[#rows + 1] = row else unread = unread + 1 end
+    end
+    return rows, unread
+end
+
+function Client:StartAuctionEnds(callbacks)
+    local missing = Listen({ { "AUCTION_CANCELED" }, { "AUCTION_HOUSE_AUCTIONS_EXPIRED" },
+        { "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION" }, { "OWNED_AUCTIONS_UPDATED" } },
+    function(_, event, ...)
+        local first, second, third = ...
+        if event == "AUCTION_CANCELED" then
+            callbacks.onCancelled(Number(first))
+        elseif event == "AUCTION_HOUSE_AUCTIONS_EXPIRED" then
+            callbacks.onExpired(Number(first))
+        elseif event == "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION" then
+            local ok, text = pcall(Want, second, "string")
+            callbacks.onNotice(Number(first), ok and text or nil, Number(third))
+        elseif event == "OWNED_AUCTIONS_UPDATED" then
+            local ok, rows, unread = pcall(ReadOwned)
+            if ok and rows then callbacks.onOwned(rows, unread) end
+        end
+    end)
+    Hook({
+        CancelAuction = function(auctionId)
+            local id = Number(auctionId)
+            if not id then return end
+            local ok, fee = pcall(function() return C_AuctionHouse.GetCancelCost(id) end)
+            local read, item = pcall(ReadAuctionItem, id)
+            callbacks.onCancelAsked(id, ok and Number(fee) or nil, read and item or nil)
+        end,
+        QueryOwnedAuctions = function() callbacks.onOwnedAsked() end,
+    }, missing, "C_AuctionHouse")
+    for _, name in ipairs({ "GetCancelCost", "GetAuctionInfoByID", "HasFullOwnedAuctionResults", "GetOwnedAuctions" }) do
+        local ok, fn = pcall(function() return C_AuctionHouse[name] end)
+        if not (ok and fn) then missing[#missing + 1] = "C_AuctionHouse." .. name end
+    end
     return missing
 end
 

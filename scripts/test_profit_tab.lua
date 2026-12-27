@@ -1282,6 +1282,22 @@ end)
 
 local function Whole(fs) return fs.width == nil or fs.width >= fs:GetUnboundedStringWidth() end
 
+-- Is a word of a name cut in the room it was given? (What stands on one line has to fit whole.)
+local function NameCut(row, frame)
+    local name, text = row.text, row.text.text
+    local left, _, right = Rect(name, frame)
+    local longest = name:GetUnboundedStringWidth()
+    if name.wordWrap then
+        longest = 0
+        for word in text:gmatch("%S+") do
+            name:SetText(word)
+            longest = math.max(longest, name:GetUnboundedStringWidth())
+        end
+        name:SetText(text)
+    end
+    return longest > right - left
+end
+
 local function CheckLayout(name, window)
     local frame, head, panel = window.frame, window.profitHead, window.profitPanel
     local bad = {}
@@ -1319,6 +1335,17 @@ local function CheckLayout(name, window)
     if right > frame.width - 20 and bottom > frame.height - 20 then bad[#bad + 1] = "panel over the grip" end
     local _, top, _, low = Rect(window.list.frame, frame)
     if low - top < math.min(110, window.list.content.height) then bad[#bad + 1] = "only " .. (low - top) .. " of list" end
+    for _, list in ipairs({ window.list, panel.list }) do
+        for _, row in ipairs(list.rows) do
+            if (row.desc.kind == "entry" or row.desc.kind == "cols") and NameCut(row, frame) then
+                bad[#bad + 1] = "name cut: " .. row.text.text
+            end
+        end
+    end
+    -- the first column's line keeps off the search box
+    local _, _, findEnd = Rect(head.find.frame, frame)
+    local line = head.titles.columnLines[2]
+    if line.shown and Rect(line, frame) < findEnd then bad[#bad + 1] = "a line through the search box" end
     -- no figure cut
     local function Figures(texts, what)
         for i, fs in ipairs(texts) do
@@ -1651,7 +1678,7 @@ T.section("what does not move the panel", function()
     T.eq("a note that goes", panelTop(window) .. " " .. hideTop(), top .. " " .. row)
 end)
 
-T.section("the switch stays under the mouse where a name is cut", function()
+T.section("the switch stays under the mouse where a name has no room beside its figures", function()
     local LONG = 9460
     local env, window = small({ LEGGINGS, VEST }, 0)
     local panel, Tab, ui = window.profitPanel, env.addon.ProfitTab, env.ui
@@ -1668,7 +1695,7 @@ T.section("the switch stays under the mouse where a name is cut", function()
     local function click(part) ui.fire(row().switch[part], "OnClick", "LeftButton") end
     if row().desc.switch.way == "buy" then click("make") end
     T.eq("fixture: made, with a material", #panel.list.rows, 2)
-    T.check("fixture: the name is cut", not Whole(row().text), row().text.text)
+    T.check("fixture: the name stands above them, whole", row().nameAbove and Whole(row().text), row().text.text)
     local at, wide = left(), widths()
     click("buy")
     T.eq("fixture: bought", #panel.list.rows, 1)
@@ -2667,6 +2694,38 @@ T.section("the room for Show hidden", function()
     choose(env, "Wild Leather Leggings")
     pressHide(env)
     T.eq("none hidden: the words as before", At(500) .. " " .. tostring(head.hidden.shown), "Sell to, Min profit, -, Show hidden false")
+end)
+
+T.section("a visit to the History tab leaves the list and the panel where they were", function()
+    local env = load()
+    local addon, window = env.addon, env.window
+    local house, char, day = "eu-pvp Horde", addon.CharStore:Guid(), NOW - 86400
+    addon.Client.AuctionHouseKey = function() return house end
+    _G.LazyProfHistory = { version = 1, costs = {}, paid = {}, records = {
+        { kind = "craft", item = 8212, time = day, house = house, char = char, id = 1, units = 1, crafts = 1,
+            name = "Wild Leather Leggings",
+            spent = { copper = 5000, about = false, parts = { { item = 4304, n = 16, copper = 5000 } } } },
+        { kind = "list", item = 8212, time = day + 60, house = house, char = char, units = 1, price = 20000, duration = 3,
+            deposit = 720, auction = 11, auctions = { 11 }, several = false, posted = 1 },
+    } }
+    addon.History:Open()
+    choose(env, "Wild Leather Vest")
+    local function look()
+        local list, panel = window.list, window.profitPanel
+        local place, under = list.frame.points[1], panel.points[1]
+        return string.format("box %s, content %s, room %s, list at %s high %s, panel %s at %s %s high %s, %s",
+            tostring(window.listBox.shown), list.content:GetHeight(), tostring(list.bottomRoom), tostring(place[5]),
+            list.frame:GetHeight(), tostring(panel.shown), tostring(under[4]), tostring(under[5]), panel:GetHeight(), selected(window))
+    end
+    T.check("a list of recipes, one chosen, its panel", #window.list.rows > 1 and window.profitPanel and window.profitPanel.shown
+        and window.listBox.shown and selected(window) == "Wild Leather Vest", selected(window))
+    local before = look()
+    window:SelectTab("history")
+    T.check("on History: an item with its block, no dark box", window.historyPanel and window.historyPanel.shown
+        and window.historyPanel.data ~= nil and not window.listBox.shown and not window.profitPanel.shown)
+    window:SelectTab("profit")
+    T.eq("back on Profit", look(), before)
+    T.check("nothing of History", not window.historyHead.shown and not window.historyPanel.shown)
 end)
 
 T.finish()

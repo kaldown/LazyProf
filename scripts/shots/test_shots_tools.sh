@@ -32,7 +32,8 @@ cat > "$TMP/run.lua" <<'LUA'
 LPShotsDB = {
     ["schema"] = 1,
     ["run"] = {
-        ["lines"] = { "LPShots walk", "== 01 crafts ==", "  [1] cols h=18 | 1 | 7x Vest" },
+        ["lines"] = { "LPShots walk", "== 01 crafts ==", "  [1] cols h=18 | 1 | 7x Vest", "", "== checks ==",
+            "Crafts: 1 OK, 1 WRONG, 0 NOT SEEN", "  WRONG | crafts | seven vests | 6", "", "done: 2 screenshots" },
         ["shots"] = {
             { ["index"] = 1, ["name"] = "crafts", ["result"] = "ok", ["clock"] = "113026_181500",
               ["crop"] = "100 50 200 100", ["screen"] = "800 600" },
@@ -105,6 +106,8 @@ check "remove leaves a real folder alone" test -d "$GAME/Interface/AddOns/LPShot
 lua5.1 "$REPO/scripts/shots/report.lua" "$OUT" > "$TMP/report.out" 2>&1
 check "report.lua succeeds" test $? -eq 0
 check "report.txt has the view's rows" has "$OUT/report.txt" "7x Vest"
+check "the checks are printed" has "$TMP/report.out" "  WRONG | crafts | seven vests | 6"
+check "and only they" test "$(grep -c 'done: 2\|7x Vest' "$TMP/report.out")" -eq 0
 check "shots.tsv has a line per screenshot" test "$(wc -l < "$OUT/shots.tsv")" -eq 4
 check "shots.tsv has the crop" has "$OUT/shots.tsv" "1	crafts	ok	113026_181500	100	50	200	100	800	600"
 mkdir "$TMP/empty"

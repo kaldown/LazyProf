@@ -16,10 +16,12 @@
 --                               is empty, under the last row. Nothing when all rows fit
 --   list:CardRoom(card)         the height a card takes with the gap under it (0: not drawn)
 --   list:ScrollTo(scroll)       after Render: scrolled to `scroll`, no further than the rows go
+--   list:SetBottomRoom(n)       the free room under the last row, from the next Render on, until
+--                               set again (nil: 8)
 --
 -- Descriptor fields shared by the row kinds:
 --   kind      "line" | "cols" | "step" | "chips" | "actions" | "group" |
---             "pick" | "entry" | "picked" | "sep"
+--             "pick" | "entry" | "picked" | "cells" | "sep"
 --             (none or another: "line")
 --   height    row height (default per kind)
 --   indent    pixels from the left
@@ -43,7 +45,8 @@
 --
 -- "line": lead (text in a fixed column of leadWidth, default 62), text, color
 --   { r, g, b }, font (font object name), right (right-aligned text),
---   rightColor, wrap (true: the text wraps and the row grows with it),
+--   rightColor, wrap (true: the text wraps and the row grows with it, `pad`
+--   (default 6) higher than the text),
 --   button2 (a second button, left of the first). sub = true makes it a
 --   sub-line of the row above: lower (16), indented (18) and grey, each
 --   unless the descriptor says otherwise. A button (or button2) with full =
@@ -65,16 +68,21 @@
 --                Have / Buy / Price / Max price, up to the right edge,
 --                no mark; the columns are fitted (see "Fitted columns");
 --                `indent` counts levels (0 to 3, 14 pixels each); rows are
---                22 high, never dimmed below alpha 0.55, and a name that is
---                cut is in the tooltip (unless the item's tooltip is)
+--                22 high, never dimmed below alpha 0.55. A name without
+--                the room for one line wraps and the row grows with it (but
+--                for a row with a tag); one with a word wider than that room
+--                stands on a line of its own above its figures,
+--                row.nameAbove = true: all that belongs to the columns hangs
+--                below that line. One that wraps is in the tooltip as well
+--                (unless the item's tooltip is)
 --     "item"     the same with three columns: for 1 / for N / Price (the
 --                materials of one item of an order)
 --     "total"    the same with five: Need / Have / Buy / Price / Max price
---                (in these two a name without the room for one line wraps and
---                the row grows with it, but for a row with a switch or a tag;
---                in "total" a name with a word wider than that room stands
---                on a line of its own above its figures, row.nameAbove = true:
---                all that belongs to the columns hangs below that line)
+--     "story"    When / units / price / what came of it (the History tab):
+--                as "item", but no name stands above its figures, and its last column is text: written from the
+--                left, never wider than what leaves the first column
+--                RowListMetrics.STORY_NAME; a longer one wraps and the row
+--                grows with it
 --   Per cell i: colFonts[i] (font object name of the value), colSubs[i]
 --   (small grey text under the value, may carry colour codes; the row is 30
 --   high when any cell has one, row.colSubs[i]), colChecks[i] (a green tick
@@ -102,17 +110,18 @@
 --                a two-part control after the name (row.switch, its parts
 --                row.switch.buy and row.switch.make), the part named by `way`
 --                selected; a click on the other one calls onWay with it, a
---                click on the selected one does nothing. The name gives way to
---                the switch and is cut; cut to less than SWITCH_NAME_FLOOR,
---                it has its line to itself and the switch stands under it
---                (row.switchBelow = true, the row 40 high at least). Name, icon
---                and switch hang from the row's top, so a row that grows does
---                not move them
+--                click on the selected one does nothing. Without the room
+--                for both the switch stands under the name (row.switchBelow =
+--                true, the row 40 high at least); without the room for the
+--                name alone both stand on a line above the figures
+--                (row.nameAbove). Name, icon and switch hang from the row's
+--                top, so a row that grows does not move them
 --   The text ends where the first column that has something in it begins, so
 --   a row that only fills its last column has the room of the empty ones.
 --   More on "line" rows: box (a Widgets.BOX_STYLES name: a tinted, bordered
 --   strip behind the row, row.box), badges ({ "1", "2" }: small round badges
---   after the text, then `after`, more text in the row's font and colour;
+--   after the text, then `after`, more text in the row's font and colour, or
+--   in afterFont (font object name) and afterColor;
 --   neither is drawn on a wrap = true line), action ({ text, onClick }: a text
 --   button at the right end, row.action; the text ends before it), input =
 --   { width (default 40), text, onCommit } (an amount box right after the
@@ -149,14 +158,17 @@
 --   grey text after that), cells = 3 or 4 of { text, color }, right-aligned in
 --   fitted columns (see "Fitted columns"), the last one ENTRY_EDGE from the
 --   right edge (row.cells[i]; a text may be empty). selected = true puts a
---   quiet light band behind the row (row.selected). A name without the room for one line wraps and
---   the row grows with it; it is also the first line of the tooltip, before
+--   quiet light band behind the row (row.selected), with selectedStyle = "gold"
+--   a gold one and a gold bar at the row's left edge (row.selectedBar). A name without the room for one line wraps and
+--   the row grows with it; one with a word wider than that room stands on a line of its
+--   own above the cells (row.nameAbove = true); one that wraps is also the first line of the tooltip, before
 --   the caller's `tooltip` lines (on a row with an itemId the item's tooltip
 --   names it, and nothing is added).
--- "picked" (a recipe of an order): 26 high: icon, text (the name), tag (a
+-- "picked" (a recipe of an order): 26 high: icon, text (the name; it wraps in the room it has, and
+--   what stands under it moves down), tag (a
 --   small grey plate after it), made = { text, done } (a line straight under the name,
 --   grey, green when done: how many of it are made; row.made), info (a grey
---   line under them, may carry colour codes; it has the row's whole width and the row grows with it), loss = { text,
+--   line under them, may carry colour codes; it has the row's whole width, under the number when it is too long to end before it, and the row grows with it), loss = { text,
 --   tooltip } (a red line under that, wrapping; row.loss. Its own hover shows
 --   `tooltip`, a click there is the row's: row.lossHover), learn = { { text }, ... }
 --   (white lines under that, each wrapping; row.learn[i]), sub (an orange line, the last; the row grows
@@ -164,13 +176,25 @@
 --   Widgets.CreateStepper), action = { text, onClick } (a text button at the
 --   right end, row.action), update = { text, tooltip, onClick } (a text button on a
 --   line of its own under everything else, row.update), recipeId (whose number it is: a row reused for
---   another recipe starts its stepper afresh). A cut name is in the tooltip,
+--   another recipe starts its stepper afresh). A name that wraps is in the tooltip,
 --   as on "entry". A render takes the
 --   keyboard from the stepper's box: a caller that draws again while the
 --   player may be typing reads row.stepper:Typing() before Render and calls
 --   ResumeTyping on the recipe's row after it. toggle = "open" | "closed": the
 --   chevron of a fold head before the icon, as on "group"; a click on it is the
 --   row's onClick.
+-- "cells": counts beside each other over the whole row: cells = { { number,
+--   numberColor, word, note, tooltip }, ... }. In a cell, centred, from the top:
+--   the number (strong, white or numberColor), the word (small, gold), the note
+--   (small, sand, wraps); 6 of air at each side, a thin line between two cells.
+--   Height 34, and 12 for each line of the highest note. Each cell is as wide as
+--   its widest text, what is left over is shared equally. When they do not all
+--   fit, the widest are cut to one common width (their notes wrap), none under
+--   what its number and word need - unless not even that fits: then the widest
+--   of all are cut, and the client shortens their words. A cell with a `tooltip`
+--   (as the rows' own) has a mouse area that shows it; that area takes the clicks
+--   there too, so a row with onClick does not hear them.
+--   row.cells[i] = { number, word, note, hover }, row.cellLines[i] = the line after cell i.
 -- "sep": a thin line.
 --
 -- Fitted columns ("entry" rows, and "cols" rows of layout "order", "item" and
@@ -183,8 +207,8 @@
 --   list:SetColumnFloor("order", { w1, w2, w3, w4 })  what the caller's titles
 --       need; "item" (3) and "total" (5) likewise. Never set:
 --       RowListMetrics.ENTRY_FLOORS (56 each), ORDER_FLOORS (36 / 56 / 60 / 60),
---       ITEM_FLOORS and TOTAL_FLOORS
---   list.columnWidths = { entry = { w1, w2, w3 }, order = { w1, w2, w3, w4 }, item, total }
+--       ITEM_FLOORS, TOTAL_FLOORS and STORY_FLOORS
+--   list.columnWidths = { entry = { w1, w2, w3 }, order = { w1, w2, w3, w4 }, item, total, story }
 --       what the last render used; nil for a kind it did not draw
 -- The name has all that is left. The columns are never narrowed for it, not
 -- even under RowListMetrics.NAME_FLOOR: a figure is never cut.
@@ -227,7 +251,8 @@ local Widgets = LazyProf.Widgets
 
 local WHITE = "Interface\\Buttons\\WHITE8x8"
 local DEFAULT_HEIGHT = { line = 20, cols = 18, sep = 8, step = 44, chips = 24, actions = 28, group = 24, pick = 40,
-    entry = 22, picked = 26 }
+    entry = 22, picked = 26, cells = 34 }
+local BOTTOM_ROOM = 8          -- free under the last row
 local SUB_HEIGHT = 16
 local SUB_INDENT = 18
 local SUB_COLOR = { 0.7, 0.7, 0.7 }
@@ -297,6 +322,14 @@ local MARK_GAP = 3
 local MARK_TEXTURE = "Interface\\CharacterFrame\\TempPortraitAlphaMask"   -- a disc
 local ORANGE = { 1, 0.55, 0.10 }
 local SELECTED_TINT = { 1, 1, 1, 0.09 }
+local SELECTED_GOLD = { 1, 0.82, 0, 0.16 }
+local SELECTED_BAR = 2         -- the width of the bar beside it
+-- A row of counts.
+local CELL_AIR = 6             -- at each side of a cell's texts
+local CELL_PAD_Y = 3           -- above the number, and under the last line
+local CELL_NUMBER = 16
+local CELL_LINE = 12           -- the word, and a line of the note
+local CELL_SAND = { 0.78, 0.73, 0.63 }
 local GOLD_TINT = { 1, 0.82, 0, 0.14 }
 -- A boxed cell (a price that can be typed).
 local CELL_BOX_HEIGHT = 18
@@ -312,7 +345,6 @@ local BOX_SUB_DROP = 9         -- that line's distance below the middle
 local SWITCH_PART_WIDTH = 36
 local SWITCH_HEIGHT = 16
 local SWITCH_GAP = 6           -- between the name and the switch
-local SWITCH_NAME_FLOOR = 70   -- a name cut to less has the switch under it
 local SWITCH_DROP = 18         -- how far under the name the switch stands then
 local SWITCH_BOTTOM = 3        -- and the room the row keeps under it
 local PICKED_HEIGHT = DEFAULT_HEIGHT.picked
@@ -356,11 +388,15 @@ local ENTRY_FLOORS = { 56, 56, 56 }
 local ORDER_FLOORS = { COL_NUMBER_WIDTH, 56, 60, 60 }
 local ITEM_FLOORS = { 44, 56, 60 }
 local NAME_LINE = 18           -- a name's own line above its figures
+local STORY_FLOORS = { 44, 56, 90 }
+local STORY_NAME = 88          -- a day and a time
 local TOTAL_FLOORS = { 40, COL_NUMBER_WIDTH, 44, 60, 60 }
 Widgets.RowListMetrics.ENTRY_FLOORS = ENTRY_FLOORS
 Widgets.RowListMetrics.ORDER_FLOORS = ORDER_FLOORS
 Widgets.RowListMetrics.ITEM_FLOORS = ITEM_FLOORS
 Widgets.RowListMetrics.TOTAL_FLOORS = TOTAL_FLOORS
+Widgets.RowListMetrics.STORY_FLOORS = STORY_FLOORS
+Widgets.RowListMetrics.STORY_NAME = STORY_NAME
 Widgets.RowListMetrics.NAME_FLOOR = NAME_FLOOR
 Widgets.RowListMetrics.ENTRY_EDGE = COL_EDGE
 local MAX_INDENT_LEVEL = 3
@@ -374,9 +410,12 @@ local LAYOUTS = {
     order = Fitted("order", ORDER_FLOORS),
     item = Fitted("item", ITEM_FLOORS),
     total = Fitted("total", TOTAL_FLOORS),
+    story = Fitted("story", STORY_FLOORS),
 }
-LAYOUTS.item.wrapName, LAYOUTS.total.wrapName = true, true
-LAYOUTS.total.nameAbove = true
+LAYOUTS.story.wrapName, LAYOUTS.story.textCol = true, 3
+for _, name in ipairs({ "order", "item", "total" }) do
+    LAYOUTS[name].wrapName, LAYOUTS[name].nameAbove = true, true
+end
 
 local function Font(name)
     return _G[name] or name
@@ -889,12 +928,12 @@ KINDS.line = {
                     row.after:SetJustifyH("LEFT")
                     row.after:SetWordWrap(false)
                 end
-                row.after:SetFontObject(Font(desc.font or "GameFontHighlightSmall"))
+                row.after:SetFontObject(Font(desc.afterFont or desc.font or "GameFontHighlightSmall"))
                 row.after:ClearAllPoints()
                 row.after:SetPoint("LEFT", row, "LEFT", cursor, 0)
                 row.after:SetWidth(math.max(20, width - cursor - rightOffset - rightRoom))
                 row.after:SetText(Coins(desc.after))
-                SetColor(row.after, desc.color, desc.sub and SUB_COLOR or { 1, 1, 1 })
+                SetColor(row.after, desc.afterColor or desc.color, desc.sub and SUB_COLOR or { 1, 1, 1 })
                 row.after:Show()
             end
         end
@@ -903,7 +942,7 @@ KINDS.line = {
         if desc.wrap then
             local rightRoom = (desc.right and desc.right ~= "") and (Widgets.OneLineWidth(row.right) + 6) or 0
             row.text:SetWidth(math.max(40, width - x - rightOffset - rightRoom))
-            local needed = (row.text:GetStringHeight() or 0) + 6
+            local needed = (row.text:GetStringHeight() or 0) + (desc.pad or 6)
             if needed > height then height = needed end
         end
         return height
@@ -1061,8 +1100,14 @@ KINDS.cols = {
         local nameRoom = width - x - textEnd - 2
         local wraps = layout.wrapName and not switch and not desc.tag
             and Widgets.OneLineWidth(row.text) > nameRoom
-        -- A name with a word that does not fit has the row's width to itself.
-        local above = wraps and layout.nameAbove and LongestWord(row.text) > nameRoom or nil
+        -- A name with a word that does not fit has the row's width to itself, or shares it with
+        -- its switch.
+        local above = nil
+        if layout.nameAbove and switch then
+            above = not desc.tag and fullName > nameRoom or nil
+        elseif layout.nameAbove and wraps then
+            above = LongestWord(row.text) > nameRoom or nil
+        end
         row.nameAbove = above
         if above then
             textEnd = layout.trailing - 2
@@ -1071,11 +1116,21 @@ KINDS.cols = {
             wraps = false
         end
         row.text:SetWordWrap(wraps and true or false)
-        local nameLine = 0   -- the height of that line
+        local nameLine = above and NAME_LINE or 0   -- the height of that line
         if wraps then
             row.text:SetWidth(math.max(1, nameRoom))   -- (measured at the width it is drawn at)
             local needed = (row.text:GetStringHeight() or 0) + 6
             if above then nameLine = math.max(NAME_LINE, needed) else height = math.max(height, needed) end
+        end
+        -- A column of text is measured at the width it is drawn at, too.
+        local textCol = not header and layout.textCol or nil
+        if textCol then
+            local col = row.cols[textCol]
+            col:SetFontObject(Font(desc.colFonts and desc.colFonts[textCol] or "GameFontHighlightSmall"))
+            col:SetWidth(math.max(1, widths[textCol] - FIT_PAD))
+            col:SetWordWrap(true)
+            col:SetText(Coins(desc.cols and desc.cols[textCol] or ""))
+            height = math.max(height, (col:GetStringHeight() or 0) + 6)
         end
         local cellHeight = height
         height = height + nameLine
@@ -1086,10 +1141,10 @@ KINDS.cols = {
             nameRoom = nameRoom - tagWidth - TAG_GAP
         end
         row.switchBelow = nil
-        local switchY = firstLine
+        local switchY = above and -nameLine / 2 or firstLine
         if switch then
             local beside = nameRoom - SWITCH_GAP - 2 * SWITCH_PART_WIDTH
-            if beside < SWITCH_NAME_FLOOR and beside < fullName then
+            if beside < fullName and not above then
                 row.switchBelow = true
                 switchY = firstLine - SWITCH_DROP
                 -- Clear of the lines under the values where those columns
@@ -1106,7 +1161,7 @@ KINDS.cols = {
         -- under the name made the row grow, down by the name's line above them,
         -- and beside a switch level with it.
         local rise = (height - cellHeight) / 2 - nameLine
-        local level = switch and (height / 2 + firstLine) or rise
+        local level = switch and not above and (height / 2 + firstLine) or rise
 
         -- Columns from the right edge inwards. A ticked cell keeps the tick's
         -- room right of its number, a figure in a column with boxes the box's
@@ -1131,7 +1186,9 @@ KINDS.cols = {
                 col:SetFontObject(Font(desc.colFonts and desc.colFonts[i]
                     or (header and "GameFontNormalSmall" or "GameFontHighlightSmall")))
                 col:ClearAllPoints()
-                col:SetWidth((boxed and boxWidth - 2 * CELL_BOX_PAD or widths[i] - inset) - checkRoom)
+                col:SetJustifyH(i == textCol and "LEFT" or "RIGHT")
+                col:SetWidth((boxed and boxWidth - 2 * CELL_BOX_PAD or widths[i] - inset) - checkRoom
+                    - (i == textCol and FIT_PAD or 0))
                 col:SetPoint("RIGHT", row, "RIGHT", -(inner + checkRoom), y)
                 col:SetText(Coins(value))
                 SetColor(col, desc.colColors and desc.colColors[i], header and { 1, 0.82, 0 } or { 1, 1, 1 })
@@ -1594,7 +1651,11 @@ KINDS.entry = {
         row.bg:SetAllPoints()
         row.selected = row:CreateTexture(nil, "BORDER")
         row.selected:SetAllPoints()
-        row.selected:SetColorTexture(SELECTED_TINT[1], SELECTED_TINT[2], SELECTED_TINT[3], SELECTED_TINT[4])
+        row.selectedBar = row:CreateTexture(nil, "ARTWORK")
+        row.selectedBar:SetColorTexture(TAG_GOLD[1], TAG_GOLD[2], TAG_GOLD[3], 1)
+        row.selectedBar:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
+        row.selectedBar:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, 0)
+        row.selectedBar:SetWidth(SELECTED_BAR)
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.icon:SetSize(ENTRY_ICON, ENTRY_ICON)
         row.icon:SetPoint("LEFT", row, "LEFT", 2, 0)
@@ -1618,7 +1679,11 @@ KINDS.entry = {
         return row
     end,
     apply = function(row, desc, width, height)
+        local gold = desc.selectedStyle == "gold"
+        local tint = gold and SELECTED_GOLD or SELECTED_TINT
+        row.selected:SetColorTexture(tint[1], tint[2], tint[3], tint[4])
         row.selected:SetShown(desc.selected and true or false)
+        row.selectedBar:SetShown(desc.selected and gold or false)
         local x = 4
         if desc.icon then
             row.icon:SetTexture(desc.icon)
@@ -1633,17 +1698,7 @@ KINDS.entry = {
             row.cells[i]:Hide()
             Widgets.SetColumnLine(row, i, nil)
         end
-        for i = #widths, 1, -1 do
-            local cell, spec = row.cells[i], desc.cells and desc.cells[i]
-            cell:ClearAllPoints()
-            cell:SetWidth(widths[i])
-            cell:SetPoint("RIGHT", row, "RIGHT", -right, 0)
-            cell:SetText(Coins(spec and spec.text or ""))
-            SetColor(cell, spec and spec.color, { 1, 1, 1 })
-            cell:Show()
-            right = right + widths[i]
-            Widgets.SetColumnLine(row, i, right)
-        end
+        for _, cellWidth in ipairs(widths) do right = right + cellWidth end
         local suffixW = 0
         row.suffix:SetText(Coins(desc.suffix or ""))
         if desc.suffix and desc.suffix ~= "" then
@@ -1651,22 +1706,47 @@ KINDS.entry = {
             row.suffix:SetWidth(suffixW)
         end
         -- The name takes what the mark, the suffix and the cells leave.
-        local room = width - x - right
-            - (desc.mark and MARK_GAP + MARK_SIZE or 0)
-            - (suffixW > 0 and SUFFIX_GAP + suffixW or 0)
+        local after = (desc.mark and MARK_GAP + MARK_SIZE or 0) + (suffixW > 0 and SUFFIX_GAP + suffixW or 0)
+        local room = width - x - right - after
         row.text:SetText(Coins(desc.text or ""))
         SetColor(row.text, desc.color, { 1, 1, 1 })
         local full = math.ceil(Widgets.OneLineWidth(row.text))
+        row.nameAbove = full > room and LongestWord(row.text) > room or nil
+        if row.nameAbove then room = width - x - COL_EDGE - after end
         local nameW = math.max(1, math.min(full, room))
-        row.text:ClearAllPoints()
-        row.text:SetPoint("LEFT", row, "LEFT", x, 0)
         row.text:SetWidth(nameW)
         row.text:SetWordWrap(full > room)
-        if full > room then height = math.max(height, (row.text:GetStringHeight() or 0) + 6) end
+        local needed = full > room and (row.text:GetStringHeight() or 0) + 6 or 0
+        local nameLine = 0
+        if row.nameAbove then
+            nameLine = math.max(NAME_LINE, needed)
+            height = height + nameLine
+        else
+            height = math.max(height, needed)
+        end
+        right = COL_EDGE
+        for i = #widths, 1, -1 do
+            local cell, spec = row.cells[i], desc.cells and desc.cells[i]
+            cell:ClearAllPoints()
+            cell:SetWidth(widths[i])
+            cell:SetPoint("RIGHT", row, "RIGHT", -right, -nameLine / 2)
+            cell:SetText(Coins(spec and spec.text or ""))
+            SetColor(cell, spec and spec.color, { 1, 1, 1 })
+            cell:Show()
+            right = right + widths[i]
+            Widgets.SetColumnLine(row, i, right, nameLine)
+        end
+        -- The name's line: the row's middle, or that of the line above the cells.
+        local from, y = "LEFT", 0
+        if row.nameAbove then from, y = "TOPLEFT", -nameLine / 2 end
+        row.icon:ClearAllPoints()
+        row.icon:SetPoint("LEFT", row, from, 2, y)
+        row.text:ClearAllPoints()
+        row.text:SetPoint("LEFT", row, from, x, y)
         local cursor = x + nameW
         if desc.mark then
             row.mark:ClearAllPoints()
-            row.mark:SetPoint("LEFT", row, "LEFT", cursor + MARK_GAP, 0)
+            row.mark:SetPoint("LEFT", row, from, cursor + MARK_GAP, y)
             row.mark:Show()
             cursor = cursor + MARK_GAP + MARK_SIZE
         else
@@ -1674,7 +1754,7 @@ KINDS.entry = {
         end
         if suffixW > 0 then
             row.suffix:ClearAllPoints()
-            row.suffix:SetPoint("LEFT", row, "LEFT", cursor + SUFFIX_GAP, 0)
+            row.suffix:SetPoint("LEFT", row, from, cursor + SUFFIX_GAP, y)
             row.suffix:Show()
         else
             row.suffix:Hide()
@@ -1765,7 +1845,7 @@ KINDS.picked = {
         row.icon:SetSize(PICKED_ICON, PICKED_ICON)
         row.text = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
         row.text:SetJustifyH("LEFT")
-        row.text:SetWordWrap(false)
+        row.text:SetJustifyV("TOP")
         row.tag = MakeTag(row, "well")
         row.made = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
         row.info = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts.body)
@@ -1832,9 +1912,12 @@ KINDS.picked = {
         SetColor(row.text, desc.color, { 1, 1, 1 })
         local full = math.ceil(Widgets.OneLineWidth(row.text))
         local nameW = math.max(1, math.min(full, room))
+        -- (Its first line stays level with the icon and the number.)
         row.text:ClearAllPoints()
-        row.text:SetPoint("LEFT", row, "TOPLEFT", x, middle)
+        row.text:SetPoint("TOPLEFT", row, "TOPLEFT", x, middle + PICKED_SUB_LINE / 2)
         row.text:SetWidth(nameW)
+        row.text:SetWordWrap(full > room)
+        local more = full > room and math.max(0, (row.text:GetStringHeight() or 0) - PICKED_SUB_LINE) or 0
         if desc.tag then
             row.tag:ClearAllPoints()
             row.tag:SetPoint("LEFT", row, "TOPLEFT", x + nameW + TAG_GAP, middle)
@@ -1843,7 +1926,9 @@ KINDS.picked = {
             row.tag:Hide()
         end
         if full > room then NameInTooltip(row, desc, desc.text) end
-        local top = PICKED_SUB_TOP
+        height = height + more
+        local under = PICKED_SUB_TOP + more
+        local top = under
         local function Under(line, text, color, lineWidth)
             line:SetText(Coins(text or ""))
             if not text or text == "" then
@@ -1861,6 +1946,9 @@ KINDS.picked = {
         local function Room() return width - x - (top == PICKED_SUB_TOP and right or 4) end
         local made = desc.made
         Under(row.made, made and made.text, made and made.done and MADE_GREEN or INFO_GREY, Room())
+        -- (This one has the whole width: too long for that room it starts under the number.)
+        row.info:SetText(Coins(desc.info or ""))
+        if desc.info and top < height and Widgets.OneLineWidth(row.info) > Room() then top = math.max(top, PICKED_HEIGHT - 1) end
         Under(row.info, desc.info, INFO_GREY, width - x - 4)
         Under(row.loss, desc.loss and desc.loss.text, LOSS_RED, Room())
         ApplyLossHover(row, desc)
@@ -1872,8 +1960,155 @@ KINDS.picked = {
         end
         Under(row.sub, desc.sub, ORANGE, Room())
         top = ApplyUpdate(row, desc.update, x, top)
-        if top == PICKED_SUB_TOP then return height end
+        if top == under then return height end
         return math.max(height, top + PICKED_BOTTOM)
+    end,
+}
+
+-- Cell `i` of a row of counts, made the first time a row has that many.
+local function CountCell(row, i)
+    local cell = row.cells[i]
+    if cell then return cell end
+    cell = {}
+    for key, font in pairs({ number = "strong", word = "label", note = "body" }) do
+        cell[key] = row:CreateFontString(nil, "OVERLAY", Widgets.Fonts[font])
+        cell[key]:SetJustifyH("CENTER")
+        cell[key]:SetWordWrap(key == "note")
+    end
+    cell.note:SetJustifyV("TOP")
+    SetColor(cell.word, TAG_GOLD)
+    SetColor(cell.note, CELL_SAND)
+    row.cells[i] = cell
+    return cell
+end
+
+-- The line after cell `i`, `x` from the row's left; one pixel wide at every UI scale, as
+-- the lines between a table's columns.
+local function CountLine(row, i, x)
+    local line = row.cellLines[i]
+    if not line then
+        line = row:CreateTexture(nil, "ARTWORK")
+        line:SetColorTexture(RAIL_COLOR[1], RAIL_COLOR[2], RAIL_COLOR[3], RAIL_COLOR[4])
+        row.cellLines[i] = line
+    end
+    if PixelUtil and PixelUtil.SetWidth then PixelUtil.SetWidth(line, 1, 1) else line:SetWidth(1) end
+    line:ClearAllPoints()
+    line:SetPoint("TOPLEFT", row, "TOPLEFT", x, 0)
+    line:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", x, 0)
+    line:Show()
+end
+
+-- The mouse area over a cell with a tooltip.
+local function CountHover(row, cell, tooltip, x, width, height)
+    local hover = cell.hover
+    if not tooltip then
+        if hover then hover:Hide() end
+        return
+    end
+    if not hover then
+        hover = CreateFrame("Frame", nil, row)
+        hover:EnableMouse(true)
+        hover:SetScript("OnEnter", function(self) ShowTooltip(self, { tooltip = self.tooltip }) end)
+        hover:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        cell.hover = hover
+    end
+    hover.tooltip = tooltip
+    hover:ClearAllPoints()
+    hover:SetPoint("TOPLEFT", row, "TOPLEFT", x, 0)
+    hover:SetSize(width, height)
+    hover:Show()
+end
+
+-- Every width cut to one common width, the largest with which all fit into `room`, but
+-- none under its floor. nil when the floors alone are too wide.
+local function CutToFit(widths, floors, room)
+    local cap = 0
+    for _, width in ipairs(widths) do cap = math.max(cap, width) end
+    local function Cut(i) return math.max(floors[i] or 1, math.min(widths[i], cap)) end
+    while cap > 0 do
+        local sum = 0
+        for i = 1, #widths do sum = sum + Cut(i) end
+        if sum <= room then
+            local cut = {}
+            for i = 1, #widths do cut[i] = Cut(i) end
+            return cut
+        end
+        cap = cap - 1
+    end
+    return nil
+end
+
+-- The widths of a row's cells, `width` together: whole units, the last takes the remainder.
+local function CountWidths(natural, least, width)
+    local widths = CutToFit(natural, least, width) or CutToFit(least, {}, width) or least
+    local rest = width
+    for _, cellWidth in ipairs(widths) do rest = rest - cellWidth end
+    -- (Cut ones leave less than a unit each, which is the last one's.)
+    local share = math.max(0, math.floor(rest / #widths))
+    for i = 1, #widths do widths[i] = widths[i] + share end
+    widths[#widths] = widths[#widths] + math.max(0, rest - share * #widths)
+    return widths
+end
+
+KINDS.cells = {
+    build = function(content)
+        local row = CreateFrame("Button", nil, content)
+        row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        row.bg = row:CreateTexture(nil, "BACKGROUND")
+        row.bg:SetAllPoints()
+        row.cells, row.cellLines = {}, {}
+        return row
+    end,
+    apply = function(row, desc, width, height)
+        local specs = desc.cells or {}
+        local natural, least = {}, {}
+        for i, spec in ipairs(specs) do
+            local cell = CountCell(row, i)
+            local noted = spec.note and spec.note ~= "" and true or false
+            cell.number:SetText(Coins(spec.number or ""))
+            SetColor(cell.number, spec.numberColor, { 1, 1, 1 })
+            cell.word:SetText(Coins(spec.word or ""))
+            cell.note:SetText(Coins(noted and spec.note or ""))
+            cell.number:Show()
+            cell.word:Show()
+            cell.note:SetShown(noted)
+            local needed = math.max(Widgets.OneLineWidth(cell.number), Widgets.OneLineWidth(cell.word))
+            least[i] = math.ceil(needed) + 2 * CELL_AIR
+            natural[i] = math.max(least[i], math.ceil(Widgets.OneLineWidth(cell.note)) + 2 * CELL_AIR)
+        end
+        for i = #specs + 1, #row.cells do
+            local cell = row.cells[i]
+            cell.number:Hide()
+            cell.word:Hide()
+            cell.note:Hide()
+            CountHover(row, cell, nil)
+        end
+        for i = math.max(1, #specs), #row.cellLines do row.cellLines[i]:Hide() end
+        if #specs == 0 then return height end
+
+        local widths = CountWidths(natural, least, width)
+        local x, noteHeight = 0, 0
+        for i, cellWidth in ipairs(widths) do
+            local cell, top = row.cells[i], CELL_PAD_Y
+            for _, part in ipairs({ { cell.number, CELL_NUMBER }, { cell.word, CELL_LINE }, { cell.note, 0 } }) do
+                part[1]:ClearAllPoints()
+                part[1]:SetPoint("TOPLEFT", row, "TOPLEFT", x + CELL_AIR, -top)
+                part[1]:SetWidth(math.max(1, cellWidth - 2 * CELL_AIR))
+                top = top + part[2]
+            end
+            if cell.note:IsShown() then
+                noteHeight = math.max(noteHeight, CELL_LINE, math.ceil(cell.note:GetStringHeight() or 0))
+            end
+            x = x + cellWidth
+            if i < #widths then CountLine(row, i, x) end
+        end
+        height = math.max(height, CELL_PAD_Y + CELL_NUMBER + CELL_LINE + noteHeight + CELL_PAD_Y)
+        x = 0
+        for i, cellWidth in ipairs(widths) do
+            CountHover(row, row.cells[i], specs[i].tooltip, x, cellWidth, height)
+            x = x + cellWidth
+        end
+        return height
     end,
 }
 
@@ -1934,6 +2169,7 @@ local FITS = {
     order = { floors = ORDER_FLOORS, measure = TableCellWidth },
     item = { floors = ITEM_FLOORS, measure = TableCellWidth },
     total = { floors = TOTAL_FLOORS, measure = TableCellWidth },
+    story = { floors = STORY_FLOORS, measure = TableCellWidth },
 }
 
 local function FitName(desc)
@@ -1945,7 +2181,7 @@ end
 local function FitColumns(list, descriptors)
     local fitted = {}
     -- Of each table the columns with a box in any row.
-    list.boxedColumns = { order = {}, item = {}, total = {} }
+    list.boxedColumns = { order = {}, item = {}, total = {}, story = {} }
     for _, desc in ipairs(descriptors) do
         local boxed = list.boxedColumns[FitName(desc)]
         for i, box in pairs(boxed and desc.colBoxes or {}) do
@@ -1969,10 +2205,16 @@ local function FitColumns(list, descriptors)
             end
         end
     end
+    -- The text of a story wraps before it takes the first column's room.
+    local story = fitted.story
+    if story then
+        local room = (list.width or list.frame:GetWidth() or 0) - LAYOUTS.story.trailing - STORY_NAME - story[1] - story[2]
+        story[3] = math.max(STORY_FLOORS[3], math.min(story[3], room))
+    end
     return fitted
 end
 
--- The least widths of the fitted columns of `name` ("entry", "order", "item" or "total").
+-- The least widths of the fitted columns of `name` ("entry", "order", "item", "total" or "story").
 function RowList:SetColumnFloor(name, widths)
     local kept = {}
     for i, width in ipairs(widths) do kept[i] = width end
@@ -2043,6 +2285,11 @@ function RowList:HoldScroll(scroll)
         if self.barHides then ScrollFrame_OnScrollRangeChanged(self.frame, 0, math.ceil(scroll)) end
     end
     self.frame:SetVerticalScroll(scroll)
+end
+
+-- The free room under the last row (see the header).
+function RowList:SetBottomRoom(room)
+    self.bottomRoom = room
 end
 
 function RowList:CardRoom(card)
@@ -2239,7 +2486,7 @@ function RowList:Render(descriptors, toTop)
     else
         self.rail:Hide()
     end
-    self.content:SetHeight(math.max(y + 8, 1))
+    self.content:SetHeight(math.max(y + (self.bottomRoom or BOTTOM_ROOM), 1))
     if toTop then
         self.frame:SetVerticalScroll(0)
     end

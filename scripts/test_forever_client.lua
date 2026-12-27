@@ -210,7 +210,8 @@ local SURFACE = { "IsOpen", "AnchorFrame", "PanelOffsetX", "GetLine", "NoDataPro
                   "BagContents", "IsSelfFoundCharacter", "Now", "RunStockDiagnostic",
                   "KnowsSpell", "ItemTooltipText", "ColorblindMode", "AuctionHouseKey",
                   "RecipeBook", "RecipeCount", "RecipeCooldown", "ItemFacts", "BuildString",
-                  "StartCrafts", "StartLogout", "StartMail", "StartAuctions", "StartItemTooltip" }
+                  "StartCrafts", "StartLogout", "StartMail", "StartAuctions", "StartAuctionEnds",
+                  "StartItemTooltip" }
 
 -- Names of the functions an adapter installs.
 local function methodNames(client)
@@ -1585,7 +1586,7 @@ section("mail", function()
     local missing = addon.Client:StartMail(callbacks)
     check(p .. "nothing is missing", type(missing) == "table" and #missing == 0)
     local frame = frames[1]
-    check(p .. "its events", #frames == 1 and sortedKeys(frame.events) == "MAIL_CLOSED,MAIL_FAILED,MAIL_INBOX_UPDATE",
+    check(p .. "its events", #frames == 1 and sortedKeys(frame.events) == "MAIL_CLOSED,MAIL_FAILED,MAIL_INBOX_UPDATE,MAIL_SUCCESS",
         sortedKeys(frame.events))
     check(p .. "the three ways to take", sortedKeys(hooks) == "AutoLootMailItem,TakeInboxItem,TakeInboxMoney", sortedKeys(hooks))
 
@@ -1610,6 +1611,24 @@ section("mail", function()
     local names = false
     for key, value in pairs(mail) do if key ~= "key" and tostring(value):find("Buyerella") then names = true end end
     check(p .. "the buyer's name is nowhere", not names and not mail.key:find("Buyerella"))
+
+    -- What else the invoice says; of the buyer only that it names none.
+    local function sale(buyer, buyout, delay)
+        return take({ subject = "x", money = 14328,
+            invoice = { "seller", "Leggings", buyer, 39500, buyout, 600, 1975, delay, 0, 0, 1, false } }, "TakeInboxMoney")
+    end
+    mail = sale("Buyerella", 39500, 3600)
+    check(p .. "its buyout and the delay of the money", mail.buyout == 39500 and mail.delay == 3600)
+    check(p .. "a buyer is named: nothing of it", mail.buyers == nil)
+    names = false
+    for _, value in pairs(mail) do if tostring(value):find("Buyerella") then names = true end end
+    check(p .. "and the name in no field", not names)
+    check(p .. "no buyer named", sale(nil, 39500, 3600).buyers == false)
+    mail = sale(SECRET, SECRET, SECRET)
+    check(p .. "these three secret: a sale all the same, without them", mail and mail.bid == 39500 and mail.buyers == nil
+        and mail.buyout == nil and mail.delay == nil)
+    mail = take({ subject = "Auction successful: X", money = 5 }, "TakeInboxMoney")
+    check(p .. "without an invoice none of them", mail.buyers == nil and mail.buyout == nil and mail.delay == nil)
 
     -- A purchase, several stacks.
     local stacks = { [1] = { "Thick Leather", 4304, "icon", 20 }, [3] = { "Thick Leather", 4304, "icon", 5 },
@@ -1749,7 +1768,11 @@ section("mail", function()
 
     frame:OnEvent("MAIL_FAILED", 8212)
     frame:OnEvent("MAIL_CLOSED")
-    check(p .. "a take that failed, a mailbox closed", failed == 1 and closed == 1)
+    frame:OnEvent("MAIL_SUCCESS")
+    check(p .. "a take that failed, a mailbox closed; nobody asks for the ones done", failed == 1 and closed == 1)
+    callbacks.onSucceeded = function() closed = closed + 10 end
+    frame:OnEvent("MAIL_SUCCESS", 8212)
+    check(p .. "one done", failed == 1 and closed == 11)
 
     for _, name in ipairs({ "MAIL_FAILED", "TakeInboxMoney" }) do
         frames, hooks, unknown = {}, {}, name
@@ -2008,6 +2031,200 @@ section("auctions", function()
     end
     unknown, frames, hooks = nil, {}, {}
     loadAdapter(11508).Client:StartAuctions(callbacks)
+    check(p .. "Classic listens to nothing", #frames == 0 and next(hooks) == nil)
+    for _, name in ipairs(NAMES) do _G[name] = saved[name] end
+end)
+
+-- ===========================================================================
+-- 9. How an auction ends (ForeverTrade.lua): cancelled, expired, sold, his own list
+-- ===========================================================================
+section("auction ends", function()
+    local p = "auction ends: "
+    local SECRET = {}
+    local NAMES = { "issecretvalue", "CreateFrame", "hooksecurefunc", "C_AuctionHouse", "Enum" }
+    local saved = {}
+    for _, name in ipairs(NAMES) do saved[name] = _G[name] end
+
+    local frames, hooks, unknown = {}, {}, nil
+    _G.issecretvalue = function(value) return value == SECRET end
+    _G.CreateFrame = function()
+        local frame = { events = {} }
+        function frame:RegisterEvent(event)
+            if event == unknown then error("unknown event " .. event) end
+            self.events[event] = true
+        end
+        function frame:SetScript(name, fn) self[name] = fn end
+        frames[#frames + 1] = frame
+        return frame
+    end
+    _G.Enum = setmetatable({ AuctionStatus = { Active = 0, Sold = 1 } }, { __index = saved.Enum })
+
+    local BIDDER = "Buyerella"
+    local queried, full, owned, infos = 0, true, {}, {}
+    local cost = function() return 1200 end
+    local house = {
+        CancelAuction = function() error("an auction was cancelled") end,
+        QueryOwnedAuctions = function() queried = queried + 1 end,
+        GetCancelCost = function(id) return cost(id) end,
+        GetAuctionInfoByID = function(id) return infos[id] end,
+        HasFullOwnedAuctionResults = function() return full end,
+        GetOwnedAuctions = function() return owned end,
+    }
+    _G.C_AuctionHouse = setmetatable({}, { __index = function(_, name)
+        return house[name] or error("the auction house was asked for " .. name)
+    end })
+    _G.hooksecurefunc = function(where, name, fn)
+        if where ~= _G.C_AuctionHouse then error("hooked somewhere else") end
+        if name == unknown then error("no function " .. name) end
+        hooks[name] = fn
+    end
+
+    local calls = {}
+    local callbacks = {}
+    for _, name in ipairs({ "onCancelAsked", "onCancelled", "onExpired", "onNotice", "onOwnedAsked", "onOwned" }) do
+        callbacks[name] = function(...) calls[#calls + 1] = { name = name, n = select("#", ...), ... } end
+    end
+    local addon = loadAdapter(16001)
+    local missing = addon.Client:StartAuctionEnds(callbacks)
+    check(p .. "nothing is missing", type(missing) == "table" and #missing == 0, table.concat(missing or {}, ","))
+    local frame = frames[1]
+    check(p .. "its events", #frames == 1 and sortedKeys(frame.events) == "AUCTION_CANCELED,AUCTION_HOUSE_AUCTIONS_EXPIRED,"
+        .. "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION,OWNED_AUCTIONS_UPDATED", sortedKeys(frame.events))
+    check(p .. "its hooks", sortedKeys(hooks) == "CancelAuction,QueryOwnedAuctions", sortedKeys(hooks))
+
+    -- Runs fn; whether it raised nothing and called this one callback with these values.
+    local function tells(name, fn, a, b, c)
+        calls = {}
+        local ok = pcall(fn)
+        local call = calls[1]
+        return ok and #calls == 1 and call.name == name and call[1] == a and call[2] == b and call[3] == c
+    end
+    local function event(...)
+        local args, n = { ... }, select("#", ...)
+        return function() frame:OnEvent(unpack(args, 1, n)) end
+    end
+
+    check(p .. "cancelled", tells("onCancelled", event("AUCTION_CANCELED", 77), 77))
+    check(p .. "cancelled, its id secret", tells("onCancelled", event("AUCTION_CANCELED", SECRET), nil))
+    check(p .. "expired", tells("onExpired", event("AUCTION_HOUSE_AUCTIONS_EXPIRED", 78), 78))
+    check(p .. "expired, its id secret", tells("onExpired", event("AUCTION_HOUSE_AUCTIONS_EXPIRED", SECRET), nil))
+    local NOTICE = "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION"
+    for kind = 0, 5 do
+        check(p .. "a notice of kind " .. kind, tells("onNotice", event(NOTICE, kind, "Leggings", 79), kind, "Leggings", 79))
+    end
+    check(p .. "a notice without a number", tells("onNotice", event(NOTICE, 4, "Leggings"), 4, "Leggings", nil))
+    check(p .. "a notice without a text", tells("onNotice", event(NOTICE, 1, nil, 79), 1, nil, 79))
+    check(p .. "a notice with a secret text and number", tells("onNotice", event(NOTICE, 4, SECRET, SECRET), 4, nil, nil))
+    check(p .. "a notice of a secret kind", tells("onNotice", event(NOTICE, SECRET, "Leggings", 79), nil, "Leggings", 79))
+
+    -- Cancelling: asked for.
+    local function cancel(id) return function() hooks.CancelAuction(id) end end
+    infos[77] = { itemKey = { itemID = 8212 }, buyoutAmount = SECRET, bidder = BIDDER }
+    check(p .. "a cancel: its fee and item", tells("onCancelAsked", cancel(77), 77, 1200, 8212))
+    cost = function() return 0 end
+    check(p .. "a fee of nothing is one", tells("onCancelAsked", cancel(77), 77, 0, 8212))
+    cost = function() return SECRET end
+    check(p .. "a secret fee is none", tells("onCancelAsked", cancel(77), 77, nil, 8212))
+    cost = function() error("no such auction") end
+    check(p .. "a fee that raises: the item all the same", tells("onCancelAsked", cancel(77), 77, nil, 8212))
+    local answers = house.GetAuctionInfoByID
+    house.GetAuctionInfoByID = function() error("no such auction") end
+    check(p .. "both raise: the number alone", tells("onCancelAsked", cancel(77), 77, nil, nil))
+    cost = function() return 1200 end
+    check(p .. "an item that raises: the fee all the same", tells("onCancelAsked", cancel(77), 77, 1200, nil))
+    house.GetAuctionInfoByID = answers
+    check(p .. "no facts of the auction: no item", tells("onCancelAsked", cancel(76), 76, 1200, nil))
+    infos[75], infos[74] = SECRET, { itemKey = { itemID = SECRET } }
+    check(p .. "secret facts: no item", tells("onCancelAsked", cancel(75), 75, 1200, nil)
+        and tells("onCancelAsked", cancel(74), 74, 1200, nil))
+    calls = {}
+    check(p .. "a cancel of no readable number: nothing", pcall(hooks.CancelAuction, SECRET)
+        and pcall(hooks.CancelAuction, nil) and #calls == 0)
+
+    -- The list of his own auctions.
+    check(p .. "the list was asked for", tells("onOwnedAsked", function() hooks.QueryOwnedAuctions({}) end))
+    local update = event("OWNED_AUCTIONS_UPDATED")
+    owned = {
+        { auctionID = 77, itemKey = { itemID = 8212 }, status = 0, quantity = 1, timeLeftSeconds = 3600, bidAmount = 12000,
+          buyoutAmount = 14450, bidder = BIDDER, itemLink = "link" },
+        { auctionID = 78, itemKey = { itemID = 4304 }, status = 1, quantity = 20, bidder = BIDDER },
+        { auctionID = SECRET, itemKey = { itemID = 4304 }, status = 0, quantity = 1 },
+        SECRET,
+        { auctionID = 79, itemKey = SECRET, status = SECRET, quantity = SECRET, buyoutAmount = SECRET },
+        { auctionID = 80, itemKey = { itemID = 4304 }, status = 7, quantity = 2 },
+    }
+    for name, answer in pairs({ ["not complete"] = false, ["not known to be complete"] = SECRET }) do
+        full, calls = answer, {}
+        check(p .. "a list " .. name .. ": nothing", pcall(update) and #calls == 0)
+    end
+    full, calls = true, {}
+    update()
+    local rows = calls[1] and calls[1][1] or {}
+    check(p .. "a complete list, without the rows that have no number", #calls == 1 and calls[1].name == "onOwned" and #rows == 4
+        and rows[1].auction == 77 and rows[2].auction == 78 and rows[3].auction == 79 and rows[4].auction == 80, #rows)
+    check(p .. "and how many those were", calls[1] and calls[1].n == 2 and calls[1][2] == 2, calls[1] and calls[1][2])
+    local row = rows[1]
+    check(p .. "a row that is up", row.item == 8212 and row.status == "active" and row.units == 1 and row.left == 3600
+        and row.bid == 12000 and row.buyout == 14450)
+    row = rows[2]
+    check(p .. "a sold one", row.item == 4304 and row.status == "sold" and row.units == 20 and row.left == nil
+        and row.bid == nil and row.buyout == nil)
+    check(p .. "one with nothing but its number", sortedKeys(rows[3]) == "auction", sortedKeys(rows[3]))
+    check(p .. "a status nobody knows stays as it came", rows[4].status == 7)
+    local named = false
+    for _, one in ipairs(rows) do
+        for _, value in pairs(one) do if value == BIDDER then named = true end end
+    end
+    check(p .. "the bidder is nowhere", not named)
+    local function up(id) return { auctionID = id, itemKey = { itemID = 8212 }, status = 0, quantity = 1 } end
+    for _, id in ipairs({ SECRET, "78" }) do
+        owned, calls = { up(77), up(id), up(79) }, {}
+        update()
+        check(p .. "one of three without a readable number: two rows, one unread", #calls == 1 and #calls[1][1] == 2
+            and calls[1][2] == 1)
+    end
+    owned, calls = { up(77), up(78), up(79) }, {}
+    update()
+    check(p .. "every number readable: none unread", #calls == 1 and #calls[1][1] == 3 and calls[1][2] == 0)
+    owned = {}
+    calls = {}
+    update()
+    check(p .. "a complete list of nothing is one", #calls == 1 and #calls[1][1] == 0 and calls[1][2] == 0)
+    owned = SECRET
+    calls = {}
+    check(p .. "a list that cannot be read: nothing", pcall(update) and #calls == 0)
+    house.HasFullOwnedAuctionResults = function() error("not now") end
+    check(p .. "a question that raises: nothing", pcall(update) and #calls == 0)
+    house.HasFullOwnedAuctionResults = function() return true end
+    check(p .. "LazyProf never asks for the list", queried == 0)
+
+    -- What this client does not know.
+    owned = {}
+    unknown, frames, hooks = "AUCTION_CANCELED", {}, {}
+    local ok, off = pcall(addon.Client.StartAuctionEnds, addon.Client, callbacks)
+    frame = frames[1]
+    check(p .. "an event missing: named, the rest works", ok and #off == 1 and off[1] == "AUCTION_CANCELED"
+        and tells("onExpired", event("AUCTION_HOUSE_AUCTIONS_EXPIRED", 78), 78)
+        and tells("onCancelAsked", cancel(77), 77, 1200, 8212))
+    unknown, frames, hooks = "CancelAuction", {}, {}
+    ok, off = pcall(addon.Client.StartAuctionEnds, addon.Client, callbacks)
+    check(p .. "a function to hook missing: named, the rest works", ok and #off == 1
+        and off[1] == "C_AuctionHouse.CancelAuction" and hooks.QueryOwnedAuctions ~= nil)
+    unknown = nil
+    for _, name in ipairs({ "GetOwnedAuctions", "HasFullOwnedAuctionResults", "GetCancelCost", "GetAuctionInfoByID" }) do
+        local had = house[name]
+        house[name], frames, hooks = nil, {}, {}
+        ok, off = pcall(addon.Client.StartAuctionEnds, addon.Client, callbacks)
+        frame = frames[1]
+        calls = {}
+        check(p .. name .. " missing: named, the rest works", ok and #off == 1 and off[1] == "C_AuctionHouse." .. name
+            and pcall(update) and #calls == (name:find("Owned") and 0 or 1)
+            and tells("onCancelled", event("AUCTION_CANCELED", 77), 77))
+        house[name] = had
+    end
+
+    frames, hooks = {}, {}
+    loadAdapter(11508).Client:StartAuctionEnds(callbacks)
     check(p .. "Classic listens to nothing", #frames == 0 and next(hooks) == nil)
     for _, name in ipairs(NAMES) do _G[name] = saved[name] end
 end)

@@ -17,7 +17,9 @@
 -- switch of a recipe that is not in the shopping order (the session's choice
 -- alone), and the button "Unlearned", turned on for the scenes
 -- "profit-unlearned" and "order-unlearned"; for "profit-hidden" the buttons "Hide" and
--- "Show hidden". On the Shopping
+-- "Show hidden". On the History tab: a row of the list and the buttons "Listings",
+-- "Crafts" and "Materials for one"; the session's chosen item, table and search, which it
+-- sets as its scenes need them. The sort and the records are left alone. On the Shopping
 -- tab: the shopping order instead of the leveling list, and for the scenes
 -- "order-50", "order-two", "order-made", "order-switch" and "order-unlearned" an order it
 -- fills itself with the add button (in "order-made" it counts crafts there as well) while
@@ -25,23 +27,30 @@
 -- the order).
 --
 -- A view of the Profit tab is set up and shot only once the tab has judged all it
--- shows (the recipes not learned follow the others over some frames). A judgement
--- that takes WAIT_TRIES waits is not waited for again in that walk: the report says at
--- which scene it gave up, the views from there on are shot as they are, and those of the
--- Profit tab say "pending yes".
+-- shows (the recipes not learned follow the others over some frames), and one of the
+-- History tab only once the history is read (a long one takes some frames as well).
+-- Either that takes WAIT_TRIES waits is not waited for again in that walk: the report says
+-- at which scene it gave up, the views from there on are shot as they are, those of the
+-- Profit tab say "pending yes" and the first of the History tab "still being read".
+-- Every view waits as long for the names of the items it draws ("item 15415" stands for one
+-- whose data is on its way); an item that never gets one is not waited for again, and each
+-- view that shows it is wrong.
 --
 -- It never presses Use, Reset, a craft / buy choice, Buy or "Shopping list"
 -- (it sets the tab itself), and never changes the target, the strategy,
--- selling, the search or a size, nor on the Profit tab a price of the player's
+-- selling, the search or a saved size, nor on the Profit tab a price of the player's
 -- own, nor anything in the player's own shopping order.
 --
--- A walk runs the scenes Walk.RUN names, no other; after the last one the reports
--- switched on in Walk.EXTRAS are added. The report's head says which these were.
--- The scene "history-tooltip" shows the game's tooltip of an item the player crafted.
+-- A walk runs the scenes Walk.RUN names, no other, then those Walk.SMALL names with the
+-- window at its smallest size (its own is put back and never saved); after the last one the
+-- reports switched on in Walk.EXTRAS are added. The report's head says which these were.
+-- Checks.lua fills the three from what is not seen in game yet, with what must be true in
+-- each view (Walk.FEATURES): the report says OK, WRONG or NOT SEEN to each.
+-- The scene "history-tooltip" shows the game's tooltip of an item the player crafted, the
+-- other "history" ones the History tab.
 --
 -- Without any walk: at every logout or reload the text of "/lp diag sales" of the character
 -- played is kept in LPShotsDB.sales, so a character without a profession only has to log out.
--- The panel's button 1 keeps it as well, beside the list of professions (Walk:KeepSales).
 --
 -- When it ends (or is stopped by combat) it puts back what it changed. The
 -- saved settings and the choice of tab go first, each written directly and
@@ -49,7 +58,8 @@
 -- views: More options, the open step, the scroll offsets, recipe details,
 -- the Other recipes panel and the Profit tab's chosen recipe, number, ways,
 -- folds and reagents' scroll offset (a price being typed in is lost: its box
--- is closed); which list the Shopping tab shows.
+-- is closed); the History tab's chosen item, table, search and its panel's scroll offsets;
+-- which list the Shopping tab shows.
 
 local ADDON_NAME, NS = ...
 
@@ -60,7 +70,7 @@ local SETTLE = 0.5     -- seconds between setting a view up and its screenshot
 local GAP = 1.2        -- seconds between screenshots (the file name carries seconds)
 local TIMEOUT = 5      -- seconds to wait for the screenshot's event
 local MAX_OPEN = 3     -- runs opened one at a time
-local WAIT_TRIES = 20  -- waits of SETTLE for the Profit tab to judge
+local WAIT_TRIES = 20  -- waits of SETTLE for the Profit tab to judge, and for items' names
 local DETAILS_BUTTON = "Recipe details"
 local OTHER_BUTTON = "Other recipes"   -- "Other recipes (N)"
 local FRAMES = { "LazyProfOtherRecipes", "LazyProfRecipeDetails", "LazyProfMerchantPanel", "LazyProfBrowser", "GameTooltip" }
@@ -199,6 +209,17 @@ local function ChildFrames(row)
     return out
 end
 
+-- The counts of a chosen item of the History tab: "<number> <word> (<note>)" each.
+local function CountTexts(cells)
+    local out = {}
+    for i, cell in ipairs(cells or {}) do
+        local note = Plain(cell.note)
+        if note ~= "" and not note:find("^%(") then note = "(" .. note .. ")" end
+        out[i] = Plain(cell.number) .. " " .. Plain(cell.word) .. (note ~= "" and " " .. note or "")
+    end
+    return out
+end
+
 -- A row as text. A step is "step <number> | <title> | <tag> | <sub-line> |
 -- <amount>", a chips row "chips | <text> [<tag, or ok>] ; ...", an actions row
 -- "actions | [<button>] ...", a frame's head "group | <title> | <total>", a
@@ -215,7 +236,8 @@ end
 -- | <each> | <what it loses> | <what to learn first> | <sub-line>  [Remove]" ("(grey)" behind the name
 -- of a recipe not learned, there as in an entry), a line with badges (a Shopping note)
 -- "line | <text> [1][2]<text after them>", from their descriptors (a badge
--- is a frame of its own, not a text of the row); any other row its texts as
+-- is a frame of its own, not a text of the row), the counts of the History tab
+-- "cells | <number> <word> (<note>) | ..."; any other row its texts as
 -- drawn, left to right (its descriptor's when the client gives no regions).
 -- Cut texts are marked whatever the kind: the row's own and those on its
 -- child frames (ChildFrames).
@@ -266,6 +288,8 @@ local function RowLine(index, row)
         if desc.loss then parts[#parts + 1] = Plain(desc.loss.text) end
         for _, line in ipairs(desc.learn or {}) do parts[#parts + 1] = Plain(line.text) end
         if desc.sub then parts[#parts + 1] = Plain(desc.sub) end
+    elseif kind == "cells" then
+        parts = CountTexts(desc.cells)
     elseif kind == "pick" then
         parts = {}
         for _, key in ipairs({ "text", "sub", "right", "right2" }) do
@@ -447,6 +471,22 @@ local function PutProfitSettingsBack(self)
     if changed and addon.Profit and addon.Profit.Invalidate then addon.Profit:Invalidate() end
 end
 
+-- The History tab's session state as found (none when it was never drawn), and its sort.
+local function PutHistoryBack(self)
+    local found, window = self.before.historyUi, self.window
+    if not found then
+        window.historyUi = nil
+    else
+        local ui = window.historyUi or {}
+        ui.sel, ui.view, ui.search = found.sel, found.view, found.search
+        window.historyUi = ui
+    end
+    local settings, sort = self.addon.db.profile.history, self.before.historySort
+    if type(settings) == "table" and sort then settings.sort, settings.reversed = sort.sort, sort.reversed end
+end
+
+local TAB_NAMES = { path = "Crafts", shopping = "Shopping", profit = "Profit", history = "History" }
+
 -- Put the window in a known state: nothing hovered, nothing opened, no
 -- Other recipes panel, the Profit tab as found, the tab and More options as
 -- asked; the Shopping tab on the leveling list where there are both.
@@ -478,6 +518,8 @@ local function Base(self, tab, advanced)
     window.shoppingView = "leveling"   -- (the order has its own scene)
     window.orderFolds = {}
     window:SelectTab(tab)
+    -- (The window has not every tab in every state: said when the scene is skipped.)
+    self.noTab = window.tab ~= tab and "no " .. (TAB_NAMES[tab] or tab) .. " tab here" or nil
     return window.tab == tab
 end
 
@@ -525,32 +567,18 @@ local function Hover(self, pick)
     return false
 end
 
--- What a walk runs: names of scenes, exact or the start of one ending in "*". The name a
--- scene is declared with counts, also where its setup gives it another. A scene that is not
--- named is not set up and not mentioned in the report. Name a group again when that part of
--- the window changes. Not run now, because they were looked at and settled:
---
---   crafts*, recipe-details, other-recipes, shopping*
---       the leveling window: seen 2026-12-01 (v0.13.0, v0.13.1), unchanged since
---   profit, profit-2, profit-folds, profit-cost, profit-auction, profit-search, profit-50,
---   profit-switch, profit-dear, profit-reached, profit-price-box, profit-bottom
---       the Profit tab's list and panel: seen 2026-12-22 to 2026-12-25 (v0.15.0 to v0.19.0)
---   profit-min-*
---       typing into Min profit: seen, and the keys timed, 2026-12-22
---   profit-unlearned, order-unlearned
---       recipes not learned: seen 2026-12-24 (v0.17.0)
---   order-50, order-two, order-two-bottom, order-switch
---       orders the probe fills itself: seen 2026-12-23 and 2026-12-24
---
--- Run now: as-found; profit-hidden (faded rows, not seen in game yet); order (the player's
--- own, now with what is made of it); order-made (not seen in game yet); history*.
-Walk.RUN = { "as-found", "profit-hidden", "order", "order-made", "history*" }
+-- What a walk runs, set by Checks.lua: names of scenes, exact or the start of one ending in
+-- "*". The name a scene is declared with counts, also where its setup gives it another. A
+-- scene that is not named is not set up and not mentioned in the report.
+Walk.RUN = { "as-found" }
+Walk.SMALL = {}      -- the same, once more at the window's smallest size: shot as "<scene>-small"
+Walk.FEATURES = {}   -- what is checked (see Checks.lua)
 
 -- What is added to the report after the last scene:
 --   times    how long the Profit tab takes to judge: measured 2026-12-24 (37 to 42 ms)
 --   profit   the text of "/lp diag profit": most of a report's size
 --   sales    the text of "/lp diag sales": what the history has recorded
-Walk.EXTRAS = { times = false, profit = false, sales = true }
+Walk.EXTRAS = { times = false, profit = false, sales = false }
 local EXTRAS = { "times", "profit", "sales" }   -- in the order they are written
 
 -- Each scene sets its view up and says whether there is something to shoot.
@@ -1115,6 +1143,62 @@ end, late = function(self)
     }
     return true
 end }
+-- The History tab: what was crafted and put up for sale, the story of one item, its crafts
+-- and its materials. Each starts with the first item chosen, its listings and no search;
+-- what it needs of the list is there only once the history is read, so it presses late.
+local NO_HISTORY_ITEMS = "nothing is crafted and put up for sale yet"
+local NO_HOUSE = "the game does not say which auction house is yours"
+local function HistoryBase(self)
+    local addon = self.addon
+    if not (addon.History and addon.HistoryTab) then return false, nil, "no history in this build" end
+    if not Base(self, "history", false) then return false, nil, "the History tab is not shown" end
+    local ui = self.window.historyUi
+    ui.sel, ui.view, ui.search = nil, "listings", ""
+    self.window:RenderTab(true)
+    return true
+end
+
+-- -> true when there is an item to show, else false and why not.
+local function HistoryItems(self)
+    if not self.addon.Client:AuctionHouseKey(false) then return false, NO_HOUSE end
+    local held = self.window.historyLedger
+    if not (held and held.ledger) then return false, "the history is still being read" end
+    if #held.ledger.ids == 0 then return false, NO_HISTORY_ITEMS end
+    return true
+end
+
+-- One of the buttons over the chosen item's table.
+local function ShowTable(self, view)
+    local ok, why = HistoryItems(self)
+    if not ok then return false, why end
+    local panel = self.window.historyPanel
+    if not (panel:IsShown() and RunScript(panel.switch.buttons[view], "OnClick", "LeftButton")) then
+        return false, "no item is chosen"
+    end
+    return true
+end
+
+SCENES[#SCENES + 1] = { name = "history", setup = HistoryBase, late = function(self)
+    local ok, why = HistoryItems(self)
+    -- (Without an auction house the tab is one grey line, and with a history that takes too
+    -- long it says so: both are worth a picture.)
+    if ok or why == NO_HOUSE or (why ~= NO_HISTORY_ITEMS and self.gaveUp.history) then return true end
+    return false, why
+end }
+-- The second item of the list, so that the click is seen to work.
+SCENES[#SCENES + 1] = { name = "history-item", setup = HistoryBase, late = function(self)
+    local ok, why = HistoryItems(self)
+    if not ok then return false, why end
+    local rows = EntryRows(self.window)
+    local row = rows[2] or rows[1]
+    if not (row and RunScript(row, "OnClick", "LeftButton")) then return false, "no item in the list" end
+    return true
+end }
+SCENES[#SCENES + 1] = { name = "history-crafts", setup = HistoryBase,
+    late = function(self) return ShowTable(self, "crafts") end }
+SCENES[#SCENES + 1] = { name = "history-materials", setup = HistoryBase,
+    late = function(self) return ShowTable(self, "materials") end }
+
 -- The shopping order on the Shopping tab (at the profession's cap that tab is
 -- the order anyway). No line in the report while the order is empty.
 SCENES[#SCENES + 1] = { name = "order", order = true, setup = function(self)
@@ -1443,6 +1527,37 @@ local function Describe(self)
             Add(self, "hide button:", Plain(window.profitPanel.hide:GetText()))
         end
     end
+    -- The History tab's head over the window's list: how many items and by what they are
+    -- sorted, whose history, the titles with the search box before them, the boxes and the
+    -- line at the bottom. Without figures, what the list says instead.
+    local onHistory = window.tab == "history" and window.historyHead and window.historyHead:IsShown()
+    local historySort
+    if onHistory then
+        local head, held = window.historyHead, window.historyLedger
+        local settings = self.addon.db.profile.history
+        rect("history sales", head.sales)
+        -- (Without figures the items' block is not drawn, though its own shown flag stays.)
+        if window.historyFigures then rect("history items", head.items) end
+        historySort = select(2, self.addon.HistoryView.Columns(settings.sort, settings.reversed))
+        if not window.historyFigures then
+            local first = window.list and window.list.rows[1]
+            if not self.addon.Client:AuctionHouseKey(false) or (held and held.ledger) then
+                Add(self, "history: no figures (" .. Plain(first and first.desc.text) .. ")")
+            else
+                Add(self, "history: still being read")
+            end
+        else
+            Add(self, string.format("history: %d items, sort %s%s", #held.ledger.ids, historySort,
+                settings.reversed and " reversed" or ""))
+        end
+        Add(self, "history house:", shown(head.house) or "not known")
+        if window.historyFigures then
+            Add(self, "history titles:", "[" .. (head.find:GetText() or "") .. "]" .. titles(head.titles, historySort))
+            sums("history", head.sums)
+        end
+        local foot = shown(head.foot)
+        if foot then Add(self, "history foot:", foot) end
+    end
     -- The order's sums stand over the window's list.
     if window.orderShown and window.orderHead and window.orderHead:IsShown() then
         sums("order", window.orderHead.sums)
@@ -1464,6 +1579,28 @@ local function Describe(self)
         sums("chosen", chosen.sums)
         Add(self, "chosen titles:", titles(chosen.titles))
         ListLines(self, chosen.list)
+    end
+    -- The chosen item under the History tab's list: its name, the counts and the
+    -- marks, then the list they stand in with the figures, the reasons the hovers give, the
+    -- table's name and titles, the table.
+    local item = onHistory and window.historyPanel
+    if item and item:IsShown() and item.data then
+        rect("history panel", item)
+        rect("history table", item.tableBox)
+        Add(self, "item panel:", shown(item.name) or "?")
+        Add(self, "item counts:", table.concat(CountTexts(item.data.cells), " | "))
+        if item.data.marks then Add(self, "item marks:", Plain(item.data.marks)) end
+        ListLines(self, item.facts)
+        local function Why(label, tooltip)
+            local why = {}
+            for _, line in ipairs(tooltip or {}) do why[#why + 1] = Plain(line[1]) end
+            if #why > 0 then Add(self, "why " .. label .. ":", table.concat(why, " / ")) end
+        end
+        for _, cell in ipairs(item.data.cells) do Why(cell.word, cell.tooltip) end
+        for _, fact in ipairs(item.data.facts) do Why(fact.label, fact.tooltip) end
+        Add(self, "item view:", item.data.view)
+        if item.titles:IsShown() then Add(self, "item titles:", titles(item.titles)) end
+        ListLines(self, item.list)
     end
     -- The Other recipes panel beside the window, while it shows: its title,
     -- then its list the same way.
@@ -1515,6 +1652,20 @@ local function Step(self, name, fn)
     if not ok then Add(self, "restore failed:", name, tostring(err)) end
 end
 
+-- The window at its smallest size, for the views after this; the player's own size stays the
+-- saved one. False when the client does not say how small it can be.
+local function MakeSmall(self)
+    local window = self.window
+    local frame = window.frame
+    local width, height
+    if frame.GetResizeBounds then width, height = frame:GetResizeBounds() end
+    if not (width and height and width > 0 and height > 0) then return false end
+    self.small = true
+    frame:SetSize(width, height)
+    window:Render()
+    return true
+end
+
 local function Restore(self)
     local addon, window, before = self.addon, self.window, self.before
     -- Saved settings and the choice of tab first, written directly.
@@ -1522,6 +1673,7 @@ local function Restore(self)
     Step(self, "shopping order", function() PutOrderBack(self) end)
     Step(self, "hidden recipes", function() PutHiddenBack(self) end)
     Step(self, "Profit settings", function() PutProfitSettingsBack(self) end)
+    Step(self, "History state", function() PutHistoryBack(self) end)
     Step(self, "remembered tab", function()
         local store = addon.CharStore and addon.CharStore:Get()
         if store then store.lastTab = before.lastTab end
@@ -1575,6 +1727,10 @@ local function Restore(self)
             self.openedPlanning = false
         end
     end)
+    Step(self, "window size", function()
+        if self.small then window.frame:SetSize(before.width, before.height) end
+        self.small = false
+    end)
     Step(self, "view", function()
         if window.frame then
             window:Render()
@@ -1594,6 +1750,13 @@ local function Restore(self)
             window.profitPanel.list.frame:SetVerticalScroll(before.reagentScroll)
         end
     end)
+    Step(self, "History scroll", function()
+        local scroll = before.historyScroll
+        if scroll and window.tab == "history" then
+            window.historyPanel.facts.frame:SetVerticalScroll(scroll.facts)
+            window.historyPanel.list.frame:SetVerticalScroll(scroll.list)
+        end
+    end)
     Step(self, "Other recipes scroll", function()
         if before.otherScroll and other and other:ShownFrom() and other.list and other.list.frame then
             other.list.frame:SetVerticalScroll(before.otherScroll)
@@ -1601,18 +1764,35 @@ local function Restore(self)
     end)
 end
 
--- The scenes of this walk, by Walk.RUN.
+-- Is a scene's name one of the patterns?
+local function Named(name, patterns)
+    for _, pattern in ipairs(patterns) do
+        local start = pattern:match("^(.*)%*$")
+        if name == pattern or (start and name:sub(1, #start) == start) then return true end
+    end
+    return false
+end
+
+-- The scenes of this walk: those of Walk.RUN, then those of Walk.SMALL (`small`, with "-small"
+-- behind the name).
 local function Asked()
     local out = {}
     for _, scene in ipairs(SCENES) do
-        for _, pattern in ipairs(Walk.RUN) do
-            local start = pattern:match("^(.*)%*$")
-            if scene.name == pattern or (start and scene.name:sub(1, #start) == start) then
-                out[#out + 1] = scene
-                break
-            end
+        if Named(scene.name, Walk.RUN) then out[#out + 1] = scene end
+    end
+    for _, scene in ipairs(SCENES) do
+        if Named(scene.name, Walk.SMALL) then
+            out[#out + 1] = { name = scene.name .. "-small", declared = scene.name, small = true, setup = scene.setup,
+                late = scene.late, profit = scene.profit, order = scene.order }
         end
     end
+    return out
+end
+
+-- The names of all scenes there are, in order.
+function Walk:SceneNames()
+    local out = {}
+    for i, scene in ipairs(SCENES) do out[i] = scene.name end
     return out
 end
 
@@ -1622,8 +1802,12 @@ local function AskedLine(self)
     for _, name in ipairs(EXTRAS) do
         if Walk.EXTRAS[name] then extras[#extras + 1] = name end
     end
-    return string.format("runs: %s (%d of %d scenes); extras: %s", table.concat(Walk.RUN, ", "),
-        #self.scenes, #SCENES, #extras > 0 and table.concat(extras, ", ") or "none")
+    local small, normal = 0, 0
+    for _, scene in ipairs(self.scenes) do
+        if scene.small then small = small + 1 else normal = normal + 1 end
+    end
+    return string.format("runs: %s (%d of %d scenes)%s; extras: %s", table.concat(Walk.RUN, ", "), normal, #SCENES,
+        small > 0 and string.format("; smallest window: %s (%d)", table.concat(Walk.SMALL, ", "), small) or "", #extras > 0 and table.concat(extras, ", ") or "none")
 end
 
 -- The text of a "/lp diag" command as lines: run() is the command itself, whose window and
@@ -1707,6 +1891,131 @@ local function JudgingTimes(self)
     window:Refresh()
 end
 
+-- The checks of the views (Walk.FEATURES, see Checks.lua) -------------------------
+
+local NOT_CUT = "no text is cut short"
+local NAMED = "every item has its name"
+
+-- The items drawn without their name, as they are written ("item 15415"), each once.
+local function Nameless(self)
+    local window, found, has = self.window, {}, {}
+    local function Look(text)
+        local name = Plain(text):match("^[Ii]tem %d+$")
+        if name and not has[name] then has[name], found[#found + 1] = true, name end
+    end
+    local function List(list)
+        for _, row in ipairs(list and list.frame:IsVisible() and list.rows or {}) do Look(row.desc and row.desc.text) end
+    end
+    List(window.list)
+    for _, panel in pairs({ profit = window.profitPanel, history = window.historyPanel }) do
+        if panel:IsVisible() then
+            Look(panel.name:GetText())
+            List(panel.list)
+        end
+    end
+    local other = OtherPanel(self.addon)
+    if other then List(other.list) end
+    return found
+end
+
+-- What a check is given. rect(frame) -> { left, top, right, bottom } in screen pixels from the
+-- top left, nil for a frame that is hidden or has no place; keep: a table of this walk and size,
+-- for a view to be compared with an earlier one.
+local function CheckContext(self, scene)
+    local size = scene.small and "small" or "normal"
+    self.keep[size] = self.keep[size] or {}
+    return {
+        addon = self.addon, window = self.window, scene = scene.declared or scene.name, small = scene.small or false,
+        keep = self.keep[size],
+        rect = function(frame)
+            local x, y, w, h = PixelRect(frame)
+            return x and { left = x, top = y, right = x + w, bottom = y + h } or nil
+        end,
+    }
+end
+
+-- Every check asked of a scene: fn(feature, check). -> the first feature that has the scene.
+local function EachCheck(scene, fn)
+    local name, first = scene.declared or scene.name, nil
+    for _, feature in ipairs(Walk.FEATURES) do
+        if Named(name, scene.small and (feature.small or {}) or feature.scenes or {}) then
+            first = first or feature
+            for _, check in ipairs(feature.checks or {}) do
+                if Named(name, check.scenes) then fn(feature, check) end
+            end
+        end
+    end
+    return first
+end
+
+local function Result(self, feature, scene, check, verdict, why)
+    self.results[#self.results + 1] = { feature = feature.name, scene = scene.name, says = check.says,
+        verdict = verdict, why = why }
+    return "check: " .. verdict .. " | " .. check.says .. (why and " | " .. why or "")
+end
+
+-- A scene of this walk by the name it is declared with (its setup can rename it).
+local function Key(scene) return (scene.declared or scene.name) .. (scene.small and " small" or "") end
+
+-- The verdict lines of a view as it stands, `from` the report's line it begins at. A text cut
+-- short and an item without its name are wrong in every view of a feature.
+local function CheckScene(self, scene, from)
+    local ctx, lines = CheckContext(self, scene), {}
+    local owner = EachCheck(scene, function(feature, check)
+        local ran, ok, why = pcall(check.test, ctx)
+        local verdict = not ran and "WRONG" or ok and "OK" or ok == nil and "NOT SEEN" or "WRONG"
+        if not ran then why = "error: " .. tostring(ok) end
+        if verdict ~= "OK" and why == nil then why = "no reason given" end
+        lines[#lines + 1] = Result(self, feature, scene, check, verdict, verdict ~= "OK" and Plain(why) or nil)
+    end)
+    if owner then
+        local cut = {}
+        for i = from, #self.run.lines do
+            local line = self.run.lines[i]
+            for text in line:gmatch('TRUNC:"(.-)"') do cut[#cut + 1] = text end
+            if line:find("TRUNC", 1, true) and not line:find('TRUNC:"', 1, true) then cut[#cut + 1] = line end
+        end
+        lines[#lines + 1] = Result(self, owner, scene, { says = NOT_CUT }, #cut == 0 and "OK" or "WRONG",
+            #cut > 0 and table.concat(cut, "; ") or nil)
+        local nameless = Nameless(self)
+        lines[#lines + 1] = Result(self, owner, scene, { says = NAMED }, #nameless == 0 and "OK" or "WRONG",
+            #nameless > 0 and table.concat(nameless, ", ") or nil)
+    end
+    for _, line in ipairs(lines) do Add(self, line) end
+end
+
+-- The checks of a view that was not shot.
+local function NotSeen(self, scene, why)
+    local owner = EachCheck(scene, function(feature, check) Result(self, feature, scene, check, "NOT SEEN", why) end)
+    for _, says in ipairs(owner and { NOT_CUT, NAMED } or {}) do Result(self, owner, scene, { says = says }, "NOT SEEN", why) end
+end
+
+-- "== checks ==": a line per feature with its counts, then every check that is not OK, then
+-- what is left for the eye. -> how many are wrong.
+local function Summary(self)
+    local all = 0
+    if #Walk.FEATURES == 0 then return all end
+    Add(self, "")
+    Add(self, "== checks ==")
+    for _, feature in ipairs(Walk.FEATURES) do
+        local count, rest = { OK = 0, WRONG = 0, ["NOT SEEN"] = 0 }, {}
+        for _, result in ipairs(self.results) do
+            if result.feature == feature.name then
+                count[result.verdict] = count[result.verdict] + 1
+                if result.verdict ~= "OK" then
+                    rest[#rest + 1] = string.format("  %s | %s | %s | %s", result.verdict, result.scene, result.says, tostring(result.why))
+                end
+            end
+        end
+        all = all + count.WRONG
+        Add(self, string.format("%s: %d OK, %d WRONG, %d NOT SEEN", feature.name, count.OK, count.WRONG, count["NOT SEEN"]))
+        for _, line in ipairs(rest) do Add(self, line) end
+        for _, look in ipairs(feature.look or {}) do Add(self, "  LOOK | " .. look) end
+    end
+    Add(self, "")
+    return all
+end
+
 local EXTRA_REPORTS = { times = JudgingTimes, profit = ProfitReport, sales = SalesReport }
 
 local function Finish(self, why)
@@ -1715,7 +2024,15 @@ local function Finish(self, why)
     self.waiting, self.shot = nil, nil
     local ok, err = pcall(Restore, self)
     if not ok then Add(self, "restore failed:", tostring(err)) end
-    if why then Add(self, "stopped: " .. why) end
+    if why then
+        Add(self, "stopped: " .. why)
+        for i = math.max(self.at, 1), #self.scenes do
+            local scene = self.scenes[i]
+            if not self.checked[Key(scene)] then NotSeen(self, scene, "the walk was stopped") end
+        end
+    end
+    local summed, wrong = pcall(Summary, self)
+    if not summed then Add(self, "checks failed:", tostring(wrong)) wrong = 0 end
     for _, name in ipairs(EXTRAS) do
         if not why and Walk.EXTRAS[name] then pcall(EXTRA_REPORTS[name], self) end
     end
@@ -1733,7 +2050,7 @@ local function Finish(self, why)
     local summary = string.format("%d screenshots%s. Now press 2 to save the report.", taken,
         (bad > 0 and (", " .. bad .. " failed") or "") .. (why and (" (stopped: " .. why .. ")") or ""))
     if self.opts.onDone then
-        self.opts.onDone(summary, { shots = taken, failed = bad, stopped = why })
+        self.opts.onDone(summary, { shots = taken, failed = bad, stopped = why, wrong = wrong })
     end
 end
 
@@ -1765,7 +2082,10 @@ local function Shoot(self, scene)
     Add(self, string.format("== %02d %s ==", index, scene.name))
     for _, line in ipairs(self.sceneLines or {}) do Add(self, type(line) == "function" and line() or line) end
     self.sceneLines = nil
+    local from = #self.run.lines + 1
     local crop, screenW, screenH = Describe(self)
+    self.checked[Key(scene)] = true
+    CheckScene(self, scene, from)
     local shot = {
         index = index, name = scene.name, result = "pending",
         crop = crop and table.concat(crop, " ") or "",
@@ -1783,40 +2103,62 @@ end
 
 local function Skipped(self, scene, ok, err, why)
     self.sceneLines = nil
+    self.checked[Key(scene)] = true
+    why = why or self.noTab
+    NotSeen(self, scene, not ok and "error: " .. tostring(err) or why or "nothing to show")
     Add(self, "")
     Add(self, scene.name .. ": skipped" .. ((not ok) and (" (error: " .. tostring(err) .. ")")
         or why and (" (" .. why .. ")") or ""))
 end
 
--- Are recipes of the Profit tab still to be judged?
+-- What the tab shown still waits for and this walk has not given up on: "profit" (recipes to
+-- judge), "history" (the history to read), items without their name as they are written; an
+-- empty list when nothing.
 local function Pending(self)
-    local window = self.window
-    return window.tab == "profit" and window.profitState ~= nil and window.profitState.pending == true
+    local window, out = self.window, {}
+    local function Add(what) if not self.gaveUp[what] then out[#out + 1] = what end end
+    if window.tab == "profit" and window.profitState ~= nil and window.profitState.pending == true then Add("profit") end
+    if window.tab == "history" and self.addon.Client:AuctionHouseKey(false) then
+        local held = window.historyLedger
+        if held ~= nil and (held.run ~= nil or held.ledger == nil) then Add("history") end
+    end
+    for _, name in ipairs(Nameless(self)) do Add(name) end
+    return out
 end
 
--- fn() once the Profit tab has judged all it shows; at once when nothing is pending, or
--- when a wait of this walk ran out before (said in the report, with `name`, the scene).
--- A walk stopped meanwhile does nothing.
-local function WhenJudged(self, name, fn, tries)
-    if (tries or 0) >= WAIT_TRIES and not self.gaveUp and Pending(self) then
-        self.gaveUp = true
+local GAVE_UP = { profit = "gave up waiting for the judgement", history = "gave up waiting for the history to be read" }
+
+local function Waits(self) return #Pending(self) > 0 end
+
+-- fn() once the tab shown has worked out all it shows; at once when nothing is pending, or
+-- when a wait of this walk for the same ran out before (said in the report, with `name`,
+-- the scene). A walk stopped meanwhile does nothing.
+local function WhenReady(self, name, fn, tries)
+    if (tries or 0) >= WAIT_TRIES and Waits(self) then
         Add(self, "")
-        Add(self, name .. ": gave up waiting for the judgement, later views do not wait for it")
+        for _, what in ipairs(Pending(self)) do
+            self.gaveUp[what] = true
+            Add(self, name .. ": " .. (GAVE_UP[what] or "gave up waiting for the name of " .. what)
+                .. ", later views do not wait for it")
+        end
     end
-    if self.gaveUp or not Pending(self) then
+    if not Waits(self) then
         fn()
         return
     end
     local run = self.run
     C_Timer.After(SETTLE, function()
-        if self.run == run and self.running then WhenJudged(self, name, fn, (tries or 0) + 1) end
+        if self.run == run and self.running then WhenReady(self, name, fn, (tries or 0) + 1) end
     end)
 end
 
 -- Set a scene up and shoot it. False when it is skipped; true when it goes on by timers.
 local function Try(self, scene)
     local ok, show, renamed, why = pcall(scene.setup, self)
-    if renamed then scene = { name = renamed, late = scene.late } end
+    if renamed then
+        scene = { name = renamed .. (scene.small and "-small" or ""), late = scene.late, small = scene.small,
+            declared = scene.declared or scene.name }
+    end
     if not (ok and show) then
         Skipped(self, scene, ok, show, why)
         return false
@@ -1832,7 +2174,7 @@ local function Try(self, scene)
         if lateOk and lateShow then
             C_Timer.After(SETTLE, function()
                 if self.run == run and self.running then
-                    WhenJudged(self, scene.name, function() Shoot(self, scene) end)
+                    WhenReady(self, scene.name, function() Shoot(self, scene) end)
                 end
             end)
         else
@@ -1841,7 +2183,7 @@ local function Try(self, scene)
         end
     end
     C_Timer.After(SETTLE, function()
-        if self.run == run and self.running then WhenJudged(self, scene.name, Settled) end
+        if self.run == run and self.running then WhenReady(self, scene.name, Settled) end
     end)
     return true
 end
@@ -1867,12 +2209,17 @@ Next = function(self)
             end
         end
         if scene.order then absent = not HasOrder(self) end
-        if not absent then
+        if scene.small and not self.small and not MakeSmall(self) then
+            Skipped(self, scene, true, nil, "the client does not say how small the window can be")
+        elseif absent then
+            self.checked[Key(scene)] = true
+            NotSeen(self, scene, scene.order and "the shopping order is empty" or "no Profit tab here")
+        else
             -- A view of the Profit tab is set up from a list judged whole: the tab is
             -- shown as found, and the setup waits for what that leaves to be judged.
             if scene.profit then pcall(Base, self, "profit", false) end
-            if scene.profit and Pending(self) and not self.gaveUp then
-                WhenJudged(self, scene.name, function()
+            if scene.profit and Waits(self) then
+                WhenReady(self, scene.name, function()
                     if not Try(self, scene) then Next(self) end
                 end)
                 return
@@ -1882,37 +2229,8 @@ Next = function(self)
     end
 end
 
--- One more screenshot after a walk has ended, added to its run: `frame` is
--- what it is cut to (the probe's own panel, to see how it looks).
-function Walk:Snap(name, frame)
-    if self.running or self.waiting or not self.run then return false end
-    local index = #self.run.shots + 1
-    Add(self, "")
-    Add(self, string.format("== %02d %s ==", index, name))
-    local x, y, w, h = PixelRect(frame)
-    local screenW, screenH = ScreenSize()
-    if x then Add(self, string.format("frame: %s px=%d,%d,%d,%d", name, x, y, w, h)) end
-    for _, t in ipairs(Texts(frame)) do
-        Add(self, "  text: " .. t.text .. (t.truncated and " TRUNC" or ""))
-    end
-    local shot = {
-        index = index, name = name, result = "pending",
-        crop = x and table.concat({ x, y, w, h }, " ") or "",
-        screen = screenW .. " " .. screenH,
-    }
-    self.run.shots[index] = shot
-    self.shot = shot
-    local token = {}
-    self.waiting = token
-    Screenshot()
-    C_Timer.After(TIMEOUT, function()
-        if self.waiting == token then ShotAnswered(self, "no answer") end
-    end)
-    return true
-end
-
 -- Start a walk. opts.onStart(), opts.onStatus(text), opts.onDone(summary,
--- info): info = { shots, failed, stopped (why, or nil) }.
+-- info): info = { shots, failed, stopped (why, or nil), wrong (checks) }.
 -- Returns true, or false and why not.
 function Walk:Start(opts)
     if self.running then return false, "A walk is under way." end
@@ -1927,7 +2245,8 @@ function Walk:Start(opts)
     self.hovered, self.detailsOpened, self.openedPlanning = nil, false, false
     self.waiting, self.shot, self.sceneLines, self.orderAside = nil, nil, nil, nil
     self.hiddenAside = nil
-    self.gaveUp = false
+    self.noTab = nil
+    self.gaveUp, self.keep, self.results, self.checked, self.small = {}, {}, {}, {}, false
     self.scenes = Asked()
     self.run = { lines = {}, shots = {} }
 
@@ -1963,8 +2282,16 @@ function Walk:Start(opts)
     local otherFrom = other and other:ShownFrom() or nil
     local otherList = otherFrom and other.list and other.list.frame
     local reagents = window.tab == "profit" and window.profitPanel and window.profitPanel.list.frame
+    local historyPanel = window.tab == "history" and window.historyPanel or nil
+    local historySettings = addon.db.profile.history
     self.before = {
+        historyUi = window.historyUi and Copy(window.historyUi) or false,
+        historySort = type(historySettings) == "table"
+            and { sort = historySettings.sort, reversed = historySettings.reversed } or nil,
+        historyScroll = historyPanel and { facts = historyPanel.facts.frame:GetVerticalScroll(),
+            list = historyPanel.list.frame:GetVerticalScroll() } or nil,
         reagentScroll = reagents and reagents:GetVerticalScroll() or nil,
+        width = window.frame:GetWidth(), height = window.frame:GetHeight(),
         tab = window.tab,
         chosenTab = window.chosenTab,
         shoppingView = window.shoppingView,
@@ -2031,14 +2358,6 @@ local function KeepSales()
         if count <= MAX_SALES then return true end
         sales[oldest] = nil
     end
-end
-
--- The same when the panel's button asks for it (a character without a profession has no
--- window to walk). Returns how many lines were kept, or nil when there is no report.
-function Walk:KeepSales()
-    local ok, kept = pcall(KeepSales)
-    if not (ok and kept) then return nil end
-    return #_G.LPShotsDB.sales[UnitName("player")].lines
 end
 
 -- LazyProf's recorder writes what was still waiting at PLAYER_LOGOUT as well. This frame asks

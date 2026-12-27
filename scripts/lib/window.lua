@@ -83,8 +83,16 @@ local FILES = {
     "Modules/Profit/Hidden.lua",
     "Modules/Profit/View.lua",
     "Modules/Profit/OrderView.lua",
+    "Modules/History/Costs.lua",
+    "Modules/History/Store.lua",
+    "Modules/History/Report.lua",
+    "Modules/History/Ledger.lua",
+    "Modules/History/LedgerTies.lua",
+    "Modules/History/LedgerFigures.lua",
+    "Modules/History/View.lua",
     "Modules/UI/GuideWindow.lua",
     "Modules/UI/ProfitTab.lua",
+    "Modules/UI/HistoryTab.lua",
     "Modules/UI/OrderTab.lua",
 }
 
@@ -125,6 +133,11 @@ function M.load(family, extraFiles)
         PlayerSkill = function() return env.playerSkill or 0 end,
         ProfessionRank = function() return env.playerSkill or 0, env.playerCap end,
         Now = function() return env.now or 1 end,
+        -- env.house = false: the client does not say which auction house it is.
+        AuctionHouseKey = function()
+            if env.house == nil then return "eu-pvp Horde" end
+            return env.house or nil
+        end,
     }
     addon.Pathfinder = {
         currentPath = nil,

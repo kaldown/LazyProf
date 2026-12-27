@@ -18,7 +18,8 @@
 --   Widgets.CreateAmountInput(parent, name, width, onCommit)   any text, e.g. "1g 50s"
 --   Widgets.CreateMoneyInput(parent, onChange)   gold, silver and copper in a box each
 --   Widgets.CreateStepper(parent, onChange)   [-] number [+], follows the typing
---   Widgets.CreateColumnTitles(parent, onClick)   the titles over a table
+--   Widgets.CreateColumnTitles(parent, onClick)   the titles over a table; titles:SetInset(n):
+--                             the first begins n inside its column, from the next Set on
 --   Widgets.CreateCheckbox(parent, name, label, onChange)
 --   Widgets.CreateSearchBox(parent, name, placeholder, onChange)
 --   Widgets.LinkItem(itemId, link)   what a shift-click on an item does
@@ -649,15 +650,24 @@ function Widgets.CreateColumnTitles(parent, onClick)
             cell.sub:SetText(column.sub or "")
             cell.sub:SetShown(column.sub ~= nil)
             -- (Titles without a small line stand on the bottom line.)
-            local side = i == 1 and "LEFT" or "RIGHT"
+            -- (align = "LEFT": over a column of text, clear of the line before it.)
+            local fromLeft = i > 1 and column.align == "LEFT"
+            local side = (i == 1 or fromLeft) and "LEFT" or "RIGHT"
+            cell.text:SetJustifyH(side)
             cell.text:ClearAllPoints()
-            cell.text:SetPoint("BOTTOM" .. side, cell, "BOTTOM" .. side, 0,
+            local inset = fromLeft and Widgets.COLUMN_AIR or i == 1 and self.inset or 0
+            cell.text:SetPoint("BOTTOM" .. side, cell, "BOTTOM" .. side, inset,
                 TITLE_PAD + (column.sub and TITLE_SUB_LINE or 0))
             cell:Show()
         end
         for i = #columns + 1, #self.cells do
             self.cells[i]:Hide()
         end
+    end
+
+    -- The names' title begins this far inside its column, from the next Set on.
+    function titles:SetInset(inset)
+        self.inset = inset
     end
 
     function titles:NaturalWidths()

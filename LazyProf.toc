@@ -108,6 +108,10 @@ Modules\History\Crafts.lua
 Modules\History\Takes.lua
 Modules\History\Recorder.lua
 Modules\History\Report.lua
+Modules\History\Ledger.lua
+Modules\History\LedgerTies.lua
+Modules\History\LedgerFigures.lua
+Modules\History\View.lua
 
 # Modules - UI
 Modules\UI\Widgets\PanelShell.lua
@@ -123,6 +127,7 @@ Modules\UI\Arrow\Strategies\ArrowTooltip.lua
 Modules\UI\Arrow\ArrowManager.lua
 Modules\UI\GuideWindow.lua
 Modules\UI\ProfitTab.lua
+Modules\UI\HistoryTab.lua
 Modules\UI\OrderTab.lua
 Modules\UI\RecipeDetails.lua
 Modules\UI\OtherRecipes.lua

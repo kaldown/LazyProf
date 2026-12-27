@@ -47,7 +47,8 @@ local EXEMPT_DIRS = { "Core/Client/", "Modules/UI/Widgets/" }
 local ADAPTER_DIR = "Core/Client/"
 local ADAPTER_ONLY = { "C_Item.GetItemCount", "ReagentsFromBankAllowed",
     "UNIT_SPELLCAST_SUCCEEDED", "TRADE_SKILL_", "hooksecurefunc", "GetInbox", "TakeInbox", "AutoLootMailItem",
-    "MAIL_INBOX_UPDATE", "C_AuctionHouse", "TooltipDataProcessor" }
+    "MAIL_INBOX_UPDATE", "C_AuctionHouse", "TooltipDataProcessor", "AUCTION_CANCELED", "OWNED_AUCTIONS_UPDATED",
+    "AUCTION_HOUSE_AUCTIONS_EXPIRED", "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION" }
 local ADAPTER_ONLY_BARE = { "GetItemCount" }
 
 local function strip_comment(line)
@@ -112,6 +113,8 @@ local selfCheck = {
     { "local info = GetInboxInvoiceInfo(1)", "GetInbox" },
     { "C_AuctionHouse.PlaceBid(id, amount)", "C_AuctionHouse" },
     { "self:RegisterEvent('AUCTION_HOUSE_SHOW', 'OnAuctionHouseShown')", nil },
+    { "self:RegisterEvent('AUCTION_CANCELED')", "AUCTION_CANCELED" },
+    { "self:RegisterEvent('AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION')", "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION" },
 }
 for _, case in ipairs(selfCheck) do
     assert(adapterOnlyUse(case[1]) == case[2], "the adapter-only check reads '" .. case[1] .. "' wrong: "

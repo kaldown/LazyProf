@@ -236,14 +236,125 @@ T.section("the report: the records in words", function()
         and not Has(text, at .. " expired: 5 x Blue Leggings") and Has(text, at .. " expired: 45 x Blue Leggings"))
 end)
 
+---------------------------------------------------------------------------
+-- A save of before an auction's end, the own list and the numbers of a row were recorded:
+-- the report of it, to the byte.
+local function OldSave()
+    local costs = {}
+    C.Craft(costs, LEGGINGS, 2, Known(580000, true), NOW - DAY)
+    return {
+        Rec("buy", { time = NOW - 2 * DAY, last = NOW - 2 * DAY, item = HIDE, name = "Cured Hide", units = 20, paid = 10000,
+            max = 505, daysLeft = 29.75 }),
+        Rec("craft", { time = NOW - DAY, last = NOW - DAY, recipe = 7, crafts = 3, units = 3, order = true, sellTo = "auction",
+            cost = 285000, vendor = 11585, listing = 320000, listingDays = 0,
+            spent = { copper = 870000, about = true, parts = { { item = HIDE, n = 12, copper = 870000 } } } }),
+        Rec("list", { units = 3, price = 320000, bid = 300000, duration = 2, deposit = 1500, auction = 55 }),
+        Rec("list", { units = "none", price = 330000, duration = 3 }),
+        Sold({ daysLeft = 29.9 }),
+        Sold({ item = "none", name = "Blue Hat", cost = "none", costAbout = "none", daysLeft = 28.5 }),
+        Rec("expired", { daysLeft = 29.96 }),
+        Rec("cancelled", { daysLeft = 29.99 }),
+    }, costs, { "10:00:00 cast 1", "10:00:02 auction 55 recorded" }
+end
+local OLD_REPORT = [[
+sales: 8 records since @DAY (2 days)
+auction house: eu-pvp Horde
+
+== Items you crafted or put up (2) ==
+Blue Hat: sold 1 for 30g 40s (earned not known)
+Blue Leggings: crafted 3, listed 3 and an unknown number, sold 1 for 30g 40s (earned 1g 40s), expired 1, cancelled 1
+  not sold or used yet, as far as recorded: 2, crafted for about 29g
+
+== The last 40 records (oldest first) ==
+@BUY bought 20 x Cured Hide for 1g, max price 5s 5c
+@CRAFT crafted 3 x Blue Leggings (3 crafts, counted in the order, to sell at auction): materials about 87g (12 x Cured Hide 87g); at that time: one craft 28g 50s, a vendor pays 1g 15s 85c each, the auction price 32g each
+@NOW listed 3 x Blue Leggings at 32g each, bid 30g, duration 2 of 3, deposit 15s, auction 55
+@NOW listed Blue Leggings (units not known) at 33g each, duration 3 of 3
+@NOW sold 1 x Blue Leggings for 32g, cut 1g 60s, deposit back 15s, received 30g 55s; cost 29g
+@NOW sold 1 x Blue Hat for 32g, cut 1g 60s, deposit back 15s, received 30g 55s; cost not known
+@NOW expired: 1 x Blue Leggings
+@NOW cancelled: 1 x Blue Leggings
+
+== What the game said this session (the last 40, oldest first) ==
+10:00:00 cast 1
+10:00:02 auction 55 recorded]]
+
+T.section("the report: a save of the version before", function()
+    local function At(time) return os.date("%Y-%m-%d %H:%M", time) end
+    local want = OLD_REPORT:gsub("@%u+", { ["@BUY"] = At(NOW - 2 * DAY), ["@CRAFT"] = At(NOW - DAY), ["@NOW"] = At(NOW),
+        ["@DAY"] = os.date("%Y-%m-%d", NOW - 2 * DAY) })
+    T.eq("reads as it did", Sales(OldSave()), want)
+end)
+
+T.section("the report: how auctions ended", function()
+    local at = os.date("%Y-%m-%d %H:%M", NOW)
+    local function Words(record) return Sales({ record }):match("oldest first%) ==\n([^\n]*)") end
+    local function Bare(kind, fields)
+        local record = Rec(kind, { item = "none", name = "none", units = "none" })
+        for key, value in pairs(fields or {}) do record[key] = value end
+        return record
+    end
+    T.eq("a cancel", Words(Bare("ended", { via = "cancel", auction = 77, fee = 1200 })), at .. " cancelled: auction 77, fee 12s")
+    T.eq("asked for, no fee told", Words(Bare("ended", { via = "cancel", auction = 77, asked = true })), at .. " cancelled: auction 77")
+    T.eq("not asked for", Words(Bare("ended", { via = "cancel", auction = 77 })), at .. " cancelled or run out: auction 77")
+    T.eq("with its item", Words(Bare("ended", { via = "cancel", auction = 77, fee = 1200, item = LEGGINGS })),
+        at .. " cancelled: auction 77, fee 12s, Blue Leggings")
+    T.eq("run out", Words(Bare("ended", { via = "expire", auction = 88 })), at .. " expired: auction 88")
+    T.eq("a notice", Words(Bare("ended", { via = "notice", notice = 4, auction = 91, name = "Blue Hat" })),
+        at .. " notice of a sale: auction 91, Blue Hat")
+    T.eq("without its number", Words(Bare("ended", { via = "notice", notice = 5, name = "Blue Hat" })),
+        at .. " notice of an expiry: auction not known, Blue Hat")
+    T.eq("removed, and nothing told", Words(Bare("ended", { via = "notice", notice = 1 })),
+        at .. " notice of a removal: auction not known")
+
+    T.eq("a listing that was lost", Words(Bare("unlisted", { why = "answer", item = LEGGINGS, units = 3 })),
+        at .. " listing not recorded (no sure answer came): 3 x Blue Leggings")
+    T.eq("an auction of no post", Words(Bare("unlisted", { why = "nopost", auction = 9 })),
+        at .. " listing not recorded (no post is known for it): auction 9")
+    T.eq("nothing but the moment", Words(Bare("unlisted", { why = "unread" })),
+        at .. " listing not recorded (the post could not be read)")
+    T.check("every reason has words", Words(Bare("unlisted", { why = "which", auction = 9 })):find("(more than one post waited)", 1, true)
+        and Words(Bare("unlisted", { why = "unreadable", auction = 9 })):find("(its post could not be read)", 1, true))
+
+    local owned = { asked = NOW, up = { [1] = 60, [2] = false, [3] = 5 }, sold = { [4] = 5 }, other = { { auction = 3 } } }
+    T.eq("his list", Words(Bare("owned", owned)), at .. " own auctions seen: 3 up, 1 sold, 1 not recorded")
+    owned.unread, owned.asked = 2, nil
+    T.eq("a list with holes", Words(Bare("owned", owned)),
+        at .. " own auctions seen: 3 up, 1 sold, 1 not recorded, 2 not read, not known when asked for")
+
+    T.eq("a row", Words(Rec("list", { units = 3, price = 320000, auction = 501, auctions = { 501, 502, 503 } })),
+        at .. " listed 3 x Blue Leggings at 32g each, auctions 501, 502, 503")
+    T.eq("a row of one", Words(Rec("list", { price = 320000, auction = 501, auctions = { 501 } })),
+        at .. " listed 1 x Blue Leggings at 32g each, auction 501")
+
+    local records = { Rec("list", { auctions = { 1 } }), Sold({ daysLeft = 29.5 }), Sold({ daysLeft = 29.958333 }),
+        Rec("expired", { daysLeft = 28 }), Rec("buy", { daysLeft = 30 }) }
+    T.check("the longest life seen of each mail", Has(Sales(records),
+        "largest days left seen: sold 29.9583, expired 28, cancelled not seen"), Sales(records))
+    T.check("in the head", Sales(records):find("auction house: eu-pvp Horde\nlargest days left seen", 1, true))
+    T.check("none of these makes an item's line", Sales({ Bare("ended", { via = "expire", auction = 1, item = LEGGINGS }),
+        Bare("unlisted", { item = LEGGINGS }) }):find("put up (0) ==", 1, true))
+
+    local notes = {}
+    for i = 1, 80 do notes[i] = "note " .. i end
+    T.check("how many of the notes there are", Has(Sales(records, nil, notes), "== What the game said this session (the last 80, oldest first) =="))
+end)
+
+T.section("the report: what others use of it", function()
+    T.eq("money", Report.Money(-12345), "-1g 23s 45c")
+    T.eq("about", Report.About(10000, true), "about 1g")
+    T.check("a time that can be read", Report.Time(NOW) == NOW and Report.Time("x") == nil and Report.Time(-1) == nil)
+    T.eq("why no cost", Report.NoPrice(THREAD, NameOf), "no price for Rune Thread")
+end)
+
 T.section("the report: damaged records", function()
     local records = {}
     for _, bad in ipairs({ "x", -1, 0 / 0, math.huge, {}, false }) do
-        for _, kind in ipairs({ "craft", "buy", "list", "sold", "expired" }) do
+        for _, kind in ipairs({ "craft", "buy", "list", "sold", "expired", "ended", "unlisted", "owned" }) do
             local record = { kind = kind }
             for _, key in ipairs({ "time", "house", "item", "name", "units", "crafts", "recipe", "order", "sellTo", "cost", "vendor",
                 "listing", "listingDays", "spent", "price", "bid", "duration", "deposit", "auction", "cut", "received", "paid",
-                "max", "costAbout" }) do record[key] = bad end
+                "max", "costAbout", "auctions", "via", "notice", "fee", "why", "up", "sold", "other", "unread", "asked", "daysLeft" }) do record[key] = bad end
             records[#records + 1] = record
         end
         records[#records + 1] = Rec("craft", { spent = { copper = bad, lacks = bad, parts = { bad, { item = bad, n = bad, copper = bad } } } })

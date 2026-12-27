@@ -7,9 +7,9 @@ Development helpers. Nothing here is part of the addon package (`.pkgmeta` leave
 
 | Piece | What it does |
 |---|---|
-| `LPShots/` | A second, small addon for WoW Forever (interface 16001). It shows a panel with two numbered buttons and a line that says which one is next. **1** walks the LazyProf window through the views asked for (see "Choosing the views" below) and takes one screenshot per view with the game's own screenshot call. **2** reloads the interface, which is when the game writes the report to disk. |
+| `LPShots/` | A second, small addon for WoW Forever (interface 16001). It shows a panel with two numbered buttons and a line that says which one is next. **1** walks the LazyProf window through the views asked for (see "The checks" below), takes one screenshot per view with the game's own screenshot call and checks each view. **2** reloads the interface, which is when the game writes the report to disk. |
 | `shots.sh` | `get`: copies the probe's report (`LPShots.lua`), LazyProf's saved file (`LazyProf.lua`) and the screenshots of the last hour into `exchange/inbox/get-<date>-<time>/`. `install` / `remove`: the link in the game's AddOns folder. `report`: the two scripts below on the newest copy. `file`: report, then move the folder to `exchange/ui/<date>-<topic>/`. |
-| `report.lua` | `LPShots.lua` to `report.txt` (what every view showed, see "The report" below) and `shots.tsv`; the sales reports of the characters that logged out to `sales.txt`. |
+| `report.lua` | `LPShots.lua` to `report.txt` (what every view showed, see "The report" below) and `shots.tsv`; the sales reports of the characters that logged out to `sales.txt`. Prints what the checks found. |
 | `crop.py` | Cuts each screenshot to the LazyProf frames (`cropped/NN-scene.png`). Needs Pillow. |
 
 ## Use
@@ -22,16 +22,16 @@ Once:
 After every login a green line in the chat says "LPShots is on". No line: the addon is not
 loaded (not enabled, or the game was not restarted since the install).
 
-The panel shows while the LazyProf window is open beside a profession window, at its bottom
-right, and goes with it. It does not show over planning (the LazyProf window opened without a
-profession window) or in combat. To be rid of it without disabling the addon, untick
+The panel shows while the LazyProf window is shown, at its bottom right, and goes with it: beside
+a profession window, or after a pick in the list of LazyProf's minimap button (not with that list
+itself), and not in combat. To be rid of it without disabling the addon, untick
 **Screenshot panel (LPShots test tool)** in LazyProf's options under Debug.
 
 Each time:
 
-1. In game, open a profession. The panel appears beside the LazyProf window and says
+1. In game, open a profession (or pick one from the minimap button). The panel appears beside the LazyProf window and says
    "Step 1 of 2: press 1", with button 1 marked green. Press **1**. The panel hides, the window
-   changes by itself, about two seconds a view, and the game says "Screen Captured" for each. Leave the mouse off the window meanwhile.
+   changes by itself, also to its smallest size, about two seconds a view, and the game says "Screen Captured" for each. Leave the mouse off the window meanwhile.
 2. When it is done a sound plays, the panel is back and says "Step 2 of 2: press 2 now", with
    button 2 marked green. Press **2** (reload). After the reload a green line on the screen and
    in the chat says the report is saved.
@@ -40,45 +40,40 @@ Each time:
 Screenshots taken by hand with the game's own key in the last hour come along too, so `make get`
 alone is enough to hand over a single view.
 
-`make shots-report` then writes `report.txt`, `shots.tsv` and `cropped/` into the newest
+`make shots-report` then prints what the checks found and writes `report.txt`, `shots.tsv` and `cropped/` into the newest
 `exchange/inbox/get-*` folder (`DIR=<folder>` for another one).
 
 `make shots-file TOPIC=crafts-tab-lw-282` does the report (if it is not there yet) and moves the
 folder to `exchange/ui/<date>-<topic>/`, where looked-at screenshots are kept.
 
-## Choosing the views
+## The checks
 
-A walk makes only what the work open now needs. Two tables in `LPShots/Walk.lua` say what that is:
+`LPShots/Checks.lua` lists what is built and not seen in the game yet, a feature at a time: its
+views, those to make once more at the window's smallest size, what must be true in each view, and
+what is left for the eye. The walk makes those views and no others. **A feature is not finished
+until it stands there**: `scripts/test_probe_checks.lua` fails while a point under `[Unreleased]`
+in `CHANGELOG.md` is named by no feature. It is taken out once its views were looked at; the same
+suite fails when it is left there a release too long. The head of the file says how an entry is
+written.
 
-- `Walk.RUN`: the scenes to run, by name, or by the start of a name ending in `*` (`"history*"`;
-  `"*"` is all of them). The name in the table below counts, also for `profit-auction`, which can
-  be shot as `profit-vendor`. A scene that is not named leaves no line in the report.
-- `Walk.EXTRAS`: what is added to the report after the last view (`true` or `false` each).
+In the report each view ends with a line per check,
+`check: <OK|WRONG|NOT SEEN> | <what must be true> | <why not>`, and the last part, `== checks ==`,
+has the counts per feature, every check that is not OK with its view, and a line `LOOK | ...` for
+each thing only the pictures can show. `NOT SEEN` says why it could not be told (the view was
+skipped, the walk was stopped). That no text is cut short and that every item has its name
+is checked in every view of a feature (a view waits up to 10 seconds for names on their way).
 
-The report's head says what was asked for: `runs: as-found, order (2 of 38 scenes); extras: sales`.
-When a part of the window changes, name its scenes again, `/reload` and walk; take them out once
-they were looked at.
+A view at the smallest size is called `<scene>-small`. The player's own size is put back at the
+end and never saved.
 
-| Group | Run now | Last seen in game |
-|---|---|---|
-| `as-found` | yes | |
-| `crafts*`, `recipe-details`, `other-recipes`, `shopping*` (the leveling window) | no | 2026-12-01 (v0.13.0, v0.13.1), unchanged since |
-| `profit`, `profit-2`, `profit-folds`, `profit-cost`, `profit-auction`, `profit-search`, `profit-50`, `profit-switch`, `profit-dear`, `profit-reached`, `profit-price-box`, `profit-bottom` (list and panel of the Profit tab) | no | 2026-12-22 to 2026-12-25 (v0.15.0 to v0.19.0) |
-| `profit-min-*` (typing into Min profit) | no | 2026-12-22, keys timed |
-| `profit-unlearned`, `order-unlearned` (recipes not learned) | no | 2026-12-24 (v0.17.0) |
-| `order-50`, `order-two`, `order-two-bottom`, `order-switch` (orders the walk fills itself) | no | 2026-12-23, 2026-12-24 |
-| `profit-hidden` | yes | the faded rows: never |
-| `order` (the player's own) | yes | before it counted what is made |
-| `order-made` | yes | never |
-| `history*` | yes | never |
-| extra `times` (how long the Profit tab takes to judge) | no | 2026-12-24: 37 to 42 ms |
-| extra `sales` (the text of `/lp diag sales`) | yes | never |
-| extra `profit` (the text of `/lp diag profit`, most of a report's size) | no | 2026-12-25 |
+The report's head says what was asked for:
+`runs: as-found, history (2 of 43 scenes); smallest window: history (1); extras: sales`. An entry's
+`extras` adds `sales`, `profit` or `times` (below) to the report.
 
 ## The views
 
 In this order; a view that is asked for and has nothing to show is skipped, and the report says so
-(`crafts-open-3: skipped`).
+(`crafts-open-3: skipped`, with the reason where there is one).
 
 | Scene | What it shows |
 |---|---|
@@ -115,7 +110,6 @@ In this order; a view that is asked for and has nothing to show is skipped, and 
 | `order-made` | An order of two of its own after some crafts: 12 of 50 counted for the first recipe, the second finished ("All 1 made"). Skipped as `order-two` is. |
 | `order-unlearned` | An order the walk fills with 50 crafts of a recipe not learned (the button "Unlearned" turned on for it). Skipped when none can be added, or while a merchant is open. |
 | `order-switch` | The order of two again, and one click on the last recipe's first Buy / Make switch, on the part not in use. The report says what the total listed before and after (`total before:`, `total after:`, with `(WRONG: the same)` when nothing changed) and whether the switch moved. Skipped when no material has a switch. |
-| `probe-panel` | The probe's own panel, after the walk. |
 
 With the extra `times` the walk then judges the Profit tab three times with the button "Unlearned" off and
 three times on (the game stands still for about a second) and writes the times under
@@ -128,17 +122,9 @@ With the extra `sales` the text of `/lp diag sales` follows under `== diag sales
 
 ## Sales reports without a walk
 
-A character without a profession has no profession window, so nothing to walk. The panel is
-also there for everything LazyProf's minimap button leads to (left click): the list of professions,
-and the planning view that a click on a profession opens (the list closes then; the panel moves
-beside the planning view and keeps the step it is at). There its button 1 reads "Keep the sales
-report" and keeps the text of `/lp diag sales` of that character at once, with what the game said
-this session; button 2 reloads, then `make get`. No screenshot is taken, a planning view is not
-walked.
-
 At every logout and reload the probe keeps the text of `/lp diag sales` of the character played
 (the last six characters, `LPShotsDB.sales`). A character without a profession, such as one that
-only sells, just logs out; then `make get` and `make shots-report` give `sales.txt`: per character
+only sells, just logs out (or opens History from the minimap button and walks it); then `make get` and `make shots-report` give `sales.txt`: per character
 `== diag sales: <name>, saved <date and time> ==` and the text, the newest first. It is there also
 when nothing was walked; `report.txt` is then missing. A walk made earlier stays in the saved file
 and is reported again with it. The text is taken as late as the probe can, but the game promises no
@@ -219,18 +205,18 @@ there when a report should say more. The panel's own texts and its switch are in
 `LPShots/Panel.lua`.
 
 Keep to the rule below: a new scene may read anything, but may only press what changes nothing
-the player keeps. Name the scene in `Walk.RUN` as long as its look is
-open. `scripts/test_shots.lua` runs every scene against the real window, so add
+the player keeps. Name the scene in `LPShots/Checks.lua` with what must be true in it. `scripts/test_shots.lua` runs every scene against the real window, so add
 the scene's name to the expected list there and a check for what it reports. The probe is linked
-into the game from this repository, so after a change a `/reload` is enough.
+into the game from this repository, so after a change a `/reload` is enough (a new file in
+`LPShots.toc` needs the game to be started again).
 
 ## What the probe touches
 
 Only the window's tab, More options, the click of a Crafts step, the "Recipe details" and "Other
 recipes" buttons of an opened step, a row's hover, the list's scroll offset, and planning when it
 opened planning itself. It never presses Use, Reset, a craft / buy choice, Buy or "Shopping list"
-(it sets the tab itself), and never changes the target, the strategy, selling, the search or a
-size, nor on the Profit tab a price of the player's own, nor anything in the player's own shopping
+(it sets the tab itself), and never changes the target, the strategy, selling, the search or the
+saved size, nor on the Profit tab a price of the player's own, nor anything in the player's own shopping
 order. For the `profit-min-*` and `profit-reached` views it types into the Min profit boxes, for
 `profit-switch` it clicks one Buy / Make switch of a recipe that is not in the order,
 for `profit-unlearned` and `order-unlearned` it turns the button "Unlearned" on, for `profit-hidden` it presses "Show hidden" and, with
@@ -253,6 +239,7 @@ Environment variables of `shots.sh`: `WOW_DIR` (the game folder, default
 
 ## Tests
 
-`scripts/test_shots.lua` runs the walk against the real window on the fake UI;
-`scripts/shots/test_shots_tools.sh` runs the scripts against a stand-in game folder. Both are part
+`scripts/test_shots.lua` runs the walk, and the checks as they are, against the real window on the
+fake UI; `scripts/test_probe_checks.lua` holds the rule above;
+`scripts/shots/test_shots_tools.sh` runs the scripts against a stand-in game folder. All are part
 of `scripts/run_tests.sh`.

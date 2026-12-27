@@ -18,8 +18,8 @@ local PROBE = "scripts/shots/LPShots/"
 -- panel as in game. opts.panel: load the probe's panel too. opts.details:
 -- the real recipe details panel instead of the suite's stand-in.
 -- opts.noOtherRecipes: a LazyProf build without the Other recipes panel.
--- The walk runs every scene and every extra here; opts.asShipped: those the
--- probe is set to (Walk.RUN, Walk.EXTRAS).
+-- The walk runs every scene and every extra here, at the window's own size and
+-- without checks; opts.asShipped: what the probe is set to (Checks.lua).
 local function setup(opts)
     opts = opts or {}
     local files = {}
@@ -63,6 +63,7 @@ local function setup(opts)
     _G.LPShotsDB = opts.saved
     env.ns = {}
     assert(loadfile(PROBE .. "Walk.lua"))("LPShots", env.ns)
+    if opts.asShipped then assert(loadfile(PROBE .. "Checks.lua"))("LPShots", env.ns) end
     if opts.panel then
         assert(loadfile(PROBE .. "Panel.lua"))("LPShots", env.ns)
     end
@@ -652,17 +653,19 @@ T.section("options that cannot take the switch do not cost the panel", function(
     T.check("shown", env.ns.Panel.frame:IsShown())
 end)
 
-T.section("beside a planning view the panel keeps the sales report, it does not walk", function()
+T.section("beside a planning view button 1 walks as well", function()
     local env, panel = withPanel()
     env.playerSkill = 143
     env.open = false
     env.window:OpenPlanning("tailoring")
     T.check("the planning view is shown", env.window.frame:IsShown() and env.window.mode == "planning")
     T.check("the panel is shown", panel.frame:IsShown())
-    T.check("button 1 keeps the report", tostring(panel.walkButton:GetText()):find("sales report", 1, true) ~= nil,
-        panel.walkButton:GetText())
     env.ui.fire(panel.walkButton, "OnClick", "LeftButton")
-    T.check("no walk", not env.walk.running)
+    T.check("it walks", env.walk.running)
+    T.check("the walk ends", drive(env))
+    T.check("the planning view is still there", env.window.frame:IsShown() and env.window.mode == "planning")
+    T.check("the Crafts tab was shot", names(_G.LPShotsDB.run):find("crafts", 1, true) ~= nil, names(_G.LPShotsDB.run))
+    T.check("step 2 is next", panel.next == panel.reloadButton)
 end)
 
 T.section("the panel: two numbered buttons, and it says which one is next", function()
@@ -687,13 +690,6 @@ T.section("the panel: two numbered buttons, and it says which one is next", func
     T.eq("a sound says it is done", env.ui.sounds[#env.ui.sounds], 8960)
     T.check("so does a line on the screen", tostring(env.screenMessage):find("press 2", 1, true) ~= nil, env.screenMessage)
     T.check("the report waits to be fetched", _G.LPShotsDB.awaitingGet == true)
-    -- The panel in its "done" state is photographed too, a moment later.
-    env.ui.runTimers()
-    local run = _G.LPShotsDB.run
-    T.eq("a last screenshot of the panel", run.shots[#run.shots].name, "probe-panel")
-    T.eq("twelve screenshots asked for", env.shots, 12)
-    env.ui.event("SCREENSHOT_SUCCEEDED")
-    T.eq("it is answered like the others", run.shots[#run.shots].result, "ok")
     -- Closing the profession before pressing 2: the step is still there after.
     env.window:OnProfessionClosed()
     live(env)
@@ -772,8 +768,8 @@ local PSTOCK = { [4304] = 100, [8150] = 18 }
 
 -- A walk environment with the Profit tab on. atCap: Tailoring 300 of 300 (Crafts is
 -- not there); else 150 of 300.
-local function profitEnv(atCap, noWindow, asShipped)
-    local env = setup({ profit = true, asShipped = asShipped })
+local function profitEnv(atCap, noWindow)
+    local env = setup({ profit = true })
     local addon = env.addon
     addon.Client.GetLine = function() return "tailoring", atCap and 300 or 150, 300 end
     addon.db.profile.profit = { minLeave = 1000, mode = "vendor", sort = "profit" }
@@ -868,8 +864,8 @@ T.section("the Profit tab at the cap: its scenes, and the Crafts scenes are skip
     T.check("no picture of a Shopping tab with nothing on it", report(run):find("\nshopping: skipped\n", 1, true) ~= nil
         and report(run):find("\nshopping-more: skipped\n", 1, true) ~= nil)
     local text = report(run)
-    T.check("the Crafts scenes say skipped", text:find("\ncrafts: skipped\n", 1, true) ~= nil, text)
-    T.check("so does the Crafts bottom", text:find("\ncrafts-bottom: skipped\n", 1, true) ~= nil)
+    T.check("the Crafts scenes say skipped", text:find("\ncrafts: skipped (no Crafts tab here)\n", 1, true) ~= nil, text)
+    T.check("so does the Crafts bottom", text:find("\ncrafts-bottom: skipped (no Crafts tab here)\n", 1, true) ~= nil)
     T.check("no screenshot of Profit under a Crafts name", (scene(run, "crafts") or "") == "")
     local head = scene(run, "profit") or ""
     T.check("the head line, whole", head:find("\nprofit head: sell to=vendor | min profit=0g 10s 0c | order=profit\n", 1, true) ~= nil, head)
@@ -1340,7 +1336,7 @@ T.section("a Profit scene is set up and shot only once all is judged", function(
     T.eq("a scene is set up from a list judged whole", searched, "false")
     T.eq("every scene is there", names(run), GREY_SCENES)
     T.check("and the report says so", report(run):find("pending yes", 1, true) == nil, report(run))
-    T.check("no waiting was given up", report(run):find("gave up", 1, true) == nil, report(run))
+    T.check("no waiting was given up", report(run):find("gave up waiting for the judgement", 1, true) == nil, report(run))
 end) end)
 
 T.section("a judgement that never ends does not hold the walk", function()
@@ -1352,7 +1348,7 @@ T.section("a judgement that never ends does not hold the walk", function()
     local text = scene(_G.LPShotsDB.run, "profit") or ""
     T.check("shot all the same, and said", text:find("pending yes\n", 1, true) ~= nil, text)
     local whole, said = report(_G.LPShotsDB.run), {}
-    for line in whole:gmatch("[^\n]*gave up waiting[^\n]*") do said[#said + 1] = line end
+    for line in whole:gmatch("[^\n]*gave up waiting for the judgement[^\n]*") do said[#said + 1] = line end
     T.eq("where the waiting ended, once", table.concat(said, " / "),
         "as-found: gave up waiting for the judgement, later views do not wait for it")
     T.check("before that view", (whole:find("gave up waiting", 1, true) or math.huge)
@@ -1962,7 +1958,9 @@ local function withExtras(env)
 end
 
 T.section("a walk runs only the scenes asked for", function()
-    local env = profitEnv(true, false, true)
+    local env = profitEnv(true)
+    env.walk.RUN = { "as-found", "profit-hidden", "order", "order-made", "history*" }
+    env.walk.EXTRAS = { times = false, profit = false, sales = true }
     withExtras(env)
     addOrder(env, "profit")
     local before, status = kept(env), {}
@@ -2062,7 +2060,8 @@ local function withHistory(env, state)
 end
 
 T.section("the tooltip of an item with crafted units left", function()
-    local env = setup({ asShipped = true })
+    local env = setup()
+    env.walk.RUN = { "as-found", "history-tooltip" }
     withHistory(env, { [77] = { lots = { { n = 2, each = 1200.4, at = 500 }, { n = 1, each = 1500, about = true, at = 900 } } } })
     live(env)
     _G.date = function(format, at) return at and "at " .. at or "113026_181500" end
@@ -2119,6 +2118,7 @@ T.section("which item's tooltip it is, and what is not known of it", function()
     local env = setup()
     env.walk.RUN = { "history-tooltip" }
     live(env)
+    env.addon.History, env.addon.HistoryCosts = nil, nil
     env.walk:Start({})
     drive(env)
     text = report(_G.LPShotsDB.run)
@@ -2220,76 +2220,22 @@ T.section("a logout keeps the character's sales report, without a walk", functio
     _G.UnitName = nil
 end)
 
-T.section("a character without a profession: the panel beside the list of professions keeps the sales report", function()
-    local env = setup({ panel = true })
-    withSales(env)
+T.section("the panel waits for a pick in the minimap button's list", function()
+    local env, panel = withPanel()
     local list = CreateFrame("Frame")
     list:Hide()
-    env.addon.ProfessionBrowser = { frame = list }
-    function env.addon.ProfessionBrowser:Show() self.frame:Show() end
-    function env.addon.ProfessionBrowser:Hide() self.frame:Hide() end
-    _G.UnitName = function() return "Seller" end
-    env.ui.event("PLAYER_LOGIN")
-    local panel = env.ns.Panel
-    env.ui.runTimers()
-    T.check("the chat says where the panel comes without a profession",
-        tostring(env.chatMessage):find("minimap", 1, true) ~= nil, env.chatMessage)
-    T.check("hidden at login", not panel.frame:IsShown())
-    env.addon.ProfessionBrowser:Show()
-    T.check("shown beside the list of professions", panel.frame:IsShown())
-    T.check("button 1 keeps the report", tostring(panel.walkButton:GetText()):find("^1 .*sales report") ~= nil,
-        panel.walkButton:GetText())
-    T.check("it starts at step 1", tostring(panel.step:GetText()):find("Step 1 of 2: press 1", 1, true) ~= nil)
-    env.ui.fire(panel.walkButton, "OnClick", "LeftButton")
-    T.check("no walk", not env.walk.running)
-    T.eq("no screenshot", env.shots, 0)
-    T.eq("the report is kept", table.concat(_G.LPShotsDB.sales.Seller.lines, "/"), "diag sales/Item 77: crafted 3")
-    T.check("no window opened, nothing said", not env.popup and env.printed == nil)
-    T.check("it says step 2", tostring(panel.step:GetText()):find("Step 2 of 2: press 2 now", 1, true) ~= nil, panel.step:GetText())
-    T.check("button 2 is the marked one", panel.next == panel.reloadButton)
-    T.check("the status says what was kept", tostring(panel.status:GetText()):find("2 lines", 1, true) ~= nil, panel.status:GetText())
-    T.check("the report waits to be fetched", _G.LPShotsDB.awaitingGet == true)
-    -- A profession chosen in the list: the list closes, the planning view opens. The panel
-    -- stays, at the step it was at.
-    env.playerSkill, env.open = 143, false
-    env.window:OpenPlanning("tailoring")
-    env.addon.ProfessionBrowser:Hide()
-    T.check("fixture: planning shown, the list gone", env.window.frame:IsShown() and env.window.mode == "planning"
-        and not list:IsShown())
-    T.check("the panel stays beside the planning view", panel.frame:IsShown())
-    T.check("still the report's button", tostring(panel.walkButton:GetText()):find("sales report", 1, true) ~= nil)
-    T.check("still at step 2", panel.next == panel.reloadButton, panel.step:GetText())
-    env.ui.fire(panel.reloadButton, "OnClick", "LeftButton")
-    T.check("button 2 reloads", env.reloaded)
-    env.window.frame:Hide()
-    T.check("it goes when nothing of LazyProf is shown", not panel.frame:IsShown())
-    -- The other order: the profession chosen first, button 1 pressed beside the planning view.
-    env.addon.ProfessionBrowser:Show()
-    env.window:OpenPlanning("tailoring")
-    env.addon.ProfessionBrowser:Hide()
-    _G.LPShotsDB.sales = nil
-    env.ui.fire(panel.walkButton, "OnClick", "LeftButton")
-    T.check("kept from beside the planning view too", _G.LPShotsDB.sales.Seller ~= nil and not env.walk.running)
-    env.window.frame:Hide()
-
-    -- A profession window open: the walk again, from its first step.
-    live(env)
-    T.check("shown beside the LazyProf window", panel.frame:IsShown())
-    T.check("button 1 walks", tostring(panel.walkButton:GetText()):find("Walk", 1, true) ~= nil, panel.walkButton:GetText())
-    T.check("at step 1", panel.next == panel.walkButton)
-
-    -- Nothing to keep: said, and still at step 1.
-    env = setup({ panel = true })
-    list = CreateFrame("Frame")
     env.addon.ProfessionBrowser = { frame = list, Show = function(self) self.frame:Show() end, Hide = function(self) self.frame:Hide() end }
-    env.addon.RunSalesDiagnostic = nil
-    env.ui.event("PLAYER_LOGIN")
+    env.playerSkill, env.open = 143, false
     env.addon.ProfessionBrowser:Show()
-    env.ui.fire(env.ns.Panel.walkButton, "OnClick", "LeftButton")
-    T.check("an older LazyProf: the status says so", tostring(env.ns.Panel.status:GetText()):find("no sales report", 1, true) ~= nil,
-        env.ns.Panel.status:GetText())
-    T.check("still at step 1", env.ns.Panel.next == env.ns.Panel.walkButton)
-    _G.UnitName = nil
+    env.ui.runTimers()
+    T.check("the list alone: no panel", not panel.frame:IsShown())
+    -- (What a click on a profession does.)
+    env.addon.ProfessionBrowser:Hide()
+    env.window:OpenPlanning("tailoring")
+    T.check("a profession picked: the panel is there", panel.frame:IsShown())
+    T.check("at step 1", panel.next == panel.walkButton)
+    env.window:ClosePlanning()
+    T.check("the view closed: it goes", not panel.frame:IsShown())
 end)
 
 T.section("green recipes in the report", function()
@@ -2318,6 +2264,574 @@ T.section("green recipes in the report", function()
     text = walked("yes", true)
     T.check("in the plan", text:find("\ngreens: in the plan\n", 1, true) ~= nil and text:find("Green recipes are in this plan.", 1, true) ~= nil, text)
     T.check("nothing to say, no line", walked("no"):find("greens:", 1, true) == nil)
+end)
+
+-- The History tab's scenes ------------------------------------------------------------
+
+local HOUSE, BELT, CAP, LEATHER = "eu-pvp Horde", 1, 2, 4304
+local HISTORY_NAMES = { [BELT] = "Belt", [CAP] = "Cap", [LEATHER] = "Thick Leather" }
+local HISTORY_SCENES = "history,history-item,history-crafts,history-materials"
+
+-- The Belt earned more than the Cap.
+local function records()
+    local serial = 0
+    local function rec(kind, item, time, fields)
+        local record = { kind = kind, item = item, time = time, house = HOUSE, char = "Player-1-WINDOW01" }
+        for key, value in pairs(fields) do record[key] = value end
+        return record
+    end
+    local function craft(item, time, units, each)
+        serial = serial + 1
+        return rec("craft", item, time, { id = serial, units = units, crafts = units, name = HISTORY_NAMES[item],
+            spent = { copper = units * each, about = false, parts = { { item = LEATHER, n = 10 * units, copper = units * each } } } })
+    end
+    local function list(item, time, id, price)
+        return rec("list", item, time, { units = 1, price = price, duration = 3, deposit = 720, auction = id,
+            auctions = { id }, several = false, posted = 1 })
+    end
+    local function sold(item, time, price, cost)
+        local cut = math.floor(price * 0.05)
+        return rec("sold", item, time, { units = 1, price = price, cut = cut, deposit = 720, received = price - cut + 720,
+            cost = cost, costAbout = false, daysLeft = 30 })
+    end
+    local t = 1000000
+    return { craft(BELT, t, 2, 5000), list(BELT, t + 3600, 11, 20000), sold(BELT, t + 18000, 20000, 5000),
+        craft(CAP, t, 1, 4000), list(CAP, t + 3600, 12, 9000), sold(CAP, t + 21600, 9000, 4000) }
+end
+
+local function withRecords(env, rows)
+    _G.LazyProfHistory = { version = 1, records = rows or records(), costs = {}, paid = {} }
+    env.addon.History:Open()
+    env.now = 1000000 + 30 * 86400
+    _G.date = function(format, at) return format == "*t" and os.date("*t", at) or "113026_181500" end
+    env.addon.Client.GetItemInfo = function(_, id)
+        local name = HISTORY_NAMES[id]
+        if name then return name, "link" .. id, nil, nil, nil, nil, nil, nil, nil, "icon" .. id end
+    end
+end
+
+local function historyState(env)
+    local window, ui = env.window, env.window.historyUi
+    local frame = window.list and window.list.frame
+    return dump({ ui = ui and { sel = ui.sel, view = ui.view, search = ui.search } or false,
+        settings = env.addon.db.profile.history, tab = window.tab, chosen = window.chosenTab,
+        lastTab = env.addon.CharStore:Get().lastTab, scroll = frame and frame:GetVerticalScroll() })
+end
+
+-- A walk of the history's scenes over a window with `rows` as its records.
+local function historyEnv(rows)
+    local env = setup()
+    env.walk.RUN = { "history", "history-*" }
+    for name in pairs(env.walk.EXTRAS) do env.walk.EXTRAS[name] = false end
+    withRecords(env, rows)
+    live(env)
+    return env
+end
+
+-- What was pressed: the tab's handlers by name.
+local function pressed(env)
+    local calls = {}
+    for _, name in ipairs({ "OnRow", "OnView", "OnSort", "OnFind" }) do
+        local handler = env.addon.HistoryTab[name]
+        env.addon.HistoryTab[name] = function(self, window, value)
+            calls[#calls + 1] = name .. ":" .. tostring(value)
+            return handler(self, window, value)
+        end
+    end
+    return calls
+end
+
+local function has_line(text, line) return text:find("\n" .. line .. "\n", 1, true) ~= nil end
+
+T.section("the History tab: four scenes, what they say, and everything put back", function()
+    local env = historyEnv()
+    env.addon.db.profile.history.sort, env.addon.db.profile.history.reversed = "item", true
+    env.window.historyUi = { sel = CAP, view = "crafts", search = "ca" }
+    env.addon.CharStore:Get().lastTab = "shopping"
+    local before, calls = historyState(env), pressed(env)
+    -- (The fake UI gives no place to a frame: the panel gets one, to be seen in the crop.)
+    env.addon.HistoryTab:Build(env.window)
+    local head, panel = env.window.historyHead, env.window.historyPanel
+    for _, block in ipairs({ head.sales, head.items, panel, panel.tableBox }) do
+        block.GetRect = function() return 10, 20, 100, 50 end
+        block.GetEffectiveScale = function() return 1 end
+    end
+    local stamp = env.addon.History:Stamp()
+    for walk = 1, 2 do
+        T.check("walk " .. walk .. " starts", env.walk:Start({}))
+        T.check("walk " .. walk .. " ends", drive(env, function(n)
+            -- (A setting that moved meanwhile: the walk's own is what it found.)
+            if n == 2 then env.addon.db.profile.history.sort, env.addon.db.profile.history.reversed = "price", false end
+            return "ok"
+        end))
+        T.eq("walk " .. walk .. ": everything as found", historyState(env), before)
+    end
+    local run = _G.LPShotsDB.run
+    T.eq("the scenes shot", names(run), HISTORY_SCENES)
+    local first = "\n" .. (scene(run, "history") or "")
+    T.check("its items and sort", has_line(first, "history: 2 items, sort item reversed"), first)
+    T.check("the house", has_line(first, "history house: eu-pvp Horde, all your characters"), first)
+    T.check("the titles, the search cleared",
+        has_line(first, "history titles: []Item [sorted] | Sold | Usual price (each) | Came back | Earned"), first)
+    T.check("the boxes", first:find("\nhistory sum: Sold for | ", 1, true) ~= nil
+        and first:find("\nhistory sum: Spent | ", 1, true) ~= nil and first:find("\nhistory sum: Earned | ", 1, true) ~= nil, first)
+    T.check("how many records", first:find("\nhistory foot: 6 of 10,000 records", 1, true) ~= nil, first)
+    T.check("the list, by name the other way", first:find("entry h=22 | Cap | ", 1, true) ~= nil
+        and first:find("| Cap |", 1, true) < first:find("| Belt |", 1, true), first)
+    T.check("the first item's panel", has_line(first, "item panel: Cap"), first)
+    T.check("its counts", first:find("\nitem counts: 1 Crafted | 1 Listed (as far as recorded) | 1 Sold (since ", 1, true) ~= nil
+        and first:find(") | 0 Came back", 1, true) ~= nil, first)
+    T.check("the same as a row", first:find("cells h=%d+ | 1 Crafted | 1 Listed %(as far as recorded%) | 1 Sold ") ~= nil, first)
+    T.check("no marks, no line of them", first:find("\nitem marks:", 1, true) == nil, first)
+    T.check("its figures", first:find("| Crafted for | ", 1, true) ~= nil, first)
+    T.check("its table", has_line(first, "item view: listings")
+        and has_line(first, "item titles: When | Units | Price each | What came of it"), first)
+    T.check("its frame is cropped with the window", first:find("\nframe: history panel px=", 1, true) ~= nil, first)
+    for name in HISTORY_SCENES:gmatch("[^,]+") do
+        local text = "\n" .. (scene(run, name) or "")
+        for _, frame in ipairs({ "history sales", "history items", "history panel", "history table" }) do
+            T.check(name .. ": the frame " .. frame, text:find("\nframe: " .. frame .. " px=", 1, true) ~= nil, text)
+        end
+    end
+    local second = "\n" .. (scene(run, "history-item") or "")
+    T.check("the second row clicked", has_line(second, "item panel: Belt"), second)
+    T.check("and chosen in the list", second:find("| Belt |[^\n]*%(chosen%)") ~= nil, second)
+    local crafts = "\n" .. (scene(run, "history-crafts") or "")
+    T.check("the crafts", has_line(crafts, "item view: crafts") and has_line(crafts, "item panel: Cap"), crafts)
+    local materials = "\n" .. (scene(run, "history-materials") or "")
+    T.check("the materials", has_line(materials, "item view: materials")
+        and materials:find("Thick Leather", 1, true) ~= nil, materials)
+    T.eq("pressed: a row and two views, a walk",
+        table.concat(calls, " "), "OnRow:1 OnView:crafts OnView:materials OnRow:1 OnView:crafts OnView:materials")
+    T.eq("nothing was recorded", env.addon.History:Stamp(), stamp)
+end)
+
+T.section("the marks of an item and the reason of a count", function()
+    local rows = records()
+    local late, cheap = {}, {}
+    for key, value in pairs(rows[3]) do late[key] = value end
+    late.time, late.units = rows[3].time + 3600, nil
+    for key, value in pairs(rows[2]) do cheap[key] = value end
+    cheap.time, cheap.price, cheap.auction, cheap.auctions = late.time + 60, 5100, 21, { 21 }
+    cheap.cost = { low = 5000, high = 5000, about = false }
+    rows[#rows + 1], rows[#rows + 2] = late, cheap
+    local env = historyEnv(rows)
+    env.window.historyUi = { sel = BELT, view = "listings", search = "" }
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local text = "\n" .. report(_G.LPShotsDB.run) .. "\n"
+    T.check("the marks", has_line(text, "item marks: 1 listed under cost"), text)
+    T.check("why", has_line(text, "why Sold: 1 mail did not say how many were sold."), text)
+end)
+
+T.section("a cut text in a count's cell is marked", function()
+    local env = historyEnv()
+    env.window:SelectTab("history")
+    local cells
+    for _, row in ipairs(env.window.historyPanel.facts.rows) do
+        if row.desc.kind == "cells" then cells = row.cells end
+    end
+    for _, text in ipairs({ cells[1].word, cells[3].note }) do
+        function text:IsTruncated() return true end
+    end
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local first = scene(_G.LPShotsDB.run, "history") or ""
+    local line = first:match("\n  %[%d+%] cells [^\n]*") or ""
+    T.check("the word", line:find('TRUNC:"Crafted"', 1, true) ~= nil, line)
+    T.check("the note", line:find('TRUNC:"since ', 1, true) ~= nil, line)
+end)
+
+T.section("a History tab never drawn is left so, and one that was shown keeps its scroll", function()
+    local env = historyEnv()
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    T.check("no state of the session is left", env.window.historyUi == nil)
+    T.eq("the tab as it was", env.window.tab, "path")
+
+    env = historyEnv()
+    env.window:SelectTab("history")
+    env.addon.HistoryTab:OnRow(env.window, CAP)
+    env.addon.HistoryTab:OnView(env.window, "materials")
+    env.window.list.frame:SetVerticalScroll(3)
+    env.window.historyPanel.list.frame:SetVerticalScroll(2)
+    env.window.historyPanel.facts.frame:SetVerticalScroll(1)
+    local before = historyState(env)
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    T.eq("as found", historyState(env), before)
+    T.eq("the panel as found", env.window.historyPanel.name.text .. " " .. env.window.historyPanel.data.view, "Cap materials")
+    T.eq("its scroll offsets", env.window.historyPanel.list.frame:GetVerticalScroll() .. ","
+        .. env.window.historyPanel.facts.frame:GetVerticalScroll(), "2,1")
+end)
+
+T.section("combat on the History tab: stopped and put back", function()
+    local env = historyEnv()
+    env.window.historyUi = { sel = CAP, view = "crafts", search = "" }
+    local before = historyState(env)
+    env.walk:Start({})
+    driveTo(env, "history-item")
+    env.ui.event("PLAYER_REGEN_DISABLED")
+    T.check("stopped", not env.walk.running)
+    T.eq("as found", historyState(env), before)
+end)
+
+T.section("an empty history: the four scenes say why they are skipped", function()
+    local env = historyEnv({})
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local text = "\n" .. report(_G.LPShotsDB.run)
+    T.eq("no screenshot", env.shots, 0)
+    for name in HISTORY_SCENES:gmatch("[^,]+") do
+        T.check(name .. ": skipped",
+            has_line(text .. "\n", name .. ": skipped (nothing is crafted and put up for sale yet)"), text)
+    end
+end)
+
+T.section("no auction house: the grey line is shot, the rest skipped", function()
+    local env = historyEnv()
+    env.house = false
+    env.addon.HistoryTab:Build(env.window)
+    local head = env.window.historyHead
+    for _, block in ipairs({ head.sales, head.items, env.window.historyPanel.tableBox }) do
+        block.GetRect = function() return 10, 20, 100, 50 end
+        block.GetEffectiveScale = function() return 1 end
+    end
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local run = _G.LPShotsDB.run
+    T.eq("one picture", names(run), "history")
+    local text = "\n" .. (scene(run, "history") or "")
+    T.check("the line", has_line(text, "history: no figures (The game does not say which auction house is yours here.)"), text)
+    -- (Without figures there is the first block only.)
+    T.check("the first block", text:find("\nframe: history sales px=", 1, true) ~= nil, text)
+    T.check("no frame of what is not drawn", text:find("\nframe: history items ", 1, true) == nil
+        and text:find("\nframe: history table ", 1, true) == nil, text)
+    for _, name in ipairs({ "history-item", "history-crafts", "history-materials" }) do
+        T.check(name .. ": skipped", has_line("\n" .. report(run) .. "\n",
+            name .. ": skipped (the game does not say which auction house is yours)"), report(run))
+    end
+end)
+
+T.section("a build without the History tab: its scenes say so", function()
+    local env = historyEnv()
+    env.addon.HistoryTab = nil
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local text = report(_G.LPShotsDB.run) .. "\n"
+    for name in HISTORY_SCENES:gmatch("[^,]+") do
+        T.check(name .. ": skipped", has_line(text, name .. ": skipped (no history in this build)"), text)
+    end
+end)
+
+-- A ledger that takes `frames` slices (nil: it is never done), as a long history does in game.
+local function longHistory(env, frames)
+    local left, coming, clock = frames or math.huge, false, 0
+    local step = env.addon.HistoryTab.Continue
+    env.addon.HistoryTab.Continue = function(self, window, ms)
+        if left > 1 then
+            left = left - 1
+            return false
+        end
+        return step(self, window, ms)
+    end
+    env.addon.ScheduleHistorySlices = function()
+        if coming or not frames then return end
+        coming = true
+        C_Timer.After(0, function()
+            coming = false
+            if env.addon.HistoryTab:Continue(env.window, 8) then
+                env.window:Refresh()
+            else
+                env.addon:ScheduleHistorySlices()
+            end
+        end)
+    end
+end
+
+T.section("a long history is waited for; one that never ends is not", function()
+    local env = historyEnv()
+    longHistory(env, 8)
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local run = _G.LPShotsDB.run
+    T.eq("all four", names(run), HISTORY_SCENES)
+    T.check("shot with its figures", has_line("\n" .. scene(run, "history"), "history: 2 items, sort earned"),
+        scene(run, "history"))
+    T.check("nothing given up", report(run):find("gave up", 1, true) == nil, report(run))
+
+    env = historyEnv()
+    longHistory(env, nil)
+    env.walk:Start({})
+    T.check("never done: the walk ends", drive(env))
+    run = _G.LPShotsDB.run
+    local text = "\n" .. report(run) .. "\n"
+    T.check("said where", has_line(text, "history: gave up waiting for the history to be read, later views do not wait for it"), text)
+    local _, times = text:gsub("gave up waiting", "")
+    T.eq("said once", times, 1)
+    T.check("the first is shot as it is", has_line("\n" .. scene(run, "history"), "history: still being read"), text)
+    T.check("the others say why not",
+        has_line(text, "history-item: skipped (the history is still being read)"), text)
+end)
+
+-- The checks of the views --------------------------------------------------------------
+
+local function verdicts(run, which)
+    local out = {}
+    for _, line in ipairs(run.lines) do
+        if line:find("check: " .. which, 1, true) then out[#out + 1] = line end
+    end
+    return table.concat(out, "\n")
+end
+local function summary(run)
+    return "\n" .. (report(run):match("\n== checks ==\n(.-)\n\n") or "") .. "\n"
+end
+
+T.section("a view's checks: OK, WRONG, NOT SEEN, and one that fails", function()
+    local env, panel = withPanel()
+    live(env)
+    local seen = {}
+    local function check(says, scenes, test) return { says = says, scenes = scenes, test = test } end
+    env.walk.RUN, env.walk.SMALL = { "crafts", "crafts-bottom" }, {}
+    env.walk.FEATURES = { { name = "A thing", scenes = { "crafts", "crafts-bottom" }, look = { "is it pretty" }, checks = {
+        check("holds", { "crafts" }, function(ctx) seen[#seen + 1] = ctx.scene .. " " .. tostring(ctx.small) return true, "unused" end),
+        check("does not", { "craft*" }, function() return false, "3 of 4" end),
+        check("cannot tell", { "crafts" }, function() return nil, "nothing there" end),
+        check("breaks", { "crafts" }, function() error("boom") end),
+        check("of another view", { "shopping" }, function() error("not asked") end),
+    } } }
+    env.ui.fire(panel.walkButton, "OnClick", "LeftButton")
+    T.check("the walk ends", drive(env))
+    local run = _G.LPShotsDB.run
+    T.eq("asked once, of its view", table.concat(seen, ","), "crafts false")
+    local text = "\n" .. (scene(run, "crafts") or "")
+    T.check("OK", has_line(text, "check: OK | holds"), text)
+    T.check("WRONG and why", has_line(text, "check: WRONG | does not | 3 of 4"), text)
+    T.check("NOT SEEN and why", has_line(text, "check: NOT SEEN | cannot tell | nothing there"), text)
+    T.check("an error is wrong", text:find("\ncheck: WRONG | breaks | error: [^\n]*boom") ~= nil, text)
+    T.check("cut texts are looked for by themselves", has_line(text, "check: OK | no text is cut short"), text)
+    local all = summary(run)
+    T.check("the counts", has_line(all, "A thing: 3 OK, 2 WRONG, 4 NOT SEEN"), all)
+    T.check("a wrong one again, with its view", has_line(all, "  WRONG | crafts | does not | 3 of 4"), all)
+    T.check("the view that was skipped", all:find("\n  NOT SEEN | crafts-bottom | does not | ", 1, true) ~= nil, all)
+    T.check("what the eye has to judge", has_line(all, "  LOOK | is it pretty"), all)
+    T.check("OK ones are not listed again", all:find("holds", 1, true) == nil, all)
+    T.check("the panel says how many", panel.status and tostring(panel.status:GetText()):find("2 checks wrong", 1, true) ~= nil
+        or not panel.status, panel.status and panel.status:GetText())
+end)
+
+T.section("a cut text is wrong in every view of a feature", function()
+    local env = setup()
+    live(env)
+    env.walk.RUN = { "crafts" }
+    env.walk.FEATURES = { { name = "A thing", scenes = { "crafts" }, checks = {} } }
+    for _, row in ipairs(env.window.list.rows) do
+        if row.title then function row.title:IsTruncated() return true end end
+    end
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    T.check("said, with the text", verdicts(_G.LPShotsDB.run, "WRONG"):find("no text is cut short | ", 1, true) ~= nil,
+        scene(_G.LPShotsDB.run, "crafts"))
+end)
+
+T.section("a name on its way is waited for; one that never comes is wrong", function()
+    -- `after`: the timers that run before the game knows the leather (nil: never).
+    local function walked(after)
+        local env = historyEnv()
+        local known, left = env.addon.Client.GetItemInfo, after
+        env.addon.Client.GetItemInfo = function(self, id)
+            if id ~= LEATHER or left == 0 then return known(self, id) end
+        end
+        env.walk.RUN = { "history", "history-materials" }
+        env.walk.FEATURES = { { name = "A thing", scenes = { "history*" }, checks = {} } }
+        local runTimers = env.ui.runTimers
+        env.ui.runTimers = function(...)
+            -- (Its data comes while the materials show; the window is redrawn, as the addon does.)
+            if left and left > 0 and env.window.historyUi and env.window.historyUi.view == "materials" then
+                left = left - 1
+                if left == 0 then
+                    T.check("the tab waits for that item", env.window:WaitsForIcon(LEATHER))
+                    env.window:Refresh()
+                end
+            end
+            return runTimers(...)
+        end
+        env.walk:Start({})
+        T.check("the walk ends", drive(env))
+        env.ui.runTimers = runTimers
+        return _G.LPShotsDB.run
+    end
+    local run = walked(6)
+    local text = scene(run, "history-materials") or ""
+    T.check("late: shot with its name", text:find("| Thick Leather |", 1, true) ~= nil and text:find("Item " .. LEATHER, 1, true) == nil, text)
+    T.eq("nothing wrong", verdicts(run, "WRONG"), "")
+    T.check("nothing given up", report(run):find("gave up", 1, true) == nil, report(run))
+
+    run = walked(nil)
+    T.eq("never: both views", names(run), "history,history-materials")
+    T.eq("wrong, with the item", verdicts(run, "WRONG"), "check: WRONG | every item has its name | Item 4304")
+    T.check("said once", has_line("\n" .. report(run) .. "\n",
+        "history-materials: gave up waiting for the name of Item 4304, later views do not wait for it"), report(run))
+end)
+
+T.section("views at the smallest size, and the player's size back", function()
+    local function small()
+        local env = setup()
+        live(env)
+        env.window.frame:SetSize(600, 811)
+        env.window:Render()
+        env.walk.RUN, env.walk.SMALL = { "crafts" }, { "crafts", "shopping" }
+        env.sizes = {}
+        env.walk.FEATURES = { { name = "A thing", scenes = { "crafts" }, small = { "crafts" }, checks = {
+            { says = "size", scenes = { "crafts" }, test = function(ctx)
+                env.sizes[#env.sizes + 1] = ctx.scene .. " " .. tostring(ctx.small) .. " " .. ctx.window.frame:GetWidth()
+                    .. "x" .. ctx.window.frame:GetHeight()
+                return true
+            end } } } }
+        return env
+    end
+    local env = small()
+    local saved = dump(env.addon.db.profile.panelSizes or {})
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    T.eq("the views", names(_G.LPShotsDB.run), "crafts,crafts-small,shopping-small")
+    T.eq("first as it is, then as small as it goes", table.concat(env.sizes, ","), "crafts false 600x811,crafts true 460x660")
+    T.eq("the size is back", env.window.frame:GetWidth() .. "x" .. env.window.frame:GetHeight(), "600x811")
+    T.eq("nothing of it is saved", dump(env.addon.db.profile.panelSizes or {}), saved)
+    T.check("the head says so", report(_G.LPShotsDB.run):find("; smallest window: crafts, shopping (2); extras: ", 1, true) ~= nil,
+        _G.LPShotsDB.run.lines[4])
+
+    env = small()
+    env.walk:Start({})
+    T.check("stopped while small", driveTo(env, "shopping-small"))
+    env.ui.event("PLAYER_REGEN_DISABLED")
+    T.eq("combat: the size is back", env.window.frame:GetWidth() .. "x" .. env.window.frame:GetHeight(), "600x811")
+
+    env = small()
+    env.walk:Start({})
+    driveTo(env, "crafts")
+    env.ui.event("PLAYER_REGEN_DISABLED")
+    T.check("stopped before it: said", summary(_G.LPShotsDB.run):find("NOT SEEN | crafts-small | size | the walk was stopped", 1, true) ~= nil,
+        summary(_G.LPShotsDB.run))
+
+    env = small()
+    env.window.frame.GetResizeBounds = function() end
+    env.walk:Start({})
+    T.check("a client that does not say how small: it ends", drive(env))
+    T.eq("only the first", names(_G.LPShotsDB.run), "crafts")
+    T.check("and says why", summary(_G.LPShotsDB.run):find("NOT SEEN | crafts-small | size | the client does not say", 1, true) ~= nil,
+        summary(_G.LPShotsDB.run))
+end)
+
+-- The History tab as it is, on the probe's own checks, with frames where their anchors put them.
+local function shipped(change)
+    local env = setup({ asShipped = true })
+    withRecords(env)
+    env.ui.places = true
+    live(env)
+    env.window.frame:ClearAllPoints()
+    env.window.frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 100, -50)
+    env.window.frame:SetSize(600, 811)
+    env.window:Render()
+    env.addon.HistoryTab:Build(env.window)
+    if change then change(env) end
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    return _G.LPShotsDB.run, env
+end
+
+T.section("the probe's checks hold on the History tab as it is", function()
+    local run = shipped()
+    T.eq("none is wrong", verdicts(run, "WRONG"), "")
+    -- (No recipe has a price here: the Profit tab lists none.)
+    T.eq("all are seen but the one that needs a recipe", verdicts(run, "NOT SEEN"),
+        "check: NOT SEEN | the chosen recipe stands under the list, inside the window | no recipe is listed")
+    local _, ok = verdicts(run, "OK"):gsub("\n", "")
+    T.check("many of them", ok > 70, ok)
+    T.check("both sizes", names(run):find("history-materials,profit-small,history-small,history-item-small", 1, true) ~= nil, names(run))
+end)
+
+T.section("the probe's checks see what is wrong", function()
+    -- (The fault is made in each view of the tab, once, before its first check.)
+    local function fault(says, make)
+        local run = shipped(function(env)
+            local at
+            for _, feature in ipairs(env.walk.FEATURES) do
+                for _, check in ipairs(feature.checks) do
+                    local test = check.test
+                    check.test = function(ctx)
+                        local view = ctx.scene .. tostring(ctx.small)
+                        if ctx.window.tab == "history" and at ~= view then
+                            at = view
+                            make(ctx.window, ctx.window.historyHead, ctx.window.historyPanel)
+                        end
+                        return test(ctx)
+                    end
+                end
+            end
+        end)
+        T.check(says, verdicts(run, "WRONG"):find("WRONG | " .. says, 1, true) ~= nil, verdicts(run, "WRONG"))
+    end
+    local function move(frame, dy)
+        local p = frame.points[1]
+        p[5] = p[5] + dy
+    end
+    fault("three blocks, one under the other", function(_, head) move(head.items, 30) end)
+    fault("three blocks, one under the other", function(_, head) head.items:Hide() end)
+    fault("the blocks stand inside the window", function(_, _, panel) panel:SetHeight(panel:GetHeight() + 200) end)
+    fault("the texts begin clear of the frames", function(_, head) head.titles:SetInset(-4) head.titles:Set(head.titles.columns) end)
+    fault("the texts begin clear of the frames", function(_, _, panel) panel.titles.cells[1].text.points[1][4] = 0 end)
+    fault("three sums are drawn", function(_, head) head.sums.boxes[2].frame:Hide() end)
+    fault("the tabs stand on the table's top edge", function(_, _, panel) move(panel.tableBox, -20) end)
+    fault("the table has room for four rows", function(_, _, panel) panel.list.frame:SetHeight(10) end)
+    fault("another table moves nothing above it", function(window, _, panel)
+        if window.historyUi.view == "crafts" then move(panel.tableBox, -6) end
+    end)
+    fault("the search box stands in the items' block", function(_, head) move(head.find.frame, 60) end)
+    fault("the counts stand in one row of cells", function(_, _, panel) table.remove(panel.facts.rows, 1) end)
+    fault("Earned stands first of the figures", function(_, _, panel) table.remove(panel.data.facts, 1) end)
+    fault("the tab asked for is the one shown", function(_, _, panel) panel.data.view = "other" end)
+    fault("the item shown is the row marked in the list", function(window)
+        for _, row in ipairs(window.list.rows) do row.desc.selected = nil end
+    end)
+end)
+
+T.section("a window kept open, without a profession window: the walk makes the same views", function()
+    local env = historyEnv()
+    env.addon.db.profile.stayOpen = true
+    env.open = false
+    env.window:OnProfessionClosed()
+    T.check("fixture: kept", env.window.frame:IsShown() and env.window.mode ~= "live", env.window.mode)
+    local mode, before = env.window.mode, historyState(env)
+    env.walk.RUN, env.walk.SMALL = { "as-found", "history", "history-*", "crafts" }, { "history" }
+    T.check("it starts", env.walk:Start({}))
+    T.check("it ends", drive(env))
+    T.eq("the views", names(_G.LPShotsDB.run), "as-found,crafts," .. HISTORY_SCENES .. ",history-small")
+    T.eq("as found", historyState(env), before)
+    T.check("still kept", env.window.frame:IsShown() and env.window.mode == mode, env.window.mode)
+end)
+
+T.section("History alone, without a profession: its views, and why the others are not", function()
+    local env = historyEnv()
+    env.open = false
+    env.window:OnProfessionClosed()
+    env.window:OpenHistory()
+    T.check("fixture: alone", env.window.frame:IsShown() and env.window.mode == "history", env.window.mode)
+    env.walk.RUN = { "as-found", "crafts", "shopping", "profit", "order", "history", "history-*" }
+    T.check("it starts", env.walk:Start({}))
+    T.check("it ends", drive(env))
+    T.eq("the views", names(_G.LPShotsDB.run), "as-found," .. HISTORY_SCENES)
+    T.check("the others are named with a reason", report(_G.LPShotsDB.run):find("\ncrafts: skipped (", 1, true) ~= nil, report(_G.LPShotsDB.run))
+    T.check("still there, alone", env.window.frame:IsShown() and env.window.mode == "history" and env.window.tab == "history")
+end)
+
+T.section("the probe's check on what History leaves behind", function()
+    local run = shipped(function(env)
+        local hide = env.addon.HistoryTab.Hide
+        env.addon.HistoryTab.Hide = function(self, window) hide(self, window) window.listBox:Hide() end
+    end)
+    T.check("the dark box not given back", verdicts(run, "WRONG"):find("leaving History gives the list its dark box back", 1, true) ~= nil,
+        verdicts(run, "WRONG"))
 end)
 
 T.finish()

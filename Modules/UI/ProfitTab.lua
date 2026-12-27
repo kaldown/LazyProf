@@ -660,7 +660,9 @@ local function PlaceListTitles(window, top)
     local names, box = head.titles.cells[1], head.find.frame
     box:ClearAllPoints()
     box:SetPoint("BOTTOMLEFT", names, "BOTTOMLEFT", FIND_LEFT, FIND_BOTTOM)
-    box:SetWidth(math.max(FIND_LEAST, names:GetWidth() - FIND_LEFT - FIND_AIR))
+    local room = names:GetWidth() - FIND_LEFT - FIND_AIR
+    box:SetWidth(math.max(FIND_LEAST, room))
+    if room < FIND_LEAST then LazyProf.Widgets.SetColumnLine(head.titles, 2, nil) end   -- (the box stands over it)
     return height
 end
 

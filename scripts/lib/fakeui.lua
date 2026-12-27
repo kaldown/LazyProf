@@ -16,6 +16,7 @@
 --                        each, broken between words) at the width it was given
 --   ui.event("PLAYER_REGEN_DISABLED")   deliver an event to registered frames
 --   ui.tabAnchors[name]  a tab button's anchors as text (see newFrame)
+--   ui.topTabArt         heights of a top tab's art, { active, plain }; false: a template without it
 --
 -- Unknown CamelCase methods are no-ops; unknown lowercase fields stay nil, so
 -- `if frame.someChild then` behaves as in game.
@@ -30,7 +31,12 @@ end
 
 function M.install(opts)
     opts = opts or {}
-    local ui = { frames = {}, named = {}, combat = false, tooltip = nil, sounds = {}, timers = {}, tabAnchors = {} }
+    local ui = { frames = {}, named = {}, combat = false, tooltip = nil, sounds = {}, timers = {}, tabAnchors = {},
+        topTabArt = { 31.5, 27 } }
+
+    local edges
+    -- (ui.places: see GetRect.)
+    local function leftOf(region) return ui.places and (edges(region, 0)) or nil end
 
     local function newRegion(kind, parent)
         local r = setmetatable({ kind = kind, parent = parent, points = {}, alpha = 1, shown = true },
@@ -80,10 +86,43 @@ function M.install(opts)
         function r:SetFontObject(f) self.font = f end
         function r:SetParent(p) self.parent = p end
         function r:GetParent() return self.parent end
+        function r:GetLeft() return leftOf(self) end
         function r:GetObjectType() return self.kind end
         function r:SetJustifyH(j) self.justifyH = j end
         function r:SetWordWrap(w) self.wordWrap = w end
         return r
+    end
+
+    -- Where a region is drawn, worked out from its anchors as the client does: left, bottom,
+    -- right, top from the bottom left of the screen; nil for one that is not anchored.
+    function edges(region, depth)
+        if region == _G.UIParent then return 0, 0, region.width, region.height end
+        if depth > 40 or type(region.points) ~= "table" then return nil end
+        local left, right, top, bottom, centreX, centreY
+        for _, p in ipairs(region.points) do
+            local point, rel, relPoint, x, y = p[1], p[2], p[3], p[4], p[5]
+            if type(rel) == "number" or rel == nil then
+                rel, relPoint, x, y = nil, point, p[2], p[3]
+            elseif type(relPoint) == "number" or relPoint == nil then
+                relPoint, x, y = point, p[3], p[4]
+            end
+            if type(rel) == "string" then rel = _G[rel] end
+            local l, b, r, t = edges(rel or region.parent or _G.UIParent, depth + 1)
+            if not l then return nil end
+            if point == "ALL" then return l, b, r, t end
+            local atX = relPoint:find("LEFT") and l or relPoint:find("RIGHT") and r or (l + r) / 2
+            local atY = relPoint:find("TOP") and t or relPoint:find("BOTTOM") and b or (t + b) / 2
+            atX, atY = atX + (x or 0), atY + (y or 0)
+            if point:find("LEFT") then left = atX elseif point:find("RIGHT") then right = atX else centreX = atX end
+            if point:find("TOP") then top = atY elseif point:find("BOTTOM") then bottom = atY else centreY = atY end
+        end
+        local w, h = region:GetWidth(), region:GetHeight()
+        if not (left or right or centreX) then return nil end
+        left = left or right and right - w or centreX - w / 2
+        right = right or left + w
+        bottom = bottom or top and top - h or centreY - h / 2
+        top = top or bottom + h
+        return left, bottom, right, top
     end
 
     local function newFrame(ftype, name, parent, template)
@@ -142,7 +181,7 @@ function M.install(opts)
         function f:GetWidth() return self.width end
         function f:GetHeight() return self.height end
         function f:GetSize() return self.width, self.height end
-        function f:GetLeft() return self.left end
+        function f:GetLeft() return self.left or leftOf(self) end
         function f:GetTop() return self.top end
         function f:GetName() return self.name end
         function f:GetParent() return self.parent end
@@ -159,6 +198,14 @@ function M.install(opts)
         function f:IsMovable() return self.movable end
         function f:SetResizable(r) self.resizable = r end
         function f:SetResizeBounds(minW, minH, maxW, maxH) self.resizeBounds = { minW, minH, maxW, maxH } end
+        function f:GetResizeBounds() if self.resizeBounds then return unpack(self.resizeBounds) end end
+        -- (ui.places: frames say where they are. Without it none has a place.)
+        function f:GetRect()
+            local left, bottom, right, top
+            if ui.places then left, bottom, right, top = edges(self, 0) end
+            if left then return left, bottom, right - left, top - bottom end
+        end
+        function f:GetEffectiveScale() return ui.places and 1 or nil end
         function f:EnableMouse(m) self.mouse = m end
         function f:RegisterEvent(e) self.events[e] = true end
         function f:UnregisterEvent(e) self.events[e] = nil end
@@ -180,9 +227,9 @@ function M.install(opts)
             self.regions[#self.regions + 1] = r
             return r
         end
-        function f:CreateTexture(_, layer)
+        function f:CreateTexture(_, layer, _, subLevel)
             local r = newRegion("Texture", self)
-            r.layer = layer
+            r.layer, r.subLevel = layer, subLevel
             self.regions[#self.regions + 1] = r
             return r
         end
@@ -300,12 +347,24 @@ function M.install(opts)
             function f:IsDraggingThumb() return self.draggingThumb or false end
         end
 
-        -- A tab made from the Forever template joins its parent's Tabs array
+        -- A tab made from a Forever template joins its parent's Tabs array
         -- (parentArray="Tabs" in the template).
-        if template == "PanelTabButtonTemplate" and parent then
+        if (template == "PanelTabButtonTemplate" or template == "PanelTopTabButtonTemplate") and parent then
             local tabs = rawget(parent, "Tabs") or {}
             rawset(parent, "Tabs", tabs)
             tabs[#tabs + 1] = f
+        end
+        -- The top tab is the same template turned upside down: it stands
+        -- four levels higher once made, and has
+        -- its art under the keys the select helpers show and hide.
+        if template == "PanelTopTabButtonTemplate" then
+            f.level, f.height, f.isTopTab = f.level + 4, 32, true
+            local art = ui.topTabArt
+            for _, key in ipairs({ "Left", "Middle", "Right" }) do
+                -- (false, not nil: an unknown capitalised key reads as a method.)
+                f[key], f[key .. "Active"] = art and newRegion("Texture", f), art and newRegion("Texture", f)
+                if art then f[key .. "Active"].height, f[key].height = art[1], art[2] end
+            end
         end
         -- A tab button of either family keeps its anchors as text in
         -- ui.tabAnchors[<name>] ("TOPLEFT TestWindow BOTTOMLEFT 11 2", the
@@ -472,6 +531,18 @@ function M.install(opts)
         frame.selectedTab = id
         ui.tabCalls.setTab[#ui.tabCalls.setTab + 1] = id
     end
+    -- One tab alone: its bright art or its dark art, and a selected tab takes no click.
+    local function tabState(tab, selected)
+        for _, key in ipairs({ "Left", "Middle", "Right" }) do
+            if tab[key] then
+                tab[key]:SetShown(not selected)
+                tab[key .. "Active"]:SetShown(selected)
+            end
+        end
+        tab:SetEnabled(not selected)
+    end
+    _G.PanelTemplates_SelectTab = function(tab) tabState(tab, true) end
+    _G.PanelTemplates_DeselectTab = function(tab) tabState(tab, false) end
     -- (As wide as the text and 20 more, and no narrower or wider than asked.)
     _G.PanelTemplates_TabResize = function(tab, padding, _, minWidth, maxWidth)
         ui.tabCalls.resize = ui.tabCalls.resize + 1

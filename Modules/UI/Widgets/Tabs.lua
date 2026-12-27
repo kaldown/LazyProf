@@ -1,6 +1,7 @@
 -- Modules/UI/Widgets/Tabs.lua
 -- Bottom tabs for a window, one implementation per client family, chosen once
--- at load (like the dropdown widget).
+-- at load (like the dropdown widget), and tabs that stand on the top edge of a
+-- frame inside a window (CreateTopTabs, at the end of this comment).
 --
 --   local tabs = LazyProf.Widgets.CreateTabs(frame, { "Crafts", "Shopping" }, onSelect)
 --   tabs:Select(index)       show a tab as selected (does not call onSelect)
@@ -49,6 +50,39 @@
 --   Whether their SetNumTabs anchors the tabs is not confirmed, so every tab
 --   is anchored here and only the select / resize helpers are used, each
 --   guarded.
+--
+--   local tabs = LazyProf.Widgets.CreateTopTabs(parent,
+--       { { text = "Listings", value = "listings" }, ... }, onSelect)
+--   tabs.frame               the holder, as high as tabs.height and as wide as
+--                            its tabs; the caller anchors it
+--   tabs.buttons[value]
+--   tabs.height              what the tabs' art needs, whole, 24 to 36. The buttons
+--                            stay 32 high on the holder's foot: where that is
+--                            more, they take clicks above the holder. The art
+--                            reaches past a button 3 to the left and 7 to the
+--                            right, the selected one's 1 and 8 (.xml:932)
+--   tabs:SetSelected(value)  show a tab as selected (does not call onSelect);
+--                            a value without a tab is skipped. The first one
+--                            is selected when they are made
+--   tabs:GetSelected()       its value
+--   tabs:SetLevels(under, over)
+--                            frame level `over` for the selected tab, `under`
+--                            for the others, now and after each selection: a
+--                            frame between the two covers the foot of all but
+--                            the selected one. Without a call they keep the
+--                            level the template gives them (4 above a new
+--                            button's, SharedUIPanelTemplates.lua:254). To be
+--                            called again when the parent's level changes
+--   onSelect(value) runs when the player clicks a tab that is not selected.
+--
+-- Top tabs are PanelTopTabButtonTemplate (SharedUIPanelTemplates.xml:1006),
+-- the bottom tab's art upside down. They are made only when the History tab is
+-- built, which is on WoW Forever: the Classic clients have no such template.
+-- The template puts each button into its parent's `Tabs` and takes padding and
+-- width limits from the parent, so they get a holder of their own and the
+-- window's `Tabs` / numTabs stay the bottom tabs' alone. For the same reason
+-- each is selected with PanelTemplates_SelectTab / DeselectTab (:629, :611)
+-- and never through PanelTemplates_SetTab, which goes by the frame's tabs.
 local ADDON_NAME, LazyProf = ...
 
 LazyProf.Widgets = LazyProf.Widgets or {}
@@ -61,12 +95,16 @@ function Tabs:GetSelected()
     return self.selected
 end
 
-local function OnTabClick(tabs, index)
-    if tabs.selected == index then return end
-    tabs:Select(index)
+local function PlayTabSound()
     if PlaySound and SOUNDKIT and SOUNDKIT.IG_CHARACTER_INFO_TAB then
         PlaySound(SOUNDKIT.IG_CHARACTER_INFO_TAB)
     end
+end
+
+local function OnTabClick(tabs, index)
+    if tabs.selected == index then return end
+    tabs:Select(index)
+    PlayTabSound()
     tabs.onSelect(index)
 end
 
@@ -191,5 +229,93 @@ local create = (LazyProf.ClientFamily == "forever") and CreateForever or CreateC
 function Widgets.CreateTabs(frame, labels, onSelect)
     local tabs = create(frame, labels, onSelect)
     tabs:Select(1)
+    return tabs
+end
+
+-- On the top edge of a frame -------------------------------------------------
+
+local TopTabs = {}
+TopTabs.__index = TopTabs
+
+local TOP_GAP = 3
+local TOP_HEIGHT, TOP_MIN, TOP_MAX = 32, 24, 36
+
+-- The template makes its art lower than the button (three quarters of the
+-- bottom tab's) and stands it on the button's foot, so the button's own height
+-- does not say how high the tab looks.
+local function ArtHeight(button)
+    local active, plain = button.LeftActive, button.Left
+    local height = math.max(active and active:GetHeight() or 0, plain and plain:GetHeight() or 0)
+    if height <= 0 then return TOP_HEIGHT end
+    return math.max(TOP_MIN, math.min(TOP_MAX, math.floor(height + 0.5)))
+end
+
+function TopTabs:GetSelected()
+    return self.selected
+end
+
+function TopTabs:ApplyLevels()
+    if not self.under then return end
+    for value, button in pairs(self.buttons) do
+        button:SetFrameLevel(value == self.selected and self.over or self.under)
+    end
+end
+
+function TopTabs:SetLevels(under, over)
+    self.under, self.over = under, over
+    self:ApplyLevels()
+end
+
+function TopTabs:SetSelected(value)
+    if not self.buttons[value] then return end
+    self.selected = value
+    for at, button in pairs(self.buttons) do
+        if at == value then
+            PanelTemplates_SelectTab(button)
+        else
+            PanelTemplates_DeselectTab(button)
+        end
+    end
+    self:ApplyLevels()
+end
+
+function Widgets.CreateTopTabs(parent, options, onSelect)
+    local holder = CreateFrame("Frame", nil, parent)
+    local tabs = setmetatable({ frame = holder, buttons = {} }, TopTabs)
+
+    -- The template sizes a tab again when it is shown and when the display
+    -- changes; the next tab hangs on its edge and the holder follows.
+    local function FitHolder()
+        local width = TOP_GAP * (#options - 1)
+        for _, button in pairs(tabs.buttons) do width = width + button:GetWidth() end
+        holder:SetWidth(width)
+    end
+
+    local previous
+    for _, option in ipairs(options) do
+        local value = option.value
+        local button = CreateFrame("Button", nil, holder, "PanelTopTabButtonTemplate")
+        button:SetText(option.text)
+        PanelTemplates_TabResize(button, 0)
+        if previous then
+            button:SetPoint("BOTTOMLEFT", previous, "BOTTOMRIGHT", TOP_GAP, 0)
+        else
+            button:SetPoint("BOTTOMLEFT", holder, "BOTTOMLEFT", 0, 0)
+        end
+        button:SetScript("OnClick", function()
+            if tabs.selected == value then return end
+            tabs:SetSelected(value)
+            PlayTabSound()
+            onSelect(value)
+        end)
+        button:HookScript("OnSizeChanged", FitHolder)
+        tabs.buttons[value] = button
+        previous = button
+    end
+
+    tabs.height = ArtHeight(previous)
+    holder:SetHeight(tabs.height)
+    FitHolder()
+    tabs:SetSelected(options[1].value)
     return tabs
 end

@@ -27,6 +27,14 @@
 --                                      (0 without a box)
 --   sums:SetTooltipAnchor(frame)       the notes' tooltips go right of that
 --                                      frame (default: right of the note)
+--   sums:SetLook(look)                 for the next Fill and Layout; nil, or a
+--                                      field left out: as described above
+--     box, strong  Widgets.BOX_STYLES names: the frame, and the result's
+--     caption      { r, g, b } of every caption, the result's too
+--     note         of the notes (a footnote's colour is the caller's)
+--     noteAmount   of a note's amount without an amountColor
+--     padY         the room above and below what is in a box (default 6)
+--     footX        the footnotes begin and end this far inside the row (default 0)
 --   sums.boxes[i]      { frame, caption, amount, notes = { { label, amount, hover } } }
 --                      (a note that is only a text uses its label; its amount
 --                      is hidden. hover: the mouse area of a note with a
@@ -51,7 +59,7 @@ local WEIGHTS = {
     spend = 1.15, back = 0.95, net = 1.2,     -- what leveling costs
     sale = 1, cost = 1.15, profit = 1.15,     -- what crafts for sale leave
 }
-local PAD_X, PAD_Y = 8, 6    -- inside a box
+local PAD_X, PAD_Y = 8, 6    -- inside a box (a look may give another PAD_Y)
 local LINE = 12              -- a caption, note or footnote line (body font)
 local AMOUNT_LINE = 16       -- an amount in the strong font
 local TOTAL_LINE = 20        -- an amount in the total font
@@ -141,14 +149,15 @@ end
 -- Every text goes through the coin icons. Layout places and sizes them.
 function SumBoxes:Fill(cost)
     local Coins = Widgets.Coins
+    local look = self.look
     self.cost = cost
 
     for i, data in ipairs(cost.boxes) do
         local box = Box(self, i)
         local gold = data.strong and not data.plain
-        box.frame:SetStyle(gold and "current" or "plain")
+        box.frame:SetStyle(gold and (look.strong or "current") or look.box or "plain")
         box.caption:SetText(Coins(data.caption or ""))
-        SetColor(box.caption, gold and GOLD or GREY)
+        SetColor(box.caption, look.caption or (gold and GOLD or GREY))
         box.amount:SetText(Coins(data.amount or ""))
         for n, item in ipairs(data.notes) do
             local note = Note(box, n)
@@ -163,8 +172,8 @@ function SumBoxes:Fill(cost)
                 note.amount:SetText(Coins(item.amount))
                 note.amount:Show()
             end
-            SetColor(note.label, GREY)
-            SetColor(note.amount, item.amountColor or GREY)
+            SetColor(note.label, look.note or GREY)
+            SetColor(note.amount, item.amountColor or look.noteAmount or GREY)
             note.label:Show()
             note.tooltip = item.tooltip
             if item.tooltip then
@@ -206,8 +215,8 @@ function SumBoxes:Fill(cost)
     end
 end
 
--- Lay a box's content out top down for a box `width` wide and return the
--- height it needs: the caption (wraps when it does not fit), the amount, the
+-- Lay a box's content out top down for a box `width` wide, `padY` from its top
+-- and bottom, and return the height it needs: the caption (wraps when it does not fit), the amount, the
 -- notes. The result's amount is in the total font when it fits the inside in
 -- it, else in the strong font. A note's label is at the left and its amount
 -- at the right; when both do not fit the inside, the amount goes on a line
@@ -217,10 +226,10 @@ end
 -- once a width is set and wrapping is on: WoW Forever,
 -- Blizzard_APIDocumentationGenerated/SimpleFontStringAPIDocumentation.lua:398,
 -- 325, SetWordWrap :720.)
-local function LayoutBox(box, data, width)
+local function LayoutBox(box, data, width, padY)
     local frame = box.frame
     local inner = math.max(1, width - 2 * PAD_X)
-    local y = PAD_Y
+    local y = padY
 
     box.caption:ClearAllPoints()
     box.caption:SetWidth(inner)
@@ -265,7 +274,7 @@ local function LayoutBox(box, data, width)
             note.hover:SetSize(inner, y - SPACING - noteTop)
         end
     end
-    return y - SPACING + PAD_Y
+    return y - SPACING + padY
 end
 
 -- The boxes share one row `width` wide, with a sign between two (OPERATOR
@@ -294,7 +303,7 @@ function SumBoxes:Layout(left, top, width)
 
     local rowHeight = 0
     for i, data in ipairs(boxes) do
-        rowHeight = math.max(rowHeight, LayoutBox(self.boxes[i], data, widths[i]))
+        rowHeight = math.max(rowHeight, LayoutBox(self.boxes[i], data, widths[i], self.look.padY or PAD_Y))
     end
     local x = left
     for i = 1, #boxes do
@@ -314,16 +323,21 @@ function SumBoxes:Layout(left, top, width)
     local y = top + rowHeight
     if #cost.footnotes > 0 then
         y = y + FOOT_TOP
+        local inset = self.look.footX or 0
         for i = 1, #cost.footnotes do
             local line = self.footnotes[i]
             line:ClearAllPoints()
-            line:SetWidth(width)
-            line:SetPoint("TOPLEFT", block, "TOPLEFT", left, -y)
+            line:SetWidth(width - 2 * inset)
+            line:SetPoint("TOPLEFT", block, "TOPLEFT", left + inset, -y)
             y = y + math.max(LINE, line:GetStringHeight() or 0) + SPACING
         end
         y = y - SPACING
     end
     return y - top
+end
+
+function SumBoxes:SetLook(look)
+    self.look = look or {}
 end
 
 function SumBoxes:SetTooltipAnchor(frame)
@@ -332,7 +346,7 @@ end
 
 function Widgets.CreateSumBoxes(parent)
     return setmetatable({
-        parent = parent, boxes = {}, operators = {}, footnotes = {},
+        parent = parent, boxes = {}, operators = {}, footnotes = {}, look = {},
         cost = { boxes = {}, operators = {}, footnotes = {} },
     }, SumBoxes)
 end

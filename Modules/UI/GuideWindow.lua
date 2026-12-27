@@ -1,18 +1,20 @@
 -- Modules/UI/GuideWindow.lua
 -- The LazyProf window: one framed window with two tabs, Crafts and Shopping,
--- (and Profit, see below) under a shared header that answers how far (the target: a number box and a
+-- (and Profit and History, see below) under a shared header that answers how far (the target: a number box and a
 -- slider from the real skill to the last cap) and what it costs (three boxes
 -- that read as one sum: You spend - Back from selling = Net cost).
 -- Everything else in the header - spare crafts, what crafts are
 -- counted as selling for, where prices come from, the recipe search, "Hide
 -- what I have" - is behind the "More options" switch.
 --
--- There is one window. It has two modes:
+-- There is one window. It has three modes:
 --   live      docked beside the open profession window, showing its path
 --   planning  undocked, for any profession picked from the minimap button, the
 --             addon compartment or /lp browse; a profession dropdown and, with
 --             More options, for a profession the character has, a "plan from
 --             skill 1" what-if appear in the header
+--   history   undocked, the History tab alone, without a profession or a plan
+--             (OpenHistory with the window closed: /lp history, the profession list)
 -- A profession window that opens docks the window and shows that profession;
 -- when it closes the window goes back to the planning view it had, or hides -
 -- or, with the setting "Keep it open when the profession window closes"
@@ -39,13 +41,18 @@
 --               that tab) and the titles over the list's columns; the chosen
 --               recipe (profitPanel) stands under the list
 --               (Modules/UI/ProfitTab.lua)
+--   historyHead History tab: two framed blocks, one from the status line's
+--               place with the sums of all sales, one round the list with its
+--               heading, search box and titles; the chosen item's block
+--               (historyPanel) under them (Modules/UI/HistoryTab.lua)
 --   orderSwitch Shopping tab below the cap, while the profit order has
 --               recipes: "Leveling" / "Profit order", first of all blocks
 --   orderHead   Shopping tab showing the profit order: its three sums
 --               (Modules/UI/OrderTab.lua)
 --   listTitle   the title over the list (Views.ListTitle) with a rule under
 --               it; hidden while there is none
--- The list itself sits in a dark box (listBox) a little larger than it.
+-- The list itself sits in a dark box (listBox) a little larger than it; not on
+-- the History tab, whose own block stands round it.
 --
 -- The path is never planned again while the slider's handle is moved: moving
 -- only rewrites the number in the box, letting go commits once.
@@ -61,6 +68,8 @@
 -- cost, the line before the list, the More options switch and frame - is not
 -- shown on Profit, nor on Shopping at the cap. ShownTabs says which tabs show;
 -- Render applies it and moves a tab that is not shown to one that is.
+-- The History tab (WoW Forever, always, last) belongs to no profession: it is
+-- shown without the leveling top, and in the mode of its own it is the only tab.
 -- The Shopping tab shows one of two lists (ApplyOrder): the leveling path's,
 -- or the shopping order put together on the Profit tab. At the cap always the
 -- order; below it the one chosen (shoppingView) while the order has recipes.
@@ -131,11 +140,12 @@ local GREY = { 0.7, 0.7, 0.7 }
 -- data. (A tab saved by an older build as "guide" or "steps" is not in the
 -- list and opens the first.) Every client family gets a button per tab; the
 -- Profit button stays hidden where there is no Profit tab (Classic clients,
--- the option off), and the two others keep the anchors the tab widget gave.
+-- the option off), the History button on Classic clients, and the two others keep the anchors the tab widget gave.
 GuideWindow.TABS = {
     { key = "path", label = "Crafts" },   -- (key kept: stored as lastTab)
     { key = "shopping", label = "Shopping" },
     { key = "profit", label = "Profit" },
+    { key = "history", label = "History" },
 }
 
 -- What the crafts are counted as selling for, in the order of the dropdown.
@@ -146,7 +156,7 @@ local SELLING = {
 }
 
 GuideWindow.frame = nil
-GuideWindow.mode = nil        -- "live" | "planning"
+GuideWindow.mode = nil        -- "live" | "planning" | "history"
 GuideWindow.path = nil        -- the path shown (the live one, or planning's)
 GuideWindow.livePath = nil    -- the open profession's path, also while planning is shown
 GuideWindow.liveNotice = nil  -- its "no recipe data" text
@@ -384,7 +394,12 @@ function GuideWindow:WantsShown()
     elseif self.mode == "planning" then
         return self.planning ~= nil
     end
-    return false
+    return self.mode == "history"
+end
+
+-- Without a profession window beside it: planning, or the history alone.
+local function Undocked(self)
+    return self.mode == "planning" or self.mode == "history"
 end
 
 -- Planning is on screen, or will be again once combat ends.
@@ -427,6 +442,10 @@ function GuideWindow:SkillIn(profKey)
 end
 
 local function ProfitOn()
+    return LazyProf.ClientFamily == "forever"
+end
+
+local function HistoryOn()
     return LazyProf.ClientFamily == "forever"
 end
 
@@ -478,10 +497,16 @@ end
 
 -- The tab keys the strip shows, left to right.
 function GuideWindow:ShownTabs()
+    if self.mode == "history" then return { "history" } end
     local key = self:ProfitProfession()
-    if not key then return { "path", "shopping" } end
-    if self:AtCap(key) then return { "profit", "shopping" } end
-    return { "path", "shopping", "profit" }
+    local shown = { "path", "shopping", "profit" }
+    if not key then
+        shown = { "path", "shopping" }
+    elseif self:AtCap(key) then
+        shown = { "profit", "shopping" }
+    end
+    if HistoryOn() then shown[#shown + 1] = "history" end
+    return shown
 end
 
 local function Contains(list, value)
@@ -520,8 +545,8 @@ function GuideWindow:ApplyTabs()
         self.tabs:Select(TabIndex(tab))
     end
     self:ApplyOrder()
-    -- The leveling top: not on Profit, nor on Shopping at the cap or with the order.
-    self.levelingTop = not (tab == "profit" or self.orderShown
+    -- The leveling top: not on Profit or History, nor on Shopping at the cap or with the order.
+    self.levelingTop = not (tab == "profit" or tab == "history" or self.orderShown
         or (tab == "shopping" and not Contains(shown, "path")))
     return shown
 end
@@ -661,9 +686,9 @@ function GuideWindow:Build()
     frame.closeBtn:SetPoint("TOPRIGHT", -2, -2)
     frame.closeBtn:SetSize(20, 20)
     -- Docked: stays closed until the profession window is opened again.
-    -- Planning: closes the planning view.
+    -- Planning, or the history alone: closes that view.
     frame.closeBtn:SetScript("OnClick", function()
-        if self.mode == "planning" then
+        if Undocked(self) then
             self:ClosePlanning()
         else
             PanelShell:Close(frame)
@@ -891,20 +916,21 @@ function GuideWindow:Build()
     self.tabs = Widgets.CreateTabs(frame, labels, function(index)
         self:SelectTab(self.TABS[index].key, true)
     end)
-    -- Crafts and Shopping as they are anchored by the tab widget; Profit only
-    -- once ShownTabs asks for it (ApplyTabs).
+    -- Crafts and Shopping as they are anchored by the tab widget; Profit and
+    -- History only once ShownTabs asks for them (ApplyTabs).
     self.tabs.buttons[TabIndex("profit")]:Hide()
+    self.tabs.buttons[TabIndex("history")]:Hide()
     self.shownTabs = nil
     self.shoppingLabel = nil
     self.chosenTab = nil
 
     -- Docked, undocked and kept open have a saved spot and size each.
     PanelShell:Attach(frame, function()
-        if self.mode ~= "planning" then return "guide" end
+        if not Undocked(self) then return "guide" end
         return self.kept and "guideKept" or "guidePlanning"
     end, {
         anchor = function()
-            if self.mode == "planning" then
+            if Undocked(self) then
                 local kept = self.kept
                 if kept and kept.left and kept.top then
                     return UIParent, "TOPLEFT", "BOTTOMLEFT", kept.left, kept.top
@@ -955,6 +981,7 @@ end
 -- player dragged it to wins, raised to the minimum if it was saved when the
 -- window could be smaller.
 local function SizedAs(self)
+    if self.mode == "history" then return "planning" end
     return self.mode == "planning" and self.kept and "kept" or self.mode
 end
 
@@ -962,7 +989,7 @@ function GuideWindow:ApplySize()
     local width, height = DEFAULT_WIDTH, PLANNING_HEIGHT
     if SizedAs(self) == "kept" then
         width, height = self.kept.width, self.kept.height
-    elseif self.mode ~= "planning" then
+    elseif not Undocked(self) then
         local anchor = LazyProf.Client:AnchorFrame()
         height = anchor and anchor.GetHeight and anchor:GetHeight() or 0
         if not height or height <= 0 then height = MIN_HEIGHT end
@@ -1152,8 +1179,8 @@ function GuideWindow:Layout()
 
     -- (Not on the Profit tab, nor on Shopping at the cap: ApplyTabs.)
     local top = self.levelingTop
-    -- On the Profit tab its controls stand on the status line.
-    self.status:SetShown(self.tab ~= "profit")
+    -- On the Profit tab its controls stand on the status line, on the History tab its words.
+    self.status:SetShown(self.tab ~= "profit" and self.tab ~= "history")
     advanced = advanced and top
     self.moreBtn:SetShown(path ~= nil and top)
     -- (First, so that it stays where it is when it is clicked.)
@@ -1175,6 +1202,14 @@ function GuideWindow:Layout()
             y, listHeight = LazyProf.ProfitTab:Layout(self, y, STATUS_CENTER)
         else
             LazyProf.ProfitTab:Hide(self)
+        end
+    end
+    -- The History tab the same way.
+    if self.historyHead then
+        if self.tab == "history" then
+            y, listHeight = LazyProf.HistoryTab:Layout(self, y, STATUS_CENTER)
+        else
+            LazyProf.HistoryTab:Hide(self)
         end
     end
     if LazyProf.OrderTab then y = LazyProf.OrderTab:Layout(self, y) end
@@ -1219,14 +1254,15 @@ function GuideWindow:DisplayLive()
     LazyProf.PanelShell:Show(self.frame)
 end
 
--- Planning is shown and no profession window has just opened over it: what
+-- Planning (or the history alone) is shown and no profession window has just opened over it: what
 -- the open profession has to show is kept, not shown. When one has just
 -- opened (dockPending), planning is set aside now that there is something to
 -- dock with.
 local function PlanningKeepsTheWindow(self)
-    if self.mode ~= "planning" then return false end
+    if not Undocked(self) then return false end
     if not self.dockPending then return true end
     self.dockPending = false
+    if self.mode == "history" then return false end   -- (a tab of the docked window: nothing to go back to)
     if self.kept then
         self.planning, self.kept = nil, nil   -- (only the docked window, kept: not a view to go back to)
     else
@@ -1271,7 +1307,7 @@ end
 -- goes; a planning view is not touched.
 function GuideWindow:HideLive()
     self.livePath, self.liveNotice = nil, nil
-    if self.mode == "planning" then return end
+    if Undocked(self) then return end
     self:SetPath(nil)
     self.notice = nil
     self:Hide()
@@ -1295,7 +1331,8 @@ end
 -- ShowNotice. A planning view is set aside then and comes back when the
 -- profession window closes. Until then planning stays as it is.
 function GuideWindow:OnProfessionOpened()
-    if self.mode == "planning" and self.planning and LazyProf.db.profile.openWithProfession then
+    if (self.mode == "history" or self.mode == "planning" and self.planning)
+            and LazyProf.db.profile.openWithProfession then
         self.dockPending = true
     end
 end
@@ -1326,7 +1363,7 @@ end
 function GuideWindow:OnProfessionClosed()
     self.livePath, self.liveNotice = nil, nil
     self.dockPending = false
-    if self.mode == "planning" then return end
+    if Undocked(self) then return end
     if StaysOpen(self) then
         self:KeepOpen()
         return
@@ -1408,7 +1445,31 @@ function GuideWindow:RefreshPlanning(reason)
     self:LoadPlanning(self.planning.profKey, reason)
 end
 
--- Close the planning view (its close button, or Escape). With a profession
+-- Show the History tab (/lp history, the profession list). A window on screen
+-- only changes its tab. Else it opens undocked with that tab alone: no
+-- profession is chosen, nothing is planned, and the merchant panel keeps the
+-- list it has. The tab the player chose last stays the choice (chosenTab).
+function GuideWindow:OpenHistory()
+    if InCombatLockdown() or not HistoryOn() then return end
+    if self:IsShown() then
+        self:SelectTab("history")
+        return
+    end
+    self:Build()
+    self.frame.userClosed = nil
+    self.planning, self.kept = nil, nil
+    self.returnToPlanning = false
+    self.dockPending = false
+    self:SetPath(nil)
+    self.notice = nil
+    self.frame.showsNotice = nil
+    self.mode = "history"
+    self:ApplyMode()
+    self:Render()
+    LazyProf.PanelShell:Show(self.frame)
+end
+
+-- Close the planning view, or the history alone (its close button, or Escape). With a profession
 -- window open the window goes back to being that window's, closed until it is
 -- opened again.
 function GuideWindow:ClosePlanning()
@@ -1435,7 +1496,7 @@ end
 -- Escape hid the window. Docked, that is its close button, and a planning view
 -- that was set aside goes too: everything is closed.
 function GuideWindow:OnEscape()
-    if self.mode == "planning" then
+    if Undocked(self) then
         self:ClosePlanning()
         return
     end
@@ -1478,6 +1539,7 @@ end
 -- other recipe the Other recipes panel shows, whichever tab is chosen: the
 -- redraw draws the panel too.
 function GuideWindow:WaitsForIcon(itemId)
+    if self:HistoryShown() and LazyProf.HistoryTab:WaitsFor(self, itemId) then return true end
     local other = LazyProf.OtherRecipes
     if self.frame and other and other:WaitsForIcon(itemId) then return true end
     local view = self.view
@@ -1488,6 +1550,11 @@ function GuideWindow:WaitsForIcon(itemId)
         end
     end
     return false
+end
+
+-- Does a window on screen show the History tab?
+function GuideWindow:HistoryShown()
+    return self.tab == "history" and self:IsShown()
 end
 
 -- Does a window on screen show the Profit tab, or the shopping order with a
@@ -1582,8 +1649,8 @@ function GuideWindow:Render()
     self:SetListTitle(title)
     self:Layout()
     self:RenderList(rows)
-    -- (Once a path and its stock, after a quiet moment; the Profit tab shows none of it.)
-    if self.tab ~= "profit" and LazyProf.ScheduleGreenOffer then
+    -- (Once a path and its stock, after a quiet moment; Profit and History show none of it.)
+    if self.tab ~= "profit" and self.tab ~= "history" and LazyProf.ScheduleGreenOffer then
         LazyProf:ScheduleGreenOffer(self.path)
     end
 end
@@ -1609,6 +1676,8 @@ function GuideWindow:RenderList(rows, toTop)
     if OrderTab then OrderTab:AfterRender(self) end
     if self.tab == "profit" and self.profitHeadShown and LazyProf.ProfitTab then
         LazyProf.ProfitTab:PlaceUnder(self)
+    elseif self.tab == "history" and LazyProf.HistoryTab then
+        LazyProf.HistoryTab:PlaceUnder(self)
     end
 end
 
@@ -1702,6 +1771,7 @@ function GuideWindow:TabRows()
     if self.tab == "profit" then
         return self:ProfitRows()
     end
+    if self.tab == "history" then return LazyProf.HistoryTab:Rows(self) end
     if self.orderShown then
         local key = self:ProfitProfession()
         ShoppingShown(self, "order", key)
@@ -1752,8 +1822,9 @@ function GuideWindow:RenderTab(toTop)
     local rows, title = self:TabRows()
     -- A title (or the line before the list) that comes or goes moves the list.
     local hadNext = self.nextBlock:IsShown()
-    -- (The Profit tab and the order follow their state: laid out at every redraw.)
+    -- (Profit, History and the order follow their state: laid out at every redraw.)
     if self:SetListTitle(title) or hadNext ~= (self:NextShown() and true or false) or self.tab == "profit"
+            or self.tab == "history"
             or self.orderShown then
         self:Layout()
     end

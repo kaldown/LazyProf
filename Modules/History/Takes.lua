@@ -14,6 +14,7 @@
 --   log:Failed() -> dropped                the game refused a take. It does not say which, so
 --                                          all that wait are given up
 --   log:Close() -> dropped                 the mailbox was closed: the same
+--   log:Waiting() -> list                  the takes that still wait, in the order taken
 --   old, dropped: lists of the takes given up; `old`: for waiting over 30 seconds, or because
 --   their mail went without a sign that they were done.
 --
@@ -231,6 +232,12 @@ function Log:Update(inbox, now)
     self.seen = nil
     self:See(look)
     return done, old
+end
+
+function Log:Waiting()
+    local list = {}
+    for i, wait in ipairs(self.waiting) do list[i] = wait.take end
+    return list
 end
 
 function Log:Failed()
