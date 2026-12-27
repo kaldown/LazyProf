@@ -60,7 +60,8 @@ In the report each view ends with a line per check,
 `check: <OK|WRONG|NOT SEEN> | <what must be true> | <why not>`, and the last part, `== checks ==`,
 has the counts per feature, every check that is not OK with its view, and a line `LOOK | ...` for
 each thing only the pictures can show. `NOT SEEN` says why it could not be told (the view was
-skipped, the walk was stopped). That no text is cut short is checked in every view of a feature.
+skipped, the walk was stopped). That no text is cut short and that every item has its name
+is checked in every view of a feature (a view waits up to 10 seconds for names on their way).
 
 A view at the smallest size is called `<scene>-small`. The player's own size is put back at the
 end and never saved.

@@ -1336,7 +1336,7 @@ T.section("a Profit scene is set up and shot only once all is judged", function(
     T.eq("a scene is set up from a list judged whole", searched, "false")
     T.eq("every scene is there", names(run), GREY_SCENES)
     T.check("and the report says so", report(run):find("pending yes", 1, true) == nil, report(run))
-    T.check("no waiting was given up", report(run):find("gave up", 1, true) == nil, report(run))
+    T.check("no waiting was given up", report(run):find("gave up waiting for the judgement", 1, true) == nil, report(run))
 end) end)
 
 T.section("a judgement that never ends does not hold the walk", function()
@@ -1348,7 +1348,7 @@ T.section("a judgement that never ends does not hold the walk", function()
     local text = scene(_G.LPShotsDB.run, "profit") or ""
     T.check("shot all the same, and said", text:find("pending yes\n", 1, true) ~= nil, text)
     local whole, said = report(_G.LPShotsDB.run), {}
-    for line in whole:gmatch("[^\n]*gave up waiting[^\n]*") do said[#said + 1] = line end
+    for line in whole:gmatch("[^\n]*gave up waiting for the judgement[^\n]*") do said[#said + 1] = line end
     T.eq("where the waiting ended, once", table.concat(said, " / "),
         "as-found: gave up waiting for the judgement, later views do not wait for it")
     T.check("before that view", (whole:find("gave up waiting", 1, true) or math.huge)
@@ -2611,7 +2611,7 @@ T.section("a view's checks: OK, WRONG, NOT SEEN, and one that fails", function()
     T.check("an error is wrong", text:find("\ncheck: WRONG | breaks | error: [^\n]*boom") ~= nil, text)
     T.check("cut texts are looked for by themselves", has_line(text, "check: OK | no text is cut short"), text)
     local all = summary(run)
-    T.check("the counts", has_line(all, "A thing: 2 OK, 2 WRONG, 3 NOT SEEN"), all)
+    T.check("the counts", has_line(all, "A thing: 3 OK, 2 WRONG, 4 NOT SEEN"), all)
     T.check("a wrong one again, with its view", has_line(all, "  WRONG | crafts | does not | 3 of 4"), all)
     T.check("the view that was skipped", all:find("\n  NOT SEEN | crafts-bottom | does not | ", 1, true) ~= nil, all)
     T.check("what the eye has to judge", has_line(all, "  LOOK | is it pretty"), all)
@@ -2632,6 +2632,46 @@ T.section("a cut text is wrong in every view of a feature", function()
     T.check("the walk ends", drive(env))
     T.check("said, with the text", verdicts(_G.LPShotsDB.run, "WRONG"):find("no text is cut short | ", 1, true) ~= nil,
         scene(_G.LPShotsDB.run, "crafts"))
+end)
+
+T.section("a name on its way is waited for; one that never comes is wrong", function()
+    -- `after`: the timers that run before the game knows the leather (nil: never).
+    local function walked(after)
+        local env = historyEnv()
+        local known, left = env.addon.Client.GetItemInfo, after
+        env.addon.Client.GetItemInfo = function(self, id)
+            if id ~= LEATHER or left == 0 then return known(self, id) end
+        end
+        env.walk.RUN = { "history", "history-materials" }
+        env.walk.FEATURES = { { name = "A thing", scenes = { "history*" }, checks = {} } }
+        local runTimers = env.ui.runTimers
+        env.ui.runTimers = function(...)
+            -- (Its data comes while the materials show; the window is redrawn, as the addon does.)
+            if left and left > 0 and env.window.historyUi and env.window.historyUi.view == "materials" then
+                left = left - 1
+                if left == 0 then
+                    T.check("the tab waits for that item", env.window:WaitsForIcon(LEATHER))
+                    env.window:Refresh()
+                end
+            end
+            return runTimers(...)
+        end
+        env.walk:Start({})
+        T.check("the walk ends", drive(env))
+        env.ui.runTimers = runTimers
+        return _G.LPShotsDB.run
+    end
+    local run = walked(6)
+    local text = scene(run, "history-materials") or ""
+    T.check("late: shot with its name", text:find("| Thick Leather |", 1, true) ~= nil and text:find("Item " .. LEATHER, 1, true) == nil, text)
+    T.eq("nothing wrong", verdicts(run, "WRONG"), "")
+    T.check("nothing given up", report(run):find("gave up", 1, true) == nil, report(run))
+
+    run = walked(nil)
+    T.eq("never: both views", names(run), "history,history-materials")
+    T.eq("wrong, with the item", verdicts(run, "WRONG"), "check: WRONG | every item has its name | Item 4304")
+    T.check("said once", has_line("\n" .. report(run) .. "\n",
+        "history-materials: gave up waiting for the name of Item 4304, later views do not wait for it"), report(run))
 end)
 
 T.section("views at the smallest size, and the player's size back", function()
@@ -2739,6 +2779,8 @@ T.section("the probe's checks see what is wrong", function()
     fault("three blocks, one under the other", function(_, head) move(head.items, 30) end)
     fault("three blocks, one under the other", function(_, head) head.items:Hide() end)
     fault("the blocks stand inside the window", function(_, _, panel) panel:SetHeight(panel:GetHeight() + 200) end)
+    fault("the texts begin clear of the frames", function(_, head) head.titles:SetInset(-4) head.titles:Set(head.titles.columns) end)
+    fault("the texts begin clear of the frames", function(_, _, panel) panel.titles.cells[1].text.points[1][4] = 0 end)
     fault("three sums are drawn", function(_, head) head.sums.boxes[2].frame:Hide() end)
     fault("the tabs stand on the table's top edge", function(_, _, panel) move(panel.tableBox, -20) end)
     fault("the table has room for four rows", function(_, _, panel) panel.list.frame:SetHeight(10) end)

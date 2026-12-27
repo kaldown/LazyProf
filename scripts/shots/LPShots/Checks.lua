@@ -19,7 +19,8 @@
 --
 -- Names of scenes are exact or the start of one ending in "*". ctx is described at
 -- CheckContext in Walk.lua. A check reads, it never presses or changes anything; an error in
--- it counts as wrong. That no text is cut short is checked in every view of a feature.
+-- it counts as wrong. That no text is cut short and that every item has its name is checked in
+-- every view of a feature.
 
 local ADDON_NAME, NS = ...
 
@@ -71,7 +72,7 @@ local history = {
         ["Going back to an older version"] = "nothing to see",
     },
     scenes = { "history", "history-item", "history-crafts", "history-materials" },
-    small = { "history", "history-item", "history-crafts", "history-materials", "profit" },
+    small = { "history", "history-item", "history-crafts", "history-materials" },
     extras = { "sales" },
     checks = {
         { says = "three blocks, one under the other", scenes = { "history*" }, test = function(ctx)
@@ -160,10 +161,19 @@ local history = {
             end
             return true
         end },
-        -- (The first view after History's: the small ones follow all others.)
-        { says = "leaving History gives the list its dark box back", scenes = { "profit" }, test = function(ctx)
-            if ctx.window.historyHead and ctx.window.historyHead:IsShown() then return false, "History is still drawn" end
-            return ctx.window.listBox:IsShown() and true or false, "it is hidden"
+        { says = "the texts begin clear of the frames, under each other", scenes = { "history*" }, test = function(ctx)
+            local head, panel = ctx.window.historyHead, Panel(ctx)
+            local function Left(text, frame)
+                local at, edge = text:GetLeft(), frame:GetLeft()
+                return at and edge and at - edge
+            end
+            local band, title = Left(head.title, head.sales), Left(head.titles.cells[1].text, head.items)
+            local when = Left(panel.titles.cells[1].text, panel.tableBox)
+            if not (band and title and when) then return nil, NO_PLACE end
+            local foot = head.sums.footnotes[1]
+            local note = foot and foot:IsShown() and Left(foot, head.sales) or band
+            return math.abs(title - band) < 1 and math.abs(note - band) < 1 and when >= band - 1 and band >= 5,
+                string.format("units inside: band %.1f, footnote %.1f, Item %.1f, table's title %.1f", band, note, title, when)
         end },
     },
     look = {
@@ -183,14 +193,30 @@ for _, check in ipairs(history.checks) do
     end or test
 end
 
--- The other tabs in the smallest window: open since v0.15.0 to v0.17.0. ------------------
+-- The other tabs in the smallest window ---------------------------------------------------
+
+local NAME_MOST = 30          -- units: two lines of a name
 
 local smallest = {
     name = "Other tabs in the smallest window",
-    open = "asked for since v0.15.0, never seen that small",
+    changelog = { "In the smallest window every name" },
     scenes = {},
     small = { "profit", "order" },
     checks = {
+        -- (The first view after History's: the small ones follow all others.)
+        { says = "leaving History gives the list its dark box back", scenes = { "profit" }, test = function(ctx)
+            if ctx.window.historyHead and ctx.window.historyHead:IsShown() then return false, "History is still drawn" end
+            return ctx.window.listBox:IsShown() and true or false, "it is hidden"
+        end },
+        { says = "a name takes a line or two, no more", scenes = { "profit", "order" }, test = function(ctx)
+            for _, row in ipairs(ctx.window.list.rows) do
+                local kind = row.desc.kind
+                if (kind == "entry" or kind == "cols" or kind == "picked") and row.text:GetStringHeight() > NAME_MOST then
+                    return false, string.format("%s: %d high", tostring(row.desc.text), row.text:GetStringHeight())
+                end
+            end
+            return true
+        end },
         { says = "the chosen recipe stands under the list, inside the window", scenes = { "profit" }, test = function(ctx)
             local window = ctx.window
             if not (window.profitPanel and window.profitPanel:IsShown()) then return nil, "no recipe is listed" end
@@ -200,7 +226,7 @@ local smallest = {
             return panel.top >= list.bottom - EDGE, "it begins " .. (list.bottom - panel.top) .. " px above the list's end"
         end },
     },
-    look = { "Profit and the shopping order: nothing overlaps, long names keep whole numbers beside them" },
+    look = { "Profit and the shopping order: nothing overlaps, a name without room stands over its numbers" },
 }
 
 NS.Walk.FEATURES = { history, smallest }

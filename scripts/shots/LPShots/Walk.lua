@@ -32,6 +32,9 @@
 -- Either that takes WAIT_TRIES waits is not waited for again in that walk: the report says
 -- at which scene it gave up, the views from there on are shot as they are, those of the
 -- Profit tab say "pending yes" and the first of the History tab "still being read".
+-- Every view waits as long for the names of the items it draws ("item 15415" stands for one
+-- whose data is on its way); an item that never gets one is not waited for again, and each
+-- view that shows it is wrong.
 --
 -- It never presses Use, Reset, a craft / buy choice, Buy or "Shopping list"
 -- (it sets the tab itself), and never changes the target, the strategy,
@@ -67,7 +70,7 @@ local SETTLE = 0.5     -- seconds between setting a view up and its screenshot
 local GAP = 1.2        -- seconds between screenshots (the file name carries seconds)
 local TIMEOUT = 5      -- seconds to wait for the screenshot's event
 local MAX_OPEN = 3     -- runs opened one at a time
-local WAIT_TRIES = 20  -- waits of SETTLE for the Profit tab to judge
+local WAIT_TRIES = 20  -- waits of SETTLE for the Profit tab to judge, and for items' names
 local DETAILS_BUTTON = "Recipe details"
 local OTHER_BUTTON = "Other recipes"   -- "Other recipes (N)"
 local FRAMES = { "LazyProfOtherRecipes", "LazyProfRecipeDetails", "LazyProfMerchantPanel", "LazyProfBrowser", "GameTooltip" }
@@ -1891,6 +1894,29 @@ end
 -- The checks of the views (Walk.FEATURES, see Checks.lua) -------------------------
 
 local NOT_CUT = "no text is cut short"
+local NAMED = "every item has its name"
+
+-- The items drawn without their name, as they are written ("item 15415"), each once.
+local function Nameless(self)
+    local window, found, has = self.window, {}, {}
+    local function Look(text)
+        local name = Plain(text):match("^[Ii]tem %d+$")
+        if name and not has[name] then has[name], found[#found + 1] = true, name end
+    end
+    local function List(list)
+        for _, row in ipairs(list and list.frame:IsVisible() and list.rows or {}) do Look(row.desc and row.desc.text) end
+    end
+    List(window.list)
+    for _, panel in pairs({ profit = window.profitPanel, history = window.historyPanel }) do
+        if panel:IsVisible() then
+            Look(panel.name:GetText())
+            List(panel.list)
+        end
+    end
+    local other = OtherPanel(self.addon)
+    if other then List(other.list) end
+    return found
+end
 
 -- What a check is given. rect(frame) -> { left, top, right, bottom } in screen pixels from the
 -- top left, nil for a frame that is hidden or has no place; keep: a table of this walk and size,
@@ -1932,7 +1958,7 @@ end
 local function Key(scene) return (scene.declared or scene.name) .. (scene.small and " small" or "") end
 
 -- The verdict lines of a view as it stands, `from` the report's line it begins at. A text cut
--- short is wrong in every view of a feature.
+-- short and an item without its name are wrong in every view of a feature.
 local function CheckScene(self, scene, from)
     local ctx, lines = CheckContext(self, scene), {}
     local owner = EachCheck(scene, function(feature, check)
@@ -1951,6 +1977,9 @@ local function CheckScene(self, scene, from)
         end
         lines[#lines + 1] = Result(self, owner, scene, { says = NOT_CUT }, #cut == 0 and "OK" or "WRONG",
             #cut > 0 and table.concat(cut, "; ") or nil)
+        local nameless = Nameless(self)
+        lines[#lines + 1] = Result(self, owner, scene, { says = NAMED }, #nameless == 0 and "OK" or "WRONG",
+            #nameless > 0 and table.concat(nameless, ", ") or nil)
     end
     for _, line in ipairs(lines) do Add(self, line) end
 end
@@ -1958,7 +1987,7 @@ end
 -- The checks of a view that was not shot.
 local function NotSeen(self, scene, why)
     local owner = EachCheck(scene, function(feature, check) Result(self, feature, scene, check, "NOT SEEN", why) end)
-    if owner then Result(self, owner, scene, { says = NOT_CUT }, "NOT SEEN", why) end
+    for _, says in ipairs(owner and { NOT_CUT, NAMED } or {}) do Result(self, owner, scene, { says = says }, "NOT SEEN", why) end
 end
 
 -- "== checks ==": a line per feature with its counts, then every check that is not OK, then
@@ -2082,37 +2111,36 @@ local function Skipped(self, scene, ok, err, why)
         or why and (" (" .. why .. ")") or ""))
 end
 
--- What the tab shown is still working out: "profit" (recipes to judge), "history" (the
--- history to read), or nil.
+-- What the tab shown still waits for and this walk has not given up on: "profit" (recipes to
+-- judge), "history" (the history to read), items without their name as they are written; an
+-- empty list when nothing.
 local function Pending(self)
-    local window = self.window
-    if window.tab == "profit" then
-        return window.profitState ~= nil and window.profitState.pending == true and "profit" or nil
-    end
+    local window, out = self.window, {}
+    local function Add(what) if not self.gaveUp[what] then out[#out + 1] = what end end
+    if window.tab == "profit" and window.profitState ~= nil and window.profitState.pending == true then Add("profit") end
     if window.tab == "history" and self.addon.Client:AuctionHouseKey(false) then
         local held = window.historyLedger
-        return held ~= nil and (held.run ~= nil or held.ledger == nil) and "history" or nil
+        if held ~= nil and (held.run ~= nil or held.ledger == nil) then Add("history") end
     end
-    return nil
+    for _, name in ipairs(Nameless(self)) do Add(name) end
+    return out
 end
 
 local GAVE_UP = { profit = "gave up waiting for the judgement", history = "gave up waiting for the history to be read" }
 
--- Is there something to wait for that this walk has not given up on?
-local function Waits(self)
-    local what = Pending(self)
-    return what ~= nil and not self.gaveUp[what]
-end
+local function Waits(self) return #Pending(self) > 0 end
 
 -- fn() once the tab shown has worked out all it shows; at once when nothing is pending, or
 -- when a wait of this walk for the same ran out before (said in the report, with `name`,
 -- the scene). A walk stopped meanwhile does nothing.
 local function WhenReady(self, name, fn, tries)
     if (tries or 0) >= WAIT_TRIES and Waits(self) then
-        local what = Pending(self)
-        self.gaveUp[what] = true
         Add(self, "")
-        Add(self, name .. ": " .. GAVE_UP[what] .. ", later views do not wait for it")
+        for _, what in ipairs(Pending(self)) do
+            self.gaveUp[what] = true
+            Add(self, name .. ": " .. (GAVE_UP[what] or "gave up waiting for the name of " .. what)
+                .. ", later views do not wait for it")
+        end
     end
     if not Waits(self) then
         fn()
