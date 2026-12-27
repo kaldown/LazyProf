@@ -28,6 +28,7 @@ local function Today(p, age) return PInfo("market", p, "Auctionator", age or 0) 
 local function Vendor(p) return PInfo("fixed", p, "vendor (list)", nil) end
 local NAMES = { [4304] = "Thick Leather", [8172] = "Cured Thick Hide", [8153] = "Wildvine", [8171] = "Thick Hide",
     [8150] = "Deeprock Salt", [9101] = "Fixed Thread", [9102] = "Auction Dye", [8212] = "Wild Leather Leggings",
+    [11176] = "Dream Dust", [16202] = "Lesser Eternal Essence", [14343] = "Small Brilliant Shard",
     [8211] = "Wild Leather Vest", [9660] = "Runed Ceremonial Thread of the Nine Weavers" }
 local function NameOf(id) return NAMES[id] or ("item " .. id) end
 local function Rec(id, name, output, reagents)
@@ -66,6 +67,7 @@ local function ItemInfo(name, icon) return name, nil, nil, nil, nil, nil, nil, n
 -- The window with the Profit tab at the cap (Tailoring at 300 reads the book above).
 --   env.prices   price infos laid over PRICES; env.own  the player's own (CommitPrice)
 --   env.unknown  [itemId] = true: PriceNow finds its data still loading
+--   env.gear     [itemId] = { quality, level, class }: what disenchanting goes by
 --   env.judges, env.tabStates   counted
 -- With profile.profit.unlearned on, a recipe with `toLearn` (Unlearned) is judged like the
 -- others, without slices (scripts/test_profit_slices.lua has those); off, not at all.
@@ -86,6 +88,7 @@ local function load(opts)
     addon.db.profile.profit = { minLeave = 1000, mode = "vendor", sort = "profit" }
     env.house = opts.house == nil and "EU-PvP-Alliance" or (opts.house or nil)
     env.judges, env.tabStates, env.yours, env.own, env.prices, env.unknown = 0, 0, {}, {}, {}, {}
+    env.gear = {}
 
     local book = { savedAt = 1, count = 7, recipes = {} }
     addon.ProfitBook = {
@@ -133,18 +136,32 @@ local function load(opts)
         for _, id in ipairs(env.judge or JUDGE) do
             if shows or not RECIPES[id].toLearn then judge[#judge + 1] = id end
         end
+        local yours = {}
         local result = E.Judge({
             mode = o.mode, minLeave = o.minLeave, cutPercent = 5, staleDays = 3,
             recipes = RECIPES, judge = judge,
             price = PriceOf,
             market = function(id) return (env.sales or {})[id] or { kind = "none", source = "none" } end,
-            facts = function(id) return { sell = SELL[id] or 0, bind = 0 } end,
+            facts = function(id)
+                local gear = env.gear[id] or {}
+                return { sell = SELL[id] or 0, bind = 0, quality = gear.quality or 1, level = gear.level or 1,
+                    class = gear.class or 0 }
+            end,
             bound = function() return false end,
+            disenchant = function(id, facts) return addon.ProfitDisenchant.Of(id, facts, false) end,
+            material = function(id)
+                local info = PriceOf(id)
+                if info.yours and o.mode == "disenchant" and not yours[id] then
+                    yours[id], yours[#yours + 1] = true, id
+                end
+                return info
+            end,
             stock = env.owned or STOCK,
         })
         local head = { mode = o.mode, minLeave = o.minLeave, book = { learned = #JUDGE }, loading = 0, names = names,
             nameless = nameless, namelessSet = waiting, scan = { time = NOW - 60, age = 0, now = NOW },
-            sources = { auctionator = true }, todayCount = 4, marketCount = 4, yoursCount = 0 }
+            sources = { auctionator = true }, todayCount = 4, marketCount = 4, yoursCount = #yours,
+            yours = yours }
         for _, id in ipairs(env.loadingIds or {}) do waits[id] = true end
         return result, head, env.owned or STOCK, {}, not shows and { waits = waits } or nil
     end
@@ -1325,10 +1342,15 @@ local function CheckLayout(name, window)
     if head.sellLabel.shown then blocks[#blocks + 1] = { "sell label", head.sellLabel } end
     if head.perCraft.shown then blocks[#blocks + 1] = { "per craft", head.perCraft } end
     Apart(blocks, 0, 24, frame.width, frame.height)
+    local out = panel.outcomes.frame.shown
     local parts = { { "icon", panel.icon }, { "name", panel.name }, { "craft", panel.craftLabel },
         { "stepper", panel.stepper }, { "reagent titles", panel.titles }, { "reagents", panel.list.frame },
         { "button", panel.button }, { "hide", panel.hide } }
     if panel.note.shown then parts[#parts + 1] = { "note", panel.note } end
+    if out then
+        parts[#parts + 1] = { "outcome titles", panel.outcomeTitles }
+        parts[#parts + 1] = { "outcomes", panel.outcomes.frame }
+    end
     if panel.learn.frame.shown then parts[#parts + 1] = { "how to get it", panel.learn.frame } end
     for i, box in ipairs(panel.sums.boxes) do parts[#parts + 1] = { "box " .. i, box.frame } end
     Apart(parts, Rect(panel, frame))
@@ -1337,7 +1359,7 @@ local function CheckLayout(name, window)
     if right > frame.width - 20 and bottom > frame.height - 20 then bad[#bad + 1] = "panel over the grip" end
     local _, top, _, low = Rect(window.list.frame, frame)
     if low - top < math.min(110, window.list.content.height) then bad[#bad + 1] = "only " .. (low - top) .. " of list" end
-    for _, list in ipairs({ window.list, panel.list }) do
+    for _, list in ipairs({ window.list, panel.list, out and panel.outcomes or nil }) do
         for _, row in ipairs(list.rows) do
             if (row.desc.kind == "entry" or row.desc.kind == "cols") and NameCut(row, frame) then
                 bad[#bad + 1] = "name cut: " .. row.text.text
@@ -1355,12 +1377,14 @@ local function CheckLayout(name, window)
         end
     end
     for _, row in ipairs(window.list.rows) do if row.desc.kind == "entry" then Figures(row.cells, "cell") end end
-    for _, row in ipairs(panel.list.rows) do if row.desc.kind == "cols" then Figures(row.cols, "figure") end end
+    for _, list in ipairs({ panel.list, panel.outcomes }) do
+        for _, row in ipairs(list.rows) do if row.desc.kind == "cols" then Figures(row.cols, "figure") end end
+    end
     for _, box in ipairs(panel.sums.boxes) do
         Figures({ box.amount }, "sum")
         for _, note in ipairs(box.notes) do Figures({ note.amount }, "note") end
     end
-    for _, titles in ipairs({ head.titles, panel.titles }) do
+    for _, titles in ipairs({ head.titles, panel.titles, out and panel.outcomeTitles or nil }) do
         for i, column in ipairs(titles.columns) do
             local cell = titles.cells[i]
             if cell.text:GetUnboundedStringWidth() > cell.width then bad[#bad + 1] = "title cut: " .. column.text end
@@ -1389,6 +1413,11 @@ local function CheckColumns(name, window)
         if row.desc.kind == "cols" then
             Compare(window.profitPanel.titles, row, row.cols, row.desc.colChecks,
                 window.profitPanel.list.boxedColumns.order)
+        end
+    end
+    for _, row in ipairs(window.profitPanel.outcomes.rows) do
+        if row.desc.kind == "cols" then
+            Compare(window.profitPanel.outcomeTitles, row, row.cols, nil, window.profitPanel.outcomes.boxedColumns.item)
         end
     end
     T.eq(name, table.concat(wrong, "; "), "")
@@ -1434,9 +1463,14 @@ T.section("the sums and the titles are no taller than the room kept for them", f
     env.prices = { [8172] = Today(990) }
     env.sales = { [8212] = Today(20000), [9203] = Today(1234567) }
     local window, tab = env.window, env.addon.ProfitTab
-    local panel, tallest, notes = window.profitPanel, 0, {}
-    for _, mode in ipairs({ "vendor", "auction" }) do
+    local panel, tallest, notes = window.profitPanel, {}, {}
+    env.gear = { [8212] = { quality = 2, level = 52, class = 4 }, [9203] = { quality = 3, level = 60, class = 4 } }
+    for id, price in pairs({ [11176] = 4000, [16202] = 4000, [14343] = 20000, [14344] = 150000 }) do
+        env.prices[id] = Today(price)
+    end
+    for _, mode in ipairs({ "vendor", "auction", "disenchant" }) do
         env.addon.db.profile.profit.mode = mode
+        if mode == "disenchant" then env.sales[8212] = Today(987654321098) end   -- a long line on what it leaves sold
         env.addon.Profit:Invalidate()
         for _, size in ipairs({ { 460, 660 }, { 640, 900 } }) do
             window.frame:SetSize(size[1], size[2])
@@ -1446,7 +1480,7 @@ T.section("the sums and the titles are no taller than the room kept for them", f
                 for _, n in ipairs({ 1, 9999 }) do
                     tab:OnCount(window, n)
                     for _, box in ipairs(panel.sums.boxes) do
-                        tallest = math.max(tallest, box.frame.height)
+                        tallest[mode] = math.max(tallest[mode] or 0, box.frame.height)
                         for _, note in ipairs(box.notes) do
                             if note.label.shown then notes[plain(note.label.text)] = true end
                         end
@@ -1457,8 +1491,10 @@ T.section("the sums and the titles are no taller than the room kept for them", f
             end
         end
     end
-    T.check("every small line was there", notes["to buy"] and notes["at max prices"] and notes["unsold"])
-    T.eq("the sums at their tallest", tallest, tab.SUMS_HEIGHT)
+    T.check("every small line was there", notes["to buy"] and notes["at max prices"] and notes["unsold"]
+        and notes["if sold"] and notes["on average"])
+    T.eq("the sums at their tallest", math.max(tallest.vendor, tallest.auction), tab.SUMS_HEIGHT)
+    T.eq("... with two notes under the profit", tallest.disenchant, tab.SUMS_HEIGHT_DISENCHANT)
 end)
 
 T.section("the small sums explain themselves", function()
@@ -1524,7 +1560,9 @@ end
 local function listHeight(window) return (select(3, Span(window, window.list.frame))) end
 local function panelTop(window) return (Span(window, window.profitPanel)) end
 local function gapUnderList(window) return panelTop(window) - select(2, Span(window, window.listBox)) end
-local CAP = 214   -- in a window 660 high: a panel with its note and six reagents fits under it
+-- In a window 460 wide and 660 high: a panel with its note and six reagents fits under it. (The
+-- controls take a second line of 24 there.)
+local CAP = 190
 
 local function small(judge, minLeave)
     local env = load()
@@ -1841,7 +1879,7 @@ T.section("another window size", function()
     env.addon.ProfitTab:OnCount(window, 50)
     window.frame:SetSize(600, 800)
     env.ui.fire(window.resizeGrip, "OnMouseUp")
-    T.eq("140 higher: so is the list", listHeight(window), CAP + 140)
+    T.eq("140 higher, the controls on one line: so much more list", listHeight(window), CAP + 24 + 140)
     T.eq("the panel under it", gapUnderList(window), 4)
     CheckLayout("600 x 800", window)
     CheckColumns("600 x 800: the titles over the columns", window)
@@ -1896,20 +1934,22 @@ T.section("the button for recipes not learned", function()
     env.ui.fire(b, "OnLeave")
 
     CheckLayout("560 wide", window)
-    T.check("per craft beside it", head.perCraft.shown and head.sellLabel.shown)
     window.frame:SetSize(640, 660)
     window:Render()
     CheckLayout("640 wide", window)
+    T.check("per craft beside it", head.perCraft.shown and head.sellLabel.shown)
+    window.frame:SetSize(600, 660)
+    window:Render()
+    CheckLayout("600 wide", window)
     window.frame:SetSize(500, 660)
     window:Render()
     CheckLayout("500 wide", window)
-    T.check("per craft gives way first", not head.perCraft.shown and head.sellLabel.shown)
     window.frame:SetSize(460, 660)
     window:Render()
     CheckLayout("460 wide", window)
     T.check("the button shows at the smallest width", b:IsVisible() and not head.perCraft.shown)
     T.check("Sell to gives way there as well", not head.sellLabel.shown)
-    window.frame:SetSize(560, 660)
+    window.frame:SetSize(640, 660)
     window:Render()
     T.check("wide again: the words are back", head.perCraft.shown and head.sellLabel.shown)
 
@@ -2685,8 +2725,10 @@ T.section("the room for Show hidden", function()
         return table.concat({ head.sellLabel.shown and "Sell to" or "-", head.minLabel.text,
             head.perCraft.shown and "per craft" or "-", head.hidden.text }, ", ")
     end
-    T.eq("wide: per craft alone gives way", At(640), "Sell to, Min profit, -, Show hidden")
-    T.eq("the smallest window: short words", At(460), "-, Min, -, Hidden")
+    T.eq("wide: per craft and Sell to give way", At(640), "-, Min profit, -, Show hidden")
+    T.eq("narrower: short words", At(560), "-, Min, -, Hidden")
+    T.check("... still one line", head.unlearned.points[1][5] == head.sell.frame.points[1][5])
+    T.eq("the smallest window: a second line, long words", At(460), "-, Min profit, -, Show hidden")
     T.check("both buttons show", head.hidden:IsVisible() and head.unlearned:IsVisible())
     for width = 460, 640, 5 do At(width) end
     env.ui.fire(head.hidden, "OnEnter")
@@ -2695,7 +2737,7 @@ T.section("the room for Show hidden", function()
     pressShowHidden(env)
     choose(env, "Wild Leather Leggings")
     pressHide(env)
-    T.eq("none hidden: the words as before", At(500) .. " " .. tostring(head.hidden.shown), "Sell to, Min profit, -, Show hidden false")
+    T.eq("none hidden: the words as before", At(600) .. " " .. tostring(head.hidden.shown), "Sell to, Min profit, -, Show hidden false")
 end)
 
 T.section("a visit to the History tab leaves the list and the panel where they were", function()
@@ -2728,6 +2770,278 @@ T.section("a visit to the History tab leaves the list and the panel where they w
     window:SelectTab("profit")
     T.eq("back on Profit", look(), before)
     T.check("nothing of History", not window.historyHead.shown and not window.historyPanel.shown)
+end)
+
+-- Sold as what it disenchants into --------------------------------------------------------
+
+local DUST, ESSENCE, SHARD = 11176, 16202, 14343
+
+-- The leggings bring 1g 17s 99c on average and leave 18s 1c; the vest is no gear.
+local function disenchanting(over)
+    local env = load(over)
+    env.judge = { LEGGINGS, VEST }
+    env.gear = { [8212] = { quality = 2, level = 52, class = 4 } }
+    env.prices = { [DUST] = Today(4000), [ESSENCE] = Today(4000), [SHARD] = Today(20000) }
+    env.addon.Profit:Invalidate()
+    env.ui.fire(env.window.profitHead.sell.buttons.disenchant, "OnClick")
+    return env, env.window, env.window.profitPanel
+end
+local function outcome(window, name)
+    for i, row in ipairs(window.profitPanel.outcomes.rows) do
+        if row.desc.text == name then return row, i end
+    end
+end
+local function outcomeTexts(panel)
+    local out = {}
+    for i, row in ipairs(panel.outcomes.rows) do
+        out[i] = row.desc.text .. (row.desc.cols and ": " .. plain(table.concat(row.desc.cols, " | ")) or "")
+    end
+    return table.concat(out, "; ")
+end
+local function openPrice(env, row) env.ui.fire(row.colButtons[3], "OnClick", "LeftButton") end
+
+T.section("Sell to: Disenchant", function()
+    local env, window, panel = disenchanting()
+    local head = window.profitHead
+    T.eq("saved", env.addon.db.profile.profit.mode .. " " .. head.sell:GetSelected(), "disenchant disenchant")
+    T.eq("its word", head.sell.buttons.disenchant.text, "Disenchant")
+    env.ui.fire(head.sell.buttons.disenchant, "OnEnter")
+    T.check("what it counts", env.ui.tooltip:Text():find(env.addon.ProfitView.DisenchantTip(), 1, true), env.ui.tooltip:Text())
+    env.ui.fire(head.sell.buttons.disenchant, "OnLeave")
+    local titles = {}
+    for i, column in ipairs(head.titles.columns) do titles[i] = column.text end
+    T.eq("titles", table.concat(titles, " | "), " | Cost | Disenchant | Profit | If sold")
+    T.eq("the recipe, and what is left out", recipeNames(window),
+        "Wild Leather Leggings, 1 recipe left out: nothing to disenchant.")
+    env.ui.fire(window.list.rows[2], "OnEnter")
+    T.check("why", env.ui.tooltip:Text():find("1 cannot be disenchanted", 1, true), env.ui.tooltip:Text())
+    env.ui.fire(window.list.rows[2], "OnLeave")
+    T.eq("the sums", sums(window), "Disenchants for 1g 17s 99c; Reagents 99s 98c; Profit 18s 1c")
+    T.eq("the block", outcomeTexts(panel), "Dream Dust: 75% | 2-5 | 40s; Lesser Eternal Essence: 22% | 1-2 | 40s; "
+        .. "Small Brilliant Shard: 3% | 1 | 2g")
+    T.check("shown, with its titles", panel.outcomes.frame:IsVisible() and panel.outcomeTitles:IsVisible()
+        and panel.outcomeTitles.cells[1].text.text == "Disenchants into")
+    local _, sumsEnd = Span(window, panel.sums.boxes[1].frame)
+    T.check("between the sums and the reagents", (Span(window, panel.outcomeTitles)) >= sumsEnd
+        and select(2, Span(window, panel.outcomes.frame)) <= (Span(window, panel.titles)))
+    env.addon.ProfitTab:OnCount(window, 10)
+    env.ui.fire(outcome(window, "Dream Dust"), "OnEnter")
+    T.check("how many of it", env.ui.tooltip:Text():find("About 26 from 10 crafts.", 1, true), env.ui.tooltip:Text())
+    env.ui.fire(outcome(window, "Dream Dust"), "OnLeave")
+
+    env.ui.fire(head.titles.cells[5], "OnClick")
+    T.eq("sorted by its own column", env.addon.db.profile.profit.sort, "ifsold")
+    for _, mode in ipairs({ "vendor", "auction" }) do
+        env.ui.fire(head.sell.buttons[mode], "OnClick")
+        T.check(mode .. ": no block", not panel.outcomes.frame.shown and not panel.outcomeTitles.shown
+            and #panel.outcomes.rows == 0)
+    end
+end)
+
+T.section("the line under the block", function()
+    local env = load()
+    local window = env.window
+    env.judge = { LEGGINGS }
+    env.gear = { [8212] = { quality = 4, level = 62, class = 4 } }
+    env.addon.db.profile.profit.mode = "disenchant"
+    env.addon.Profit:Invalidate()
+    window:Render()
+    env.ui.fire(window.list.rows[1], "OnClick", "LeftButton")
+    if not window.profitPanel.data then env.addon.ProfitTab:OnRow(window, LEGGINGS) end
+    local also = env.addon.ProfitDisenchant.Of(8212, { quality = 4, level = 62, class = 4, bind = 0 }).also
+    local rows = window.profitPanel.outcomes.rows
+    T.eq("unpriced: no item sent its name yet", #rows .. " " .. rows[1].desc.cols[3], "1 -")
+    T.check("its name is waited for", window.profitPanel:IsShown() and env.addon.ProfitTab:WaitsFor(window, also))
+    NAMES[also] = "Malleable Essence"
+    window:Render()
+    rows = window.profitPanel.outcomes.rows
+    T.eq("the last row", rows[#rows].desc.text, "Sometimes also gives Malleable Essence. Not counted.")
+    T.check("and no more", not env.addon.ProfitTab:WaitsFor(window, also))
+    NAMES[also] = nil
+end)
+
+T.section("the block's items are waited for", function()
+    local env = load()
+    local window, real = env.window, env.addon.Client.GetItemInfo
+    env.judge = { LEGGINGS }
+    env.gear = { [8212] = { quality = 2, level = 52, class = 4 } }
+    env.prices = { [DUST] = Today(4000), [ESSENCE] = Today(4000), [SHARD] = Today(20000) }
+    env.addon.Profit:Invalidate()
+    env.addon.Client.GetItemInfo = function(self, id) if id ~= DUST then return real(self, id) end end
+    env.ui.fire(window.profitHead.sell.buttons.disenchant, "OnClick")
+    T.check("no icon yet", window:ProfitWaitsForIcon(DUST) and not window:ProfitWaitsForIcon(SHARD))
+    env.addon.Client.GetItemInfo = real
+    window:Render()
+    T.check("all there", not window:ProfitWaitsForIcon(DUST))
+end)
+
+T.section("a price of his own for a material", function()
+    local env, window, panel = disenchanting()
+    openPrice(env, outcome(window, "Dream Dust"))
+    local box = panel.outcomes.editBox
+    T.eq("the box holds the price", plain(box.text), "40s")
+    box:SetText("5")
+    window:RenderTab()
+    T.eq("half typed, over a redraw", panel.outcomes:EditingCell() and panel.outcomes.editBox.text, "5")
+    env.addon.ProfitTab:OnWay(window, 8172, "buy")
+    T.eq("... and over a switch", panel.outcomes:EditingCell() and panel.outcomes.editBox.text, "5")
+    T.eq("no box among the reagents", panel.list:EditingCell(), nil)
+    env.addon.ProfitTab:OnWay(window, 8172, "make")
+    enter(env.ui, panel.outcomes.editBox, "50s")
+    T.eq("kept", env.yours[1].itemId .. " " .. env.yours[1].copper, DUST .. " 5000")
+    T.eq("the figure follows", sums(window), "Disenchants for 1g 42s 92c; Reagents 99s 98c; Profit 42s 94c")
+    T.check("as his own", outcome(window, "Dream Dust").desc.colSubs[3] == "yours")
+    local line
+    for _, row in ipairs(window.list.rows) do if row.desc.note == "yours" then line = row end end
+    T.eq("the list says so", line and line.desc.text, "1 price of your own counts")
+    env.ui.fire(line.action, "OnClick", "LeftButton")
+    T.eq("Clear: as before", sums(window), "Disenchants for 1g 17s 99c; Reagents 99s 98c; Profit 18s 1c")
+
+    openPrice(env, outcome(window, "Dream Dust"))
+    enter(env.ui, panel.outcomes.editBox, "0")
+    local _, at = outcome(window, "Dream Dust")
+    T.eq("refused: a line under it", panel.outcomes.rows[at + 1].desc.text, "a price must be more than 0c")
+    for _, row in ipairs(panel.list.rows) do T.check("none among the reagents", row.desc.kind ~= "line") end
+    openPrice(env, outcome(window, "Small Brilliant Shard"))
+    T.check("another price: the line goes, the box opens", #panel.outcomes.rows == 3
+        and panel.outcomes.rows[(panel.outcomes:EditingCell())].desc.text == "Small Brilliant Shard")
+    env.ui.fire(window.profitHead.sell.buttons.vendor, "OnClick")
+    T.eq("another way of selling: closed", tostring(panel.outcomes:EditingCell()) .. " " .. tostring(window.profitUi.editing),
+        "nil nil")
+end)
+
+T.section("a shard that is also a reagent", function()
+    local BOTH = 9471
+    RECIPES[BOTH] = Rec(BOTH, "Shard Leggings", 9671, { { SHARD, 1 }, { 4304, 1 } })
+    local env, window, panel = disenchanting()
+    env.gear[9671] = { quality = 3, level = 52, class = 4 }   -- one shard
+    env.judge = { BOTH }
+    env.addon.db.profile.profit.minLeave = 0
+    env.addon.Profit:Invalidate()
+    window:Render()
+    env.addon.ProfitTab:OnFind(window, "shard")   -- (it earns nothing)
+    env.addon.ProfitTab:OnRow(window, BOTH)
+    T.check("fixture: in both", outcome(window, "Small Brilliant Shard") and reagent(window, "Small Brilliant Shard"))
+    openPrice(env, outcome(window, "Small Brilliant Shard"))
+    T.check("clicked in the block", panel.outcomes:EditingCell() and not panel.list:EditingCell())
+    enter(env.ui, panel.outcomes.editBox, "0")
+    T.check("refused there", #panel.outcomes.rows == 2 and #panel.list.rows == 2)
+    openPrice(env, reagent(window, "Small Brilliant Shard"))
+    T.check("clicked among the reagents", panel.list:EditingCell() and not panel.outcomes:EditingCell())
+    window:RenderTab()
+    T.check("... over a redraw", panel.list:EditingCell() and not panel.outcomes:EditingCell())
+    enter(env.ui, panel.list.editBox, "0")
+    T.check("refused there", #panel.outcomes.rows == 1 and #panel.list.rows == 3)
+end)
+
+T.section("a recipe without a price for a material: typed, it is listed", function()
+    local env, window, panel = disenchanting()
+    env.prices[SHARD] = nil
+    env.addon.Profit:Invalidate()
+    window:Render()
+    T.eq("not among those that earn", recipeRow(window, "Wild Leather Leggings"), nil)
+    choose(env, "Wild Leather Leggings")
+    T.check("its block, a price missing", outcomeTexts(panel):find("Small Brilliant Shard: 3% | 1 | -", 1, true), outcomeTexts(panel))
+    openPrice(env, outcome(window, "Small Brilliant Shard"))
+    T.eq("an empty box", panel.outcomes.editBox.text, "")
+    enter(env.ui, panel.outcomes.editBox, "2g")
+    T.eq("first in the list", window.list.rows[1].desc.text, "Wild Leather Leggings")
+    T.eq("with its figures", sums(window), "Disenchants for 1g 17s 99c; Reagents 99s 98c; Profit 18s 1c")
+end)
+
+T.section("the block does not move, nor does the panel", function()
+    local env, window, panel = disenchanting()
+    window.frame:SetSize(460, 660)
+    env.addon.db.profile.profit.minLeave = 0
+    env.judge = { LEGGINGS, VEST }
+    env.gear[8211] = { quality = 3, level = 52, class = 4 }
+    env.addon.Profit:Invalidate()
+    window:Render()
+    choose(env, "Wild Leather Leggings")
+    local Tab = env.addon.ProfitTab
+    local function at() return panelTop(window) .. " " .. (Span(window, panel.outcomes.frame)) end
+    local before = at()
+    for _, way in ipairs({ "buy", "make", "buy" }) do
+        Tab:OnWay(window, 8172, way)
+        T.eq(way, at(), before)
+    end
+    for _, n in ipairs({ 1, 50, 9999 }) do
+        Tab:OnCount(window, n)
+        T.eq(n .. " crafts", at(), before)
+    end
+    Tab:OnCount(window, 1)
+    choose(env, "Wild Leather Vest")
+    T.eq("another recipe", at(), before)
+end)
+
+T.section("Disenchant at every width", function()
+    local env, window, panel = disenchanting()
+    local Tab, head = env.addon.ProfitTab, window.profitHead
+    env.addon.db.profile.profit.minLeave = 0
+    env.sales = { [8212] = Today(20000), [9203] = Today(1234567) }
+    env.gear[9203] = { quality = 2, level = 52, class = 4 }
+    env.prices[DUST], env.prices[SHARD] = Today(4000, 1), Today(123456, 1)
+    env.prices[ESSENCE] = Yours(4000)
+    belts(env, 30, { LEGGINGS, COAT, CLOAK, VEST })
+    for i = 1, 30 do env.gear[9700 + i] = { quality = 2, level = 52, class = 4 } end
+    env.addon.Profit:Invalidate()
+    window:Render()
+    T.check("fixture: a longer list than fits", window.list.content.height > 300)
+    for _, hidden in ipairs({ false, true }) do
+        if hidden then
+            Tab:OnRow(window, 9501)
+            pressHide(env)
+        end
+        T.eq("Show hidden", head.hidden.shown, hidden)
+        for width = 460, 640, 20 do
+            window.frame:SetSize(width, 660)
+            window:Render()
+            for _, id in ipairs({ LEGGINGS, COAT }) do
+                Tab:OnRow(window, id)
+                for _, n in ipairs({ 1, 9999 }) do
+                    Tab:OnCount(window, n)
+                    local name = width .. " wide, recipe " .. id .. " x" .. n .. (hidden and ", Show hidden" or "")
+                    CheckLayout(name, window)
+                    CheckColumns(name .. ": columns", window)
+                    T.eq(name .. ": every row of the block", panel.outcomes.frame.height, panel.outcomes.content.height)
+                    T.check(name .. ": a reagent", panel.list.frame.height >= 30, panel.list.frame.height)
+                end
+            end
+            T.check(width .. ": the whole block is no taller than its room",
+                panel.outcomeTitles.height + panel.outcomes.content.height <= Tab.OUTCOMES_HEIGHT,
+                panel.outcomeTitles.height + panel.outcomes.content.height)
+            T.check(width .. ": five recipes show", listHeight(window) >= 118, listHeight(window))
+        end
+    end
+    window.frame:SetSize(460, 660)
+    window:Render()
+    T.check("460 wide: the two toggles on a line of their own, in full", head.unlearned.points[1][5] == head.hidden.points[1][5]
+        and head.unlearned.points[1][5] == head.sell.frame.points[1][5] - 24 and head.hidden.text == "Show hidden"
+        and head.minLabel.text == "Min profit")
+    window.frame:SetSize(640, 660)
+    window:Render()
+    T.eq("640 wide: one line", head.unlearned.points[1][5], head.sell.frame.points[1][5])
+end)
+
+T.section("too low a window for a block on how to get it as well: the lower one scrolls", function()
+    local env, window, panel = disenchanting()
+    env.ui.wrapped = true
+    env.addon.db.profile.profit.minLeave = 0
+    env.addon.db.profile.profit.unlearned = true
+    for _, id in ipairs({ DUST, ESSENCE, SHARD }) do env.prices[id] = Today(4000, 1) end
+    Unlearned(LEGGINGS, { { kind = "auction", itemId = PATTERN, cost = 12000, source = "Auctionator", ageDays = 0 },
+        { kind = "drop", itemId = PATTERN } }, 310)
+    belts(env, 30, { LEGGINGS })
+    for i = 1, 30 do env.gear[9700 + i] = { quality = 2, level = 52, class = 4 } end
+    window.frame:SetSize(460, 660)
+    env.addon.Profit:Invalidate()
+    window:Render()
+    env.addon.ProfitTab:OnRow(window, LEGGINGS)
+    T.check("fixture: both blocks", panel.learn.frame.shown and panel.outcomes.frame.shown and panel.data.id == LEGGINGS)
+    T.check("it scrolls", panel.outcomes.frame.height < panel.outcomes.content.height)
+    T.check("inside the window", select(2, Span(window, panel)) <= 640, select(2, Span(window, panel)))
+    CheckLayout("both blocks at 460", window)
+    Learned()
 end)
 
 T.finish()

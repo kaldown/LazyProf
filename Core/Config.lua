@@ -5,8 +5,8 @@ local Constants = LazyProf.Constants
 -- Default saved variables
 LazyProf.defaults = {
     profile = {
-        -- Craft for profit: a craft must leave at least minLeave copper; sell to vendor | auction
-        -- sort: the column the list is ordered by, cost | sale | profit | unsold;
+        -- Craft for profit: a craft must leave at least minLeave copper; sell to vendor | auction | disenchant
+        -- sort: the column the list is ordered by, cost | sale | profit | unsold | ifsold;
         -- reversed (true | nil): the other way round than that column starts
         -- unlearned: recipes not learned are judged and listed as well
         profit = { minLeave = 1000, mode = "vendor", sort = "profit", unlearned = true },
@@ -604,7 +604,7 @@ LazyProf.options = {
 }
 
 -- The orders of the Profit tab's list (profile.profit.sort).
-local PROFIT_SORTS = { cost = true, sale = true, profit = true, unsold = true }
+local PROFIT_SORTS = { cost = true, sale = true, profit = true, unsold = true, ifsold = true }
 -- ... and of the History tab's (profile.history.sort).
 local HISTORY_SORTS = { item = true, sold = true, price = true, back = true, earned = true }
 

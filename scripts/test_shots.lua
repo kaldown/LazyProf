@@ -1224,7 +1224,7 @@ T.section("recipes not learned: a grey one on the Profit tab and in the walk's o
     local shown = scene(run, "profit-unlearned") or ""
     T.check("the button, the grey rows and nothing left to judge",
         shown:find("\nunlearned: on, 1 grey rows, pending no\n", 1, true) ~= nil, shown)
-    T.check("the labels beside the button", shown:find("\nhead labels: sell to shown, per craft ", 1, true) ~= nil, shown)
+    T.check("the labels beside the button", shown:find("\nhead labels: sell to ", 1, true) ~= nil, shown)
     T.check("a grey name in the list", shown:find("| Wild Leather Vest (grey) * |", 1, true) ~= nil, shown)
     T.check("it is chosen", shown:find("\nchosen: Wild Leather Vest (grey) | ", 1, true) ~= nil, shown)
     T.check("how to get it", shown:find("\nlearn: Taught by any Tailoring trainer, 18s.", 1, true) ~= nil, shown)

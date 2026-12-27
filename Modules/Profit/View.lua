@@ -182,14 +182,14 @@
 --                  tooltip = lines | nil }; "update": sold the way this tab sells from now
 --                  on (new max prices alone are taken in the order: ProfitOrderView),
 --       plan = the plan of now, to add or update with, ways = the ways shown, to add with,
---       outcomes = { titles, rows, foot } | nil }
+--       outcomes = { titles, rows, foot, footItem } | nil }
 --       outcomes: what the item disenchants into, in mode "disenchant", also when a price is
 --       missing (nil when that is not known or nothing). titles for CreateColumnTitles, keys
 --       name, chance, gives, price; rows: `cols` rows of layout "item", priceCol = 3, place =
 --       "out/<itemId>", the Price cell and its box as in V.Reagents but "-" without a price,
 --       the tooltip how many come from the crafts chosen; it counts at the auction house's
 --       price or his own, also where a vendor sells it. foot: a line on what sometimes comes
---       besides | nil (also while its name loads).
+--       besides | nil (also while its name loads); footItem = that item | nil.
 --       A recipe in the order shows the order's plan and ways, also a finished one (its
 --       button puts n back as what is left). One whose saved plan no
 --       longer fits the game's recipes is shown as if it were not there.
@@ -1847,6 +1847,7 @@ local function Outcomes(row, n, ctx)
             { key = "price", text = "Price" },
         },
         rows = rows, foot = also and "Sometimes also gives " .. also .. ". Not counted." or nil,
+        footItem = side.also,
     }
 end
 

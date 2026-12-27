@@ -246,7 +246,7 @@ T.section("settings migration", function()
     local sv5 = { profiles = { Leaves = { profit = { sort = "leaves", maxCost = 50000, minLeave = 700 } },
         Return = { profit = { sort = "return" } }, Damaged = { profit = { sort = 5 } },
         None = { profit = { mode = "auction" } } } }
-    for _, sort in ipairs({ "cost", "sale", "profit", "unsold" }) do sv5.profiles[sort] = { profit = { sort = sort } } end
+    for _, sort in ipairs({ "cost", "sale", "profit", "unsold", "ifsold" }) do sv5.profiles[sort] = { profit = { sort = sort } } end
     migrate(sv5)
     T.eq("migrate: the old order by what a craft leaves becomes profit", sv5.profiles.Leaves.profit.sort, "profit")
     T.eq("migrate: the old order by return as well", sv5.profiles.Return.profit.sort, "profit")
@@ -255,7 +255,7 @@ T.section("settings migration", function()
     T.eq("migrate: the profit wanted stays", sv5.profiles.Leaves.profit.minLeave, 700)
     T.check("migrate: no order saved: none written", sv5.profiles.None.profit.sort == nil
         and sv5.profiles.None.profit.mode == "auction")
-    for _, sort in ipairs({ "cost", "sale", "profit", "unsold" }) do
+    for _, sort in ipairs({ "cost", "sale", "profit", "unsold", "ifsold" }) do
         T.eq("migrate: the order by " .. sort .. " stays", sv5.profiles[sort].profit.sort, sort)
     end
     T.eq("defaults: the most profit first", LazyProf.defaults.profile.profit.sort, "profit")
