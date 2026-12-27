@@ -437,6 +437,89 @@ T.section("auction mode", function()
     end
 end)
 
+T.section("disenchant mode", function()
+    NAMES[11176], NAMES[16202], NAMES[14343] = "Dream Dust", "Lesser Eternal Essence", "Small Brilliant Shard"
+    local function Outcome(itemId, chance, from, to, price, source)
+        return { itemId = itemId, chance = chance, from = from, to = to, price = price,
+                 info = { kind = "market", price = price, source = source, ageDays = 0 } }
+    end
+    local row = LeggingsRow({ disenchant = { S = 11585, vendorS = 50, disagree = false, outcomes = {
+        Outcome(11176, 75, 2, 5, 1200, "Auctionator, today"),
+        Outcome(16202, 22, 1, 2, 9000, "TSM, age not known"),
+        Outcome(14343, 3, 1, 1, 30050, "your price, typed 2026-12-27"),
+    } } })
+    local function Left(why, extra)
+        local left = { recipe = { id = 1, name = "Left " .. why }, group = "unjudged", items = {}, made = {}, tags = {},
+                       reason = { kind = "noDisenchant", why = why, itemId = 8212 } }
+        for k, v in pairs(extra or {}) do left[k] = v end
+        return left
+    end
+    local missing = { recipe = { id = 9, name = "X" }, group = "unjudged", items = {}, made = {}, tags = {},
+                      reason = { kind = "noPrice", itemId = 14343, outcome = true } }
+    local DIS = { mode = "disenchant" }
+    local lines = R.Lines(Result({ earns = { row }, unjudged = { Left("not"), Left("not"), Left("bound"),
+        Left("unknown"), Left("not", { orderOnly = true }), missing } }), Head(DIS))
+    T.eq("line 1", lines[1], "diag profit: Leatherworking sell to=disenchant a craft must leave at least 20s")
+    local at = Index(lines, "sell to disenchant: an average over many crafts, after the 5% cut; "
+        .. "one craft can bring much less or more")
+    T.check("the head says what the figure is", at, table.concat(lines, "\n"))
+    T.eq("then what is left out, not what the order alone needs", lines[at + 1],
+        "left out: cannot be disenchanted 2, bind when picked up 1, not known yet 1")
+    T.eq("then the check", lines[at + 2], "check against Auctionator: not available")
+    T.check("no word of auction sales", not Contains(lines, "auction sales are potential")
+        and not Contains(lines, "sell to auction"))
+    T.check("titles", Has(lines, "== Earns today, on average (1) ==")
+        and Has(lines, "== Earns when prices fall, on average (0) ==") and Has(lines, "== Never leaves 20s (0) =="))
+    T.check("what is left out is not listed again", Has(lines, "== Cannot be judged (1) ==") and not Contains(lines, "Left "))
+    T.check("a material without a price", Has(lines, "X: cannot be judged - no price for Small Brilliant Shard, "
+        .. "which it disenchants into: scan the auction house"))
+    at = Index(lines, "Wild Leather Leggings: costs 82s disenchants for 1g 15s 85c leaves 20s 3c to 33s 85c room +16%")
+    T.check("a row", at, table.concat(lines, "\n"))
+    T.eq("its materials 1", lines[at + 1], "  disenchants into: 75% 2-5 x Dream Dust at 12s (Auctionator, today)")
+    T.eq("its materials 2", lines[at + 2], "  disenchants into: 22% 1-2 x Lesser Eternal Essence at 90s (TSM, age not known)")
+    T.eq("its materials 3", lines[at + 3],
+        "  disenchants into: 3% 1 x Small Brilliant Shard at 3g 50c (your price, typed 2026-12-27)")
+    T.check("then its reagents", lines[at + 4]:find("^  16 x Thick Leather"))
+    T.check("under a copper: counted when there is one", Has(R.Lines(Result({ unjudged = { Left("nothing") } }), Head(DIS)),
+        "left out: cannot be disenchanted 0, bind when picked up 0, not known yet 0, under a copper 1"))
+    for _, mode in ipairs({ "vendor", "auction" }) do
+        local other = R.Lines(Result({ earns = { row } }), Head({ mode = mode }))
+        T.check(mode .. ": not a word of it", not Contains(other, "disenchant") and not Contains(other, "check against")
+            and not Contains(other, "left out"))
+    end
+
+    local function Says(reason) return R.ReasonText(reason, { names = names }) end
+    T.eq("reason: not", Says({ kind = "noDisenchant", why = "not", itemId = 8212 }),
+        "Wild Leather Leggings cannot be disenchanted")
+    T.eq("reason: bound", Says({ kind = "noDisenchant", why = "bound", itemId = 8212 }),
+        "Wild Leather Leggings binds when picked up, and this character has no Enchanting")
+    T.eq("reason: unknown", Says({ kind = "noDisenchant", why = "unknown", itemId = 8212 }),
+        "what Wild Leather Leggings disenchants into is not known yet")
+    T.eq("reason: nothing", Says({ kind = "noDisenchant", why = "nothing", itemId = 8212 }),
+        "Wild Leather Leggings disenchants into less than one copper at these prices")
+    T.eq("reason: a material's price too old", Says({ kind = "old", itemId = 11176, days = 4, outcome = true }),
+        "price of Dream Dust is 4 days old: scan the auction house")
+end)
+
+T.section("disenchant mode: the check", function()
+    local function Lines(check)
+        return R.Lines(Result(), Head({ mode = "disenchant", check = check }))
+    end
+    local apart = {}
+    for i = 1, 41 do apart[i] = { itemId = i, ours = 10500, theirs = 9000 } end
+    apart[1].itemId = 8212
+    local lines = Lines({ compared = 312, near = 271, ratio = 0.95, apart = apart })
+    local at = Index(lines, "check against Auctionator: 312 items compared, 271 alike, usual ratio 0.95")
+    T.check("the numbers", at, table.concat(lines, "\n"))
+    T.eq("one apart", lines[at + 1], "  Wild Leather Leggings: ours 1g 5s, Auctionator 90s")
+    T.check("40 of them and no more", lines[at + 40] == "  item 40: ours 1g 5s, Auctionator 90s"
+        and lines[at + 41] == "== Earns today, on average (0) ==", lines[at + 41])
+    T.check("the ratio has two digits", Has(Lines({ compared = 2, near = 2, ratio = 1, apart = {} }),
+        "check against Auctionator: 2 items compared, 2 alike, usual ratio 1.00"))
+    T.check("nothing to compare", Has(Lines({ compared = 0, near = 0, apart = {} }),
+        "check against Auctionator: 0 items compared"))
+end)
+
 T.section("book facts", function()
     local lines = R.Lines(Result(), Head())
     T.check("book facts block", Has(lines, "== Book facts (to confirm in game) ==")

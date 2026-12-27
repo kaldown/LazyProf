@@ -1,7 +1,7 @@
 -- Modules/Profit/Profit.lua
 -- /lp diag profit (WoW Forever): puts the saved recipe books, the current prices,
--- the item facts and the owned stock into the profit engine and shows its
--- report as text in the copyable window.
+-- the item facts, what items disenchant into and the owned stock into the profit
+-- engine and shows its report as text in the copyable window.
 --
 --   Profit.ParseAmount(text)       copper | nil, why (an amount as typed)
 --   Profit.ParseArgs(s)            { mode, minLeave, crafts } | nil, what to say
@@ -89,7 +89,7 @@ function Profit.ParseArgs(s)
     local lastCoin   -- the smallest coin of the amount given so far
     for word in (s or ""):gmatch("%S+") do
         local crafts = tonumber(word:match("^x(%d+)$"))
-        if word == "auction" or word == "vendor" then
+        if word == "auction" or word == "vendor" or word == "disenchant" then
             opts.mode = word
         elseif crafts and crafts >= 1 and crafts <= MAX_CRAFTS then
             opts.crafts = crafts
@@ -97,7 +97,7 @@ function Profit.ParseArgs(s)
             opts.minLeave, lastCoin = AddWord(opts.minLeave, lastCoin, word)   -- same word, same answer
         else
             return nil, "diag profit: did not understand '" .. word ..
-                "'. Use: /lp diag profit [auction] [x<N>] [<amount> such as 20s or 1g50s]"
+                "'. Use: /lp diag profit [auction | disenchant] [x<N>] [<amount> such as 20s or 1g50s]"
         end
     end
     return opts
@@ -387,6 +387,34 @@ local function FactsReader()
     end, met, waits
 end
 
+-- What an item disenchants into, as the engine asks for it (its ctx.disenchant and
+-- ctx.material), each answer and each price read once a run: they are asked for every recipe
+-- in every mode, and there are some twenty materials. Whether the character has Enchanting is
+-- read once as well. Then the prices so far, by material.
+local function DisenchantReaders()
+    local enchanting = LazyProf.ProfitBook:Has("enchanting")
+    local answers, prices = {}, {}   -- answers[itemId] = what was found, or why there is nothing
+    local function Disenchant(itemId, facts)
+        local answer = answers[itemId]
+        if not answer then
+            local found, why = LazyProf.ProfitDisenchant.Of(itemId, facts, enchanting)
+            answer = found or why
+            answers[itemId] = answer
+        end
+        if type(answer) == "table" then return answer end
+        return nil, answer
+    end
+    local function Material(itemId)
+        local info = prices[itemId]
+        if not info then
+            info = LazyProf.ProfitPrices:BuyMarket(itemId)
+            prices[itemId] = info
+        end
+        return info
+    end
+    return Disenchant, Material, prices
+end
+
 -- What the player has hidden from the list of a profession (ProfitHidden):
 --   { ids = { [id] = true }, shown = "Show hidden" is on, count, toLearn, list, away }
 -- list: those that would stand in the list if they were shown, by id, and away their number;
@@ -620,7 +648,9 @@ end
 -- learned recipes alone: what he has not learned changes no mark on what he has. All but
 -- the first leave out those hidden and not shown.
 -- head.yours: the items the judgement asked a price for and got the player's own,
--- also deep in what another profession makes (each can hide a recipe).
+-- also deep in what another profession makes (each can hide a recipe). In mode "disenchant"
+-- also the materials the crafted items disenchant into; in the others no figure of the list
+-- comes from those, so they are not named.
 -- result.counts, head.yours, yoursCount and loading speak of the list, so they leave out
 -- what only `orderOnly` rows and hidden ones asked for. Its item data is waited for all the same (the
 -- tab's state takes every loading item), and an own price counts in the order's sums.
@@ -643,6 +673,7 @@ function Profit.Judgement(profKey, book, how, opts)
     end
     local facts, met, waits = FactsReader()
     local yours, loading = {}, {}   -- as NoteAsked keeps them
+    local Disenchant, Material, materials = DisenchantReaders()
     local ctx
     ctx = {
         mode = opts.mode,
@@ -662,6 +693,12 @@ function Profit.Judgement(profKey, book, how, opts)
             local item = facts(itemId)
             if not item then NoteAsked(loading, itemId, ctx.judging) end
             return item
+        end,
+        disenchant = Disenchant,
+        material = function(itemId)
+            local info = Material(itemId)
+            if info.yours and opts.mode == "disenchant" then NoteAsked(yours, itemId, ctx.judging) end
+            return info
         end,
         bound = Items.Bound,
         stock = stock,
@@ -704,7 +741,8 @@ function Profit.Judgement(profKey, book, how, opts)
     AddAsked(loadingNow, loading, Counts)
     PutAsked(head, yoursNow, loadingNow)
     local run = opts.first and { ctx = ctx, ids = ids, learned = learned, later = later, held = held,
-                                 facts = facts, met = met, waits = waits, yours = yours, loading = loading } or nil
+                                 facts = facts, met = met, waits = waits, yours = yours, loading = loading,
+                                 materials = opts.mode == "disenchant" and materials or {} } or nil
     return result, head, stock, breakdown, run
 end
 
@@ -731,9 +769,68 @@ function Profit.PriceNow(itemId)
     return { kind = info.kind, price = math.ceil(info.price), info = info, old = false }
 end
 
+-- Our figure of every crafted item of the report that disenchants into something beside the
+-- one Auctionator has for it, to find an item in a wrong band. Both without a cut taken and
+-- ours from Auctionator's prices alone, whatever their age: like with like. An item without
+-- all prices is not compared, nor one that either says is worth nothing.
+--   { compared, near, ratio, apart = { { itemId, ours, theirs }, ... } } | nil without that call
+-- ratio: the middle one of theirs / ours (nil when nothing was compared): Auctionator taking
+-- the cut off first shows there. apart: more than CHECK_APART off that ratio, furthest first;
+-- near: the others, counted.
+local CHECK_APART = 0.05
+local function CheckAuctionator(rows)
+    local Prices = LazyProf.ProfitPrices
+    if not Prices:HasAuctionatorDisenchant() then return nil end
+    local prices, seen, items = {}, {}, {}
+    local function Price(itemId)
+        if prices[itemId] == nil then prices[itemId] = Prices:AuctionatorPrice(itemId) or false end
+        return prices[itemId]
+    end
+    local function Ours(outcomes)
+        local sum = 0
+        for _, outcome in ipairs(outcomes) do
+            local price = Price(outcome.itemId)
+            if not price then return 0 end
+            sum = sum + outcome.chance * (outcome.from + outcome.to) * price
+        end
+        return math.floor(sum / 200)
+    end
+    for _, row in ipairs(rows) do
+        local itemId, outcomes = row.recipe.output, row.disenchant and row.disenchant.outcomes
+        if outcomes and not row.orderOnly and not seen[itemId] then
+            seen[itemId] = true
+            local ours = Ours(outcomes)
+            local theirs = ours > 0 and Prices:AuctionatorDisenchant(itemId) or 0
+            if theirs > 0 then
+                items[#items + 1] = { itemId = itemId, ours = ours, theirs = theirs, ratio = theirs / ours }
+            end
+        end
+    end
+    local check = { compared = #items, near = 0, apart = {} }
+    if #items == 0 then return check end
+
+    table.sort(items, function(a, b) return a.ratio < b.ratio end)
+    local ratio = (items[math.floor((#items + 1) / 2)].ratio + items[math.floor(#items / 2) + 1].ratio) / 2
+    check.ratio = ratio
+    local function Off(item) return math.abs(item.ratio - ratio) end
+    for _, item in ipairs(items) do
+        if Off(item) > CHECK_APART * ratio then
+            check.apart[#check.apart + 1] = item
+        else
+            check.near = check.near + 1
+        end
+    end
+    table.sort(check.apart, function(a, b)
+        if Off(a) ~= Off(b) then return Off(a) > Off(b) end
+        return a.itemId < b.itemId
+    end)
+    return check
+end
+
 -- The report as lines of text.
 local function Report(profKey, book, how, opts)
     local result, head = Profit.Judgement(profKey, book, how, opts)
+    if head.mode == "disenchant" then head.check = CheckAuctionator(result.rows) end
     if head.unlearned then
         local skill = LazyProf.Client:ProfessionRank(profKey)
         head.skill = skill ~= 0 and skill or nil   -- (0: the client lists no such line)
@@ -819,8 +916,9 @@ end
 local generation = 0
 local deferred = nil   -- the generation Defer let the kept state answer for
 local kept   -- { key, order, recipes, generation, state, run }: the last judgement
-local whole  -- { profKey, mode, rows = { [id] = row }, yours, loading }: what the last whole
-             -- result has of recipes not learned, and the items asked for (NoteAsked)
+local whole  -- { profKey, mode, rows = { [id] = row }, yours, loading, materials }: what the last
+             -- whole result has of recipes not learned, the items asked for (NoteAsked) and, in
+             -- mode "disenchant", the materials whose price was read (by item)
 
 function Profit:Invalidate()
     generation = generation + 1
@@ -858,12 +956,14 @@ end
 -- book (which ones, their time, count, whether they are of this build and, if not,
 -- whether the character still has the profession) with the learned recipes of each that
 -- AllRecipes would mark, how the shown book was come by (the head's "read in N ms"), the
--- day the prices count as today and the two settings that say which recipes not learned
--- count. Then those of them the shopping order needs, by id, and the order's OrderIds.
+-- day the prices count as today, the two settings that say which recipes not learned
+-- count and whether the character has Enchanting. Then those of them the shopping order
+-- needs, by id, and the order's OrderIds.
 local function InputsKey(profKey, opts, book, how)
     local Book, Client, profile = LazyProf.ProfitBook, LazyProf.Client, LazyProf.db.profile
     local parts = { profKey, opts.mode, tostring(opts.minLeave),
                     tostring(profile.profit.unlearned), tostring(profile.includeCurrencyRecipes),
+                    tostring(Book:Has("enchanting")),
                     tostring(book.savedAt), tostring(book.count), tostring(how and how.ms),
                     tostring(Client.Now and math.floor(Client:Now() / 86400)) }
     local all, keys = Book:All(), {}
@@ -950,7 +1050,8 @@ local function PutWhole(state, run)
     head.names, head.nameless, head.namelessSet = NameReader(run.met)
     if not run.unlearned then return end
 
-    whole = { profKey = state.profKey, mode = head.mode, rows = {}, yours = run.yours, loading = run.loading }
+    whole = { profKey = state.profKey, mode = head.mode, rows = {}, yours = run.yours, loading = run.loading,
+              materials = run.materials }
     for _, row in ipairs(run.rows) do
         if row.recipe.toLearn and not row.orderOnly then whole.rows[row.recipe.id] = row end
     end
@@ -970,8 +1071,10 @@ local function TakeOld(run)
     end
     local yours, loading, asked = {}, {}, {}
     AddAsked(asked, whole.loading, function(id) return not run.held[id] end)
+    -- (A material is worth his own price also where a vendor sells it.)
+    local Prices = LazyProf.ProfitPrices
     for id, askers in pairs(whole.yours) do
-        if LazyProf.ProfitPrices:Lookup(id).yours then yours[id] = askers end
+        if Prices:Lookup(id).yours or whole.materials[id] and Prices:BuyMarket(id).yours then yours[id] = askers end
     end
     for id in pairs(asked) do
         if not run.facts(id) then loading[id] = whole.loading[id] end

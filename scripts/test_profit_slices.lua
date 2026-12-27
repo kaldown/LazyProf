@@ -15,6 +15,7 @@ local T = require("scripts.lib.check").new()
 date = date or os.date   -- a global of the game
 
 local FILES = { "Modules/Profit/Report.lua", "Modules/Profit/Engine.lua", "Modules/Profit/Items.lua",
+    "Modules/Profit/DisenchantData.lua", "Modules/Profit/Disenchant.lua",
     "Modules/Profit/Book.lua", "Modules/Profit/Prices.lua", "Modules/Profit/Profit.lua" }
 local FRAME = 1 / 60
 
@@ -64,7 +65,7 @@ local function load(own, others, opts)
     function env.pass(seconds) for _ = 1, math.ceil(seconds / FRAME) do env.frame() end end
 
     env.line, env.list, env.data, env.price, env.sell, env.unknown = "tailoring", {}, {}, {}, {}, {}
-    env.requests, env.scans, env.age, env.bound = 0, 0, {}, {}
+    env.requests, env.scans, env.age, env.bound, env.gear = 0, 0, {}, {}, {}   -- gear: { quality, level } of armour
     local Client = addon.Client
     Client.GetLine = function() return env.line, 300, 300 end
     Client.IsMerchantOpen = function() return false end
@@ -80,6 +81,11 @@ local function load(own, others, opts)
         return { key = env.line, count = Count(), ms = 1, recipes = Copy(env.list) }
     end
     Client.RecipeCooldown = function() return nil end
+    local rank = Client.ProfessionRank
+    Client.ProfessionRank = function(self, key)
+        if key == "enchanting" then return env.enchanting or 0, 300 end
+        return rank(self, key)
+    end
     Client.KnownRecipeIds = function()
         env.scans = env.scans + 1
         local known = {}
@@ -92,7 +98,9 @@ local function load(own, others, opts)
             env.requests = env.requests + 1
             return nil
         end
-        return { sell = env.sell[id] or 0, bind = env.bound[id] and 1 or 0 }
+        local gear = env.gear[id] or {}
+        return { sell = env.sell[id] or 0, bind = env.bound[id] and 1 or 0,
+                 quality = gear.quality, level = gear.level, class = gear.quality and 4 }
     end
     Client.GetItemInfo = function(_, id)
         if env.unknown[id] then return nil end
@@ -232,6 +240,7 @@ T.section("slices of any size give the result of one go", function()
     math.randomseed(20261224)
     local R = math.random
     local wrong, first, slices, clicked, stood, own, waiting = 0, nil, 0, 0, 0, 0, 0
+    local judged, materials = {}, 0
     for world = 1, 2000 do
         -- Now and then another book; else the same recipes in a changed world, so rows of
         -- the run before stand while this one goes on.
@@ -262,9 +271,14 @@ T.section("slices of any size give the result of one go", function()
             env.price[id] = R(3) == 1 and R(100, 5000) or nil
             env.sell[id] = R(8) > 1 and R(0, 4000) or 0
             env.unknown[id] = R(25) == 1 or nil
+            env.gear[id] = R(5) > 1 and { quality = 3, level = R(2) == 1 and 45 or 48 } or { quality = 1, level = 1 }
+        end
+        for id = 11177, 11178 do
+            env.price[id] = R(5) > 1 and R(100, 5000) or nil
         end
         addon.db.global.profitItems = nil
         addon.db.global.profitYourPrices = {}
+        if R(4) == 1 then addon.ProfitPrices:SetYours(11176 + R(2), R(100, 5000)) end
         for _ = 1, R(0, 2) do addon.ProfitPrices:SetYours(100 + R(8), R(20, 900)) end
         order = { picks = {} }
         for _ = 1, R(0, 2) do
@@ -274,7 +288,8 @@ T.section("slices of any size give the result of one go", function()
         env.stock = { [100 + R(8)] = R(1, 40) }
         local profit = addon.db.profile.profit
         profit.minLeave = R(0, 5) * 400
-        profit.mode = R(12) == 1 and (profit.mode == "vendor" and "auction" or "vendor") or profit.mode
+        profit.mode = R(12) == 1 and ({ "vendor", "auction", "disenchant" })[R(3)] or profit.mode
+        env.enchanting = R(2) == 1 and 100 or 0
         Profit:Invalidate()
 
         local sel = R(2) == 1 and 2000 + R(12) or nil
@@ -295,13 +310,21 @@ T.section("slices of any size give the result of one go", function()
         env.cost = 0
         if state.head.yoursCount > 0 then own = own + 1 end
         if state.head.loading > 0 then waiting = waiting + 1 end
-        local waits = Dump(state.waits)
+        -- Besides what is loading in one go it may wait for an item only a row of before asked for.
+        local waits, waitsRight = Dump(state.waits), true
+        for id in pairs(state.waits) do waitsRight = waitsRight and env.unknown[id] == true end
         local sliced = Whole(state.result, state.head)
         local again = env.state({ sel = sel }) == state
         local want = OneGo(env)
         local loading = {}
-        for _, id in ipairs(addon.ProfitItems:LoadingIds()) do loading[id] = true end
-        if sliced ~= want or waits ~= Dump(loading) or state.pending or state.grey ~= "now" or not again then
+        for _, id in ipairs(addon.ProfitItems:LoadingIds()) do
+            loading[id] = true
+            waitsRight = waitsRight and state.waits[id] == true
+        end
+        local mode = state.head.mode
+        judged[mode] = (judged[mode] or 0) + 1
+        if mode == "disenchant" and (state.head.yoursCount > 0) then materials = materials + 1 end
+        if sliced ~= want or not waitsRight or state.pending or state.grey ~= "now" or not again then
             wrong = wrong + 1
             first = first or ("world " .. world .. "\n" .. sliced .. "\n" .. waits .. "\n" .. want .. "\n" .. Dump(loading))
         end
@@ -310,6 +333,35 @@ T.section("slices of any size give the result of one go", function()
     T.check("fixture: slices, clicks, old rows, own prices, items loading", slices > 3000 and clicked > 200
         and stood > 300 and own > 200 and waiting > 200,
         table.concat({ slices, clicked, stood, own, waiting }, " "))
+    T.check("fixture: every way of selling, own prices in the last", judged.vendor > 200 and judged.auction > 200
+        and judged.disenchant > 200 and materials > 50, Dump(judged) .. " " .. materials)
+end)
+
+T.section("his own price of a material, while the rows of before stand", function()
+    local env = load(2, 6)
+    local Prices, Profit = env.addon.ProfitPrices, env.addon.Profit
+    env.addon.db.global.profitItems, env.addon.db.global.profitYourPrices = nil, {}
+    for i = 1, 6 do env.gear[12000 + i] = { quality = 3, level = 45 } end
+    Prices:SetYours(11177, 6000)
+    local function Yours(mode)
+        local state = env.state({ mode = mode })
+        local pending, old = state.pending, state.grey
+        local during = table.concat(state.head.yours, ",")
+        env.finish()
+        return pending, old, during, table.concat(env.state({ mode = mode }).head.yours, ",")
+    end
+    local _, _, _, after = Yours("disenchant")
+    T.eq("named when all are judged", after, "11177")
+    -- a vendor sells it as well: that is a price of a reagent, not of what comes out
+    env.addon.CharStore:Get().vendorPrices = { [11177] = 50 }
+    Profit:Invalidate()
+    local pending, old, during
+    pending, old, during, after = Yours("disenchant")
+    T.check("fixture: old rows stand", pending and old == "old", tostring(pending) .. " " .. tostring(old))
+    T.eq("named while they stand", during, "11177")
+    T.eq("and after", after, "11177")
+    pending, old, during, after = Yours("vendor")
+    T.check("sold to a vendor: never", during == "" and after == "", during .. "/" .. after)
 end)
 
 T.section("a row put where another Min profit has it", function()

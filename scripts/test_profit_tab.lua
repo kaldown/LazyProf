@@ -14,6 +14,7 @@ local W = require("scripts.lib.window")
 local T = require("scripts.lib.check").new()
 
 local PROFIT_FILES = { "Modules/Profit/Report.lua", "Modules/Profit/Engine.lua", "Modules/Profit/Items.lua",
+    "Modules/Profit/DisenchantData.lua", "Modules/Profit/Disenchant.lua",
     "Modules/Profit/Profit.lua" }
 date = date or os.date   -- a global of the game
 
@@ -92,6 +93,7 @@ local function load(opts)
         All = function() return { tailoring = book, alchemy = book } end,
         Current = function() return true end,
         Learned = function() return {} end,
+        Has = function() return true end,
     }
     addon.Pathfinder.Requirement = function() return env.requirement end
     local function PriceOf(id)

@@ -26,6 +26,7 @@ local function setup(opts)
     if opts.profit then
         for _, f in ipairs({ "Modules/Profit/Report.lua", "Modules/Profit/Engine.lua", "Modules/Profit/Plan.lua",
             "Modules/Profit/Unlearned.lua",
+            "Modules/Profit/DisenchantData.lua", "Modules/Profit/Disenchant.lua",
             "Modules/Profit/Items.lua", "Modules/Profit/Order.lua", "Modules/Profit/Hidden.lua", "Modules/Profit/Profit.lua" }) do
             files[#files + 1] = f
         end
@@ -777,6 +778,7 @@ local function profitEnv(atCap, noWindow)
     addon.ProfitBook = {
         Capture = function() return { savedAt = 1, count = 5, recipes = {} }, { ms = 1 } end,
         All = function() return {} end, Current = function() return true end, Learned = function() return {} end,
+        Has = function() return true end,
     }
     addon.Pathfinder.Requirement = function() return nil end
     addon.ProfitPrices = {

@@ -53,6 +53,7 @@ local function Setup()
         "Modules/Pathfinder/Pathfinder.lua", "Modules/Recipes/Availability.lua",
         "Modules/Recipes/Cooldowns.lua", "Modules/Guide/TrainerMemory.lua",
         "Modules/Profit/Book.lua", "Modules/Profit/Prices.lua", "Modules/Profit/Items.lua",
+        "Modules/Profit/DisenchantData.lua", "Modules/Profit/Disenchant.lua",
         "Modules/Profit/Engine.lua", "Modules/Profit/Plan.lua", "Modules/Profit/Unlearned.lua",
         "Modules/Profit/Order.lua", "Modules/Profit/Hidden.lua", "Modules/Profit/View.lua", "Modules/Profit/Report.lua", "Modules/Profit/Profit.lua",
     })
@@ -132,7 +133,7 @@ local function Setup()
     return env
 end
 
-local USAGE = ". Use: /lp diag profit [auction] [x<N>] [<amount> such as 20s or 1g50s]"
+local USAGE = ". Use: /lp diag profit [auction | disenchant] [x<N>] [<amount> such as 20s or 1g50s]"
 local LEGGINGS_20S = "Wild Leather Leggings: costs 82s sells for 1g 15s 85c leaves 20s 3c to 33s 85c room +16%"
 
 T.section("amounts", function()
@@ -173,6 +174,7 @@ T.section("args", function()
     env.addon.db.profile.profit = { minLeave = 700, mode = "auction" }
     shows("args: the profile's own values", "", "auction", 700, nil)
     shows("args: vendor over the profile", "vendor", "vendor", 700, nil)
+    shows("args: disenchant", "x3 disenchant 1g", "disenchant", 10000, 3)
     for _, word in ipairs({ "bank", "x0", "x10001", "x", "20s1g", "s", "1.5g", "-5", "20x" }) do
         local o, err = Parse("auction " .. word)
         T.check("args: not understood: " .. word,
@@ -533,6 +535,205 @@ T.section("nothing is written", function()
     T.eq("run: only the profession read last is noted", db.global.characters[ME].profitLast, "leatherworking")
 end)
 
+-- Gauntlets of blue item level 45 (one shard), boots of green 53 (dust, essence, shard), a
+-- helm that binds when picked up, and a bag. Every material has a price of today.
+local SHARD, DREAM, ESSENCE, BRILLIANT = 11177, 11176, 16202, 14343
+local GAUNTLETS, GREEN_BOOTS, HELM, BAG = 8347, 8348, 8349, 8350
+local function Disenchanting()
+    local env = Setup()
+    local list = env.window.leatherworking
+    list[1] = Recipe(1, "Dragonscale Gauntlets", GAUNTLETS, { { LEATHER, 24 } })
+    list[2] = Recipe(2, "Green Boots", GREEN_BOOTS, { { LEATHER, 2 } })
+    list[3] = Recipe(3, "Bound Helm", HELM, { { LEATHER, 1 } })
+    list[4] = Recipe(4, "Bag", BAG, { { LEATHER, 1 } })
+    local function Gear(quality, level, bind)
+        return { sell = 4000, bind = bind or 2, quality = quality, level = level, class = 4 }
+    end
+    env.facts[GAUNTLETS], env.facts[GREEN_BOOTS], env.facts[HELM] = Gear(3, 45), Gear(2, 53), Gear(3, 45, 1)
+    env.facts[BAG] = { sell = 4000, bind = 0, quality = 1, level = 45, class = 1 }
+    env.facts[LEGGINGS] = { sell = 11585, bind = 2, quality = 2, level = 50, class = 4 }   -- 46-50: no price
+    env.auction[SHARD], env.auction[DREAM], env.auction[ESSENCE], env.auction[BRILLIANT] = 20000, 1200, 9000, 30000
+    for id, name in pairs({ [SHARD] = "Small Radiant Shard", [DREAM] = "Dream Dust", [ESSENCE] = "Lesser Eternal Essence",
+            [BRILLIANT] = "Small Brilliant Shard", [11175] = "Greater Nether Essence", [11178] = "Large Radiant Shard" }) do
+        env.names[id] = name
+    end
+    for id, r in pairs(list) do env.names[r.output] = r.name end
+    env.addon.db.global.profitYourPrices = {}
+    env.addon.Client.AuctionHouseKey = function() return "eu-pvp Alliance" end
+    return env
+end
+
+T.section("disenchant: the report", function()
+    local env = Disenchanting()
+    env.run("disenchant 20s")
+    T.eq("line 1", env.lines[1], "diag profit: leatherworking sell to=disenchant a craft must leave at least 20s")
+    T.check("left out", env.has("left out: cannot be disenchanted 1, bind when picked up 1, not known yet 0"), env.text)
+    -- 20000 less 5%
+    T.check("a row and its material", env.text:find("\nDragonscale Gauntlets: costs 84s disenchants for 1g 90s leaves "
+        .. "[^\n]* to 1g 6s room [^\n]*\n  disenchants into: 100%% 1 x Small Radiant Shard at 2g %(Auctionator, today%)\n"), env.text)
+    -- floor((525 x 1200 + 66 x 9000 + 6 x 30000) x 95 / 20000) = 6669
+    T.check("three materials", env.text:find("\nGreen Boots: costs 7s disenchants for 66s 69c leaves ", 1, true) and env.text:find(
+        "\n  disenchants into: 75% 2-5 x Dream Dust at 12s (Auctionator, today)"
+        .. "\n  disenchants into: 22% 1-2 x Lesser Eternal Essence at 90s (Auctionator, today)"
+        .. "\n  disenchants into: 3% 1 x Small Brilliant Shard at 3g (Auctionator, today)\n", 1, true), env.text)
+    T.check("one without a price", env.has("Wild Leather Leggings: cannot be judged - no price for Greater Nether Essence, "
+        .. "which it disenchants into: scan the auction house"), env.text)
+    T.check("Auctionator without the call", env.has("check against Auctionator: not available"))
+    T.check("plain ASCII", not env.text:find("[\128-\255]"))
+    if arg and arg[1] == "show" then print(env.text) end
+
+    env.ranks.enchanting = 1
+    env.run("disenchant 20s")
+    T.check("with Enchanting the bound one counts", env.text:find("\nBound Helm: costs 3s 50c disenchants for 1g 90s ", 1, true)
+        and env.has("left out: cannot be disenchanted 1, bind when picked up 0, not known yet 0"), env.text)
+
+    env.age[SHARD] = 4
+    env.run("disenchant 20s")
+    T.check("a price too old", env.has("Dragonscale Gauntlets: cannot be judged - price of Small Radiant Shard is 4 days old: "
+        .. "scan the auction house"), env.text)
+    env.names[SHARD], env.age[SHARD] = nil, nil
+    env.run("disenchant 20s")
+    T.check("a material without a name yet is waited for", env.has("items or names loading: 1 - run the command again in a moment"),
+        env.text)
+end)
+
+T.section("disenchant: vendor and auction reports know nothing of it", function()
+    local texts = {}
+    for _, with in ipairs({ false, true }) do
+        local env = Disenchanting()
+        env.auction[GAUNTLETS] = 30000
+        if with then
+            env.ranks.enchanting = 300
+            for _, id in ipairs({ SHARD, DREAM, ESSENCE, BRILLIANT, 11175, 11178 }) do
+                T.check("fixture: his own price", env.addon.ProfitPrices:SetYours(id, 77777))
+            end
+            _G.Auctionator.API.v1.GetDisenchantPriceByItemID = function() error("nobody asks") end
+        else
+            for _, id in ipairs({ SHARD, DREAM, ESSENCE, BRILLIANT }) do env.auction[id] = nil end
+        end
+        for _, mode in ipairs({ "vendor", "auction" }) do
+            local text = env.run(mode .. " x2 20s")
+            T.check(mode .. ": not a word", text and not text:find("isenchant", 1, true) and not text:find("own prices", 1, true), text)
+            if with then T.eq(mode .. ": the same to the byte", text, texts[mode]) else texts[mode] = text end
+        end
+    end
+end)
+
+T.section("disenchant: his own price of a material", function()
+    local env = Disenchanting()
+    local addon, Profit = env.addon, env.addon.Profit
+    local calls = 0
+    local judge = addon.ProfitEngine.Judge
+    addon.ProfitEngine.Judge = function(ctx) calls = calls + 1; return judge(ctx) end
+    local function Look(mode)
+        local state = Profit:TabState("leatherworking", { mode = mode })
+        assert(state.kind == "ok", state.message or state.kind)
+        for _, row in ipairs(state.result.rows) do if row.recipe.id == 1 then return row, state.head end end
+    end
+    local row, head = Look("disenchant")
+    T.check("before", row.S == 19000 and head.yoursCount == 0, row.S)
+    T.check("typed", addon.ProfitPrices:SetYours(SHARD, 10000) == true)
+    row, head = Look("disenchant")
+    T.check("it moves the figure", row.S == 9500 and row.disenchant.outcomes[1].info.yours == true, row.S)
+    T.eq("and is named among his prices", table.concat(head.yours, ","), tostring(SHARD))
+    for _, mode in ipairs({ "vendor", "auction" }) do
+        row, head = Look(mode)
+        T.check(mode .. ": the side has it, the head does not", row.disenchant.S == 9500 and head.yoursCount == 0, head.yoursCount)
+    end
+    env.run("disenchant 20s")
+    T.check("the report counts it", env.text:find("; your own prices: 1\n", 1, true)
+        and env.has("  disenchants into: 100% 1 x Small Radiant Shard at 1g (your price, typed 1970-01-01)"), env.text)
+    addon.ProfitPrices:SetYours(SHARD, nil)
+    row, head = Look("disenchant")
+    T.check("cleared: as before", row.S == 19000 and head.yoursCount == 0, row.S)
+
+    local before = calls
+    Look("disenchant")
+    T.eq("kept", calls, before)
+    local function Helm(state)
+        for _, r in ipairs(state.result.rows) do if r.recipe.id == 3 then return r end end
+    end
+    T.eq("bound, no Enchanting", Helm(Profit:TabState("leatherworking", { mode = "disenchant" })).reason.why, "bound")
+    env.ranks.enchanting = 0
+    Look("disenchant")
+    T.eq("rank 0 is none", calls, before)
+    env.ranks.enchanting = 1
+    local state = Profit:TabState("leatherworking", { mode = "disenchant" })
+    T.eq("learned: judged anew", calls, before + 1)
+    T.eq("and the bound one counts", Helm(state).S, 19000)
+end)
+
+T.section("disenchant: each price and each answer is read once a run", function()
+    local env = Disenchanting()
+    local addon, asked = env.addon, {}
+    env.window.leatherworking[5] = Recipe(5, "Gauntlets again", GAUNTLETS, { { LEATHER, 3 } })
+    local function Count(module, name, idAt)
+        local real = module[name]
+        module[name] = function(...)
+            local key = name .. " " .. tostring((select(idAt, ...)))
+            asked[key] = (asked[key] or 0) + 1
+            return real(...)
+        end
+    end
+    Count(addon.ProfitDisenchant, "Of", 1)
+    Count(addon.ProfitPrices, "BuyMarket", 2)
+    Count(addon.Client, "ProfessionRank", 2)
+    for _, mode in ipairs({ "vendor", "auction", "disenchant" }) do
+        asked = {}
+        env.run(mode)
+        T.check(mode, asked["Of " .. GAUNTLETS] == 1 and asked["BuyMarket " .. SHARD] == 1
+            and asked["ProfessionRank enchanting"] == 1, Dump(asked))
+    end
+end)
+
+T.section("disenchant: the check against Auctionator", function()
+    local env = Disenchanting()
+    local list = env.window.leatherworking
+    -- 100 items of one shard each, at 1g: ours is the shard's price
+    for i = 1, 100 do
+        list[100 + i] = Recipe(100 + i, "Piece " .. i, 9000 + i, { { LEATHER, 1 } })
+        env.names[9000 + i] = "Piece " .. i
+        env.facts[9000 + i] = { sell = 1, bind = 2, quality = 3, level = 45, class = 4 }
+    end
+    list[300] = Recipe(300, "Piece 1 again", 9001, { { LEATHER, 2 } })
+    env.auction[SHARD] = 10000
+    env.age[SHARD] = 9   -- too old to count, but the check compares like with like
+    env.addon.ProfitPrices:SetYours(SHARD, 500)
+    local theirs = {}
+    _G.Auctionator.API.v1.GetDisenchantPriceByItemID = function(_, id) return theirs[id] end
+    for i = 1, 100 do theirs[9000 + i] = 9500 end
+    -- (75 x 7 x 1200 + 22 x 3 x 9000 + 3 x 2 x 30000) / 200 = 7020, less 5%
+    theirs[GREEN_BOOTS] = 6669
+    env.run("disenchant 20s")
+    T.check("a cut they take shows as the ratio", env.has(
+        "check against Auctionator: 101 items compared, 101 alike, usual ratio 0.95"), env.lines[13])
+    T.check("and lists none", not env.text:find(": ours ", 1, true))
+
+    theirs[9007] = 4000
+    env.run("disenchant 20s")
+    T.check("one of another band", env.has("check against Auctionator: 101 items compared, 100 alike, usual ratio 0.95")
+        and env.has("  Piece 7: ours 1g, Auctionator 40s"), env.text)
+
+    theirs[9008] = 0
+    theirs[9009] = nil
+    env.auction[BRILLIANT] = nil
+    env.run("disenchant 20s")
+    T.check("without a price or a value: not compared", env.has(
+        "check against Auctionator: 98 items compared, 97 alike, usual ratio 0.95"), env.text)
+
+    for i = 1, 100 do theirs[9000 + i] = nil end
+    env.run("disenchant 20s")
+    T.check("nothing to compare", env.has("check against Auctionator: 0 items compared"), env.text)
+
+    -- an even number: the ratio lies between the two in the middle
+    theirs[9001], theirs[9002], theirs[9003], theirs[9004] = 9000, 9400, 9600, 20000
+    env.run("disenchant 20s")
+    T.check("four", env.has("check against Auctionator: 4 items compared, 2 alike, usual ratio 0.95")
+        and env.has("  Piece 1: ours 1g, Auctionator 90s") and env.has("  Piece 4: ours 1g, Auctionator 2g"), env.text)
+    local far, near = env.text:find("  Piece 4: ours", 1, true), env.text:find("  Piece 1: ours", 1, true)
+    T.check("the furthest first", far and near and far < near)
+end)
+
 T.section("slash", function()
     local env = Setup()
     local addon = env.addon
@@ -552,7 +753,7 @@ T.section("slash", function()
     T.eq("slash: without arguments", got[2], "")
     T.eq("slash: capitals", got[3], "auction")
 
-    local HELP = "Diagnostics: /lp diag profit [auction] [x<N>] [<amount>] - your learned recipes judged for profit, "
+    local HELP = "Diagnostics: /lp diag profit [auction | disenchant] [x<N>] [<amount>] - your learned recipes judged for profit, "
         .. "with the most to pay per reagent."
     local function listed()
         env.printed = {}
@@ -1306,6 +1507,19 @@ T.section("not learned, button off: nothing is asked and nothing changes", funct
     env.state()
     T.check("on: they are asked about (the count works)", About(SILK) ~= "" and About(HOOD) ~= "" and env.requests[SILK] ~= nil)
     T.eq("on: nor is anything of one left out", About(DUST), "")
+end)
+
+T.section("the same report where the items can be disenchanted", function()
+    local env = Unlearned()
+    env.button(false)
+    env.ranks.enchanting = 300
+    env.facts[LEGGINGS] = { sell = 11585, bind = 2, quality = 2, level = 50, class = 4 }
+    env.addon.db.global.profitYourPrices = {}
+    env.addon.Client.AuctionHouseKey = function() return "eu-pvp Alliance" end
+    for _, id in ipairs({ 11176, 11175, 11178 }) do env.addon.ProfitPrices:SetYours(id, 5000) end
+    T.eq("to the byte", env.run("auction x2 20s"), (REPORT_OFF:gsub("\n$", "")))
+    local row = env.state().result.rows[1]
+    T.check("fixture: his prices made a figure", row.recipe.id == 10572 and row.disenchant.S > 0, row.disenchant and row.disenchant.S)
 end)
 
 T.section("not learned: the report", function()

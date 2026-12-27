@@ -26,6 +26,19 @@ LazyProf.PriceProviders.auctionator = {
         return price, nil, ageDays
     end,
 
+    -- Whether its public API can tell what an item brings when disenchanted.
+    HasDisenchantPrice = function(self)
+        return self:IsAvailable() and Auctionator.API.v1.GetDisenchantPriceByItemID ~= nil or false
+    end,
+
+    -- What Auctionator says an item brings when disenchanted, in copper; nil without that
+    -- call, without an answer or on an error.
+    DisenchantPrice = function(self, itemId)
+        if not self:HasDisenchantPrice() then return nil end
+        local ok, price = pcall(Auctionator.API.v1.GetDisenchantPriceByItemID, "LazyProf", itemId)
+        return ok and type(price) == "number" and price or nil
+    end,
+
     -- Calls callback() each time Auctionator has saved new prices (a scan, a
     -- search), through its public API; nothing where it has no such call.
     Watch = function(self, callback)
