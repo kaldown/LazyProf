@@ -7,10 +7,11 @@ LazyProf is tested in two ways: headless suites that run outside the game, and b
 The pure logic (path, candidate routes, sale value, stages, shopping rows, purchase queue, what each tab shows) and the frames (against a fake UI) run under Lua 5.1 without the game:
 
 ```bash
-bash scripts/run_tests.sh
+make test                         # everything, before each commit
+make test ONLY="history shots"    # while working: suites with one of these words in their name
 ```
 
-The script runs every `scripts/test_*.lua` with `lua5.1`, then parse-checks every Lua file under `Core`, `Modules` and `Professions` with `luac5.1`. It must end with `OK: 38 suites passed, ...` before every commit; the same command runs on every push. A single suite runs from the repo root, for example `lua5.1 scripts/test_views.lua`.
+The suites run side by side with `lua5.1`, long ones in parts, then every Lua file under `Core`, `Modules`, `Professions` and `scripts/shots` is parse-checked with `luac5.1` (`scripts/run_tests.sh`). It takes about 20 seconds and must end with `OK: ... suites passed`; only what failed is printed. The same script runs on every push. A single suite runs from the repo root, for example `lua5.1 scripts/test_views.lua`.
 
 | Suite | What it covers |
 |-------|----------------|
@@ -57,9 +58,11 @@ New content of the window is tested as data in `test_views.lua`, not through fra
 
 ## Screenshots of the Window
 
+A finished feature brings its checks in game: every point under `[Unreleased]` in `CHANGELOG.md` has an entry in `scripts/shots/LPShots/Checks.lua` (its views and what must be true in each), else `scripts/test_probe_checks.lua` fails.
+
 `make shots-install` links a small probe addon (`scripts/shots/LPShots`, WoW Forever only, not part
-of the package) into the game. Its panel shows beside the LazyProf window while a profession window
-is open; LPShots enabled in the addon list is all it needs (a line in the chat after login says so).
+of the package) into the game. Its panel shows beside the LazyProf window, however that was
+opened; LPShots enabled in the addon list is all it needs (a line in the chat after login says so).
 It has two numbered buttons: 1 walks the LazyProf window and takes a screenshot of each view, 2
 reloads so the game writes its text report. `make get` then
 copies the report, LazyProf's saved file and the screenshots of the last hour into

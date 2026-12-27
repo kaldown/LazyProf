@@ -88,6 +88,38 @@ function M.install(opts)
         return r
     end
 
+    -- Where a region is drawn, worked out from its anchors as the client does: left, bottom,
+    -- right, top from the bottom left of the screen; nil for one that is not anchored.
+    local function edges(region, depth)
+        if region == _G.UIParent then return 0, 0, region.width, region.height end
+        if depth > 40 or type(region.points) ~= "table" then return nil end
+        local left, right, top, bottom, centreX, centreY
+        for _, p in ipairs(region.points) do
+            local point, rel, relPoint, x, y = p[1], p[2], p[3], p[4], p[5]
+            if type(rel) == "number" or rel == nil then
+                rel, relPoint, x, y = nil, point, p[2], p[3]
+            elseif type(relPoint) == "number" or relPoint == nil then
+                relPoint, x, y = point, p[3], p[4]
+            end
+            if type(rel) == "string" then rel = _G[rel] end
+            local l, b, r, t = edges(rel or region.parent or _G.UIParent, depth + 1)
+            if not l then return nil end
+            if point == "ALL" then return l, b, r, t end
+            local atX = relPoint:find("LEFT") and l or relPoint:find("RIGHT") and r or (l + r) / 2
+            local atY = relPoint:find("TOP") and t or relPoint:find("BOTTOM") and b or (t + b) / 2
+            atX, atY = atX + (x or 0), atY + (y or 0)
+            if point:find("LEFT") then left = atX elseif point:find("RIGHT") then right = atX else centreX = atX end
+            if point:find("TOP") then top = atY elseif point:find("BOTTOM") then bottom = atY else centreY = atY end
+        end
+        local w, h = region:GetWidth(), region:GetHeight()
+        if not (left or right or centreX) then return nil end
+        left = left or right and right - w or centreX - w / 2
+        right = right or left + w
+        bottom = bottom or top and top - h or centreY - h / 2
+        top = top or bottom + h
+        return left, bottom, right, top
+    end
+
     local function newFrame(ftype, name, parent, template)
         local f = setmetatable({
             ftype = ftype, name = name, parent = parent, template = template,
@@ -161,6 +193,14 @@ function M.install(opts)
         function f:IsMovable() return self.movable end
         function f:SetResizable(r) self.resizable = r end
         function f:SetResizeBounds(minW, minH, maxW, maxH) self.resizeBounds = { minW, minH, maxW, maxH } end
+        function f:GetResizeBounds() if self.resizeBounds then return unpack(self.resizeBounds) end end
+        -- (ui.places: frames say where they are. Without it none has a place.)
+        function f:GetRect()
+            local left, bottom, right, top
+            if ui.places then left, bottom, right, top = edges(self, 0) end
+            if left then return left, bottom, right - left, top - bottom end
+        end
+        function f:GetEffectiveScale() return ui.places and 1 or nil end
         function f:EnableMouse(m) self.mouse = m end
         function f:RegisterEvent(e) self.events[e] = true end
         function f:UnregisterEvent(e) self.events[e] = nil end

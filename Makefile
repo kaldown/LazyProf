@@ -1,6 +1,8 @@
 # Development helpers. Not part of the addon package.
 #
-#   make test            every headless suite
+#   make test            every headless suite, side by side (before a commit)
+#   make test ONLY="history shots"
+#                        only suites with one of these words in their name
 #   make shots-install   link the LPShots probe into the game (once)
 #   make get             copy the newest saved files and screenshots from the
 #                        game into exchange/inbox/get-<date>-<time>/
@@ -16,7 +18,7 @@
 .PHONY: test get shots-install shots-remove shots-report shots-file
 
 test:
-	bash scripts/run_tests.sh
+	bash scripts/run_tests.sh $(ONLY)
 
 get:
 	bash scripts/shots/shots.sh get
