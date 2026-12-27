@@ -1920,6 +1920,31 @@ T.section("disenchant: how many are left out, and why", function()
     T.check("hidden ones shown: counted", Line():find("^10 recipes left out") ~= nil)
     T.eq("not in a search", Line({ search = "left" }), nil)
     T.eq("no fold for them", V.StateRows(state, "Leatherworking"), nil)
+
+    -- (one he has not learned: as the list would show it)
+    state.hidden.shown = false
+    local grey = Left("not")
+    grey.recipe.toLearn = { proof = "data" }
+    T.check("not learned: counted", Line():find("^10 recipes left out") ~= nil, Line())
+    grey.orderOnly = true
+    T.check("not learned, there for the order: not counted", Line():find("^9 recipes left out") ~= nil, Line())
+end)
+
+T.section("disenchant: nothing but what is left out", function()
+    local function Text(rows, mode)
+        local out = {}
+        for _, line in ipairs(V.StateRows({ kind = "ok", result = { rows = rows }, stock = {},
+            head = { mode = mode or "disenchant" } }, "Leatherworking") or {}) do out[#out + 1] = line.text end
+        return table.concat(out, " / ")
+    end
+    local function Left()
+        local row = Unjudged("Left")
+        row.reason = { kind = "noDisenchant", why = "not", itemId = 1 }
+        return row
+    end
+    T.eq("its own line says it all", Text({ Left(), Left() }), "")
+    T.eq("one lacks a price", Text({ Left(), Unjudged("Priceless") }), "No recipe can be judged.")
+    T.eq("no recipe at all", Text({}), "No recipe can be judged.")
 end)
 
 T.section("disenchant: if sold", function()
@@ -1934,7 +1959,7 @@ T.section("disenchant: if sold", function()
         local there = World.state(over)
         local cells = {}
         for _, row in ipairs(V.List(there, {}, { search = "wild" })) do
-            if row.recipeId then cells[row.recipeId] = row.cells[4 - 1] end
+            if row.recipeId then cells[row.recipeId] = row.cells[3] end   -- (its "If sold")
         end
         for _, desc in ipairs(V.List(World.state(Disenchanting({ sales = over.sales, facts = over.facts, minLeave = 0 })), {},
             { search = "wild" })) do
@@ -1952,6 +1977,11 @@ T.section("disenchant: if sold", function()
     end
     T.eq("the auction mode's figure and colour, else none", bad, 0)
     T.check("enough was tried", seen > 60 and none > 10, seen .. " " .. none)
+    local state, rows = World.state(Disenchanting({ materials = {}, sales = { [8212] = World.market(20000) } }))
+    local listed = V.List(state, {}, { folds = { unjudged = true } })
+    T.check("a material without a price: none, though its listing counts", rows[LEGGINGS].auction.info ~= nil
+        and V.IfSold(rows[LEGGINGS]) == nil)
+    T.eq("... and its cell", listed[2].text .. " " .. listed[2].cells[4].text, "Wild Leather Leggings -")
 
     local function Sale(C, S, listed) return { C, { auction = { S = S, info = listed and {} or nil } } } end
     local list = {}

@@ -10,7 +10,8 @@
 --   V.StateRows(state, profName) -> rows | nil, listFollows
 --       RowList line rows for the list's place. noBook / oldBook, notice, error: one
 --       line, no list. ok: a grey loading line when head.loading > 0, else "No recipe
---       can be judged." when no row is judged and none is still to be (state.pending);
+--       can be judged." when no row is judged and none is still to be (state.pending) - but not
+--       when all of them have nothing to disenchant: the list's own line says that;
 --       listFollows = true (V.List draws the list); nil rows when nothing stands above it.
 --   V.UNLEARNED   the colour of a recipe's name while he has not learned it (recipe.toLearn).
 --       Everything said of that goes by the recipe of now: once it is learned nothing is left.
@@ -104,16 +105,16 @@
 --       is still on its way, as far as these judged rows wait for it
 --   V.CutPercent() -> 5   what the auction house keeps of a sale
 --   V.Boxes(sum, mode, saleCaption, wanted, plain, listing, learning, losing, ifSold) -> cost
---       for CreateSumBoxes; keys sale, cost, profit. `wanted`: copper all crafts together are
---       to leave (under it a sure profit is pale). "-" in all three without a sum, or when something that cannot be bought is
---       short. saleCaption nil: "Vendor pays" / "If sold" / "Disenchants for" (with a note
---       "on average" whatever the caption). plain: no gold frame for the profit.
+--       for CreateSumBoxes; keys sale, cost, profit. `wanted`: copper all crafts together are to
+--       leave (under it a sure profit is pale). "-" in all three without a sum, or when something
+--       that cannot be bought is short. saleCaption nil: "Vendor pays" / "If sold" / "Disenchants
+--       for" (with a note "on average" whatever the caption). plain: no gold frame for the profit.
 --       listing: V.Listing's price, a note under the sale. learning = { gold = copper | nil when
 --       not known }: a note under the cost, "plus learning 3g 20s", which is in no sum; none
---       without a sum. losing = { count, copper }: a red note under the profit, "2 recipes lose
---       4g 22s 70c", also without a sum. ifSold (mode "disenchant" only): what all crafts leave
---       sold at auction, a note under the profit. The notes under the cost and the profit carry a tooltip,
---       and so do that of the listing and "on average".
+--       without a sum. losing = { count, copper }: a red note under the profit, "2 recipes lose 4g
+--       22s 70c", also without a sum. ifSold (mode "disenchant" only): what all crafts leave sold
+--       at auction, a note under the profit. The notes under the cost and the profit carry a
+--       tooltip, and so do that of the listing and "on average".
 --   V.ReagentColumns(scan, inOrder) -> columns, sortedKey     titles of the reagent table;
 --       inOrder: of the order's, whose max prices are those each recipe was added with
 --   V.Reagents(picks, ways, sum, ctx) -> rows        the reagent table of the chosen recipe
@@ -318,14 +319,15 @@ function V.StateRows(state, profName)
         rows[#rows + 1] = Line(loading == 1 and "1 item is still loading; its recipes follow." or
             (loading .. " items are still loading; their recipes follow."), GREY)
     end
-    local judged, any = false, false
+    local judged, any, others = false, false, false   -- others: with another reason than nothing to disenchant
     for _, row in ipairs(state.result and state.result.rows or {}) do
         if not row.orderOnly and not IsAway(state, row) then
             any = true
             if row.group ~= "unjudged" then judged = true; break end
+            others = others or not LeftOut(row)
         end
     end
-    if not judged and loading == 0 and not state.pending then
+    if not judged and (others or not any) and loading == 0 and not state.pending then
         local allHidden = not any and state.hidden and state.hidden.away > 0
         rows[#rows + 1] = Line(allHidden and "Every recipe here is hidden." or "No recipe can be judged.")
     end

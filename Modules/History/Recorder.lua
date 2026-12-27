@@ -39,7 +39,7 @@
 --                                         items carry it. Absent in records of before it was,
 --            item, name, units            what they gave, all crafts together,
 --            time, last                   server time of the first and the last craft,
---            order = true, sellTo = "vendor" | "auction", cost
+--            order = true, sellTo = "vendor" | "auction" | "disenchant", cost
 --                                         only when an order counted them: how it sells the
 --                                         recipe, and what one craft costs with the order's
 --                                         ways at the prices of now, owned materials too,
