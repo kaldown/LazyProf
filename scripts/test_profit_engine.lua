@@ -1838,7 +1838,12 @@ T.section("costs of a recipe that has no sale this way", function()
     end
     T.check("nothing is written into the row", row.group == "unjudged" and row.S == 0 and row.batch == nil)
     T.eq("no way brings anything: no costs", Gauntlets({ facts = { [GAUNTLETS] = { sell = 0, bind = 0 } } }).costs, nil)
-    T.eq("a reagent without a price: no costs", Gauntlets({ facts = NOGEAR, prices = {} }).costs, nil)
+    local unpriced = Gauntlets({ facts = NOGEAR, prices = {} })
+    T.check("a reagent without a price: no costs, and why", unpriced.costs == nil
+        and unpriced.costsReason.kind == "noPrice" and unpriced.costsReason.itemId == LEATHER)
+    T.check("... the reason it has where it sells", Differs(unpriced.costsReason,
+        Gauntlets({ facts = NOGEAR, prices = {}, mode = "vendor" }).reason, {}) == nil)
+    T.eq("with costs there is none", row.costsReason, nil)
     T.eq("a row with figures has none", Gauntlets().costs, nil)
 
     local unsold = Gauntlets({ mode = "vendor", facts = { [GAUNTLETS] = Gear(3, 44) } })
@@ -1912,8 +1917,8 @@ end
 T.section("sold another way equals judging it that way", function()
     math.randomseed(20261227)
     local FIELDS = { "S", "S_b", "Z_b", "F_b", "M_b", "C", "leaves", "group", "batch", "vendorS" }
-    local wrong, planned, made, nothing = nil, nil, nil, nil
-    local seen = { figures = 0, none = 0, costs = 0, sides = 0 }
+    local wrong, planned, made, nothing, why = nil, nil, nil, nil, nil
+    local seen = { figures = 0, none = 0, costs = 0, sides = 0, reasons = 0 }
     for case = 1, 1500 do
         local o, judged = RandomWorld(math.random), {}
         for _, mode in ipairs(MODES) do local _, byId = InMode(o, mode); judged[mode] = byId end
@@ -1926,6 +1931,10 @@ T.section("sold another way equals judging it that way", function()
                     if want.group == "unjudged" then
                         seen.none = seen.none + 1
                         if got then nothing = nothing or name end
+                        if from.costsReason and want.S and want.S > 0 then
+                            seen.reasons = seen.reasons + 1
+                            if Differs(from.costsReason, want.reason, {}, "reason") then why = why or name end
+                        end
                     elseif not got then
                         nothing = nothing or name
                     else
@@ -1954,14 +1963,15 @@ T.section("sold another way equals judging it that way", function()
     T.eq("the same plan", planned, nil)
     T.eq("the same choices, tree and layout", made, nil)
     T.eq("none exactly where that judgement has no figures", nothing, nil)
+    T.eq("... and why it has none", why, nil)
     T.check("enough of each was tried", seen.figures > 3000 and seen.none > 3000 and seen.costs > 500
-        and seen.sides > 1000, counts)
+        and seen.sides > 1000 and seen.reasons > 300, counts .. " " .. seen.reasons)
 end)
 
 T.section("vendor and auction rows are what they were", function()
     math.randomseed(20261228)
     local moved, order, sides = nil, nil, 0
-    local ADDED = { disenchant = true, costs = true }
+    local ADDED = { disenchant = true, costs = true, costsReason = true }
     for case = 1, 400 do
         local o = RandomWorld(math.random)
         o.crafts = 7

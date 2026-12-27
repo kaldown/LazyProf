@@ -31,8 +31,10 @@
 --                       sets no max price
 --         finished      a text, when every recipe is finished: then there is nothing below but
 --                       `picks`, and `materials` is empty
---         cost          for CreateSumBoxes (V.Boxes). With a recipe added in auction mode the
---                       first box reads "Sells for", in blue, with "unsold" under the profit.
+--         cost          for CreateSumBoxes (V.Boxes). With a recipe added in auction mode or to
+--                       disenchant the first box reads "Sells for", in blue, with "unsold"
+--                       under the profit (what vendors pay for the whole items); when all are
+--                       to be disenchanted "on average" under the sale and no "unsold".
 --                       "-" in all three when one recipe has no cost or no sale. Under the
 --                       cost what it takes to learn what `picks` says is to be learned first,
 --                       each recipe once: "plus learning 3g 20s", without an amount when one of
@@ -45,9 +47,10 @@
 --                       "12 of 50 made" } (of those made and left together) | nil before the first
 --                       craft was counted, recipeId, itemId, text, color (V.UNLEARNED
 --                       for a recipe he has not learned), icon, tag =
---                       "Auction" | nil, info = "Each: cost 73s 50c, AH price 1g 44s", for one
---                       item (added for a vendor: "vendor pays ..."; both when it was added at
---                       auction and a vendor pays more) | nil without a sale, learn = {
+--                       "Auction" | "Disenchant" | nil, info = "Each: cost 73s 50c, AH price
+--                       1g 44s", for one item (added for a vendor: "vendor pays ..."; both when
+--                       it was added at auction and a vendor pays more; to disenchant:
+--                       "disenchants for ...") | nil without a sale, learn = {
 --                       { text = "Learn first: ...", itemId, loading as in V.LearnLines }, ... }
 --                       | nil: how to get the recipe, and each maker that has crafts left to
 --                       do for it, that he has not learned (also under a recipe he knows; not
@@ -57,7 +60,9 @@
 --                       costs 34s 79c, your max price is 9s 42c.", tooltip = lines } | nil: whole
 --                       batches of this recipe alone sell for less than all their materials cost
 --                       now, owned ones too ("sold to a vendor": added at auction, no listing
---                       counts; "at the last known prices": one that counts is not of today); the
+--                       counts; "on average": to disenchant; "at the last known prices": one that
+--                       counts is not of today, a listing or a material it disenchants into
+--                       among them); the
 --                       material is the one furthest above the max price saved with this recipe,
 --                       times its units ("(your own price)" after one he typed); never beside a
 --                       sub. sub = why it has
@@ -81,7 +86,8 @@
 --       (no recipeOf: nothing is known of the recipes, all count as saved).
 --
 -- What a recipe sells for is read from its judged row, by the mode it was added in and not
--- by the one the Profit tab shows; that the row itself has no figures (nobody buys it the
+-- by the one the Profit tab shows: `data` is the same whichever of the three the state was
+-- judged in. That the row itself has no figures (nobody buys it the
 -- way the tab sells, too few of a reagent for a whole batch) does not matter here: the sum
 -- over the saved plans finds what lacks a price or is short. No row, nobody who pays, or a
 -- saved plan that no longer fits the game's recipes, or cannot be checked against them: no
@@ -95,6 +101,7 @@ local GOLD = { 1, 0.82, 0 }
 local LOSS_TIP = "Materials you own count at their price too, not as free: "
     .. "together the materials cost more than this sells for."
 local EMPTY = "Nothing here yet. Add a recipe on the Profit tab."
+local TAGS = { auction = "Auction", disenchant = "Disenchant" }
 local FINISHED = "Everything in this order is made."
 local CHANGED = "recipe changed"
 local GREY = { 0.7, 0.7, 0.7 }
@@ -107,11 +114,36 @@ local function RowsById(state)
     return byId
 end
 
--- What one craft sells for the way it was added, else nil and why not. Its `listing`: the
--- auction price that counts, nil where the vendor's does.
+-- What one craft of a judged row sells for the way `pick` was added, else nil and why not. Its
+-- `listing`: the auction price that counts, nil where the vendor's does; its `outcomes`: the
+-- materials it is disenchanted into (as in row.disenchant), nil when it is sold whole.
 -- (An auction side that does not count, for want of a listing or by its age, is the
 -- vendor's price. The two reasons are told apart only in a tab that sells at auction, so
 -- both read the same here.)
+local function SaleNow(pick, row, ctx)
+    local reason = row.reason
+    if reason and reason.kind == "odd" then
+        return nil, LazyProf.ProfitReport.ReasonText(reason, { names = ctx.nameOf })
+    end
+    local auction = row.auction
+    if not auction then return nil, "loading" end
+    if pick.mode == "disenchant" then
+        local side = row.disenchant or { S = 0, why = "unknown" }
+        if side.S > 0 then return { S = side.S, vendorS = row.vendorS, outcomes = side.outcomes } end
+        local why = side.missing or { kind = "noDisenchant", why = side.why, itemId = row.recipe.output }
+        return nil, LazyProf.ProfitView.WhyNoCost(why, nil, ctx)[1].text
+    end
+    local S = pick.mode == "auction" and auction.S or row.vendorS
+    if S > 0 then
+        return { S = S, vendorS = row.vendorS, listing = pick.mode == "auction" and auction.info or nil }
+    end
+    if pick.mode == "auction" and (auction.note == "no auction price" or auction.note == "too old") then
+        return nil, "no price for " .. ctx.nameOf(row.recipe.output)
+    end
+    return nil, "sells to no vendor"
+end
+
+-- The sale of a recipe of the order, as SaleNow gives it, while its saved plan still fits.
 local function SaleOf(pick, row, state, ctx)
     if not ctx.recipeOf then return nil end   -- no book to ask: the state says why
     local recipe = ctx.recipeOf(pick.id)
@@ -121,20 +153,7 @@ local function SaleOf(pick, row, state, ctx)
     if misfit == "unread" then return nil, "open " .. owner .. " once to check this recipe" end
     if not fits then return nil, CHANGED end
     if not row then return nil end   -- nothing is judged: the state says why
-    local reason = row.reason
-    if reason and reason.kind == "odd" then
-        return nil, LazyProf.ProfitReport.ReasonText(reason, { names = ctx.nameOf })
-    end
-    local auction = row.auction
-    if not auction then return nil, "loading" end
-    local S = pick.mode == "auction" and auction.S or row.vendorS
-    if S > 0 then
-        return { S = S, vendorS = row.vendorS, listing = pick.mode == "auction" and auction.info or nil }
-    end
-    if pick.mode == "auction" and (auction.note == "no auction price" or auction.note == "too old") then
-        return nil, "no price for " .. ctx.nameOf(row.recipe.output)
-    end
-    return nil, "sells to no vendor"
+    return SaleNow(pick, row, ctx)
 end
 
 -- Of `missing`, what this plan gets from outside with these ways.
@@ -181,6 +200,9 @@ local function EachText(pick, row, sale, ways, ctx)
     local yield = math.max(1, row.recipe.qmin or 1)
     local cost = sum.cost and #sum.short == 0 and Money(math.ceil(sum.cost / (pick.n * yield))) or "-"
     local parts = { "cost " .. White(cost) }
+    if pick.mode == "disenchant" then
+        return "Each: " .. parts[1] .. ", disenchants for " .. White(Money(math.floor(sale.S / yield)))
+    end
     local listing, counts = V.Listing(row)
     if pick.mode == "auction" then parts[2] = "AH price " .. White(listing and Money(listing) or "-") end
     if not (pick.mode == "auction" and counts) then
@@ -209,9 +231,12 @@ local function WorstMaterial(alone, sum, ctx)
 end
 
 -- Whether every auction price that counts in `sum` (of one recipe alone, without stock) is
--- of today; a price whose day nobody noted is not. listing: the one its sale counts, if any.
-local function AllOfToday(sum, listing, ctx)
-    if listing and listing.ageDays ~= 0 then return false end
+-- of today; a price whose day nobody noted is not, one he typed is. sale: as SaleNow gives it.
+local function AllOfToday(sum, sale, ctx)
+    if sale.listing and sale.listing.ageDays ~= 0 then return false end
+    for _, outcome in ipairs(sale.outcomes or {}) do
+        if outcome.info.ageDays ~= 0 then return false end
+    end
     for itemId, item in pairs(sum.items) do
         if item.buy > 0 then
             local _, kind, now = ctx.priceOf(itemId)
@@ -232,12 +257,25 @@ local function LossOf(pick, sale, ways, ctx)
     if not sum.profit or sum.profit >= 0 then return nil end
     local whole = Alone(P.Batch(pick.plan, ways))
     local batch = SumOf(whole)
-    local when = AllOfToday(batch, sale.listing, ctx) and " at today's prices" or " at the last known prices"
-    local how = pick.mode ~= "auction" and "" or sale.listing and ", even if it sells" or ", sold to a vendor"
+    local when = AllOfToday(batch, sale, ctx) and " at today's prices" or " at the last known prices"
+    local how = ""
+    if pick.mode == "auction" then
+        how = sale.listing and ", even if it sells" or ", sold to a vendor"
+    elseif sale.outcomes then
+        how = ", on average"
+    end
     local why = WorstMaterial(whole, batch, ctx)
     local tooltip = { { text = LOSS_TIP } }
+    local cut = " after the auction house's " .. V.CutPercent() .. "% cut."
     if sale.listing then   -- it can lose though it is listed above its cost
-        tooltip[2] = { text = "The sale counts after the auction house's " .. V.CutPercent() .. "% cut." }
+        tooltip[2] = { text = "The sale counts" .. cut }
+    elseif sale.outcomes then
+        tooltip[2] = { text = "The materials it disenchants into count" .. cut }
+        for _, outcome in ipairs(sale.outcomes) do
+            if outcome.info.yours then
+                tooltip[#tooltip + 1] = { text = "Counts your own price for " .. ctx.nameOf(outcome.itemId) .. "." }
+            end
+        end
     end
     return { text = "Loses " .. LazyProf.ProfitReport.Money(-sum.profit) .. when .. how .. "."
         .. (why and " " .. why or ""), tooltip = tooltip }, -sum.profit
@@ -289,7 +327,8 @@ end
 -- The button that takes new max prices for a recipe; nil, and why, when there are none to
 -- take. (The max prices of a recipe under Min profit would ask for prices nobody sells at.)
 local function UpdateOf(pick, row, changed, ways, state, ctx)
-    local sold = row and LazyProf.ProfitEngine.SoldAs(row, pick.mode)
+    local minLeave = state.head and state.head.minLeave or 0
+    local sold = row and LazyProf.ProfitEngine.SoldAs(row, pick.mode, minLeave)
     if not sold then return nil, "none" end
     if sold.group ~= "earns" then return nil, "under" end
     local plan = LazyProf.ProfitPlan.Build(sold, ctx.stock)
@@ -297,23 +336,27 @@ local function UpdateOf(pick, row, changed, ways, state, ctx)
     local lines = Changes(pick, plan, ways, ctx)
     if #lines == 0 and not changed then return nil end
     table.insert(lines, 1, { text = "Max prices of this recipe at the prices known now and your Min profit of "
-        .. LazyProf.ProfitReport.Money(state.head.minLeave or 0) .. ":" })
+        .. LazyProf.ProfitReport.Money(minLeave) .. ":" })
     lines[#lines + 1] = { text = "It does not fetch new prices.", r = GREY[1], g = GREY[2], b = GREY[3] }
     return { text = "Update max prices", tooltip = lines,
         onClick = function() if ctx.onUpdate then ctx.onUpdate(pick.id, plan, pick.mode) end end }
 end
 
 -- What a recipe the game changed says, with `why` there is nothing to take for it.
--- (In a tab that sells to a vendor, one no vendor buys has no figures of its auction sale.)
+-- (row.reason speaks of the way the Profit tab sells: where that brings nothing, what else is
+-- wrong stands in costsReason.)
 local function ChangedText(update, why, pick, row, ctx)
     if update then return CHANGED .. ": update max prices" end
     if why == "under" then return CHANGED .. ", and under your Min profit now" end
-    if pick.mode == "auction" and row and row.reason and row.reason.kind == "noVendor"
-            and row.auction and row.auction.S > 0 then
-        return CHANGED .. ": choose Sell to Auction on the Profit tab"
+    local reason
+    if row then
+        local sale, noSale = SaleNow(pick, row, ctx)
+        local wrong = row.reason
+        if sale and row.S == 0 and wrong.kind ~= "loading" then wrong = row.costsReason end
+        local cost = sale and LazyProf.ProfitView.WhyNoCost(wrong, nil, ctx)[1]
+        reason = noSale or cost and cost.text
     end
-    local reason = row and LazyProf.ProfitView.WhyNoCost(row.reason, nil, ctx)[1]
-    return CHANGED .. (reason and "; " .. reason.text or ": no new max prices now")
+    return CHANGED .. (reason and "; " .. reason or ": no new max prices now")
 end
 
 -- The recipes the i-th of the order needs that he has not learned: itself, then the makers
@@ -407,11 +450,11 @@ function OV.Build(order, state, ctx)
     -- (summed, noSale, before, toLearn and all of `sum` go by the place in `left`.)
     local left = WithCraftsLeft(order)
     local count = #left
-    local summed, noSale, crafts, auction = {}, {}, 0, false
+    local summed, noSale, crafts, sold = {}, {}, 0, {}   -- sold: how many recipes, by mode
     for i, pick in ipairs(left) do
         summed[i] = { plan = pick.plan, n = pick.n, ways = P.WaysOf(pick, order.ways) }
         summed[i].sale, noSale[i] = SaleOf(pick, byId[pick.id], state, ctx)
-        crafts, auction = crafts + pick.n, auction or pick.mode == "auction"
+        crafts, sold[pick.mode] = crafts + pick.n, (sold[pick.mode] or 0) + 1
     end
     local sum = P.Sum(summed, nil, ctx.stock, ctx.priceOf)
 
@@ -421,7 +464,7 @@ function OV.Build(order, state, ctx)
     local function Fill(row, i)
         local pick, ways, id = left[i], summed[i].ways, row.recipeId
         toLearn[i] = ToLearn(i, pick, ways, sum.crafts, ctx.recipeOf)
-        row.tag = pick.mode == "auction" and "Auction" or nil
+        row.tag = TAGS[pick.mode]
         row.info = EachText(pick, byId[id], summed[i].sale, ways, ctx)
         row.learn = LearnTexts(pick, toLearn[i], ctx)
         row.sub = Trouble(pick, noSale[i], before, sum, ways, ctx)
@@ -463,12 +506,15 @@ function OV.Build(order, state, ctx)
     end
     if count == 0 then return { count = 0, finished = FINISHED, picks = picks, materials = materials } end
 
+    -- (One that may not bring what is said makes the whole sum potential; "unsold" says
+    -- something as long as one is sold whole.)
+    local mode = sold.disenchant == count and "disenchant" or (sold.auction or sold.disenchant) and "auction" or "vendor"
     local totalTitles, totalSorted = V.TotalTitles(ctx.scan)
     return {
         materials = materials,
         total = { titles = totalTitles, titlesSorted = totalSorted, rows = V.Totals(summed, nil, sum, ctx) },
         count = count, picks = picks, sum = sum,
-        cost = V.Boxes(sum, auction and "auction" or "vendor", auction and "Sells for" or nil,
+        cost = V.Boxes(sum, mode, mode ~= "vendor" and "Sells for" or nil,
             crafts * (state.head and state.head.minLeave or 0), true, nil, LearnCost(toLearn),
             count > 1 and losing.count > 0 and losing or nil),
     }

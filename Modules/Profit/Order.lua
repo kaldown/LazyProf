@@ -26,7 +26,7 @@
 --
 -- order = { version = 1, picks = { pick, ... } }
 -- pick  = { id = recipe id, name, n = crafts left, made = crafts counted,
---           mode = "vendor" | "auction" (sold to, when added or updated),
+--           mode = "vendor" | "auction" | "disenchant" (how it is sold, when added or updated),
 --           at = server time of that (0: not known), plan }
 --   made: 0 when none was counted, or the save does not say so in a whole number. n is 0
 --   only for a finished pick, one with made over 0; it stays in the order until removed.
@@ -55,7 +55,7 @@ LazyProf.ProfitOrder = O
 local VERSION = 1
 local MAX_CRAFTS = 9999
 local MAX_YIELD = 10000   -- items one craft gives; far above any recipe of the game
-local MODES = { vendor = true, auction = true }
+local MODES = { vendor = true, auction = true, disenchant = true }
 local WAYS = { buy = true, make = true }
 
 ---------------------------------------------------------------------------

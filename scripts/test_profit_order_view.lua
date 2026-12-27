@@ -1435,15 +1435,200 @@ T.section("a changed recipe no vendor buys, sold at auction", function()
     T.eq("the tab at auction: the button", Drawn(order, world).picks[1].sub, "recipe changed: update max prices")
     world.mode = "vendor"
     local pick = Drawn(order, world).picks[1]
-    T.eq("the tab sells to a vendor: how to get it", pick.sub .. " / " .. tostring(pick.update),
-        "recipe changed: choose Sell to Auction on the Profit tab / nil")
+    T.eq("the tab sells to a vendor: the same", pick.sub .. " / " .. pick.update.text,
+        "recipe changed: update max prices / Update max prices")
+end)
+
+-- To disenchant -----------------------------------------------------------------------------
+
+local GAUNTLETS, SHARD, HARD = 8347, 11177, 5001
+local DUST, ESSENCE, BRILLIANT = 11176, 16202, 14343   -- green armour of item level 51 to 55
+local MATERIALS = { [SHARD] = "Small Radiant Shard", [DUST] = "Dream Dust", [ESSENCE] = "Lesser Eternal Essence",
+    [BRILLIANT] = "Small Brilliant Shard", [GAUNTLETS] = "Dragonscale Gauntlets", [HARD] = "Hard Leather" }
+local function Gear(quality, level, sell, bind)
+    return { sell = sell or 0, bind = bind or 0, quality = quality, level = level, class = 4 }
+end
+local function Laid(base, over)
+    for key, value in pairs(over or {}) do base[key] = value end
+    return base
+end
+-- Recipe 1 makes `yield` gauntlets of two pieces of leather at 1g each; each gives one shard at
+-- 3g, 2g 85s after the cut.
+local function Shards(over, yield)
+    return Laid({ recipes = { World.recipe(1, GAUNTLETS, yield or 1, { { HARD, 2 } }, { name = "Gauntlets" }) },
+        judge = { 1 }, stock = {}, prices = { [HARD] = World.market(10000) }, names = MATERIALS,
+        facts = { [GAUNTLETS] = Gear(3, 44, 11600) }, materials = { [SHARD] = World.market(30000) } }, over)
+end
+local function ToDisenchant(n, yield)
+    local _, rows = World.state(Shards({ mode = "disenchant" }, yield))
+    return OrderOf(rows, {}, { 1, n, "disenchant" })
+end
+
+T.section("sold by disenchanting", function()
+    local order = ToDisenchant(10)
+    for _, mode in ipairs({ "vendor", "auction", "disenchant" }) do   -- whatever the Profit tab shows
+        local data = Drawn(order, Shards({ mode = mode }))
+        T.eq(mode .. ": tag, and nothing to say", PickText(data.picks), "Gauntlets x10 [Disenchant]")
+        T.eq(mode .. ": each", Each(data), "Each: cost 2g, disenchants for 2g 85s")
+        T.eq(mode .. ": no loss, nothing new to take", tostring(data.picks[1].loss) .. tostring(data.picks[1].update), "nilnil")
+        local boxes = data.cost.boxes
+        T.eq(mode .. ": what the boxes say", boxes[1].caption .. " " .. boxes[1].amount .. " " .. boxes[1].notes[1].text
+            .. "; " .. boxes[3].amount, "Sells for 28g 50s on average; 8g 50s")
+        T.eq(mode .. ": blue", BoxColors(data.cost), BLUE .. ", " .. BLUE)
+        T.check(mode .. ": no word of unsold", #boxes[3].notes == 1 and boxes[3].notes[1].label == "at max prices")
+    end
+    T.eq("each: of a craft of three, for one", Each(Drawn(ToDisenchant(4, 3), Shards(nil, 3))),
+        "Each: cost 66s 67c, disenchants for 2g 85s")
+
+    -- beside a recipe for a vendor: what is unsold counts again
+    local both = Shards({ judge = { 1, VEST } })
+    local _, rows = World.state(both)
+    local data = Drawn(OrderOf(rows, { [HIDE] = "make" }, { 1, 10, "disenchant" }, { VEST, 20 }), both)
+    local boxes = data.cost.boxes
+    T.check("with another way beside it", boxes[1].caption == "Sells for" and #boxes[1].notes == 0
+        and Color(boxes[1].amountColor) == BLUE and boxes[3].notes[1].label == "unsold", BoxText({ boxes = { boxes[2] } }))
+    order = OrderOf(rows, { [HIDE] = "make" }, { 1, 10, "disenchant" }, { VEST, 20 })
+    order.picks[2].n, order.picks[2].made = 0, 20
+    T.eq("a finished one does not count as another way", Drawn(order, both).cost.boxes[1].notes[1].text, "on average")
+end)
+
+T.section("nothing to disenchant it into, or no price", function()
+    local now = os.time({ year = 2026, month = 12, day = 21, hour = 12 })
+    local function Sub(name, over, want)
+        for _, mode in ipairs({ "vendor", "auction", "disenchant" }) do
+            local data = Drawn(ToDisenchant(10), Shards(Laid({ mode = mode, scan = { now = now, age = 0 } }, over)))
+            local row = data.picks[1]
+            T.eq(name .. ", " .. mode, tostring(row.sub), want)
+            T.check(name .. ", " .. mode .. ": no sums", data.cost.boxes[1].amount == "-" and data.cost.boxes[3].amount == "-"
+                and row.info == nil and row.loss == nil and row.update == nil and row.tag == "Disenchant")
+        end
+    end
+    local SOUL = { [GAUNTLETS] = Gear(3, 44, 11600, 1) }
+    Sub("no price", { materials = {} }, "no price for Small Radiant Shard")
+    Sub("an old price", { materials = { [SHARD] = World.market(30000, 4) } }, "price of Small Radiant Shard is from 17 Dec")
+    Sub("Enchanting lost", { facts = SOUL },
+        "Dragonscale Gauntlets binds when picked up, and this character has no Enchanting")
+    Sub("no gear", { facts = { [GAUNTLETS] = { sell = 11600, bind = 0 } } }, "Dragonscale Gauntlets cannot be disenchanted")
+    Sub("not known", { facts = { [GAUNTLETS] = Gear(3, 10, 11600) } },
+        "what Dragonscale Gauntlets disenchants into is not known yet")
+    Sub("a shard for a copper", { materials = { [SHARD] = World.market(1) } },
+        "Dragonscale Gauntlets disenchants into less than one copper at these prices")
+    Sub("loading", { facts = { [GAUNTLETS] = false } }, "loading")
+    T.eq("with Enchanting it counts", Drawn(ToDisenchant(10), Shards({ facts = SOUL, enchanting = true })).picks[1].sub, nil)
+end)
+
+T.section("a loss by disenchanting", function()
+    local function Loss(material, over)
+        local _, rows = World.state(Shards({ mode = "disenchant" }))
+        return Drawn(OrderOf(rows, {}, { 1, 1, "disenchant" }), Shards(Laid({ prices = { [HARD] = World.market(11907) },
+            materials = { [SHARD] = material } }, over))).picks[1].loss
+    end
+    local function First(loss) return loss.text:match("^.-%.") end
+    local function Hover(loss)
+        local out = {}
+        for i, line in ipairs(loss.tooltip) do out[i] = line.text end
+        return table.concat(out, " | ", 2)
+    end
+    local CUT = "The materials it disenchants into count after the auction house's 5% cut."
+    local loss = Loss(World.market(10587))
+    T.eq("of today", First(loss), "Loses 1g 37s 57c at today's prices, on average.")
+    T.eq("the hover: the cut", Hover(loss), CUT)
+    T.eq("a shard seen yesterday", First(Loss(World.market(10587, 1))), "Loses 1g 37s 57c at the last known prices, on average.")
+    local info = World.market(10587)
+    info.ageDays = nil
+    T.eq("... on a day nobody noted", First(Loss(info)), "Loses 1g 37s 57c at the last known prices, on average.")
+    info = World.market(10587)
+    info.yours = true
+    T.eq("his own price is of today", First(Loss(info)), "Loses 1g 37s 57c at today's prices, on average.")
+    T.eq("... and the hover says it is his", Hover(Loss(info)), CUT .. " | Counts your own price for Small Radiant Shard.")
+    T.check("a listing of the item itself does not count", First(Loss(World.market(10587),
+        { sales = { [GAUNTLETS] = World.market(90000, 1) } })) == "Loses 1g 37s 57c at today's prices, on average.")
+
+    -- three materials: each counts for the day, each own price has its line
+    local dust, shard = World.market(300), World.market(9001)
+    dust.yours, shard.yours = true, true
+    local three = { facts = { [GAUNTLETS] = Gear(2, 53) },
+        materials = { [DUST] = dust, [ESSENCE] = World.market(4000, 1), [BRILLIANT] = shard } }
+    loss = Loss(nil, three)
+    T.check("one of three seen yesterday", loss.text:find("at the last known prices, on average.", 1, true), loss.text)
+    T.eq("a line for each own price", Hover(loss), CUT .. " | Counts your own price for Dream Dust."
+        .. " | Counts your own price for Small Brilliant Shard.")
+end)
+
+T.section("an order says the same whatever the Profit tab sells to", function()
+    -- a vest for a vendor, leggings at auction, gauntlets to disenchant
+    local function Same(name, over, change, wantUpdate)
+        local world = Laid({ recipes = Shards().recipes, judge = { VEST, LEGGINGS, 1 }, sales = { [8212] = World.market(20000) },
+            prices = { [HARD] = World.market(10000) }, materials = { [SHARD] = World.market(30000) },
+            facts = { [GAUNTLETS] = Gear(3, 44, 11600) }, names = Laid(Laid({}, World.NAMES), MATERIALS) }, nil)
+        local rows = {}
+        for i, mode in ipairs({ "vendor", "auction", "disenchant" }) do
+            world.mode = mode
+            local _, judged = World.state(world)
+            local id = world.judge[i]
+            rows[id] = judged[id]
+        end
+        local order = OrderOf(rows, { [HIDE] = "make" }, { VEST, 20 }, { LEGGINGS, 50, "auction" }, { 1, 10, "disenchant" })
+        if change then change(order) end
+        for key, value in pairs(over or {}) do
+            world[key] = type(value) == "table" and type(world[key]) == "table" and key ~= "recipes"
+                and Laid(Laid({}, world[key]), value) or value
+        end
+        local first, buttons
+        for _, mode in ipairs({ "vendor", "auction", "disenchant" }) do
+            world.mode = mode
+            local data = Drawn(order, world)
+            local text = Dump(data)
+            first = first or text
+            T.check(name .. ": " .. mode, text == first, PickText(data.picks))
+            buttons = {}
+            for i, row in ipairs(data.picks) do buttons[i] = row.update and "yes" or "no" end
+            T.eq(name .. ": " .. mode .. ": new max prices to take", table.concat(buttons, " "), wantUpdate)
+        end
+    end
+    local NOBODY = { [8212] = { sell = 0, bind = 0 }, [GAUNTLETS] = Gear(3, 44) }
+    T.eq("fixture: the vest is no gear", World.ctx().facts(8211).class, nil)
+    Same("as added", nil, nil, "no no no")
+    Same("another Min profit", { minLeave = 1500 }, nil, "yes yes yes")
+    Same("no vendor buys two of them", { facts = NOBODY }, nil, "no no no")
+    Same("... and another Min profit", { facts = NOBODY, minLeave = 1500 }, nil, "yes yes yes")
+    Same("the vest is gear too", { facts = { [8211] = Gear(3, 44, 8002) }, minLeave = 1500 }, nil, "yes yes yes")
+    Same("all lose", { prices = { [4304] = World.market(3000), [HARD] = World.market(90000) } }, nil, "no no no")
+    Same("a reagent without a price", { prices = { [8153] = false }, facts = NOBODY, minLeave = 1500 }, nil, "no no yes")
+    Same("a shard without a price", { materials = { [SHARD] = false } }, nil, "no no no")
+    Same("data on its way", { facts = { [8153] = false } }, nil, "no no no")
+    local function Changed(order) for _, pick in ipairs(order.picks) do pick.plan.nodes[1].n = 5 end end
+    Same("all changed", { facts = NOBODY }, Changed, "yes yes yes")
+    Same("changed, reagents without a price", { facts = NOBODY, prices = { [8153] = false, [HARD] = false } }, Changed, "no no no")
+    Same("changed, an old price", { facts = NOBODY, prices = { [8153] = World.market(28, 5), [HARD] = World.market(28, 5) } },
+        Changed, "no no no")
+    Same("changed, under Min profit", { facts = NOBODY, minLeave = 900000 }, Changed, "no no no")
+    Same("changed, nobody pays", { facts = { [8211] = { sell = 0, bind = 0 }, [8212] = { sell = 0, bind = 0 } },
+        sales = { [8212] = false }, materials = { [SHARD] = false } }, Changed, "no no no")
+end)
+
+T.section("a changed recipe to disenchant", function()
+    local function Sub(over)
+        local order = ToDisenchant(10)
+        order.picks[1].plan.nodes[1].n = 5
+        local data, clicks = Drawn(order, Shards(Laid({ facts = { [GAUNTLETS] = Gear(3, 44) } }, over)))
+        return data.picks[1].sub, data.picks[1].update, clicks
+    end
+    local sub, update, clicks = Sub()
+    T.eq("no vendor buys it, the tab sells to one", sub, "recipe changed: update max prices")
+    update.onClick()
+    T.eq("the click keeps the way it is sold", clicks[1].mode, "disenchant")
+    T.eq("a reagent without a price", (Sub({ prices = {} })), "recipe changed; no price for Hard Leather")
+    T.eq("a shard without one", (Sub({ materials = {} })), "recipe changed; no price for Small Radiant Shard")
+    T.eq("under Min profit", (Sub({ minLeave = 20000 })), "recipe changed, and under your Min profit now")
 end)
 
 T.section("random worlds: new max prices", function()
     math.randomseed(20261224)
     local E, offered, other = World.engine, 0, 0
     local wrongSale, wrongPlan, stays, tooLow = 0, 0, 0, 0
-    local modes, choice = { "vendor", "auction" }, { "buy", "make" }
+    local modes, choice = { "vendor", "auction", "disenchant" }, { "buy", "make" }
+    local gear = { [8211] = Gear(3, 44, 8002), [8212] = Gear(3, 44) }   -- no vendor buys the leggings
     for _ = 1, 400 do
         local prices, sales = {}, {}
         for _, id in ipairs({ 4304, 8153, 8171, 8150, HIDE }) do
@@ -1452,15 +1637,19 @@ T.section("random worlds: new max prices", function()
         for _, id in ipairs({ 8211, 8212 }) do
             sales[id] = math.random(4) > 1 and World.market(math.random(3000, 30000), math.random(0, 3)) or false
         end
-        local world = { prices = prices, sales = sales, minLeave = math.random(0, 3) * 500 }
+        local world = { prices = prices, sales = sales, minLeave = math.random(0, 3) * 500, facts = {},
+            materials = { [SHARD] = math.random(4) > 1 and World.market(math.random(3000, 30000), math.random(0, 3)) or nil } }
+        for _, id in ipairs({ 8211, 8212 }) do if math.random(2) == 1 then world.facts[id] = gear[id] end end
         local judged = {}
         for _, mode in ipairs(modes) do
-            local _, rows = World.state({ prices = prices, sales = sales, minLeave = world.minLeave, mode = mode })
+            local _, rows = World.state({ prices = prices, sales = sales, minLeave = world.minLeave, mode = mode,
+                materials = world.materials, facts = world.facts })
             judged[mode] = rows
         end
         for _, id in ipairs({ LEGGINGS, VEST }) do
-            for i, mode in ipairs(modes) do
-                local want, sold = judged[mode][id], E.SoldAs(judged[modes[3 - i]][id], mode)
+            for i = 0, 5 do   -- each way, read from a judgement in each of the other two
+                local mode, from = modes[i % 3 + 1], modes[(i + (i < 3 and 1 or 2)) % 3 + 1]
+                local want, sold = judged[mode][id], E.SoldAs(judged[from][id], mode, world.minLeave)
                 if sold then
                     other = other + 1
                     if sold.S ~= want.S or sold.leaves ~= want.leaves or sold.group ~= want.group then wrongSale = wrongSale + 1 end
@@ -1469,8 +1658,8 @@ T.section("random worlds: new max prices", function()
             end
         end
         local order = Both()
-        order.picks[1].mode, order.picks[2].mode = modes[math.random(2)], modes[math.random(2)]
-        order.ways[HIDE], world.mode = choice[math.random(2)], modes[math.random(2)]
+        order.picks[1].mode, order.picks[2].mode = modes[math.random(3)], modes[math.random(3)]
+        order.ways[HIDE], world.mode = choice[math.random(2)], modes[math.random(3)]
         local data, clicks = Drawn(order, world)
         for i, row in ipairs(data.picks) do
             if row.update then
@@ -1496,6 +1685,7 @@ T.section("random worlds: new max prices", function()
 end)
 
 T.section("random orders", function()
+    local MODES = { "vendor", "auction", "disenchant" }
     local seed = 11
     local function Random(from, to)
         seed = seed * 16807 % 2147483647
@@ -1518,6 +1708,9 @@ T.section("random orders", function()
         local judge = { Add(21, 1, 1), Add(22, 1, 1) }
         local facts = { [21] = { sell = Random(200, 9000), bind = 0 }, [22] = { sell = Random(200, 9000), bind = 0 } }
         if Random(1, 4) == 1 then facts[21].sell = 0 end
+        for item = 21, 22 do   -- (some of it gear)
+            if Random(1, 3) > 1 then facts[item] = Gear(3, 44, facts[item].sell, Random(1, 6) == 1 and 1 or 0) end
+        end
         for item = 1, 9 do facts[item] = { sell = Random(0, 20), bind = Random(1, 12) == 1 and 1 or 0 } end
         local function Day()
             local prices, stock = {}, {}
@@ -1528,13 +1721,14 @@ T.section("random orders", function()
                 if Random(1, 2) == 1 then stock[item] = Random(1, 90) end
             end
             return { recipes = recipes, prices = prices, facts = facts, stock = stock, judge = judge, minLeave = Random(0, 500),
+                materials = { [SHARD] = Random(1, 6) > 1 and World.market(Random(200, 12000), Random(1, 8) == 1 and 4 or 0) or nil },
                 sales = { [21] = Random(1, 4) > 1 and World.market(Random(200, 12000), Random(1, 6) == 1 and 4 or 0) or false } }
         end
         local first, second = Day(), Day()
         local _, rows = World.state(first)
         local ways = {}
         for item = 1, 5 do ways[item] = Random(1, 2) == 1 and "make" or "buy" end
-        local order = OrderOf(rows, ways, { judge[1], Random(1, 30), Random(1, 2) == 1 and "auction" or "vendor" }, { judge[2], Random(1, 30) })
+        local order = OrderOf(rows, ways, { judge[1], Random(1, 30), MODES[Random(1, 3)] }, { judge[2], Random(1, 30), MODES[Random(1, 3)] })
         for _, pick in ipairs(order.picks) do   -- (each its own)
             pick.ways = {}
             for item = 1, 5 do pick.ways[item] = Random(1, 2) == 1 and "make" or "buy" end
@@ -1547,17 +1741,28 @@ T.section("random orders", function()
             end
         end
         seen.orders = seen.orders + 1
-        second.mode = "auction"
-        local other = Drawn(order, second)
-        if BoxText(other.cost) .. PickText(other.picks) .. Lines(other.total.rows)
-            ~= BoxText(data.cost) .. PickText(data.picks) .. Lines(data.total.rows) then bad.mode = bad.mode + 1 end
+        local node = order.picks[1].plan.nodes[1]
+        local count = node.n
+        for _, n in ipairs({ count, 50 }) do   -- as saved, and as if the game had changed it since
+            node.n = n
+            local all
+            for _, mode in ipairs(MODES) do
+                second.mode = mode
+                local drawn = Dump((Drawn(order, second)))
+                all = all or drawn
+                if drawn ~= all then bad.mode = bad.mode + 1 end
+            end
+        end
+        node.n = count
         -- Warned exactly when it loses alone, whatever the number; the material named is above its max.
         local lost, count = 0, 0
         for i, pick in ipairs(order.picks) do
             local row, judged = data.picks[i], World.state(second).result
             local S
             for _, r in ipairs(judged.rows) do
-                if r.recipe.id == pick.id and r.auction then S = pick.mode == "auction" and r.auction.S or r.vendorS end
+                if r.recipe.id == pick.id and r.auction then
+                    S = pick.mode == "disenchant" and r.disenchant.S or pick.mode == "auction" and r.auction.S or r.vendorS
+                end
             end
             local function Leaves(n)
                 return P.Sum({ { plan = pick.plan, n = n, sale = S and { S = S, vendorS = 0 } } }, pick.ways, nil, ctx.priceOf).profit

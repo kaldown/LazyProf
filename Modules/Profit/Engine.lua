@@ -144,6 +144,8 @@
 --                own `choices` and `layout` can be of another tree: what stands behind a missing
 --                sale (a maker short of a bound reagent) is looked at for `costs` only.
 --                E.SoldAs reads it, nobody else.
+--   costsReason  why there are no `costs` though another way brings something: what else is
+--                wrong with the recipe, the reason it has in a mode it sells in.
 --
 -- Sources that disagree: `leavesDearer` is what a craft leaves with every reagent of
 -- `disputed` at the higher of its two prices (the same make-or-buy choices); nil when
@@ -842,14 +844,15 @@ end
 
 local function CraftCost(batch, F_b, M_b) return math.ceil((F_b + M_b) / batch) end
 
--- `row.costs` (see the header) of a recipe that sells for nothing in ctx.mode; nil when
--- something else is wrong with it too, or no way of selling brings anything.
+-- `row.costs` (see the header) of a recipe that sells for nothing in ctx.mode; nil, and
+-- what it is, when something else is wrong with it too; nil when no way of selling brings
+-- anything.
 local function CostsUnsold(R, ctx, row)
     local auction, side = row.auction, row.disenchant
     -- (the auction sale is never under the vendor's)
     if not (auction and auction.S > 0 or side and side.S > 0) then return nil end
     local tree, reason = TreeAndReason(R, ctx, { S = 1 })
-    if reason then return nil end
+    if reason then return nil, reason end
     local items, made = Listed(tree, ctx)
     local cost = E.Cost(tree)
     return { tree = tree, choices = tree.choices, layout = E.Layout(R, tree, items, made, ctx.stock),
@@ -887,7 +890,7 @@ local function JudgeRecipe(R, ctx)
     row.reason = reason
     if reason then
         row.group = "unjudged"
-        if sale.S == 0 and reason.kind ~= "loading" then row.costs = CostsUnsold(R, ctx, row) end
+        if sale.S == 0 and reason.kind ~= "loading" then row.costs, row.costsReason = CostsUnsold(R, ctx, row) end
         return row
     end
 
