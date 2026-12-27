@@ -10,6 +10,7 @@
 --       why, the first that holds:
 --         "not"      the game marks it as not to be disenchanted
 --         "unknown"  whether it is marked cannot be read
+--         "unknown"  the client left out its quality, item level or class (-1)
 --         "not"      no weapon or armour of quality 2 to 4, or in no band
 --         "unknown"  what its band gives is not known
 --         "bound"    it binds when picked up and this character has no Enchanting
@@ -37,6 +38,7 @@ function D.Of(itemId, facts, enchanting)
     local data = LazyProf.ProfitDisenchantData
     if data.marked[itemId] then return nil, "not" end
     if data.unread[itemId] then return nil, "unknown" end
+    if facts.quality == -1 or facts.level == -1 or facts.class == -1 then return nil, "unknown" end
     local band = BandOf(facts)
     if not band then return nil, "not" end
     if not band.outcomes then return nil, "unknown" end

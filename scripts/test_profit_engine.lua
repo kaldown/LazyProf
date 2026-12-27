@@ -1828,6 +1828,14 @@ T.section("costs of a recipe that has no sale this way", function()
         and sold.group == "earns" and sold.reason == false and sold.recipe == row.recipe)
     T.eq("without the amount to leave: none", WE.SoldAs(row, "vendor"), nil)
     T.eq("the way that brings nothing: none", WE.SoldAs(row, "disenchant", 1000), nil)
+    local copy = WE.Regroup(row, 7000)
+    local again = WE.SoldAs(copy, "vendor", 7000)
+    local direct = WE.SoldAs(row, "vendor", 7000)
+    T.eq("from a copy for another amount to leave: the group of that amount", again.group, "falls")
+    for _, key in ipairs({ "S", "S_b", "Z_b", "F_b", "M_b", "C", "batch", "leaves", "group", "tree", "choices",
+                           "layout", "reason", "recipe" }) do
+        T.check("... and the same " .. key .. " as from the row", again[key] ~= nil and again[key] == direct[key])
+    end
     T.check("nothing is written into the row", row.group == "unjudged" and row.S == 0 and row.batch == nil)
     T.eq("no way brings anything: no costs", Gauntlets({ facts = { [GAUNTLETS] = { sell = 0, bind = 0 } } }).costs, nil)
     T.eq("a reagent without a price: no costs", Gauntlets({ facts = NOGEAR, prices = {} }).costs, nil)

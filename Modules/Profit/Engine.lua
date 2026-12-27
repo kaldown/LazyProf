@@ -134,7 +134,8 @@
 --                with one of them missing there is no value.
 --   In mode "disenchant" S is that of `disenchant`, tags.disagree its `disagree`, saleInfo and
 --   saleNote are nil, and a recipe without a value has the reason { kind = "noDisenchant", why,
---   itemId = the crafted item } or `missing` with `outcome` = true.
+--   itemId = the crafted item } or `missing` with `outcome` = true. Without the two readers
+--   the reason is `noDisenchant` with why "unknown", and the row has no `disenchant`.
 --
 -- Sold another way: a recipe that sells for nothing in ctx.mode has no figures, though its
 -- cost may be known and another way of selling may bring something.
@@ -150,7 +151,8 @@
 --
 -- Groups: `earns` (leaves Z today), `falls` (would at lower market prices),
 -- `never` (the fixed part alone is too dear), `unjudged` (one reason; no cost,
--- no figures: such a row never shows a profit).
+-- no figures: such a row never shows a profit; the one exception is `costs` above,
+-- which speaks of another way of selling).
 local ADDON_NAME, LazyProf = ...
 
 local E = {}

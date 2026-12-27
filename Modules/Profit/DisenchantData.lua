@@ -18,7 +18,9 @@
 --
 -- The bands are the client's own (table ItemDisenchantLoot), the chances and numbers those of
 -- the Classic disenchanting tables. Blue gear of item level 5 to 20 gives something else on
--- Forever than on Classic, so it stands as not known.
+-- Forever than on Classic, so it stands as not known. Two more differ from Classic on purpose:
+-- blue gear of 56 and up gives no Nexus Crystal here (Classic's chance of 0.5% is left out), and
+-- epic gear of 61 and up can also give one more item, which is named (`also`) and not counted.
 -- Both lists hold what profession spells make and are made again at each new build.
 local ADDON_NAME, LazyProf = ...
 
