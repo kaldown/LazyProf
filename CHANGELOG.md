@@ -4,6 +4,8 @@ All notable changes to LazyProf will be documented in this file.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-27
+
 **A History tab for what you craft and sell (WoW Forever).** After the update quit the game and start it again: `/reload` does not load new files.
 
 ### Added

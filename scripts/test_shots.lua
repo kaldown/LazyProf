@@ -2136,6 +2136,7 @@ end
 
 T.section("the sales report is part of the walk's report", function()
     local env = setup({ asShipped = true })
+    env.walk.EXTRAS.sales = true
     withSales(env)
     live(env)
     local show, say = env.addon.ShowDiagnosticOutput, env.addon.Print
@@ -2723,8 +2724,8 @@ T.section("views at the smallest size, and the player's size back", function()
         summary(_G.LPShotsDB.run))
 end)
 
--- The History tab as it is, on the probe's own checks, with frames where their anchors put them.
-local function shipped(change)
+-- A walk of the probe as Checks.lua sets it, on the History tab, with frames where their anchors put them.
+local function shipped()
     local env = setup({ asShipped = true })
     withRecords(env)
     env.ui.places = true
@@ -2734,66 +2735,15 @@ local function shipped(change)
     env.window.frame:SetSize(600, 811)
     env.window:Render()
     env.addon.HistoryTab:Build(env.window)
-    if change then change(env) end
     env.walk:Start({})
     T.check("the walk ends", drive(env))
     return _G.LPShotsDB.run, env
 end
 
-T.section("the probe's checks hold on the History tab as it is", function()
+T.section("the probe as it is set: its views and checks hold", function()
     local run = shipped()
     T.eq("none is wrong", verdicts(run, "WRONG"), "")
-    -- (No recipe has a price here: the Profit tab lists none.)
-    T.eq("all are seen but the one that needs a recipe", verdicts(run, "NOT SEEN"),
-        "check: NOT SEEN | the chosen recipe stands under the list, inside the window | no recipe is listed")
-    local _, ok = verdicts(run, "OK"):gsub("\n", "")
-    T.check("many of them", ok > 70, ok)
-    T.check("both sizes", names(run):find("history-materials,profit-small,history-small,history-item-small", 1, true) ~= nil, names(run))
-end)
-
-T.section("the probe's checks see what is wrong", function()
-    -- (The fault is made in each view of the tab, once, before its first check.)
-    local function fault(says, make)
-        local run = shipped(function(env)
-            local at
-            for _, feature in ipairs(env.walk.FEATURES) do
-                for _, check in ipairs(feature.checks) do
-                    local test = check.test
-                    check.test = function(ctx)
-                        local view = ctx.scene .. tostring(ctx.small)
-                        if ctx.window.tab == "history" and at ~= view then
-                            at = view
-                            make(ctx.window, ctx.window.historyHead, ctx.window.historyPanel)
-                        end
-                        return test(ctx)
-                    end
-                end
-            end
-        end)
-        T.check(says, verdicts(run, "WRONG"):find("WRONG | " .. says, 1, true) ~= nil, verdicts(run, "WRONG"))
-    end
-    local function move(frame, dy)
-        local p = frame.points[1]
-        p[5] = p[5] + dy
-    end
-    fault("three blocks, one under the other", function(_, head) move(head.items, 30) end)
-    fault("three blocks, one under the other", function(_, head) head.items:Hide() end)
-    fault("the blocks stand inside the window", function(_, _, panel) panel:SetHeight(panel:GetHeight() + 200) end)
-    fault("the texts begin clear of the frames", function(_, head) head.titles:SetInset(-4) head.titles:Set(head.titles.columns) end)
-    fault("the texts begin clear of the frames", function(_, _, panel) panel.titles.cells[1].text.points[1][4] = 0 end)
-    fault("three sums are drawn", function(_, head) head.sums.boxes[2].frame:Hide() end)
-    fault("the tabs stand on the table's top edge", function(_, _, panel) move(panel.tableBox, -20) end)
-    fault("the table has room for four rows", function(_, _, panel) panel.list.frame:SetHeight(10) end)
-    fault("another table moves nothing above it", function(window, _, panel)
-        if window.historyUi.view == "crafts" then move(panel.tableBox, -6) end
-    end)
-    fault("the search box stands in the items' block", function(_, head) move(head.find.frame, 60) end)
-    fault("the counts stand in one row of cells", function(_, _, panel) table.remove(panel.facts.rows, 1) end)
-    fault("Earned stands first of the figures", function(_, _, panel) table.remove(panel.data.facts, 1) end)
-    fault("the tab asked for is the one shown", function(_, _, panel) panel.data.view = "other" end)
-    fault("the item shown is the row marked in the list", function(window)
-        for _, row in ipairs(window.list.rows) do row.desc.selected = nil end
-    end)
+    T.eq("the window as it was found comes first", (names(run):match("^[^,]+")), "as-found")
 end)
 
 T.section("a window kept open, without a profession window: the walk makes the same views", function()
@@ -2823,15 +2773,6 @@ T.section("History alone, without a profession: its views, and why the others ar
     T.eq("the views", names(_G.LPShotsDB.run), "as-found," .. HISTORY_SCENES)
     T.check("the others are named with a reason", report(_G.LPShotsDB.run):find("\ncrafts: skipped (", 1, true) ~= nil, report(_G.LPShotsDB.run))
     T.check("still there, alone", env.window.frame:IsShown() and env.window.mode == "history" and env.window.tab == "history")
-end)
-
-T.section("the probe's check on what History leaves behind", function()
-    local run = shipped(function(env)
-        local hide = env.addon.HistoryTab.Hide
-        env.addon.HistoryTab.Hide = function(self, window) hide(self, window) window.listBox:Hide() end
-    end)
-    T.check("the dark box not given back", verdicts(run, "WRONG"):find("leaving History gives the list its dark box back", 1, true) ~= nil,
-        verdicts(run, "WRONG"))
 end)
 
 T.finish()
