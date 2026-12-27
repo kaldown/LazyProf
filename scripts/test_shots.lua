@@ -768,9 +768,14 @@ local PSELL = { [8212] = 11585, [8211] = 8100, [8214] = 9017, [9201] = 1500 }
 local PSTOCK = { [4304] = 100, [8150] = 18 }
 
 -- A walk environment with the Profit tab on. atCap: Tailoring 300 of 300 (Crafts is
--- not there); else 150 of 300.
-local function profitEnv(atCap, noWindow)
-    local env = setup({ profit = true })
+-- not there); else 150 of 300. What the recipes make is green armour of item level 53 (what
+-- the Never Cloak makes is white, which nothing comes out of), for "Sell to" Disenchant.
+local PMATERIALS = { [11176] = Today(4000), [16202] = Today(5000), [14343] = Today(8000) }
+local function PFacts(id)
+    return { sell = PSELL[id] or 0, bind = 0, class = 4, level = 53, quality = id == 9201 and 1 or 2 }
+end
+local function profitEnv(atCap, noWindow, asShipped)
+    local env = setup({ profit = true, asShipped = asShipped })
     local addon = env.addon
     addon.Client.GetLine = function() return "tailoring", atCap and 300 or 150, 300 end
     addon.db.profile.profit = { minLeave = 1000, mode = "vendor", sort = "profit" }
@@ -787,7 +792,7 @@ local function profitEnv(atCap, noWindow)
         Lookup = function(_, id) return PPRICES[id] or { kind = "none", source = "none" } end,
         SetYours = function(_, itemId, copper) env.yours[#env.yours + 1] = { itemId, copper } return true end,
     }
-    addon.Client.ItemFacts = function(_, id) return { sell = PSELL[id] or 0, bind = 0 } end
+    addon.Client.ItemFacts = function(_, id) return PFacts(id) end
     local E = addon.ProfitEngine
     addon.Profit.Judgement = function(_, _, _, o)
         local result = E.Judge({
@@ -795,7 +800,9 @@ local function profitEnv(atCap, noWindow)
             recipes = PRECIPES, judge = PJUDGE,
             price = function(id) return PPRICES[id] or { kind = "none", source = "none" } end,
             market = function() return { kind = "none", source = "none" } end,
-            facts = function(id) return { sell = PSELL[id] or 0, bind = 0 } end,
+            facts = PFacts,
+            disenchant = function(id, facts) return addon.ProfitDisenchant.Of(id, facts, false) end,
+            material = function(id) return PMATERIALS[id] or { kind = "none", source = "none" } end,
             bound = function() return false end, stock = PSTOCK,
         })
         local head = { mode = o.mode, minLeave = o.minLeave, book = { learned = #PJUDGE }, loading = 0,
@@ -816,12 +823,14 @@ local function profitEnv(atCap, noWindow)
 end
 
 local MIN_SCENES = "profit-min-10s,profit-min-1g-2s-3c,profit-min-widest,profit-reached,profit-price-box,profit-hidden"
+local DISENCHANT_SCENES = ",profit-disenchant,profit-disenchant-out"
 local PROFIT_SCENES = "profit,profit-2,profit-folds,profit-cost,profit-auction,profit-search,profit-50," .. MIN_SCENES
+    .. DISENCHANT_SCENES
 -- The same in a world where a reagent can be bought or made, one of them beside a dear one.
 local SWITCH_SCENES = "profit,profit-2,profit-folds,profit-cost,profit-auction,profit-search,profit-50,"
-    .. "profit-switch,profit-dear," .. MIN_SCENES
+    .. "profit-switch,profit-dear," .. MIN_SCENES .. DISENCHANT_SCENES
 -- The probe's own orders, taken away again.
-local ADDED_SCENES = "order-50,order-two,order-made"
+local ADDED_SCENES = "order-disenchant,order-50,order-two,order-made"
 local ORDER_SWITCH = ",order-switch"   -- (in the world with a switch)
 
 -- fn() in that world: the hide has a price ready-made too, and the Dear Tunic takes one
@@ -1757,13 +1766,14 @@ T.section("the profit report is part of the walk's report", function()
     addon.Print = function() printed = printed + 1 end
     local show, say = addon.ShowDiagnosticOutput, addon.Print
     addon.Profit.RunDiagnostic = function(_, args)
-        asked = args .. "|" .. addon.db.profile.profit.minLeave .. "|" .. addon.db.profile.profit.mode
+        asked = (asked and (asked .. ",") or "")
+            .. args .. "|" .. addon.db.profile.profit.minLeave .. "|" .. addon.db.profile.profit.mode
         addon:Print("ready")
         addon:ShowDiagnosticOutput("LazyProf profit\nline two")
     end
     env.walk:Start({})
     T.check("the walk ends", drive(env))
-    T.eq("asked with his own settings", asked, "|1000|vendor")
+    T.eq("asked with his own settings, then for disenchanting", asked, "|1000|vendor,disenchant|1000|vendor")
     T.check("its text", report(_G.LPShotsDB.run):find("\n== diag profit ==\nLazyProf profit\nline two\n", 1, true) ~= nil,
         report(_G.LPShotsDB.run))
     T.eq("no window opened, nothing said", shown .. "," .. printed, "0,0")
@@ -1801,8 +1811,21 @@ T.section("the time a judgement takes, with the button off and on", function()
     local text = report(_G.LPShotsDB.run)
     T.check("off", text:find("\n== judging times ==\nbutton off: at once 50 50 50 ms\n", 1, true) ~= nil, text)
     T.check("on, with the slices", text:find("\nbutton on: at once 60 60 60 ms; the others 18 18 18 ms in 2 slices, longest 9 ms\n", 1, true) ~= nil, text)
+    T.check("then the same in Disenchant mode", text:find("longest 9 ms\nsell to disenchant, button off: at once "
+        .. "50 50 50 ms\nsell to disenchant, button on: at once 60 60 60 ms; the others 18 18 18 ms in 2 slices, longest 9 ms\n",
+        1, true) ~= nil, text)
     T.eq("the button as it was", settings.unlearned, true)
+    T.eq("the player's way of selling is back", settings.mode, "vendor")
     T.eq("everything as before", kept(env), before)
+
+    settings.mode = "disenchant"
+    env.window:Render()
+    env.walk:Start({})
+    T.check("a player who disenchants: the walk ends", drive(env))
+    local own = report(_G.LPShotsDB.run):match("\n== judging times ==\n(.-)\n\n") or ""
+    T.check("measured once", own:find("button on:", 1, true) ~= nil and own:find("sell to", 1, true) == nil, own)
+    settings.mode = "vendor"
+    env.window:Render()
 
     profit.Continue = function() error("boom") end
     env.walk:Start({})
@@ -1954,7 +1977,9 @@ end
 
 -- Profit and the judging times ready to be reported, for a look at the extras.
 local function withExtras(env)
-    env.addon.Profit.RunDiagnostic = function() env.addon:ShowDiagnosticOutput("the profit text") end
+    env.addon.Profit.RunDiagnostic = function(_, args)
+        env.addon:ShowDiagnosticOutput("the profit text" .. (args ~= "" and (" of " .. tostring(args)) or ""))
+    end
     local now = 0
     _G.debugprofilestop = function() now = now + 1 return now end
 end
@@ -2012,7 +2037,8 @@ T.section("scenes by the start of their name, and by the name they are declared 
 end)
 
 T.section("the extras one by one", function()
-    for name, head in pairs({ profit = "== diag profit ==", times = "== judging times ==" }) do
+    for name, head in pairs({ profit = "== diag profit ==", times = "== judging times ==",
+        disenchant = "== diag profit disenchant ==" }) do
         local env = profitEnv(true)
         withExtras(env)
         env.walk.RUN = { "as-found" }
@@ -2024,6 +2050,10 @@ T.section("the extras one by one", function()
         T.check(name .. " is named in the head", text:find("; extras: " .. name .. "\n", 1, true) ~= nil)
         local _, blocks = text:gsub("\n== %a[%a ]* ==", "")
         T.eq(name .. " alone", blocks, 1)
+        if name == "disenchant" then
+            T.check("the command's text for disenchanting",
+                text:find("\n== diag profit disenchant ==\nthe profit text of disenchant\n", 1, true) ~= nil, text)
+        end
         _G.debugprofilestop = nil
     end
 end)
@@ -2146,7 +2176,7 @@ T.section("the sales report is part of the walk's report", function()
     T.check("the walk ends", drive(env))
     local text = report(_G.LPShotsDB.run)
     T.check("its text", text:find("\n== diag sales ==\ndiag sales\nItem 77: crafted 3\n", 1, true) ~= nil, text)
-    T.check("named in the head", text:find("; extras: sales\n", 1, true) ~= nil, text)
+    T.check("named in the head", text:find("; extras: [%a, ]*sales\n") ~= nil, text)
     T.check("no window opened, nothing said", not env.popup and env.printed == nil)
     T.check("both functions are back", env.addon.ShowDiagnosticOutput == show and env.addon.Print == say)
 
@@ -2724,6 +2754,111 @@ T.section("views at the smallest size, and the player's size back", function()
     T.eq("only the first", names(_G.LPShotsDB.run), "crafts")
     T.check("and says why", summary(_G.LPShotsDB.run):find("NOT SEEN | crafts-small | size | the client does not say", 1, true) ~= nil,
         summary(_G.LPShotsDB.run))
+end)
+
+-- Disenchant -------------------------------------------------------------------------
+
+local DISENCHANT_VIEWS = { "profit-disenchant", "profit-disenchant-out", "order-disenchant" }
+
+-- A walk of the three views alone, over a player who sells to a vendor.
+local function disenchantEnv()
+    local env = profitEnv(false)
+    env.walk.RUN = DISENCHANT_VIEWS
+    for name in pairs(env.walk.EXTRAS) do env.walk.EXTRAS[name] = false end
+    return env
+end
+
+T.section("the disenchant views: what each one shows, and all put back", function()
+    local env = disenchantEnv()
+    addOrder(env)
+    playerState(env)
+    env.window:Render()
+    local before, writes = kept(env), spy(env)
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local run = _G.LPShotsDB.run
+    T.eq("the views", names(run), "profit-disenchant,profit-disenchant-out,order-disenchant")
+    local tab = scene(run, "profit-disenchant") or ""
+    T.check("the mode", tab:find("\nprofit head: sell to=disenchant | ", 1, true) ~= nil, tab)
+    T.check("the list's titles", tab:find("\nprofit titles: [] | Cost | Disenchant (on average) [sorted] | Profit | If sold\n", 1, true) ~= nil, tab)
+    T.check("the block's titles", tab:find("\nchosen outcomes titles: Disenchants into | Chance | Gives | Price\n", 1, true) ~= nil, tab)
+    for _, row in ipairs({ "11176 | 75% | 2%-5", "16202 | 22%% | 1%-2", "14343 | 3%% | 1" }) do
+        row = row:gsub("75%%", "75%%%%", 1)
+        T.check("a material: name, chance, gives, price", tab:find("cols h=%d+ | item " .. row .. " | %[[%dgsc ]+%]") ~= nil, tab)
+    end
+    T.check("the block stands before the reagents' titles",
+        (tab:find("chosen outcomes titles:", 1, true) or 1e9) < (tab:find("chosen titles:", 1, true) or 0), tab)
+    local out = scene(run, "profit-disenchant-out") or ""
+    T.check("the left-out recipe by name", out:find("\nprofit titles: [never cloak] | ", 1, true) ~= nil, out)
+    T.check("says which is left out", out:find("left out: Never Cloak\n", 1, true) ~= nil, out)
+    T.check("its line and no figures", out:find("| Never Cloak | - | - | - | -  (chosen)\n", 1, true) ~= nil, out)
+    T.check("and cannot be added", out:find("\nchosen: Never Cloak | [^\n]*%(off%)\n") ~= nil, out)
+    local order = scene(run, "order-disenchant") or ""
+    T.check("the order is the probe's own", order:find("order filled by the probe, taken away after\n", 1, true) ~= nil, order)
+    T.check("the tag and what it disenchants for",
+        order:find("picked h=%d+ | [^\n]- | Disenchant | [^\n]-disenchants for %d") ~= nil, order)
+    T.eq("everything as before", kept(env), before)
+    T.eq("nothing else was written", others(writes), "")
+    T.eq("no own price", #env.yours, 0)
+end)
+
+T.section("nothing left out: the view of it says so", function()
+    local env = disenchantEnv()
+    local never = table.remove(PJUDGE)
+    env.walk:Start({})
+    local ended = drive(env)
+    PJUDGE[#PJUDGE + 1] = never
+    T.check("the walk ends", ended)
+    local text = report(_G.LPShotsDB.run)
+    T.check("skipped with a reason", text:find("\nprofit-disenchant-out: skipped (nothing is left out of the list)\n", 1, true) ~= nil, text)
+end)
+
+T.section("cut short in a disenchant view", function()
+    for _, name in ipairs(DISENCHANT_VIEWS) do
+        for _, event in ipairs({ "PLAYER_LOGOUT", "PLAYER_REGEN_DISABLED" }) do
+            local env = disenchantEnv()
+            addOrder(env)   -- (the Profit tab has a session already)
+            local before, writes = kept(env), spy(env)
+            env.walk:Start({})
+            T.check("stopped in " .. name, driveTo(env, name))
+            env.ui.event(event)
+            T.eq("everything as before: " .. name .. ", " .. event, kept(env), before)
+            T.eq("nothing else was written: " .. name .. ", " .. event, others(writes), "")
+        end
+    end
+end)
+
+T.section("the Disenchant checks, as the probe is set", function()
+    local env = profitEnv(false, false, true)
+    local known = env.addon.Client.GetItemInfo
+    env.addon.Client.GetItemInfo = function(self, id)
+        local info, link = known(self, id)
+        if info then return info, link end
+        return "Thing " .. id
+    end
+    local judged = env.addon.Profit.Judgement
+    env.addon.Profit.Judgement = function(...)
+        local result, head, stock = judged(...)
+        head.names = function(id) return "Thing " .. id end
+        return result, head, stock
+    end
+    env.ui.places = true
+    env.window.frame:ClearAllPoints()
+    env.window.frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 100, -50)
+    env.window.frame:SetSize(600, 811)
+    env.window:Render()
+    env.addon.db.profile.profit.mode = "vendor"
+    env.walk:Start({})
+    T.check("the walk ends", drive(env))
+    local run = _G.LPShotsDB.run
+    T.eq("none is wrong", verdicts(run, "WRONG"), "")
+    local all = summary(run)
+    T.check("every check could be told", all:find("\nDisenchant on the Profit tab: %d+ OK, 0 WRONG, 0 NOT SEEN\n") ~= nil, all)
+    local text = report(run)
+    T.check("the smallest window too", text:find("== %d+ profit%-disenchant%-small ==") ~= nil
+        and text:find("== %d+ order%-disenchant%-small ==") ~= nil, text)
+    T.check("the command's text is added", text:find("\n== diag profit disenchant ==\n", 1, true) ~= nil)
+    T.eq("his way of selling is back", env.addon.db.profile.profit.mode, "vendor")
 end)
 
 -- A walk of the probe as Checks.lua sets it, on the History tab, with frames where their anchors put them.

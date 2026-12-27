@@ -17,11 +17,13 @@
 -- switch of a recipe that is not in the shopping order (the session's choice
 -- alone), and the button "Unlearned", turned on for the scenes
 -- "profit-unlearned" and "order-unlearned"; for "profit-hidden" the buttons "Hide" and
--- "Show hidden". On the History tab: a row of the list and the buttons "Listings",
+-- "Show hidden"; for "profit-disenchant", "profit-disenchant-out" and "order-disenchant" "Sell
+-- to" set to Disenchant. On the History tab: a row of the list and the buttons "Listings",
 -- "Crafts" and "Materials for one"; the session's chosen item, table and search, which it
 -- sets as its scenes need them. The sort and the records are left alone. On the Shopping
 -- tab: the shopping order instead of the leveling list, and for the scenes
--- "order-50", "order-two", "order-made", "order-switch" and "order-unlearned" an order it
+-- "order-disenchant", "order-50", "order-two", "order-made", "order-switch" and
+-- "order-unlearned" an order it
 -- fills itself with the add button (in "order-made" it counts crafts there as well) while
 -- the player's own is set aside (not while a merchant is open: the merchant panel buys by
 -- the order).
@@ -428,8 +430,9 @@ local function PutProfitUiBack(self)
     -- (An open price box gives up the keyboard, which closes it with nothing
     -- taken, also while the window is hidden and nothing is drawn.)
     local panel = self.window.profitPanel
-    local list = panel and panel.list
-    if list and list.EditingCell and list:EditingCell() then list.editBox:ClearFocus() end
+    for _, list in pairs(panel and { panel.list, panel.outcomes } or {}) do
+        if list.EditingCell and list:EditingCell() then list.editBox:ClearFocus() end
+    end
     if panel then panel.held = nil end
     for key, ui in pairs(ProfitUiTables(self.window)) do
         local found = self.before.profitUis[key] or {}
@@ -577,9 +580,10 @@ Walk.FEATURES = {}   -- what is checked (see Checks.lua)
 -- What is added to the report after the last scene:
 --   times    how long the Profit tab takes to judge: measured 2026-12-24 (37 to 42 ms)
 --   profit   the text of "/lp diag profit": most of a report's size
+--   disenchant  the text of "/lp diag profit disenchant"
 --   sales    the text of "/lp diag sales": what the history has recorded
-Walk.EXTRAS = { times = false, profit = false, sales = false }
-local EXTRAS = { "times", "profit", "sales" }   -- in the order they are written
+Walk.EXTRAS = { times = false, profit = false, disenchant = false, sales = false }
+local EXTRAS = { "times", "profit", "disenchant", "sales" }   -- in the order they are written
 
 -- Each scene sets its view up and says whether there is something to shoot.
 -- `late` (optional) runs once the view has settled and may still say no.
@@ -1088,6 +1092,63 @@ end, late = function(self)
     if Choose() then return true end
     return false, "no hidden recipe in the list"
 end }
+
+-- "Sell to" Disenchant, pressed as the player would (Base and Restore put it back).
+local function DisenchantBase(self)
+    if not ProfitBase(self) then return false end
+    local head = self.window.profitHead
+    if not (head and head.sell and head.sell.buttons.disenchant) then return false, nil, "no button Disenchant" end
+    self.addon.ProfitTab:OnMode(self.window, "disenchant")
+    return true
+end
+
+-- The first listed recipe whose panel says what it disenchants into, chosen. With none at
+-- the player's Min profit, the list is drawn without one.
+SCENES[#SCENES + 1] = { name = "profit-disenchant", setup = DisenchantBase, late = function(self)
+    WithRecipes(self)
+    local window = self.window
+    local found = FindRecipe(window, 15, function()
+        local data = window.profitPanel.data
+        return data ~= nil and data.outcomes ~= nil
+    end)
+    return found, not found and "no listed recipe says what it disenchants into" or nil
+end }
+
+-- The rows the list leaves out for having nothing to disenchant, those he has hidden and
+-- not shown aside, by name.
+local function LeftOut(window)
+    local state, out = window.profitState, {}
+    local hidden = state and state.hidden
+    for _, row in ipairs(state and state.result and state.result.rows or {}) do
+        local reason = row.reason
+        if reason and reason.kind == "noDisenchant" and not row.orderOnly
+                and not (hidden and hidden.ids[row.recipe.id] and not hidden.shown) then
+            out[#out + 1] = row
+        end
+    end
+    table.sort(out, function(a, b) return tostring(a.recipe.name) < tostring(b.recipe.name) end)
+    return out
+end
+
+-- A recipe left out, found by its name in the search box and chosen.
+SCENES[#SCENES + 1] = { name = "profit-disenchant-out", setup = DisenchantBase, late = function(self)
+    local window = self.window
+    local find = window.profitHead.find
+    local row = LeftOut(window)[1]
+    if not row then return false, "nothing is left out of the list" end
+    local name = tostring(row.recipe.name)
+    find:SetText(name:lower())
+    self.addon.ProfitTab:OnFind(window, name:lower())
+    for _, drawn in ipairs(EntryRows(window)) do
+        if drawn.desc.recipeId == row.recipe.id then
+            RunScript(drawn, "OnClick", "LeftButton")
+            self.sceneLines = { "left out: " .. name }
+            return true
+        end
+    end
+    return false, "the search does not show " .. name
+end }
+
 -- Where the Profit tab does not exist (another client) these scenes leave no
 -- line in the report.
 for _, scene in ipairs(SCENES) do
@@ -1246,6 +1307,11 @@ local function FillOrder(self, counts, minLeave)
     if not ProfitBase(self) then return false end
     return AddToOwnOrder(self, counts, minLeave)
 end
+-- One craft of a recipe to disenchant in the walk's own order.
+SCENES[#SCENES + 1] = { name = "order-disenchant", profit = true, setup = DisenchantBase, late = function(self)
+    local ok, _, why = AddToOwnOrder(self, { 1 })
+    return ok, why
+end }
 SCENES[#SCENES + 1] = { name = "order-50", profit = true, setup = function(self) return FillOrder(self, { 50 }) end }
 -- Two recipes that share reagents, with no least profit so that both can be added.
 SCENES[#SCENES + 1] = { name = "order-two", profit = true, setup = function(self) return FillOrder(self, { 50, 20 }, 0) end }
@@ -1577,6 +1643,11 @@ local function Describe(self)
             for _, row in ipairs(chosen.learn.rows) do Add(self, "learn: " .. Plain(row.desc.text)) end
         end
         sums("chosen", chosen.sums)
+        -- What the item disenchants into, when "Sell to" is Disenchant.
+        if chosen.outcomes and chosen.outcomes.frame:IsShown() then
+            Add(self, "chosen outcomes titles:", titles(chosen.outcomeTitles))
+            ListLines(self, chosen.outcomes)
+        end
         Add(self, "chosen titles:", titles(chosen.titles))
         ListLines(self, chosen.list)
     end
@@ -1838,6 +1909,13 @@ local function ProfitReport(self)
     AddDiag(self, "profit", function() profit:RunDiagnostic("") end)
 end
 
+-- "/lp diag profit disenchant".
+local function DisenchantReport(self)
+    local profit = self.addon.Profit
+    if not (profit and profit.RunDiagnostic and self.window.profitHead) then return end
+    AddDiag(self, "profit disenchant", function() profit:RunDiagnostic("disenchant") end)
+end
+
 -- "/lp diag sales".
 local function SalesReport(self)
     local addon = self.addon
@@ -1848,21 +1926,30 @@ end
 local ROUNDS, SLICE_MS, MOST_SLICES = 3, 8, 1000
 
 -- How long the Profit tab takes to judge, a few rounds with the button "Unlearned" off and
--- on: his own recipes in one go, then the others in slices as the window has them. Nothing
--- is drawn meanwhile; the button is put back.
+-- on: his own recipes in one go, then the others in slices as the window has them. First as
+-- he sells, then with "Sell to" Disenchant when that is another way. Nothing is drawn
+-- meanwhile; the button and the way of selling are put back.
 local function JudgingTimes(self)
     local addon, window = self.addon, self.window
     local profit, settings = addon.Profit, addon.db.profile.profit
     local clock, profKey = _G.debugprofilestop, window.ProfitProfession and window:ProfitProfession()
     if not (clock and profKey and window.profitHead and type(settings) == "table") then return end
     if not (profit and profit.TabState and profit.Continue and profit.Invalidate) then return end
-    local before = settings.unlearned
+    local before, mode = settings.unlearned, settings.mode
+    local rounds = { {}, {} }
+    local sell = window.profitHead.sell
+    if mode ~= "disenchant" and sell and sell.buttons.disenchant then
+        rounds[3], rounds[4] = { mode = "disenchant" }, { mode = "disenchant" }
+    end
     Add(self, "")
     Add(self, "== judging times ==")
-    for _, on in ipairs({ false, true }) do
+    for i, round in ipairs(rounds) do
+        local on = i % 2 == 0
+        local label = (round.mode and "sell to " .. round.mode .. ", " or "") .. "button " .. (on and "on" or "off")
         local first, rest, slices, longest = {}, {}, 0, 0
         local ok, err = pcall(function()
             settings.unlearned = on
+            settings.mode = round.mode or mode
             for i = 1, ROUNDS do
                 profit:Invalidate()
                 local started = clock()
@@ -1879,14 +1966,14 @@ local function JudgingTimes(self)
             end
         end)
         if ok then
-            Add(self, "button " .. (on and "on" or "off") .. ": at once " .. table.concat(first, " ") .. " ms"
+            Add(self, label .. ": at once " .. table.concat(first, " ") .. " ms"
                 .. (on and string.format("; the others %s ms in %d slices, longest %.0f ms", table.concat(rest, " "),
                     slices, longest) or ""))
         else
             Add(self, "failed: " .. tostring(err))
         end
     end
-    settings.unlearned = before
+    settings.unlearned, settings.mode = before, mode
     profit:Invalidate()
     window:Refresh()
 end
@@ -1911,6 +1998,7 @@ local function Nameless(self)
         if panel:IsVisible() then
             Look(panel.name:GetText())
             List(panel.list)
+            List(panel.outcomes)
         end
     end
     local other = OtherPanel(self.addon)
@@ -2016,7 +2104,7 @@ local function Summary(self)
     return all
 end
 
-local EXTRA_REPORTS = { times = JudgingTimes, profit = ProfitReport, sales = SalesReport }
+local EXTRA_REPORTS = { times = JudgingTimes, profit = ProfitReport, disenchant = DisenchantReport, sales = SalesReport }
 
 local function Finish(self, why)
     if not self.running then return end
