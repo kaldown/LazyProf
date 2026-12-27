@@ -192,7 +192,8 @@
 --   fit, the widest are cut to one common width (their notes wrap), none under
 --   what its number and word need - unless not even that fits: then the widest
 --   of all are cut, and the client shortens their words. A cell with a `tooltip`
---   (as the rows' own) has a mouse area that shows it.
+--   (as the rows' own) has a mouse area that shows it; that area takes the clicks
+--   there too, so a row with onClick does not hear them.
 --   row.cells[i] = { number, word, note, hover }, row.cellLines[i] = the line after cell i.
 -- "sep": a thin line.
 --
@@ -2023,13 +2024,15 @@ end
 local function CutToFit(widths, floors, room)
     local cap = 0
     for _, width in ipairs(widths) do cap = math.max(cap, width) end
+    local function Cut(i) return math.max(floors[i] or 1, math.min(widths[i], cap)) end
     while cap > 0 do
-        local cut, sum = {}, 0
-        for i, width in ipairs(widths) do
-            cut[i] = math.max(floors[i] or 1, math.min(width, cap))
-            sum = sum + cut[i]
+        local sum = 0
+        for i = 1, #widths do sum = sum + Cut(i) end
+        if sum <= room then
+            local cut = {}
+            for i = 1, #widths do cut[i] = Cut(i) end
+            return cut
         end
-        if sum <= room then return cut end
         cap = cap - 1
     end
     return nil

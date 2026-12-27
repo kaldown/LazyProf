@@ -56,7 +56,11 @@
 --   tabs.frame               the holder, as high as tabs.height and as wide as
 --                            its tabs; the caller anchors it
 --   tabs.buttons[value]
---   tabs.height              what the tabs' art needs, whole, 24 to 36
+--   tabs.height              what the tabs' art needs, whole, 24 to 36. The buttons
+--                            stay 32 high on the holder's foot: where that is
+--                            more, they take clicks above the holder. The art
+--                            reaches past a button 3 to the left and 7 to the
+--                            right, the selected one's 1 and 8 (.xml:932)
 --   tabs:SetSelected(value)  show a tab as selected (does not call onSelect);
 --                            a value without a tab is skipped. The first one
 --                            is selected when they are made
@@ -67,7 +71,8 @@
 --                            frame between the two covers the foot of all but
 --                            the selected one. Without a call they keep the
 --                            level the template gives them (4 above a new
---                            button's, SharedUIPanelTemplates.lua:254)
+--                            button's, SharedUIPanelTemplates.lua:254). To be
+--                            called again when the parent's level changes
 --   onSelect(value) runs when the player clicks a tab that is not selected.
 --
 -- Top tabs are PanelTopTabButtonTemplate (SharedUIPanelTemplates.xml:1006),

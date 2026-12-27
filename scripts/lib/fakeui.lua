@@ -347,20 +347,17 @@ function M.install(opts)
             function f:IsDraggingThumb() return self.draggingThumb or false end
         end
 
-        -- A tab made from the Forever template joins its parent's Tabs array
+        -- A tab made from a Forever template joins its parent's Tabs array
         -- (parentArray="Tabs" in the template).
-        if template == "PanelTabButtonTemplate" and parent then
+        if (template == "PanelTabButtonTemplate" or template == "PanelTopTabButtonTemplate") and parent then
             local tabs = rawget(parent, "Tabs") or {}
             rawset(parent, "Tabs", tabs)
             tabs[#tabs + 1] = f
         end
-        -- The top tab is the same template turned upside down: it joins the
-        -- parent's Tabs too, stands four levels higher once made, and has
+        -- The top tab is the same template turned upside down: it stands
+        -- four levels higher once made, and has
         -- its art under the keys the select helpers show and hide.
         if template == "PanelTopTabButtonTemplate" then
-            local tabs = rawget(parent, "Tabs") or {}
-            rawset(parent, "Tabs", tabs)
-            tabs[#tabs + 1] = f
             f.level, f.height, f.isTopTab = f.level + 4, 32, true
             local art = ui.topTabArt
             for _, key in ipairs({ "Left", "Middle", "Right" }) do

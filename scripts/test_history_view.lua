@@ -369,9 +369,12 @@ end)
 -- One stack of 60, what became of it by the words of the game and its mails.
 T.section("a colour for each result", function()
     local function Stack() return List(1, T0, 5, 110, { units = 60, posted = 60 }) end
-    local function One(name, text, color, now, ...)
-        local row = Panel({ Craft(1, T0, 120, 35), Stack(), ... }, 1, nil, nil, now).rows[1]
+    local function Row(name, text, color, now, records)
+        local row = Panel(records, 1, nil, nil, now).rows[1]
         T.eq(name, Plain(row.cols[3]) .. " " .. Rgb(row.colColors[3]), text .. " " .. Rgb(color))
+    end
+    local function One(name, text, color, now, ...)
+        Row(name, text, color, now, { Craft(1, T0, 120, 35), Stack(), ... })
     end
     local function Part(time, n) return Sold(1, time, n * 110, n * 35, { units = n }) end
     local LATE = T0 + 9 * DAY
@@ -386,6 +389,13 @@ T.section("a colour for each result", function()
     One("not read yet", "ended 26 Nov 10:00, result not read yet", DIM, LATE)
     One("a part, the rest not read yet", "20 sold, the rest not read yet", DIM, LATE, Notice(1, T0 + HOUR, 4, 5), Part(T0 + 3 * HOUR, 20))
     One("in parts", "sold in parts", GREEN, LATE, Notice(1, T0 + HOUR, 4, 5), Part(T0 + 3 * HOUR, 20), Notice(1, T0 + 5 * HOUR, 4, 5), Part(T0 + 7 * HOUR, 40))
+    One("a part, the rest cancelled", "20 sold, the rest cancelled", GREEN, LATE, Notice(1, T0 + HOUR, 4, 5), Part(T0 + 3 * HOUR, 20),
+        Rec("ended", 1, T0 + 5 * HOUR, { via = "cancel", auction = 5, fee = 0 }), Rec("cancelled", 1, T0 + 5 * HOUR + 9, { units = 40, daysLeft = 30 }))
+    -- (A listing whose time the record does not say.)
+    local function Timeless() local list = Stack() list.duration = nil return list end
+    Row("still up, no end known", "still listed", BLUE, T0 + HOUR, { Craft(1, T0, 120, 35), Timeless() })
+    Row("a part, still up, no end known", "20 sold, still listed", BLUE, T0 + 5 * HOUR, { Craft(1, T0, 120, 35), Timeless(),
+        Notice(1, T0 + HOUR, 4, 5), Part(T0 + 3 * HOUR, 20) })
 end)
 
 T.section("which mail is whose", function()
@@ -503,6 +513,7 @@ T.section("a mail that can be of an auction without a result", function()
         T.eq("sold" .. name, Texts(panel.rows)[1], "25 Nov 20:00 | 1 | 4g | sold after about 1 h")
         T.check("its money is not told", Lines(panel.rows[1].tooltip):find(OTHER, 1, true) ~= nil, Lines(panel.rows[1].tooltip))
         T.eq("the other one: not that nothing was read", Texts(panel.rows)[2], "25 Nov 10:00 | 1 | 4g | ended 25 Nov 12:00, result not known")
+        T.check("the other one: in grey", panel.rows[2].colColors[3] == DIM)
         T.check("the sum holds", Fact(panel, "Earned").text == "1g 80s", Fact(panel, "Earned").text)
 
         panel = Panel(World("expired", id or nil), 1)
@@ -564,6 +575,9 @@ T.section("a mail that can be of an auction without a result", function()
     panel = Panel(beside, 1)
     T.check("not that nothing was read of it", table.concat(Texts(panel.rows), "; "):find("ended 25 Nov 12:00, result not known", 1, true) ~= nil,
         table.concat(Texts(panel.rows), "; "))
+    for _, row in ipairs(panel.rows) do
+        if (Plain(row.cols[3])):find("result not known", 1, true) then T.check("in grey", row.colColors[3] == DIM) end
+    end
 
     -- Two sold, and one that ended unseen before the second mail was taken: either can be the one without its money.
     panel = Panel({ Craft(1, T0, 4, 20000), List(1, T0, 5, 40000), List(1, T0 + 60, 6, 40000), Notice(1, T0 + HOUR, 4),

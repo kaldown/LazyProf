@@ -2800,6 +2800,13 @@ T.section("a row of cells", function()
     T.check("560, a long note: still filled", sound(row, 6))
     T.check("560, a long note: only that cell gave way", widths(row, 6)[2] >= 120 and widths(row, 6)[3] >= 120
         and widths(row, 6)[4] < #LONG * 6 + 12, table.concat(widths(row, 6), " "))
+    for _, i in ipairs({ 1, 5, 6 }) do
+        for _, key in ipairs({ "number", "word", "note" }) do
+            local text = row.cells[i][key]
+            T.check("560, a long note: cell " .. i .. ", its " .. key .. " on one line",
+                not text.shown or text:GetUnboundedStringWidth() <= text.width, text.width)
+        end
+    end
 
     row = render(408, six())
     T.check("408: higher than at 560", row.height > 46, row.height)
