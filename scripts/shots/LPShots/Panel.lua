@@ -22,6 +22,7 @@ local Panel = {}
 NS.Panel = Panel
 
 local GREEN, YELLOW, RED = { 0.2, 1, 0.2 }, { 1, 0.82, 0 }, { 1, 0.3, 0.3 }
+local ORANGE, WHITE = { 1, 0.5, 0.1 }, { 1, 1, 1 }
 
 local frame = CreateFrame("Frame", "LPShotsPanel", UIParent)
 Panel.frame = frame
@@ -98,8 +99,13 @@ end
 local function Start(mode)
     SetStep("Step 1 of 2: press 1", YELLOW, Panel.walkButton)
     Panel.walkButton:SetText(mode == "report" and REPORT_TEXT or WALK_TEXT)
-    status:SetText(mode == "report" and "No profession window open: 1 keeps what LazyProf recorded of sales."
+    -- Beside a view without a profession window nothing is walked: said in orange, so a
+    -- press there is not taken for a walk.
+    local report = mode == "report"
+    status:SetText(report and "No screenshots here: open the profession window for them. 1 only keeps the sales report."
         or "Keep the mouse off the LazyProf window until the sound says it is done.")
+    local color = report and ORANGE or WHITE
+    status:SetTextColor(color[1], color[2], color[3])
 end
 
 -- Showing and hiding ------------------------------------------------------------
@@ -215,7 +221,7 @@ Panel.walkButton:SetScript("OnClick", function()
         end
         _G.LPShotsDB.awaitingGet = true
         SetStep("Step 2 of 2: press 2 now", GREEN, Panel.reloadButton)
-        status:SetText(string.format("Kept: the sales report, %d lines. After the reload run 'make get'.", lines))
+        status:SetText(string.format("Kept: the sales report, %d lines, no screenshots. After the reload run 'make get'.", lines))
         PlaySound(SOUNDKIT.READY_CHECK)
         return
     end

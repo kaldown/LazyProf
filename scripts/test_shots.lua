@@ -2241,6 +2241,9 @@ T.section("a character without a profession: the panel beside the list of profes
     T.check("button 1 keeps the report", tostring(panel.walkButton:GetText()):find("^1 .*sales report") ~= nil,
         panel.walkButton:GetText())
     T.check("it starts at step 1", tostring(panel.step:GetText()):find("Step 1 of 2: press 1", 1, true) ~= nil)
+    T.check("it says beforehand that no screenshot is taken here, and what to open for one",
+        tostring(panel.status:GetText()):find("No screenshots here", 1, true) ~= nil
+        and tostring(panel.status:GetText()):find("profession window", 1, true) ~= nil, panel.status:GetText())
     env.ui.fire(panel.walkButton, "OnClick", "LeftButton")
     T.check("no walk", not env.walk.running)
     T.eq("no screenshot", env.shots, 0)
@@ -2249,6 +2252,8 @@ T.section("a character without a profession: the panel beside the list of profes
     T.check("it says step 2", tostring(panel.step:GetText()):find("Step 2 of 2: press 2 now", 1, true) ~= nil, panel.step:GetText())
     T.check("button 2 is the marked one", panel.next == panel.reloadButton)
     T.check("the status says what was kept", tostring(panel.status:GetText()):find("2 lines", 1, true) ~= nil, panel.status:GetText())
+    T.check("and that it took no screenshots", tostring(panel.status:GetText()):find("no screenshots", 1, true) ~= nil,
+        panel.status:GetText())
     T.check("the report waits to be fetched", _G.LPShotsDB.awaitingGet == true)
     -- A profession chosen in the list: the list closes, the planning view opens. The panel
     -- stays, at the step it was at.
