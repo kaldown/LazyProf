@@ -1614,8 +1614,9 @@ T.section("cancelled", function()
     env = Reload(env)
     env.ends.onCancelled(77)
     T.eq("also after a reload", #env.H:Records(), 1)
+    env.H:Add({ kind = "list", item = LEGGINGS, units = 1, auction = 78 })
     env.ends.onCancelled(78)
-    T.eq("not asked by him here: no fee", Facts(env.H:Records()[2]), "{auction=78,kind=ended,via=cancel}")
+    T.eq("not asked by him here: no fee", Facts(env.H:Records()[3]), "{auction=78,kind=ended,via=cancel}")
 
     env = Setup()
     env.ends.onCancelAsked(77, 0, nil)
@@ -1644,17 +1645,192 @@ T.section("cancelled", function()
     T.eq("asked again: ten seconds from then", env.H:Records()[1].fee, 1300)
 
     env = Setup()
+    env.H:Add({ kind = "list", item = LEGGINGS, units = 1, auction = 77 })
     env.ends.onCancelAsked(77, 1200, LEGGINGS)
     env = Reload(env)
     env.ends.onCancelled(77)
-    T.eq("a reload in between: no fee", Facts(env.H:Records()[1]), "{auction=77,kind=ended,via=cancel}")
+    T.eq("a reload in between: no fee", Facts(env.H:Records()[2]), "{auction=77,kind=ended,via=cancel}")
     env.ends.onCancelled(nil)
-    T.eq("a number that cannot be read: that one was cancelled", Facts(env.H:Records()[2]), "{kind=ended,via=cancel}")
+    T.eq("a number that cannot be read: that one was cancelled", Facts(env.H:Records()[3]), "{kind=ended,via=cancel}")
     env.ends.onCancelAsked(80, 500, LEGGINGS)
     env.ends.onCancelled(nil)
-    T.eq("again: another one, and no fee of one it may not be", Facts(env.H:Records()[3]), "{kind=ended,via=cancel}")
+    T.eq("again: another one, and no fee of one it may not be", Facts(env.H:Records()[4]), "{kind=ended,via=cancel}")
     env.ends.onCancelled(80)
-    T.check("whose own answer still finds it", env.H:Records()[4].fee == 500 and not env.noted("failed"), env.notes())
+    T.check("whose own answer still finds it", env.H:Records()[5].fee == 500 and not env.noted("failed"), env.notes())
+end)
+
+-- The game says "cancelled" of many auctions that are not his (seen 2026-12-27: 477 in two minutes).
+T.section("cancelled, of an auction no record names", function()
+    local env = Setup()
+    local function Tally()
+        local found = {}
+        for _, note in ipairs(env.R:Notes()) do
+            if note:find("no record names", 1, true) then found[#found + 1] = note:sub(10) end
+        end
+        return table.concat(found, " / ")
+    end
+    local function At(clock) return os.date("!%H:%M:%S", START + clock) end
+    local stubbed = _G.date
+    _G.date = function(format, time) return os.date("!" .. format, time or START + math.floor(env.clock)) end
+
+    env.H:Add({ kind = "list", item = LEGGINGS, units = 1, auction = 500 })
+    local stamp, before = env.H:Stamp(), #env.R:Notes()
+    env.ends.onCancelled(9001)
+    T.eq("one: a line", Tally(), "cancelled, not asked for: 1 auction that no record names, not recorded: 9001 at " .. At(100))
+    for i = 2, 500 do
+        env.advance(0.2)
+        env.ends.onCancelled(9000 + i)
+        env.ends.onCancelled(9000 + i)
+        env.ends.onCancelled(9001)
+    end
+    T.check("a burst: no record, the history as it was", #env.H:Records() == 1 and env.H:Stamp() == stamp)
+    T.eq("one line, each auction once", Tally(), "cancelled, not asked for: 500 auctions that no record names, not recorded: 9001 at "
+        .. At(100) .. " to 9500 at " .. At(200))
+    T.eq("and no other", #env.R:Notes(), before + 1)
+    T.check("ASCII", not env.notes():find("[^%w%p%s]"))
+
+    -- The other notes go on around it; when it is too old to be among them, it comes again.
+    env.R:Note("something else")
+    env.ends.onCancelled(9501)
+    T.check("it stays in its place", env.R:Notes()[#env.R:Notes()]:find("something else") ~= nil and Tally():find(": 501 auctions") ~= nil, Tally())
+    for i = 1, 78 do env.R:Note("note " .. i) end
+    T.check("pushed on, still one", Tally():find(": 501 auctions") ~= nil and #env.R:Notes() == 80, #env.R:Notes())
+    env.ends.onCancelled(9502)
+    T.check("counted where it stands now", Tally():find(": 502 auctions") ~= nil and not Tally():find(" / "), Tally())
+    for i = 79, 90 do env.R:Note("note " .. i) end
+    T.eq("gone with the old ones", Tally(), "")
+    env.ends.onCancelled(9503)
+    T.check("one more: the line again, with all of them", Tally():find(": 503 auctions") ~= nil and Tally():find(": 9001 at ") ~= nil
+        and #env.R:Notes() == 80, Tally())
+    T.check("nothing failed", not env.noted("failed"), env.notes())
+    _G.date = stubbed
+
+    env = Setup()
+    env.ends.onCancelled(0)
+    T.eq("0 is the number of no auction", #env.H:Records(), 0)
+    env.ends.onNotice(4, "Blue Hat", 0)
+    env.ends.onCancelled(0)
+    T.eq("whatever a notice says", #env.H:Records(), 1)
+
+    _G.LazyProfHistory = { version = 99 }
+    env.H:Open()
+    env.ends.onCancelled(12)
+    T.check("a history of a newer version: untouched", _G.LazyProfHistory.records == nil and not env.noted("failed"), env.notes())
+end)
+
+T.section("cancelled without being asked for, of his own", function()
+    local CANCEL = "{auction=%d,kind=ended,via=cancel}"
+    local function Kept(env, name, id, count)
+        env.ends.onCancelled(id)
+        local ended = env.of("ended")
+        T.check(name, #ended == (count or 1) and Facts(ended[#ended]) == CANCEL:format(id) and not env.noted("no record names"),
+            env.notes())
+    end
+    local env = Setup()
+    env.house.onPost(ROW)
+    for i = 1, ROW.units do env.house.onCreated(300 + i) end
+    Kept(env, "the first of a row", 301, 1)
+    Kept(env, "the last one, added to the record later", 300 + ROW.units, 2)
+
+    env = Setup()
+    env.house.onPost(ONE)
+    env.house.onCreated(301)
+    env = Reload(env)
+    Kept(env, "a listing of before a reload", 301)
+
+    env = Setup()
+    env.ends.onOwned({ { auction = 700, item = LEGGINGS, status = "active", units = 1, left = 60, buyout = 14450 } }, 0)
+    Kept(env, "one only his list tells of", 700)
+    env = Setup()
+    env.ends.onOwned({ { auction = 700, item = LEGGINGS, status = "sold", units = 1, buyout = 14450 } }, 0)
+    env = Reload(env)
+    Kept(env, "also one it showed sold, after a reload", 700)
+
+    -- v0.20.0 kept one number for a row; the others are known once a list or a notice names them.
+    env = Setup()
+    env.H:Add({ kind = "list", item = LEGGINGS, name = "Wild Leather Leggings", units = 3, auction = 40, price = 14450, duration = 2 })
+    Kept(env, "an old row, by its number", 40)
+    env.ends.onOwned({ { auction = 41, item = LEGGINGS, status = "active", units = 1, left = 60, buyout = 14450 } }, 0)
+    Kept(env, "another of the row his list shows", 41, 2)
+
+    env = Setup()
+    env.house.onCreated(55)
+    T.eq("(created, its post not known)", env.of("unlisted")[1].auction, 55)
+    Kept(env, "one of a listing that was not recorded", 55)
+
+    env = Setup()
+    env.H:Add({ kind = "list", item = LEGGINGS, units = 1, auction = 9, char = "Player-1-OTHER" })
+    Kept(env, "one another character listed", 9)
+
+    env = Setup()
+    env.ends.onExpired(60)
+    env.ends.onCancelled(60)
+    T.eq("one the game said expired", #env.of("ended"), 2)
+
+    env = Setup()
+    env.ends.onCancelAsked(77, 1200, LEGGINGS)
+    env.advance(11)
+    Kept(env, "one he asked for, answered late", 77)
+    env = Reload(env)
+    T.eq("which stays at the next login, though no other record names it", #env.of("ended"), 1)
+
+    -- The word can come before what names the auction (seen 2026-12-27: before the notice of the sale).
+    env = Setup()
+    env.ends.onCancelled(61)
+    env.ends.onCancelled(62)
+    env.advance(2)
+    env.ends.onNotice(4, "Wild Leather Leggings", 61)
+    local ended = env.of("ended")
+    T.check("a notice names it after: recorded, with its own moment", #ended == 2 and ended[1].notice == 4 and ended[1].time == START + 102
+        and Facts(ended[2]) == CANCEL:format(61) and ended[2].time == START + 100, env.notes())
+    T.check("and no more among those not recorded", env.noted(": 1 auction that no record names, not recorded: 62 at "), env.notes())
+    env.ends.onCancelled(61)
+    T.eq("once", #env.of("ended"), 2)
+    env.ends.onExpired(62)
+    T.check("the last one too: the line goes", #env.of("ended") == 4 and not env.noted("no record names"), env.notes())
+    env.ends.onCancelled(63)
+    T.check("and comes again with the next", env.noted(": 1 auction that no record names, not recorded: 63 at"), env.notes())
+    env.ends.onOwned({ { auction = 63, item = LEGGINGS, status = "active", units = 1, left = 60 } }, 0)
+    T.eq("his list names it after", Facts(env.of("ended")[5]), CANCEL:format(63))
+    env.ends.onCancelled(64)
+    env.house.onPost(ONE)
+    env.house.onCreated(64)
+    T.eq("a listing", Facts(env.of("ended")[6]), CANCEL:format(64))
+    env.ends.onCancelled(65)
+    env.house.onCreated(65)
+    T.eq("a lost one", Facts(env.of("ended")[7]), CANCEL:format(65))
+    env.house.onPost(ROW)
+    env.house.onCreated(66)
+    env.ends.onCancelled(67)
+    env.house.onCreated(67)
+    T.eq("one more of a row", Facts(env.of("ended")[8]), CANCEL:format(67))
+    env.ends.onCancelled(68)
+    env.ends.onCancelAsked(68, 5, LEGGINGS)
+    T.eq("the question for it told of after its answer", Facts(env.of("ended")[9]), CANCEL:format(68))
+    T.check("nothing failed", not env.noted("failed"), env.notes())
+end)
+
+T.section("cancelled auctions of others in the save", function()
+    local function Again(env)
+        env = Reload(env)
+        env.R:Start()
+        return env
+    end
+    local env = Setup()
+    env.H:Add({ kind = "list", item = LEGGINGS, units = 1, auction = 1 })
+    env = Again(env)
+    T.check("none: no note", not env.noted("removed"), env.notes())
+    LazyProfHistory.cleaned = nil   -- (a save of before)
+    for i = 1, 30 do env.H:Add({ kind = "ended", via = "cancel", auction = i }) end
+    env = Again(env)
+    T.check("removed at the start, and said once", #env.H:Records() == 2 and env.noted(
+        "removed from the history: 29 cancelled auctions that no other record names"), env.notes())
+    env = Again(env)
+    T.check("the next time there is nothing", #env.H:Records() == 2 and not env.noted("removed"), env.notes())
+    LazyProfHistory.cleaned = nil
+    env.H:Add({ kind = "ended", via = "cancel", auction = 99 })
+    env = Again(env)
+    T.check("one", env.noted("removed from the history: 1 cancelled auction that no other record names"), env.notes())
 end)
 
 T.section("expired and notices", function()

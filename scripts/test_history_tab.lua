@@ -244,6 +244,10 @@ T.section("what the ledger is given", function()
     env.addon.History.MOST_RECORDS = 6
     docked(env)
     T.eq("a full store: the time of its oldest", env.options.oldest, T0)
+    env = load(records)
+    LazyProfHistory.lost = true
+    docked(env)
+    T.eq("one that was full: too", env.options.oldest, T0)
 end)
 
 T.section("what he has now, without what is at auction", function()

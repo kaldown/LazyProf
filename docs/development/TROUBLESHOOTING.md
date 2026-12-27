@@ -394,6 +394,8 @@ of another player is kept.
 | `== The last 40 records (oldest first) ==` | Each with its time. A craft tells what each material cost, and after `at that time:` what one craft was expected to cost (only in the order), what a vendor pays and the auction price of one item then. A run of crafts of one recipe is one record. |
 | `mailbox this session: asked for N things, ...` | Stands first under the next heading when something was taken from mail of the auction house. A thing counts as taken only when the inbox shows it gone ("shown as taken"). "still waiting" after the mailbox was closed: those were taken or refused without the game showing it, and are not in the history. |
 | `== What the game said this session ... ==` | The last 80 casts, results, mails, posts, purchases, cancels, expiries and notices with their values, and for each whether it was recorded or why not. Not saved: gone after a `/reload`. |
+| `cancelled, not asked for: 477 auctions that no record names, not recorded: ..` | Among those lines. The game also says "cancelled" of auctions that are not yours. One you did not cancel yourself is recorded only when a record names it, or as soon as one does; the others are counted in this one line, with the first and the last of them. |
+| `removed from the history: 1301 cancelled auctions that no other record names` | Among those lines, once: such cancels were recorded before, and were taken out of the saved history at this login. |
 | `SECTION ERROR: sales: ..` | The report could not be made; the line says where it failed. Paste it. |
 
 **The tooltip of an item you crafted**

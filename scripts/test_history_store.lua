@@ -51,7 +51,7 @@ end)
 
 T.section("a fresh save", function()
     local saved = Open(nil)
-    T.eq("version, records, costs", Dump(saved), Dump({ version = 1, records = {}, costs = {} }))
+    T.eq("version, records, costs", Dump(saved), Dump({ version = 1, records = {}, costs = {}, cleaned = true }))
     local ok, reason = H:Writable()
     T.check("can be written", ok == true and reason == nil)
 
@@ -126,7 +126,7 @@ T.section("a damaged save", function()
     saved = Open({ version = 1, records = { good }, costs = 12 })
     T.check("costs of a wrong type: empty ones", next(saved.costs) == nil and saved.records[1] == good)
     saved = Open("text")
-    T.eq("no table at all: a fresh save", Dump(saved), Dump({ version = 1, records = {}, costs = {} }))
+    T.eq("no table at all: a fresh save", Dump(saved), Dump({ version = 1, records = {}, costs = {}, cleaned = true }))
     saved = Open({ records = { good } })
     T.check("no version: ours", saved.version == 1 and saved.records[1] == good and H:Writable())
 end)
@@ -145,6 +145,127 @@ T.section("holes in the records", function()
     T.check("a new one comes last", saved.records[6] == new and H:Records()[5] == new)
     T.check("nothing else is dropped", saved.records[3] == "text" and saved.records.note == "kept"
         and saved.records[7] == nil and saved.records[9] == nil)
+end)
+
+-- A save as one of 2026-12-27: many cancelled auctions that are not his among his own records.
+T.section("cancelled auctions of others", function()
+    local function Cancel(auction, more)
+        local record = { kind = "ended", via = "cancel", auction = auction, time = 100, char = guid, house = house }
+        for key, value in pairs(more or {}) do record[key] = value end
+        return record
+    end
+    local function Foreign(from, to)
+        local list = {}
+        for id = from, to do list[#list + 1] = Cancel(id) end
+        return list
+    end
+    local mine = {
+        { kind = "list", item = 1, units = 3, auction = 10 },                              -- an old row
+        { kind = "list", item = 1, units = 2, auction = 11, auctions = { 11, 12 } },
+        Cancel(10), Cancel(12),
+        { kind = "owned", up = { [20] = 5, [21] = false }, sold = { [22] = 9 }, other = { { auction = 23, item = 1, status = 7 } } },
+        Cancel(20), Cancel(21), Cancel(22), Cancel(23),
+        { kind = "unlisted", why = "which", auction = 24 }, Cancel(24),
+        Cancel(25), { kind = "ended", via = "notice", notice = 4, auction = 25 },          -- named after it
+        { kind = "ended", via = "expire", auction = 26 }, Cancel(26),
+        { kind = "list", item = 1, auction = 27, char = "Player-1-0000BBBB" }, Cancel(27),
+        Cancel(30, { asked = true }), Cancel(31, { fee = 0 }), Cancel(32, { item = 5 }), Cancel(33, { name = "Belt" }), Cancel(30),
+        Cancel(34, { note = "a field nobody knows" }), { auction = 35, item = 3 }, Cancel(35),
+        Cancel(nil), Cancel("x"), Cancel(0 / 0), Cancel(40, { via = "expire" }), Cancel(41, { via = "later" }),
+        "text", 5, { item = 3 },
+        { kind = "list", item = 1, auction = {}, auctions = 7 }, { kind = "owned", up = 1, sold = "x", other = { 5, {}, { auction = "y" } } },
+    }
+    local records, expected = {}, {}
+    local function Put(list, keep)
+        for _, record in ipairs(list) do
+            records[#records + 1] = record
+            if keep then expected[#expected + 1] = record end
+        end
+    end
+    for i, record in ipairs(mine) do
+        Put(Foreign(1000 * i, 1000 * i + 40), false)
+        Put({ record }, true)
+    end
+    Put({ Cancel(0) }, false)
+    Put(Foreign(90000, 90100), false)
+    local gone, before = #records - #expected, H:Stamp()
+    local saved = Open({ version = 1, serial = 4, records = records, costs = { x = {} }, since = { a = 5 } })
+    T.eq("those are removed", H:Removed(), gone)
+    T.check("the same table, still version 1", saved.records == records and saved.version == 1 and saved.serial == 4 and saved.since.a == 5)
+    local same = #saved.records == #expected
+    for i, record in ipairs(expected) do same = same and saved.records[i] == record end
+    T.check("his are left, in their order, each untouched", same, #saved.records .. " of " .. #expected)
+    T.check("nothing behind the last", saved.records[#expected + 1] == nil and next(saved.records, nil) ~= nil)
+    T.check("another stamp: what was built of them is built again", H:Stamp() ~= before)
+    T.eq("no record is missing for it", H:Lost(), false)
+
+    before = H:Stamp()
+    T.eq("the save says that it was done", saved.cleaned, true)
+    Open(saved)
+    T.check("opened again: nothing, the same stamp", H:Removed() == 0 and H:Stamp() == before and #saved.records == #expected)
+    local text = Dump(saved)
+    Open(saved)
+    T.eq("to the last field", Dump(saved), text)
+
+    T.check("whose number a record names", H:Names(12) and H:Names(20) and H:Names(23) and H:Names(24) and H:Names(25) and H:Names(30)
+        and not H:Names(90000) and not H:Names(0) and not H:Names(nil) and not H:Names("x") and not H:Names(0 / 0))
+    H:Add(Cancel(50))
+    T.eq("a cancel names none", H:Names(50), false)
+    H:Add({ kind = "list", auction = 50 })
+    T.eq("a listing does at once", H:Names(50), true)
+    H:Name(51)
+    T.eq("one said to be his", H:Names(51), true)
+
+    -- From then on the recorder keeps no others: what it kept stays, whatever names it later.
+    local late = H:Add(Cancel(51))
+    table.remove(saved.records, 2)
+    local count = #saved.records
+    Open(saved)
+    T.check("done once: a cancel nothing names any more is not removed at a later login",
+        H:Removed() == 0 and #saved.records == count and saved.records[count] == late)
+    T.eq("nor does it name its auction", H:Names(51), false)
+    Open(nil)
+    T.eq("another save knows its own", H:Names(50), false)
+    Open({ version = 2, records = Foreign(1, 5) })
+    T.check("a newer save is left alone", H:Removed() == 0 and #_G.LazyProfHistory.records == 5 and H:Names(1) == false)
+end)
+
+T.section("cancelled auctions of others in a damaged save", function()
+    local function Cancel(auction) return { kind = "ended", via = "cancel", auction = auction } end
+    local odd = { "x", 5, true, 0 / 0, 1 / 0, -1, 0, 1.5, {}, { {} }, { x = 1 }, { [1.5] = 1, y = {} }, function() end }
+    for _, field in ipairs({ "auction", "auctions", "up", "sold", "other", "kind", "via", "time", "char", "house" }) do
+        for i, value in ipairs(odd) do
+            local list, cancel, owned = { kind = "list", auction = 7 }, Cancel(8), { kind = "owned", up = { [9] = 1 } }
+            list[field], cancel[field], owned[field] = value, value, value
+            local last = { kind = "buy" }
+            local records = { Cancel(7), [3] = list, [5] = cancel, [6] = owned, [9] = value, [11] = Cancel(99), [12] = last }
+            local ok, why = pcall(Open, { version = 1, records = records, costs = {} })
+            local left = {}
+            for _, record in ipairs(ok and _G.LazyProfHistory.records or {}) do left[tostring(record)] = true end
+            T.check(field .. " odd " .. i .. ": no error, his stay", ok and H:Writable() and left[tostring(list)] and left[tostring(owned)] and left[tostring(last)]
+                and not H:Names(99), tostring(why))
+        end
+    end
+    for _, records in ipairs({ "x", 5, {}, { [3] = Cancel(1) }, { x = Cancel(1) } }) do
+        T.check("records of another kind", (pcall(Open, { version = 1, records = records })))
+    end
+end)
+
+T.section("cancelled auctions of others in a full store", function()
+    local records = {}
+    for i = 1, H.MOST_RECORDS do
+        records[i] = i % 2 == 0 and { kind = "buy", item = i, time = i } or { kind = "ended", via = "cancel", auction = i, time = i }
+    end
+    local saved = Open({ version = 1, records = records, costs = {} })
+    T.check("half of it is his", #saved.records == H.MOST_RECORDS / 2 and H:Removed() == H.MOST_RECORDS / 2)
+    T.eq("older ones can have been dropped for them: that is kept in mind", H:Lost(), true)
+    Open(saved)
+    T.eq("also at the next login", H:Lost(), true)
+    Open(nil)
+    T.eq("not of a fresh save", H:Lost(), false)
+    for i = 1, H.MOST_RECORDS do records[i] = { kind = "buy", item = i, time = i } end
+    saved = Open({ version = 1, records = records, costs = {} })
+    T.check("a full one without any: as it was", #saved.records == H.MOST_RECORDS and saved.lost == nil and H:Lost() == true)
 end)
 
 T.section("a version nobody wrote", function()
@@ -214,7 +335,7 @@ T.section("whether something changed", function()
     T.check("a record does", type(added) == "number" and added ~= before)
     H:Touch()
     T.check("so does a record changed in place", H:Stamp() ~= added and H:Stamp() ~= before)
-    T.eq("it is not saved", Dump(saved), Dump({ version = 1, serial = 1, records = saved.records, costs = saved.costs }))
+    T.eq("it is not saved", Dump(saved), Dump({ version = 1, serial = 1, cleaned = true, records = saved.records, costs = saved.costs }))
 end)
 
 T.section("since when all is recorded", function()
@@ -248,7 +369,7 @@ T.section("since when all is recorded", function()
     T.check("a newer save: unread, untouched", H:Since(guid) == nil and newer.since[guid] == 7)
 
     local record = { kind = "craft", id = 12 }
-    saved = Open({ version = 1, serial = 12, since = { [guid] = 7 }, records = { record }, costs = {} })
+    saved = Open({ version = 1, serial = 12, since = { [guid] = 7 }, records = { record }, cleaned = true, costs = {} })
     T.check("a save with both opens as it is", H:Writable() and saved.version == 1 and saved.serial == 12
         and H:Since(guid) == 7 and H:Records()[1] == record)
     now = 1000

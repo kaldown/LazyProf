@@ -117,8 +117,8 @@ local function Options(records, house)
     for char, moment in pairs(since) do
         if not moment then since[char] = nil end
     end
-    -- (Only a full store has lost records: those before its oldest.)
-    if #records >= History.MOST_RECORDS then oldest = LazyProf.HistoryReport.Time(records[1].time) end
+    -- (Only a full store has lost records, or one that was: those before its oldest.)
+    if records[1] and History:Lost() then oldest = LazyProf.HistoryReport.Time(records[1].time) end
     return { house = house, now = LazyProf.Client:Now(), since = since, oldest = oldest,
         mailLife = C.HISTORY_MAIL_LIFE, moneyDelay = C.HISTORY_MONEY_DELAY,
         slack = C.HISTORY_RETURN_SLACK, steps = C.HISTORY_JOINT_STEPS }

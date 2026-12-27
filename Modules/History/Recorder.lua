@@ -19,6 +19,7 @@
 --   R:OnOwnedAsked(), R:OnOwned(rows, unread)   the list of his own auctions
 --   R:OnPaid(paid)       a purchase there went through: its price waits in the save for the
 --                        mail (History:NotePaid)
+--   R:Start also notes how many cancels the save lost at its opening (History:Removed)
 --   R:Note(text)         adds to the notes of this session, with the time of day
 --   R:Mailbox() -> text | nil   what was asked for in the mailbox this session, what the game
 --                        answered and what still waits; nil when nothing was asked for
@@ -146,6 +147,11 @@
 --     second of the notice of its expiry (seen in game 2026-12-26). asked = true: he asked for it in
 --     this session at most 10 seconds before; only then fee = copper on top of the deposit, and
 --     item, when the game told them.
+--     The game also says it of many auctions that are not his (hundreds in two minutes, seen
+--     2026-12-27). So one he did not ask for is recorded only when a record of any character names
+--     the auction (History:Names), or as soon as one does in this session, then with the moment it
+--     was said at: nothing can be made of it before that. The others are counted in one note. One
+--     whose number cannot be read is always recorded.
 --     expire: it ran out. notice: the game's message, notice = its kind (1 removed, 4 sold,
 --     5 expired; no others are kept), name = its text as it came, item by that name as for a
 --     sale. auction is absent when the game told none that can be read.
@@ -206,13 +212,20 @@ local latest = {}         -- [recipe id] = its record that may still grow, or fa
 local asks = {}           -- [auction id] = { fee, item }: a cancel he asked for
 local ownedAsked = nil    -- when his list was asked for, while no answer came
 local index = nil         -- what this character's records hold (see Index)
+local foreign = {}        -- the cancels of auctions no record names: [auction id] = { id, time = when
+                          -- the game said it, at = the time of day, nth }
+local tally = { n = 0, said = 0 }   -- of those: how many there are and were, place = that of their
+                          -- note among the notes | nil without one
 
 ---------------------------------------------------------------------------
 -- Notes
 ---------------------------------------------------------------------------
 function R:Note(text)
     notes[#notes + 1] = date("%H:%M:%S") .. " " .. text
-    if #notes > MAX_NOTES then table.remove(notes, 1) end
+    if #notes > MAX_NOTES then
+        table.remove(notes, 1)
+        if tally.place then tally.place = tally.place > 1 and tally.place - 1 or nil end
+    end
 end
 
 function R:Notes()
@@ -223,6 +236,32 @@ end
 local function NoteOnce(text)
     local last = notes[#notes]
     if not (last and last:sub(-#text) == text) then R:Note(text) end
+end
+
+-- The one note of all cancels in `foreign`, kept where it stands. Without one left it goes.
+local function NoteForeign()
+    if tally.n == 0 then
+        if tally.place then table.remove(notes, tally.place) end
+        tally.place = nil
+        return
+    end
+    local first, last = tally.first, tally.last
+    if not (first and last) then
+        for _, one in pairs(foreign) do
+            if not first or one.nth < first.nth then first = one end
+            if not last or one.nth > last.nth then last = one end
+        end
+        tally.first, tally.last = first, last
+    end
+    local text = "cancelled, not asked for: " .. tally.n .. (tally.n == 1 and " auction" or " auctions")
+        .. " that no record names, not recorded: " .. first.id .. " at " .. first.at
+        .. (last ~= first and " to " .. last.id .. " at " .. last.at or "")
+    if tally.place then
+        notes[tally.place] = notes[tally.place]:sub(1, 9) .. text   -- (the time of day stays)
+    else
+        R:Note(text)
+        tally.place = #notes
+    end
 end
 
 -- fn(...); an error becomes a note and the answer nil.
@@ -767,17 +806,60 @@ local function Index()
     return index
 end
 
+-- Keeps that an auction ended, but not a second time; what: it in words, with its values.
+local function Ended(record, what)
+    record.kind = "ended"
+    local writable, reason = LazyProf.History:Writable()
+    if not writable then return R:Note(what .. " not recorded: " .. reason) end
+    local key, ended, now = EndKey(record), Index().ended, LazyProf.Client:Now()
+    local last = key and ended[key]
+    if last and (record.via ~= "notice" or now - last <= NOTICE_REPEAT) then
+        return R:Note(what .. " not recorded: it is already")
+    end
+    LazyProf.History:Add(record)
+    if key then ended[key] = now end
+    R:Note(what .. " recorded")
+end
+
+local NOT_ASKED = "cancelled, not asked for: auction "
+
+-- The game said "cancelled" of an auction no record names.
+local function Foreign(auctionId)
+    if foreign[auctionId] then return end
+    tally.n, tally.said = tally.n + 1, tally.said + 1
+    local one = { id = auctionId, time = LazyProf.Client:Now(), at = date("%H:%M:%S"), nth = tally.said }
+    foreign[auctionId] = one
+    tally.first, tally.last = tally.n > 1 and tally.first or one, one
+    NoteForeign()
+end
+
+-- To be called when a record may have come to name this auction (nil: none): what the game said of it
+-- before is recorded then.
+local function Named(auctionId)
+    local one = auctionId and foreign[auctionId]
+    if not (one and LazyProf.History:Names(auctionId)) then return end
+    foreign[auctionId], tally.n = nil, tally.n - 1
+    if tally.first == one then tally.first = nil end
+    if tally.last == one then tally.last = nil end
+    NoteForeign()
+    Ended({ via = "cancel", auction = auctionId, time = one.time }, NOT_ASKED .. auctionId)
+end
+
 -- This `list` record was added, or got this auction (nil: its id cannot be read).
 local function Listed(record, auctionId)
     local known = Index()
     Await(known, record, auctionId)
-    if auctionId then known.listed[auctionId] = true end
+    if not auctionId then return end
+    known.listed[auctionId] = true
+    LazyProf.History:Name(auctionId)
+    Named(auctionId)
 end
 
 -- Keeps that a listing was lost. facts = { item, units, auction, time }, what is known.
 local function Unlisted(why, facts)
     facts.kind, facts.why = "unlisted", why
     Guard("keeping that a listing was lost", LazyProf.History.Add, LazyProf.History, facts)
+    Guard("a cancel of before", Named, facts.auction)
 end
 
 -- What one of his crafted units of the item cost him, as the header says.
@@ -985,21 +1067,6 @@ function R:OnCreated(auctionId)
     self:Note(what .. " recorded: " .. PostText(record))
 end
 
--- Keeps that an auction ended, but not a second time; what: it in words, with its values.
-local function Ended(record, what)
-    record.kind = "ended"
-    local writable, reason = LazyProf.History:Writable()
-    if not writable then return R:Note(what .. " not recorded: " .. reason) end
-    local key, ended, now = EndKey(record), Index().ended, LazyProf.Client:Now()
-    local last = key and ended[key]
-    if last and (record.via ~= "notice" or now - last <= NOTICE_REPEAT) then
-        return R:Note(what .. " not recorded: it is already")
-    end
-    LazyProf.History:Add(record)
-    if key then ended[key] = now end
-    R:Note(what .. " recorded")
-end
-
 -- ", <word> <value>" when there is one.
 local function With(word, value) return value ~= nil and ", " .. word .. " " .. tostring(value) or "" end
 
@@ -1007,6 +1074,8 @@ function R:OnCancelAsked(auctionId, fee, itemId)
     local ask = { fee = fee, item = itemId }
     asks[auctionId] = ask
     self:Note("cancel of auction " .. auctionId .. " asked for" .. With("fee", fee) .. With("item", itemId))
+    LazyProf.History:Name(auctionId)   -- (so an answer that comes too late to be this one's is kept)
+    Named(auctionId)
     C_Timer.After(CANCEL_WAITS, function()
         -- (Another one can have taken its place.)
         if asks[auctionId] ~= ask then return end
@@ -1019,13 +1088,14 @@ function R:OnCancelled(auctionId)
     local asked = auctionId and asks[auctionId]
     local ask = asked or {}
     if auctionId then asks[auctionId] = nil end
+    if auctionId and not asked and not LazyProf.History:Names(auctionId) then return Foreign(auctionId) end
     Ended({ via = "cancel", auction = auctionId, asked = asked and true or nil, fee = ask.fee, item = ask.item },
-        "cancelled" .. (asked and "" or ", not asked for") .. ": auction " .. tostring(auctionId)
-            .. With("fee", ask.fee) .. With("item", ask.item))
+        (asked and "cancelled: auction " or NOT_ASKED) .. tostring(auctionId) .. With("fee", ask.fee) .. With("item", ask.item))
 end
 
 function R:OnExpired(auctionId)
     Ended({ via = "expire", auction = auctionId }, "expired: auction " .. tostring(auctionId))
+    Named(auctionId)
 end
 
 function R:OnNotice(kind, text, auctionId)
@@ -1033,6 +1103,7 @@ function R:OnNotice(kind, text, auctionId)
     if not (kind and NOTICES[kind]) then return self:Note(what .. " not recorded: not an auction's end") end
     Ended({ via = "notice", notice = kind, auction = auctionId, name = text,
             item = text and LazyProf.History:Id(text) }, what)
+    Named(auctionId)
 end
 
 -- When his list was asked for, nil when that is too long ago.
@@ -1071,6 +1142,7 @@ function R:OnOwned(rows, unread)
     last.holds, last.asked = holds, record.asked ~= nil
     if record.asked then Told(last, record.asked) end
     self:Note(what .. ", kept")
+    for _, shown in ipairs(rows) do Named(shown.auction) end
 end
 
 function R:OnPaid(paid)
@@ -1150,6 +1222,11 @@ local function Listen(method, ...)
 end
 
 function R:Start()
+    local removed = LazyProf.History:Removed()
+    if removed > 0 then
+        self:Note("removed from the history: " .. removed .. " cancelled " .. (removed == 1 and "auction" or "auctions")
+            .. " that no other record names")
+    end
     Listen("StartCrafts", {
         onCast = function(spellId) R:OnCast(spellId) end,
         onResult = function(itemId, units, operationId) R:OnResult(itemId, units, operationId) end,
