@@ -41,8 +41,9 @@
 --                 "LEFT"), under one of them `line` rows that belong to it (sub = true)
 --         foot    a line under the table (SAND), or nil }
 --   HV.Views = { { key, text }, ... }   the switch over the table
---   HV.Foot(ledger, most) -> text       how many records of the `most` that are kept
---       (History.MOST_RECORDS), since when, and those without a place
+--   HV.Foot(ledger, most, lost) -> text   how many records of the `most` that are kept
+--       (History.MOST_RECORDS), since when, whether it was full before (lost: History:Lost()),
+--       and those without a place
 --   HV.Matches(name, search) -> bool
 --
 -- ui = { sel, view, search,             the session's
@@ -790,10 +791,11 @@ function HV.Panel(ledger, itemId, ui, have)
     return panel
 end
 
-function HV.Foot(ledger, most)
+function HV.Foot(ledger, most, lost)
     if ledger.records == 0 then return "No records yet." end
     local day, un = Day(ledger.oldest), ledger.unplaced
     local text = Thousands(ledger.records) .. (most and " of " .. Thousands(most) or "") .. " records" .. (day and ", the oldest of " .. day or "")
+        .. (lost and ledger.records < most and "; older ones can be missing" or "")
     local parts = {}
     local function Add(n, word, rest) if n > 0 then parts[#parts + 1] = Plural(n, word) .. " " .. rest end end
     Add(un.noHouse, "record", "without an auction house")

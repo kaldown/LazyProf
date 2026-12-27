@@ -150,8 +150,8 @@
 --     The game also says it of many auctions that are not his (hundreds in two minutes, seen
 --     2026-12-27). So one he did not ask for is recorded only when a record of any character names
 --     the auction (History:Names), or as soon as one does in this session, then with the moment it
---     was said at: nothing can be made of it before that. The others are counted in one note. One
---     whose number cannot be read is always recorded.
+--     was said at: nothing can be made of it before that. The others are counted in one note, among
+--     them one with the number 0. One whose number cannot be read is always recorded.
 --     expire: it ran out. notice: the game's message, notice = its kind (1 removed, 4 sold,
 --     5 expired; no others are kept), name = its text as it came, item by that name as for a
 --     sale. auction is absent when the game told none that can be read.
@@ -1088,7 +1088,9 @@ function R:OnCancelled(auctionId)
     local asked = auctionId and asks[auctionId]
     local ask = asked or {}
     if auctionId then asks[auctionId] = nil end
-    if auctionId and not asked and not LazyProf.History:Names(auctionId) then return Foreign(auctionId) end
+    if auctionId and not asked and LazyProf.History:Writable() and not LazyProf.History:Names(auctionId) then
+        return Foreign(auctionId)
+    end
     Ended({ via = "cancel", auction = auctionId, asked = asked and true or nil, fee = ask.fee, item = ask.item },
         (asked and "cancelled: auction " or NOT_ASKED) .. tostring(auctionId) .. With("fee", ask.fee) .. With("item", ask.item))
 end

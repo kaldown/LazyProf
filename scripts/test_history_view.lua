@@ -625,6 +625,10 @@ end)
 
 T.section("the foot", function()
     T.eq("how many", HV.Foot(Build({ Craft(1, T0, 1, 5), List(1, T0, 5, 100) }), 10000), "2 of 10,000 records, the oldest of 25 Nov")
+    T.eq("when it was full before", HV.Foot(Build({ Craft(1, T0, 1, 5), List(1, T0, 5, 100) }), 10000, true),
+        "2 of 10,000 records, the oldest of 25 Nov; older ones can be missing")
+    T.eq("full: the count says it", HV.Foot(Build({ Craft(1, T0, 1, 5), List(1, T0, 5, 100) }), 2, true),
+        "2 of 2 records, the oldest of 25 Nov")
     local lost = Rec("sold", 1, T0, {})
     lost.house = nil
     local text = HV.Foot(Build({ Craft(1, T0, 1, 5), List(1, T0, 5, 100), lost, Rec("expired", 1, T0 + 1, { units = 1 }), Rec("buy", nil, T0, {}) }), 10000)

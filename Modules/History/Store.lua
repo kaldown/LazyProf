@@ -48,7 +48,8 @@
 --   H:Writable()        true, or false and the reason as text
 --   H:Add(record)       saves the record and returns that same table (a caller may
 --                       change it later, in place); time, char and house are filled in
---                       where the caller left them out. nil: not writable, or no
+--                       where the caller left them out. One of an earlier `time` goes
+--                       before the newer ones. nil: not writable, or no
 --                       table with a `kind`
 --   H:Touch()           to be called after changing a saved record in place
 --   H:Stamp()           a number that is another one after every Add and Touch, to know
@@ -224,7 +225,10 @@ function H:Add(record)
     record.char = record.char or LazyProf.CharStore:Guid()
     record.house = record.house or House()
     local records = saved.records
-    records[#records + 1] = record
+    local place = #records + 1
+    while type(record.time) == "number" and Readable(records[place - 1]) and type(records[place - 1].time) == "number"
+            and records[place - 1].time > record.time do place = place - 1 end
+    table.insert(records, place, record)
     while #records > H.MOST_RECORDS do table.remove(records, 1) end
     NameAll(record)
     self:Touch()

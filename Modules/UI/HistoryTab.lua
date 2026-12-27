@@ -413,7 +413,7 @@ function HistoryTab:Rows(window)
     head.house:SetText(house and string.format(TEXT.houseOf, house) or "")
     window.historyFigures = false
     window.historyPanel.data = nil
-    head.foot:SetText(ledger and ledger.records > 0 and HV.Foot(ledger, LazyProf.History.MOST_RECORDS) or "")
+    head.foot:SetText(ledger and ledger.records > 0 and HV.Foot(ledger, LazyProf.History.MOST_RECORDS, LazyProf.History:Lost()) or "")
     if not ledger then
         return { { kind = "line", text = house and TEXT.reading or TEXT.noHouse, color = HV.SAND, wrap = true } }, {}
     end

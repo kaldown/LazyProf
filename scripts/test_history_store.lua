@@ -76,6 +76,19 @@ T.section("a fresh save", function()
     T.eq("oldest first", H:Records()[1], mine)
 end)
 
+T.section("a record of an earlier moment", function()
+    local saved = Open(nil)
+    for _, time in ipairs({ 10, 20, 20, 30 }) do H:Add({ kind = "buy", item = time, time = time }) end
+    H:Add({ kind = "ended", time = 20 })
+    H:Add({ kind = "sold", time = 5 })
+    H:Add({ kind = "craft", time = "x" })
+    H:Add({ kind = "list", time = 1 })
+    local order = {}
+    for i, record in ipairs(saved.records) do order[i] = record.kind .. " " .. record.time end
+    T.eq("stands before the newer ones, after those of the same", table.concat(order, ", "),
+        "sold 5, buy 10, buy 20, buy 20, ended 20, buy 30, craft x, list 1")
+end)
+
 T.section("the cost state of a house", function()
     local saved = Open(nil)
     local costs = H:Costs()
@@ -222,7 +235,7 @@ T.section("cancelled auctions of others", function()
     local count = #saved.records
     Open(saved)
     T.check("done once: a cancel nothing names any more is not removed at a later login",
-        H:Removed() == 0 and #saved.records == count and saved.records[count] == late)
+        H:Removed() == 0 and #saved.records == count and Dump(saved):find(Dump(late), 1, true) ~= nil)
     T.eq("nor does it name its auction", H:Names(51), false)
     Open(nil)
     T.eq("another save knows its own", H:Names(50), false)

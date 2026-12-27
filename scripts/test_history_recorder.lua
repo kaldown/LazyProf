@@ -1715,7 +1715,8 @@ T.section("cancelled, of an auction no record names", function()
     _G.LazyProfHistory = { version = 99 }
     env.H:Open()
     env.ends.onCancelled(12)
-    T.check("a history of a newer version: untouched", _G.LazyProfHistory.records == nil and not env.noted("failed"), env.notes())
+    T.check("a history of a newer version: untouched, with the reason", _G.LazyProfHistory.records == nil and not env.noted("failed")
+        and env.noted("auction 12 not recorded:"), env.notes())
 end)
 
 T.section("cancelled without being asked for, of his own", function()
@@ -1781,8 +1782,8 @@ T.section("cancelled without being asked for, of his own", function()
     env.advance(2)
     env.ends.onNotice(4, "Wild Leather Leggings", 61)
     local ended = env.of("ended")
-    T.check("a notice names it after: recorded, with its own moment", #ended == 2 and ended[1].notice == 4 and ended[1].time == START + 102
-        and Facts(ended[2]) == CANCEL:format(61) and ended[2].time == START + 100, env.notes())
+    T.check("a notice names it after: recorded, with its own moment", #ended == 2 and ended[2].notice == 4 and ended[2].time == START + 102
+        and Facts(ended[1]) == CANCEL:format(61) and ended[1].time == START + 100, env.notes())
     T.check("and no more among those not recorded", env.noted(": 1 auction that no record names, not recorded: 62 at "), env.notes())
     env.ends.onCancelled(61)
     T.eq("once", #env.of("ended"), 2)
