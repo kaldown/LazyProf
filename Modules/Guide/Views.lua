@@ -139,7 +139,7 @@ function Views.Header(view)
     header.priceTooltip = lines
     header.priceText = lines[1] and lines[1].text or ""
     local s = view.priceSummary
-    local problem = s and ((s.stale or 0) > 0 or (s.unpriced or 0) > 0)
+    local problem = s and ((s.stale or 0) > 0 or (s.unpriced or 0) > 0 or (s.average or 0) > 0)
     header.priceColor = problem and ORANGE or GREY
     return header
 end
