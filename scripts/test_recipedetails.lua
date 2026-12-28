@@ -104,4 +104,51 @@ for _, family in ipairs({ "forever", "classic" }) do
     end)
 end
 
+-- The window's recipe details say what its plan says: the recipe as the plan has it (known or
+-- not), at the skill of the profession shown, and only while that plan is on screen.
+T.section("details follow the plan", function()
+    local env = W.load("forever", { "Modules/UI/RecipeDetails.lua" })
+    local details, window, ui = env.addon.RecipeDetails, env.window, env.ui
+    details:Initialize()
+    local content = details.frame.content
+    -- The profession's own list does not know what the character has learned.
+    local plain = recipe({ skillRequired = 140, skillRange = { orange = 140, yellow = 150, green = 160, gray = 170 } })
+    local function withKnown(known, skill, extra)
+        local own = {}
+        for k, v in pairs(plain) do own[k] = v end
+        own.learned = known
+        local path = W.path({ planArgs = { recipes = { own } }, currentSkill = skill, actualSkill = skill })
+        for k, v in pairs(extra or {}) do path[k] = v end
+        return path
+    end
+    local function open() window:Context().onShowRecipe(plain) end
+    local function known() return content.sourceHeader.shown == false end
+
+    window:Update(withKnown(true, 155))
+    env.skill = 300   -- the profession window's own skill: another profession's while planning
+    open()
+    T.check("a recipe the character knows has nothing to learn", known())
+    T.eq("coloured at the plan's skill", content.diffLabel.text, "Yellow")
+
+    window:Update(withKnown(false, 155))
+    T.check("not known in the new plan: says where to learn it", not known())
+    window:Update(withKnown(true, 162))
+    T.check("learned: the open panel follows", known())
+    T.eq("and so does its colour", content.diffLabel.text, "Green")
+    window:Context().onShowRecipe(plain, 168)
+    window:Update(withKnown(true, 163))
+    T.check("opened from a later step: stays at that step's skill", content.diffLabel.text == "Green"
+        and details.atSkill == 168, tostring(details.atSkill))
+
+    window:Update(withKnown(true, 155, { profession = "Alchemy", professionKey = "alchemy" }))
+    T.check("another profession's plan: closed", not details.frame.shown)
+    window:Update(withKnown(true, 156, { profession = "Alchemy", professionKey = "alchemy" }))
+    T.check("and not opened again by itself", not details.frame.shown)
+
+    open()
+    T.check("fixture: open", details.frame.shown)
+    ui.fire(window.frame.closeBtn, "OnClick")
+    T.check("the window closed: closed with it", not details.frame.shown)
+end)
+
 T.finish()

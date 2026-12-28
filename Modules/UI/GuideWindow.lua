@@ -219,6 +219,23 @@ local function CloseOtherRecipes()
     end
 end
 
+-- So do the recipe details the window opened.
+local function ClosePanels()
+    CloseOtherRecipes()
+    if LazyProf.RecipeDetails then
+        LazyProf.RecipeDetails:Hide()
+    end
+end
+
+-- The recipe as `path` was planned with it: that one says whether the character
+-- knows it, the profession's own list does not.
+local function PlannedRecipe(path, recipe)
+    for _, own in ipairs(path and path.planArgs and path.planArgs.recipes or {}) do
+        if own.id == recipe.id then return own end
+    end
+    return recipe
+end
+
 -- The start skill of the run the Other recipes panel shows (nil: closed).
 local function OtherRecipesFrom()
     local other = LazyProf.OtherRecipes
@@ -255,9 +272,13 @@ function GuideWindow:SetPath(path)
     if key ~= self.profKey then
         self.profKey = key
         UseState(self, key)
-        CloseOtherRecipes()
+        ClosePanels()
     end
     self.path = path
+    local details = LazyProf.RecipeDetails
+    if path and details and details.currentRecipe then
+        details:Follow(PlannedRecipe(path, details.currentRecipe), path.actualSkill)
+    end
     -- The merchant panel shops for the path shown last, but never for the
     -- "Plan from skill 1" what-if: its runs below the real skill are done and
     -- the rest is not the plan the character follows.
@@ -693,7 +714,7 @@ function GuideWindow:Build()
             self:ClosePlanning()
         else
             PanelShell:Close(frame)
-            CloseOtherRecipes()
+            ClosePanels()
         end
     end)
     frame:HookScript("OnHide", function(f)
@@ -1320,7 +1341,7 @@ function GuideWindow:Hide()
     self.hidingSelf = true
     LazyProf.PanelShell:Hide(self.frame)
     self.hidingSelf = nil
-    CloseOtherRecipes()
+    ClosePanels()
 end
 
 function GuideWindow:IsShown()
@@ -1489,9 +1510,6 @@ function GuideWindow:ClosePlanning()
         self.notice = nil
     end
     self:Hide()
-    if LazyProf.RecipeDetails then
-        LazyProf.RecipeDetails:Hide()
-    end
 end
 
 -- Escape hid the window. Docked, that is its close button, and a planning view
@@ -1505,7 +1523,7 @@ function GuideWindow:OnEscape()
     self.returnToPlanning = false
     self.dockPending = false
     LazyProf.PanelShell:Close(self.frame)
-    CloseOtherRecipes()
+    ClosePanels()
 end
 
 -- "Plan from skill 1": a what-if for a profession the character has.
@@ -1715,9 +1733,12 @@ function GuideWindow:Context()
             end
             self:RenderTab()
         end,
+        -- (Without a skill of its own: the skill the plan on screen starts from,
+        -- not that of whatever profession window is open.)
         onShowRecipe = function(recipe, skill)
             if LazyProf.RecipeDetails then
-                LazyProf.RecipeDetails:Show(recipe, skill)
+                local path = self.path
+                LazyProf.RecipeDetails:Show(PlannedRecipe(path, recipe), skill or (path and path.actualSkill))
             end
         end,
         -- "Compare" and "Other recipes": the panel of the run's other

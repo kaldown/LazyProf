@@ -424,7 +424,23 @@ function RecipeDetails:Show(recipe, atSkillLevel)
     if not recipe then return end
     if not self.frame then self:Initialize() end
 
-    self.currentRecipe = recipe
+    self:Fill(recipe, atSkillLevel)
+    -- Placed by the shell (saved spot, else next to the LazyProf window);
+    -- during combat the shell shows it once combat ends
+    LazyProf.PanelShell:Show(self.frame)
+    self:LayoutContent()
+end
+
+-- The window has a new plan while the details are open: the same recipe as that plan has it
+-- (learned since?), at the skill reached, or at the later one it was opened for.
+function RecipeDetails:Follow(recipe, skill)
+    if not (self.frame and self.currentRecipe) then return end
+    self:Fill(recipe, math.max(self.atSkill or 0, skill or 0))
+    self:LayoutContent()
+end
+
+function RecipeDetails:Fill(recipe, atSkillLevel)
+    self.currentRecipe, self.atSkill = recipe, atSkillLevel
     local content = self.frame.content
 
     -- Update header icon from crafted item
@@ -453,11 +469,6 @@ function RecipeDetails:Show(recipe, atSkillLevel)
     else
         content.urlBox:SetText("")
     end
-
-    -- Placed by the shell (saved spot, else next to the LazyProf window);
-    -- during combat the shell shows it once combat ends
-    LazyProf.PanelShell:Show(self.frame)
-    self:LayoutContent()
 end
 
 -- Color name to display properties (bar color, width, capitalized label)
@@ -722,7 +733,7 @@ function RecipeDetails:Hide()
     if self.frame then
         LazyProf.PanelShell:Hide(self.frame)
     end
-    self.currentRecipe = nil
+    self.currentRecipe, self.atSkill = nil, nil
 end
 
 -- Toggle visibility
