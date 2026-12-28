@@ -17,10 +17,10 @@ Development helpers. Nothing here is part of the addon package (`.pkgmeta` leave
 Once:
 
 1. `make shots-install`.
-2. Restart the game and enable **LPShots** in its addon list. Nothing else has to be switched on.
+2. `/reload` and enable **LPShots** in its addon list. Nothing else has to be switched on.
 
 After every login a green line in the chat says "LPShots is on". No line: the addon is not
-loaded (not enabled, or the game was not restarted since the install).
+loaded (not enabled, or no `/reload` since the install).
 
 The panel shows while the LazyProf window is shown, at its bottom right, and goes with it: beside
 a profession window, or after a pick in the list of LazyProf's minimap button (not with that list

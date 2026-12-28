@@ -4,7 +4,7 @@ All notable changes to LazyProf will be documented in this file.
 
 ## [Unreleased]
 
-**Disenchant, a third way to sell on the Profit tab (WoW Forever).** After the update quit the game and start it again: `/reload` does not load new files.
+**Disenchant, a third way to sell on the Profit tab (WoW Forever).**
 
 ### Added
 
