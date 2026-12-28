@@ -381,6 +381,17 @@ T.section("the command", function()
     T.check("shown to copy", env.text and env.text:match("^sales: nothing recorded yet%.\n") ~= nil, env.text)
     T.eq("and said", env.printed[1], "diag sales: output ready - copy it from the window that opened.")
 
+    local calm = _G.InCombatLockdown
+    _G.InCombatLockdown = function() return true end
+    for _, command in ipairs({ "diag sales", "diag profit x2", "history", "browse", "log" }) do
+        env.printed, env.text = {}, nil
+        addon:SlashCommand(command)
+        T.eq(command .. " in combat: one word, and no other", Join(env.printed), "Not in combat: try again after the fight.")
+        T.eq(command .. " in combat: nothing opens", env.text, nil)
+    end
+    _G.InCombatLockdown = calm
+    env.printed = {}
+
     addon.History:Add({ kind = "craft", item = LEGGINGS, units = 1, crafts = 1 })
     C = addon.HistoryCosts
     C.Craft(addon.History:Costs(), LEGGINGS, 1, Known(290000))

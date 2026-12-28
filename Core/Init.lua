@@ -209,7 +209,15 @@ function LazyProf:OnItemInfoReceived(event, itemId, success)
 end
 
 function LazyProf:SlashCommand(input)
-    local cmd = strlower(input or "")
+    local cmd = strlower(input or ""):match("^%s*(.-)%s*$")
+
+    -- What opens a window of LazyProf's cannot in combat: said once, for all of them.
+    local opens = cmd == "browse" or cmd == "log" or cmd:sub(1, 5) == "diag "
+        or (cmd == "history" and self.ClientFamily == "forever")
+    if opens and InCombatLockdown() then
+        self:Print("Not in combat: try again after the fight.")
+        return
+    end
 
     if cmd == "browse" then
         if self.ProfessionBrowser then

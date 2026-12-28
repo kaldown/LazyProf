@@ -724,6 +724,8 @@ T.section("init wiring", function()
     -- /lp diag stock
     local shown
     LazyProf.ShowDiagnosticOutput = function(_, text) shown = text end
+    LazyProf:SlashCommand(" diag stock ")
+    T.check("spaces around a command do not matter", type(shown) == "string")
     LazyProf:SlashCommand("diag stock")
     T.check("/lp diag stock opens the copyable window", type(shown) == "string")
     T.check("its first line names the client", shown:find("diag stock: build=1.60.1 (70938) interface=16001 family=forever", 1, true) == 1, shown)

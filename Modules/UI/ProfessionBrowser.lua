@@ -153,6 +153,10 @@ function Browser:Show(anchorFrame)
     if anchorFrame then
         self.frame:ClearAllPoints()
         self.frame:SetPoint("TOPRIGHT", anchorFrame, "BOTTOMLEFT", 0, 0)
+    else
+        -- "/lp browse": there is no button to stand at.
+        self.frame:ClearAllPoints()
+        self.frame:SetPoint("CENTER")
     end
 
     self.frame:Show()
