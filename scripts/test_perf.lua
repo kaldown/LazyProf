@@ -69,6 +69,8 @@ addon.Utils = {
     DeepCopy = deepcopy,
     GetSkillColor = function(_skill, _range) return "orange" end,
     GetSkillUpChance = function(_eff, _range) return 0.5 end,
+    SkillAfterCraft = function(skill, _range) return skill + 0.5 end,
+    SnapSkill = function(skill) return skill end,
     FormatMoney = function(c) fmCalls = fmCalls + 1; return tostring(c) end,
     GetItemInfo = function(itemId) return "Item" .. tostring(itemId) end,
 }

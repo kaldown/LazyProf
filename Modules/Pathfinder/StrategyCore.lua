@@ -76,7 +76,7 @@ local function BridgeCut(strategy, recipe, skill, quantity, racialBonus)
     while allowed < quantity
             and Utils.GetSkillUpChance(simSkill - racialBonus, recipe.skillRange) >= minChance do
         allowed = allowed + 1
-        simSkill = simSkill + strategy:GetExpectedSkillups(recipe, simSkill, racialBonus)
+        simSkill = Utils.SkillAfterCraft(simSkill, recipe.skillRange, racialBonus)
     end
     return math.max(1, allowed)
 end
@@ -731,7 +731,7 @@ LazyProf.StrategyCore = {
                 end
 
                 local totalSkillups, totalCost = self:CalculateTotalCostAndSkillups(best, simulatedSkill, quantity, simulatedInventory, prices, racialBonus, purchasedRecipes)
-                local skillEnd = math.min(simulatedSkill + totalSkillups, targetSkill)
+                local skillEnd = math.min(Utils.SnapSkill(simulatedSkill + totalSkillups), targetSkill)
 
                 if skillEnd > simulatedSkill then
                     -- Add step to path (with alternatives for UI). What its

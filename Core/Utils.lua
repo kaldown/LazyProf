@@ -128,15 +128,18 @@ function Utils.FormatMoneyShort(copper)
     return cop .. "c"
 end
 
+-- Sums of chances come out this close to a whole skill, not on it.
+local SKILL_ROUNDING = 1e-6
+
+-- A planned skill that is a rounding error off a whole skill is that skill.
+function Utils.SnapSkill(skill)
+    local whole = math.floor(skill + 0.5)
+    return math.abs(skill - whole) <= SKILL_ROUNDING and whole or skill
+end
+
 -- Skill-up probability: continuous linear interpolation from yellow to gray.
 --
--- Formula: chance = (gray - effectiveSkill) / (gray - yellow), at most 1;
---          below gray at least 1 / (gray - yellow); 0 from gray on
---
--- The lower bound is the chance one whole point before gray. A real skill is
--- a whole number, so a craft never has a lower one; only the planner's
--- expected skill has fractions, and without the bound the chance would shrink
--- to nothing inside the last point and the plan would count crafts without end.
+-- Formula: chance = (gray - point) / (gray - yellow), at most 1; 0 from gray on
 --
 -- This replaces the old flat model (orange=100%, yellow=50%, green=25%, gray=0%).
 -- The real WoW formula is a smooth linear decline: 100% at the yellow threshold,
@@ -151,18 +154,39 @@ end
 function Utils.GetSkillUpChance(effectiveSkill, skillRange)
     local gray = skillRange.gray
     local yellow = skillRange.yellow
+    -- A real skill is a whole number: a planned one with a fraction has the
+    -- chance of the point it is in.
+    local point = math.floor(effectiveSkill + SKILL_ROUNDING)
 
     -- Guard: degenerate recipe where yellow >= gray has no valid skillup range,
     -- and a gray recipe gives nothing
-    if yellow >= gray or effectiveSkill >= gray then
+    if yellow >= gray or point >= gray then
         return 0
     end
 
-    -- In the last point before gray: the chance of that whole point.
-    local pointsLeft = math.max(1, gray - effectiveSkill)
+    -- Over 1.0 in the orange range (point < yellow) -> 100%
+    return math.min(1, (gray - point) / (gray - yellow))
+end
 
-    -- Over 1.0 in the orange range (effectiveSkill < yellow) -> 100%
-    return math.min(1, pointsLeft / (gray - yellow))
+-- The skill one craft brings `skill` to on average (racialBonus: as above, the
+-- colours move up by it). A point takes 1 / chance crafts; where a craft fills
+-- a point, what is left of it counts at the next point's chance. So N crafts
+-- in a row get exactly as far as N crafts do on average, and never past gray.
+function Utils.SkillAfterCraft(skill, skillRange, racialBonus)
+    racialBonus = racialBonus or 0
+    local craft = 1   -- the part of the craft not used yet
+    while craft > SKILL_ROUNDING do
+        local chance = Utils.GetSkillUpChance(skill - racialBonus, skillRange)
+        if chance <= 0 then break end
+        local pointEnd = math.floor(skill + SKILL_ROUNDING) + 1
+        local toFill = (pointEnd - skill) / chance
+        if toFill > craft then
+            skill = skill + craft * chance
+            break
+        end
+        skill, craft = pointEnd, craft - toFill
+    end
+    return Utils.SnapSkill(skill)
 end
 
 -- Get skill color based on current skill vs recipe ranges

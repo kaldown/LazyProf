@@ -39,7 +39,7 @@ local FILES = {
 local CASES = {
     { name = "tbc_leatherworking_300_375", interface = 20505, prof = "leatherworking", from = 300, to = 375,
       withoutMemory = true },
-    { name = "forever_leatherworking_117_200", interface = 16001, camelot = true, prof = "leatherworking", from = 117, to = 200 },
+    { name = "forever_leatherworking_119_200", interface = 16001, camelot = true, prof = "leatherworking", from = 119, to = 200 },
     { name = "vanilla_engineering_100_200", interface = 11508, prof = "engineering", from = 100, to = 200 },
 }
 

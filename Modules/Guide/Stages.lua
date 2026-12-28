@@ -176,9 +176,8 @@ function Stages.RunIcon(recipe)
     return QUESTION_MARK, true
 end
 
--- The skill a craft stage has to bring the character to: its end, but not
--- beyond its recipe's grey point. (The expected gain of a run's last craft
--- can carry stage.to a fraction past grey, where no craft of it is made.)
+-- The skill a craft stage has to bring the character to: its end, but never
+-- beyond its recipe's grey point, where no craft of it helps.
 local function RunEnd(stage, racialBonus)
     return math.max(stage.from, math.min(stage.to, stage.recipe.skillRange.gray + racialBonus))
 end
@@ -230,7 +229,7 @@ local function CraftsOver(recipe, from, to, racialBonus)
             return nil, skill
         end
         crafts = crafts + 1
-        skill = skill + chance
+        skill = Utils.SkillAfterCraft(skill, range, racialBonus)
     end
     return math.max(1, crafts), nil
 end
