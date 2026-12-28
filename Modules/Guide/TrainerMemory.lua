@@ -66,8 +66,8 @@ end
 --   services: Client:TrainerServices() - { { name, cost, state }, ... }
 -- The profession is the one most of the services' names are recipes of; a
 -- trainer with no such service is not a profession trainer for LazyProf.
--- Returns the profession key (nil when nothing was recorded) and whether
--- anything new was stored.
+-- Returns the profession key (nil when nothing was recorded), whether
+-- anything new was stored, and whether a fee is new or another one than before.
 function TrainerMemory:Record(info, services)
     local trainers, fees = Stores()
     if not (trainers and info and services and #services > 0) then return nil, false end
@@ -85,7 +85,7 @@ function TrainerMemory:Record(info, services)
     end
     if not bestKey then return nil, false end
 
-    local added = false
+    local added, newFee = false, false
     local names = index[bestKey]
     local listed = {}
     for _, service in ipairs(services) do
@@ -94,7 +94,7 @@ function TrainerMemory:Record(info, services)
             listed[recipeId] = true
             if type(service.cost) == "number" and service.cost > 0 and fees[recipeId] ~= service.cost then
                 fees[recipeId] = service.cost
-                added = true
+                added, newFee = true, true
             end
         end
     end
@@ -123,7 +123,7 @@ function TrainerMemory:Record(info, services)
             end
         end
     end
-    return bestKey, added
+    return bestKey, added, newFee
 end
 
 -- The fee a visited trainer charged for a recipe (copper), nil when unknown.
@@ -191,7 +191,7 @@ function TrainerMemory:Capture()
     local Client = LazyProf.Client
     local info = Client:TrainerInfo()
     if not info then return end
-    local profKey, added = self:Record(info, Client:TrainerServices())
+    local profKey, added, newFee = self:Record(info, Client:TrainerServices())
     if profKey and added then
         LazyProf:Debug("professions", "Trainer remembered for " .. tostring(profKey))
         -- A window that is showing learn or rank steps can now name the trainer.
@@ -201,6 +201,10 @@ function TrainerMemory:Capture()
         -- An offer proves that a recipe can be learned, and a fee is what that costs.
         if LazyProf.ProfitInputChanged then
             LazyProf:ProfitInputChanged("trainer visited")
+        end
+        -- And it is part of what a plan costs: the shown one is worked out again.
+        if newFee and LazyProf.ScheduleRecalculation then
+            LazyProf:ScheduleRecalculation("trainer fees")
         end
     end
 end

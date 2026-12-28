@@ -334,7 +334,7 @@ function Text.LearnWhere(stage, profile)
 end
 
 -- The body of a learn step's card: { { text, color = "plain" | "good" | "warn" | "cost" }, ... }.
--- Only what the resolved source says; a fee only when it is known.
+-- Only what the resolved source says; a trainer's fee that is not known is said to be that.
 function Text.LearnLines(stage, profile, professionName)
     local Utils = LazyProf.Utils
     local lines = {}
@@ -356,6 +356,8 @@ function Text.LearnLines(stage, profile, professionName)
         if info.cost and info.cost > 0 then
             add("Cost: " .. Utils.FormatMoney(info.cost)
                 .. (info.costSeen and " (as charged at a trainer you visited)" or ""), "cost")
+        elseif not info.cost then
+            add("Cost: not known", "cost")
         end
     elseif info.type == "vendor" then
         local vendor = info.vendors and info.vendors[1]

@@ -680,8 +680,14 @@ function RecipeDetails:UpdateSourceSection(recipe)
         content.factionToggleLabel:Hide()
 
         local text = source.npcName or "Any Trainer"
-        if source.trainingCost and source.trainingCost > 0 then
-            text = text .. " (" .. Utils.FormatMoney(source.trainingCost) .. ")"
+        -- The fee the planner counts (Availability): the recipe data's, else the one a
+        -- trainer the player visited asked.
+        local fee = source.trainingCost or source.cost
+            or (LazyProf.TrainerMemory and LazyProf.TrainerMemory:Fee(recipe.id))
+        if not fee then
+            text = text .. " (fee not known)"
+        elseif fee > 0 then
+            text = text .. " (" .. Utils.FormatMoney(fee) .. ")"
         end
         if source.note then
             text = text .. "\n|cFF888888" .. source.note .. "|r"

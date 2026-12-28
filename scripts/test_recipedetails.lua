@@ -91,6 +91,16 @@ for _, family in ipairs({ "forever", "classic" }) do
         details:Show(recipe(), 282)
         local text = content.sourceRows[1].text.text
         T.check(p .. "the training fee is coins", text:find("MoneyFrame", 1, true) ~= nil, text)
+
+        -- No fee in the recipe data: the one a visited trainer asked, else it is not known.
+        local noFee = recipe({ source = { type = "trainer", npcName = "Any Trainer" } })
+        env.addon.TrainerMemory = { Fee = function() return nil end }
+        details:Show(noFee, 282)
+        T.eq(p .. "a fee not known is said", content.sourceRows[1].text.text, "Any Trainer (fee not known)")
+        env.addon.TrainerMemory = { Fee = function(_, id) return id == 9100 and 300 or nil end }
+        details:Show(noFee, 282)
+        text = content.sourceRows[1].text.text
+        T.check(p .. "the fee of a trainer you visited", text:find("MoneyFrame", 1, true) ~= nil, text)
     end)
 end
 

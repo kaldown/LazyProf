@@ -172,12 +172,20 @@ T.section("offers", function()
 
     local told = {}
     LazyProf.ProfitInputChanged = function(_, reason) told[#told + 1] = reason end
+    local planned = {}
+    LazyProf.ScheduleRecalculation = function(_, reason) planned[#planned + 1] = reason end
     LazyProf.Client.TrainerInfo = function() return info({ name = "New", npcId = 9 }) end
     LazyProf.Client.TrainerServices = function() return { service("Linen Cloak", 50) } end
     Memory:Capture()
     T.eq("a visit that adds something is told to the profit tab", table.concat(told, ","), "trainer visited")
     Memory:Capture()
     T.eq("the same again is not", #told, 1)
+    T.eq("a trainer without a new fee changes no plan", #planned, 0)
+    LazyProf.Client.TrainerServices = function() return { service("Linen Cloak", 60), service("Silk Robe", 800) } end
+    Memory:Capture()
+    T.eq("a new fee is a new cost: the plan is worked out again", table.concat(planned, ","), "trainer fees")
+    Memory:Capture()
+    T.eq("once", #planned, 1)
 end)
 
 T.finish()

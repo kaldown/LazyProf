@@ -295,6 +295,15 @@ function Utils.FormatCurrency(currency)
     return tostring(currency.amount or 0) .. " " .. currency.name
 end
 
+-- Would the player have to pay a trainer for this recipe, and how much is not known?
+-- The WoW Forever recipe data has no trainer fees: one is known only once a trainer who
+-- teaches the recipe was visited (TrainerMemory). A cost of 0 is a known one. Whatever adds
+-- up or shows what a recipe costs asks this, so an unknown fee is never a silent nothing.
+function Utils.FeeUnknown(recipe)
+    local info = recipe and not recipe.learned and recipe._sourceInfo
+    return (info and info.type == "trainer" and info.cost == nil) and true or false
+end
+
 -- Get human-readable description for recipe source (short version for list display)
 function Utils.GetSourceDescription(source)
     local base = Utils.GetBaseSourceDescription(source)

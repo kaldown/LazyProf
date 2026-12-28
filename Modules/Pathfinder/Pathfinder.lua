@@ -809,7 +809,7 @@ local function WholeCopper(copper)
 end
 
 -- One-time cost of getting an unlearned recipe (0 when learned, free or
--- unknown), in whole copper.
+-- unknown: Utils.FeeUnknown tells the last apart), in whole copper.
 local function RecipeCost(recipe)
     local info = recipe and not recipe.learned and recipe._sourceInfo
     if not info then return 0 end
@@ -853,7 +853,8 @@ end
 -- buyTotal, the sum of the rows' (whole-copper) costs, and recipeRows = { { recipe, name,
 -- cost, sourceInfo, currency }, ... }: one per unlearned recipe that costs
 -- something, by name - gold (cost), a currency (the source's currency table;
--- cost is 0 when it is the only price) or both; recipeCosts is the gold.
+-- cost is 0 when it is the only price) or both - or whose trainer's fee is
+-- not known (feeUnknown = true, cost 0); recipeCosts is the gold.
 -- made = { [itemId] = n }: what later steps take from the path's own earlier
 -- crafts (left out of every count above); usedCrafts = { [recipeId] = n }:
 -- the crafts of each recipe used that way.
@@ -1272,10 +1273,12 @@ function Pathfinder:CalculateMissingMaterials(steps, inventory, sourceBreakdown,
             -- A recipe paid for with a currency costs something too.
             local info = (not recipe.learned) and recipe._sourceInfo or nil
             local currency = (info and Utils.FormatCurrency(info.currency)) and info.currency or nil
-            if cost > 0 or currency then
+            -- So does one whose trainer's fee is not known: its row says so.
+            local feeUnknown = Utils.FeeUnknown(recipe) or nil
+            if cost > 0 or currency or feeUnknown then
                 recipeRows[#recipeRows + 1] = {
                     recipe = recipe, name = recipe.name or "Unknown", cost = cost, sourceInfo = recipe._sourceInfo,
-                    currency = currency,
+                    currency = currency, feeUnknown = feeUnknown,
                 }
                 recipeCosts = recipeCosts + cost
             end
