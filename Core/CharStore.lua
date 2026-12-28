@@ -62,6 +62,7 @@ function CharStore:Get()
     record.professions = record.professions or {}
     record.craftChoices = record.craftChoices or {}
     record.vendorPrices = record.vendorPrices or {}
+    record.trainerFees = record.trainerFees or {}
     return record
 end
 

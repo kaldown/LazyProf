@@ -13,6 +13,10 @@
 -- (LazyProfDB.global.trainers / trainerFees), and empty until a trainer is
 -- visited.
 --
+-- A trainer asks each character its own fee (less with a good reputation). So a
+-- character's own fees are kept with it (CharStore:Get().trainerFees); the
+-- account-wide one is the most that was asked, for those who were not there.
+--
 -- Reading the trainer window is the client adapter's job
 -- (Client:TrainerInfo / TrainerServices); it is implemented for WoW Forever
 -- only, the other clients report nothing. This file is pure.
@@ -36,6 +40,11 @@ local function Stores()
     global.trainers[profile] = global.trainers[profile] or {}
     global.trainerFees[profile] = global.trainerFees[profile] or {}
     return global.trainers[profile], global.trainerFees[profile]
+end
+
+-- What this character was asked; nil without the store.
+local function OwnFees()
+    return LazyProf.CharStore and LazyProf.CharStore:Get().trainerFees
 end
 
 -- Recipe name -> recipe id, per profession (built once per registry). Where recipes of a
@@ -87,14 +96,24 @@ function TrainerMemory:Record(info, services)
 
     local added, newFee = false, false
     local names = index[bestKey]
+    local own = OwnFees()
     local listed = {}
     for _, service in ipairs(services) do
         local recipeId = service.name and names[service.name]
         if recipeId then
             listed[recipeId] = true
-            if type(service.cost) == "number" and service.cost > 0 and fees[recipeId] ~= service.cost then
-                fees[recipeId] = service.cost
-                added, newFee = true, true
+            if type(service.cost) == "number" and service.cost > 0 then
+                if own then
+                    if own[recipeId] ~= service.cost then
+                        newFee = newFee or self:Fee(recipeId) ~= service.cost
+                        own[recipeId] = service.cost
+                        added = true
+                    end
+                    fees[recipeId] = math.max(fees[recipeId] or 0, service.cost)
+                elseif fees[recipeId] ~= service.cost then
+                    fees[recipeId] = service.cost
+                    added, newFee = true, true
+                end
             end
         end
     end
@@ -126,9 +145,12 @@ function TrainerMemory:Record(info, services)
     return bestKey, added, newFee
 end
 
--- The fee a visited trainer charged for a recipe (copper), nil when unknown.
+-- The fee a visited trainer charged for a recipe (copper), nil when unknown:
+-- what this character was asked, else the most any was.
 function TrainerMemory:Fee(recipeId)
     local _, fees = Stores()
+    local own = OwnFees()
+    if own and own[recipeId] then return own[recipeId] end
     return fees and fees[recipeId] or nil
 end
 

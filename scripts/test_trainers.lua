@@ -188,4 +188,27 @@ T.section("offers", function()
     T.eq("once", #planned, 1)
 end)
 
+-- A fee is what the character who asked pays, its discount included.
+T.section("two characters", function()
+    local guid = "Player-1-A"
+    assert(loadfile("Core/CharStore.lua"))("LazyProf", LazyProf)
+    _G.UnitGUID = function() return guid end
+    local function visit(cost) return Memory:Record(info(), { service("Woolen Cape", cost), service("Linen Cloak", 60) }) end
+    visit(270)
+    T.eq("the one with a discount pays less", Memory:Fee(2), 270)
+    guid = "Player-1-B"
+    T.eq("another character: the most that was asked", Memory:Fee(2), 300)
+    visit(300)
+    guid = "Player-1-A"
+    T.eq("each keeps its own", Memory:Fee(2), 270)
+    local _, _, newFee = visit(270)
+    T.check("the same fee again is not new", not newFee)
+    _, _, newFee = visit(285)
+    T.check("a changed one is", newFee == true and Memory:Fee(2) == 285)
+    guid = "Player-1-C"
+    visit(330)
+    guid = "Player-1-D"
+    T.eq("a dearer one counts for those who were at no trainer", Memory:Fee(2), 330)
+end)
+
 T.finish()
