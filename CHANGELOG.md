@@ -22,7 +22,8 @@ All notable changes to LazyProf will be documented in this file.
 - A recipe you just learned, or whose pattern you just bought, no longer stays under "Learn" with its price until the next skill-up.
 - After "Use" on the recipe of the step before, the step says "Your choice" and has its Reset button.
 - At a merchant that answers slowly, a second click on Buy no longer buys the same thing twice.
-- "Reset All Settings" also forgets the prices already looked up.
+- "Reset All Settings" and `/lp reset`: your characters go on sharing one set of settings (after a reset each had its own), the prices already looked up are forgotten, the window goes back to its default size at once, and the texts say that the shopping orders of all characters are cleared too.
+- `/lp browse` shows the profession list; it was opened out of sight. Commands that open a window say so when they cannot in combat.
 - The arrow's tooltip shows "?" for a step with a reagent nobody sells, instead of an amount. The chance shown for another recipe is the one at that skill.
 - `/lp diag sales` shows what happened at the mailbox this session.
 
