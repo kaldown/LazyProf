@@ -2932,6 +2932,23 @@ T.section("a shard that is also a reagent", function()
     T.check("... over a redraw", panel.list:EditingCell() and not panel.outcomes:EditingCell())
     enter(env.ui, panel.list.editBox, "0")
     T.check("refused there", #panel.outcomes.rows == 1 and #panel.list.rows == 3)
+
+    -- From one box straight into the other: the first closes, nothing of it is kept.
+    openPrice(env, outcome(window, "Small Brilliant Shard"))
+    panel.outcomes.editBox:SetText("7")
+    openPrice(env, reagent(window, "Small Brilliant Shard"))
+    T.check("the block's box is closed", panel.list:EditingCell() and not panel.outcomes:EditingCell()
+        and not panel.outcomes.editBox:IsShown() and panel.list.editBox:HasFocus())
+    openPrice(env, outcome(window, "Small Brilliant Shard"))
+    T.check("and the other way round", panel.outcomes:EditingCell() and not panel.list:EditingCell()
+        and not panel.list.editBox:IsShown() and panel.outcomes.editBox:HasFocus())
+    T.eq("nothing typed was taken", #env.yours, 0)
+    enter(env.ui, panel.outcomes.editBox, "3g")
+    T.eq("one price for both", outcome(window, "Small Brilliant Shard").desc.cols[3] .. " "
+        .. reagent(window, "Small Brilliant Shard").desc.cols[3], "3g 3g")
+    for _, row in ipairs(window.list.rows) do if row.desc.note == "yours" then env.ui.fire(row.action, "OnClick", "LeftButton") end end
+    T.eq("Clear: gone from both", outcome(window, "Small Brilliant Shard").desc.cols[3] .. " "
+        .. reagent(window, "Small Brilliant Shard").desc.cols[3], "2g 2g")
 end)
 
 T.section("a recipe without a price for a material: typed, it is listed", function()
