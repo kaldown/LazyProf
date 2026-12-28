@@ -296,6 +296,16 @@ section("pathfinder", function()
         if stage.bridge then bridged = true end
     end
     check(p .. "the stages carry the bridge flag", bridged)
+    -- The planner asks which prices are old and hands them to every route.
+    LazyProf.PriceManager.OldPrices = function(_, ids)
+        check(p .. "asked about the reagents", #ids == 2, #ids)
+        return { [101] = true }
+    end
+    path = LazyProf.Pathfinder:CalculateForProfession("testprof")
+    local marked
+    for _, a in ipairs(path.steps[1].alternatives) do if a.recipe.id == 1 then marked = a.old end end
+    check(p .. "old prices reach the plan", marked and marked[1].itemId == 101)
+    LazyProf.PriceManager.OldPrices = nil
     check(p .. "the path carries what the stages are built from",
         path.prices ~= nil and path.inventory ~= nil and path.milestones ~= nil)
 end)
@@ -357,6 +367,37 @@ section("no price: never picked", function()
         and g.candidates[1].color == "orange" and g.candidates[1].expectedSkillups == 1)
     check(p .. "greens empty", g.greens and #g.greens == 0)
     check(p .. "complete == false", meta.complete == false)
+end)
+
+-- A price nobody may ask any more (ctx.oldPrices: Auctionator last saw the item days ago, or
+-- TSM knows an average only) does not rank like one of today.
+local OLD = recipe(12, "Old", 1, 20, 30, 40)
+section("old price: ranks after the current ones", function()
+    local p = "old price: "
+    local prices = { [101] = 100, [112] = 10 }
+    local ctx = { oldPrices = { [112] = true } }
+    local steps, meta = run("cheapest", 1, 30, { OLD, A }, { prices = prices })
+    check(p .. "with both of today the cheap one wins", allSteps(steps, 12))
+    steps, meta = run("cheapest", 1, 30, { OLD, A }, { prices = prices, ctx = ctx })
+    check(p .. "old: the one with a current price is planned", allSteps(steps, 1))
+    local alt
+    for _, a in ipairs(steps[1].alternatives) do if a.recipe.id == 12 then alt = a end end
+    check(p .. "the other is among the alternatives, with what is old", alt and alt.old and alt.old[1].itemId == 112
+        and alt.old[1].name == "MatOld")
+    steps, meta = run("cheapest", 1, 30, { OLD }, { prices = prices, ctx = ctx })
+    check(p .. "nothing else: planned with it, no gap", #meta.gaps == 0 and allSteps(steps, 12))
+    steps = run("cheapest", 1, 6, { OLD, A }, { prices = prices, ctx = ctx, inventory = { [112] = 5 } })
+    check(p .. "what is owned needs no price", allSteps(steps, 12))
+    local replay = { { from = 1, to = 40, recipeId = 12 }, at = 1 }
+    steps = run("cheapest", 1, 30, { OLD, A }, { prices = prices, ctx = { oldPrices = ctx.oldPrices, replay = replay } })
+    check(p .. "a remembered route does not bring it back", allSteps(steps, 1))
+    steps = run("cheapest", 1, 30, { OLD }, { prices = prices, ctx = { oldPrices = ctx.oldPrices, replay = replay } })
+    check(p .. "but is followed where nothing better is known", allSteps(steps, 12))
+    steps = run("cheapest", 1, 30, { OLD, A }, { prices = prices, ctx = ctx, pins = { { from = 1, to = 40, recipeId = 12 } } })
+    check(p .. "a pin is obeyed", allSteps(steps, 12))
+    local before = run("fastest", 1, 30, { OLD, A }, { prices = prices })
+    local after = run("fastest", 1, 30, { OLD, A }, { prices = prices, ctx = ctx })
+    check(p .. "Fastest does not rank by price", before[1].recipe.id == after[1].recipe.id)
 end)
 
 section("no price: fastest", function()

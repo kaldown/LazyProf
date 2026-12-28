@@ -1246,6 +1246,21 @@ T.section("other recipes panel", function()
     view = otherView({ profile = "VANILLA" })
     T.eq("VANILLA: to learn, without the fee", pick(Views.OtherRecipes(view, view.stages[1], ctx), "Heavy Scorpid Leggings").sub, "to learn")
 
+    -- One that rests on a price nobody may ask any more: after the others, and said.
+    local stale = alt(CROWN, 1)
+    stale.old = { { itemId = 1, name = "Rugged Leather" } }
+    view = otherView({ path = otherPath({ stale, alt(BOOTS, 2), alt(LOST, 4) }) })
+    local first = view.stages[1].alternatives[1]
+    T.eq("an old price: known by the stage", first.old and first.old[1].name, "Rugged Leather")
+    rows = Views.OtherRecipes(view, view.stages[1], ctx)
+    T.eq("an old price: said under its name", pick(rows, "Tooled Leather Crown").sub, "you know it, no current price for Rugged Leather")
+    T.check("an old price: in the tooltip", (function()
+        for _, line in ipairs(pick(rows, "Tooled Leather Crown").tooltip) do
+            if line.text == "No current price for Rugged Leather: an older one is used" then return true end
+        end
+        return false
+    end)())
+
     -- The differences, word by word (on a run built by hand).
     local function handRun(alts)
         local s = { kind = "craft", recipe = SUEDE_SHOULDERS, from = 282, to = 290.5, fromDisplay = 282, toDisplay = 290,
@@ -1930,6 +1945,15 @@ T.section("path list", function()
     onCooldown.steps[3].alternatives[2].leftOut = { seconds = 342000, name = "Dark Pants" }
     T.check("best alternative left out for a long cooldown: none offered",
         closeAlt(Views.Path(shopView(onCooldown, { liveCap = 150, expanded = closed() }), ctx)) == nil)
+    local oldPrice = listPath()
+    oldPrice.steps[3].alternatives = { oldPrice.steps[3].alternatives[1], oldPrice.steps[3].alternatives[2] }
+    oldPrice.steps[3].alternatives[2].old = { { itemId = 135, name = "MatDark Pants" } }
+    T.check("best alternative at an old price: none offered",
+        closeAlt(Views.Path(shopView(oldPrice, { liveCap = 150, expanded = closed() }), ctx)) == nil)
+    oldPrice = listPath()
+    oldPrice.steps[3].alternatives[2].old = { { itemId = 135, name = "MatDark Pants" } }
+    T.eq("one at an old price stands after those with a current one",
+        Stages.Build(oldPrice, {})[2].alternatives[1].recipe.name ~= "Dark Pants", true)
     local noPrice = listPath()
     noPrice.steps[3].alternatives = { noPrice.steps[3].alternatives[1], noPrice.steps[3].alternatives[2] }
     noPrice.prices[135] = nil

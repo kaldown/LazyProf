@@ -57,7 +57,7 @@ For non-vendor items, market sources are checked in order:
 1. **TSM** - Configurable pricing (Recent, MinBuyout, Market, or Regional)
 2. **Auctionator** - Auctionator scan prices
 
-An Auctionator price from a scan you made this session (since login or /reload) is used before TSM, because it is newer than the TSM data loaded at login. A reagent no source can price has no price: LazyProf will not choose a recipe on a guess, and says which reagent needs an auction house scan.
+An Auctionator price from a scan you made this session (since login or /reload) is used before TSM, because it is newer than the TSM data loaded at login. A price nobody may ask any more (Auctionator last saw the item three or more days ago, or TSM knows only an average) is used when there is no other, and recipes that need one come after the rest. A reagent no source can price has no price: LazyProf will not choose a recipe on a guess, and says which reagent needs an auction house scan.
 
 **What crafts sell for** - Sold to a vendor, a crafted item counts at the vendor's price the game reports for it. Sold at auction, it counts at its TSM or Auctionator price after the 5% cut, never less than the vendor's price. One item per craft is assumed.
 

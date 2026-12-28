@@ -59,7 +59,9 @@ end
 -- craft without a price makes the craft unusable here, owned or not). An item
 -- made on a long cooldown, or from a material only such a cooldown makes, has
 -- one only when the player chose "craft" for it.
-local function CollectMadePrices(ids, prices)
+-- One made from a reagent at an old price has an old price itself (added to
+-- oldPrices, PriceManager:OldPrices).
+local function CollectMadePrices(ids, prices, oldPrices)
     local made = {}
     local Resolver = LazyProf.MaterialResolver
     if not Resolver then return made end
@@ -82,7 +84,12 @@ local function CollectMadePrices(ids, prices)
                 local result = Resolver:ResolveMaterial(itemId, 1, {}, prices, {}, itemMode, nil, choice == "craft")
                 if result.shouldCraft and result.craftRecipe and result.craftsNeeded and result.yield then
                     local each = result.craftCost / (result.craftsNeeded * result.yield)
-                    if each > 0 then made[itemId] = each end
+                    if each > 0 then
+                        made[itemId] = each
+                        for _, source in ipairs(oldPrices and result.sourceItems or {}) do
+                            if oldPrices[source.itemId] then oldPrices[itemId] = true end
+                        end
+                    end
                 end
             end
         end
@@ -276,7 +283,10 @@ function Pathfinder:BuildPath(run)
 
     -- One-level craft costs of the reagents without a buy price that the
     -- shopping list would make (never written into `prices`).
-    local madePrices = CollectMadePrices(askedIds, prices)
+    -- Which prices nobody may ask any more (nil: none, or all of them)
+    local pm = LazyProf.PriceManager
+    local oldPrices = pm.OldPrices and pm:OldPrices(askedIds) or nil
+    local madePrices = CollectMadePrices(askedIds, prices, oldPrices)
 
     -- Log owned materials summary (guarded: GetItemInfo + string building per
     -- owned item runs every recalc and is wasted when debug logging is off)
@@ -332,7 +342,7 @@ function Pathfinder:BuildPath(run)
     local planArgs = {
         strategy = strategy, strategyName = strategyName,
         startSkill = startSkill, targetSkill = targetSkill, recipes = run.recipes,
-        prices = prices, madePrices = madePrices, racialBonus = racialBonus, pins = pins,
+        prices = prices, madePrices = madePrices, oldPrices = oldPrices, racialBonus = racialBonus, pins = pins,
         inventory = inventory, sourceBreakdown = sourceBreakdown, sale = sale,
         previous = remembered, allowGreen = self:GreensAllowed(profKey),
     }
@@ -566,6 +576,7 @@ local KEEP_MARGIN = 0.05
 --       racialBonus, pins, inventory, sourceBreakdown (the real stock),
 --       sale (SaleValue:Build; may be nil), previous (the route the last
 --       calculation kept, as RouteRanges gives it; may be nil), madePrices,
+--       oldPrices (PriceManager:OldPrices; may be nil),
 --       allowGreen (are green recipes ordinary candidates? nil: the setting)
 -- Cheapest builds, in this order:
 --   market  market prices, nothing owned, sale values not used for ranking -
@@ -618,7 +629,7 @@ function Pathfinder:PlanRoutes(args)
         local steps, meta = strategy:Calculate(args.startSkill, args.targetSkill, args.recipes, inventory,
             args.prices, args.racialBonus, args.pins,
             { rankSale = rankSale, sale = saleValues, replay = replay, madePrices = args.madePrices,
-              allowGreen = args.allowGreen })
+              oldPrices = args.oldPrices, allowGreen = args.allowGreen })
         local account = self:Account(steps, args.inventory, args.sourceBreakdown, args.prices, saleValues)
         return {
             key = key, steps = steps, meta = meta,

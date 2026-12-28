@@ -289,6 +289,8 @@ local function Alternatives(stage, inventoryBefore, prices, stagePay, saleValues
                 covers = true,
                 unavailable = alt.recipe._isUnavailable and true or false,
                 leftOut = alt.leftOut,
+                -- The reagents it needs bought at an old price ({ itemId, name })
+                old = alt.old,
                 -- The reagents with no price to buy or make them and not
                 -- owned for its crafts, by name ("no auction price for ...").
                 unpricedNames = unpricedNames,
@@ -314,7 +316,7 @@ local function Alternatives(stage, inventoryBefore, prices, stagePay, saleValues
     end
     -- Usable ones first (then those left out for a long cooldown, then those
     -- that cannot be obtained); of those, the ones that cover the run, cheapest for
-    -- the player first, then the ones that do not, furthest reach first.
+    -- the player first (one that rests on an old price after the others), then the ones that do not, furthest reach first.
     table.sort(out, function(a, b)
         if a.unavailable ~= b.unavailable then return not a.unavailable end
         if (a.leftOut ~= nil) ~= (b.leftOut ~= nil) then return a.leftOut == nil end
@@ -324,6 +326,7 @@ local function Alternatives(stage, inventoryBefore, prices, stagePay, saleValues
             return (a.recipe.name or "") < (b.recipe.name or "")
         end
         if a.priced ~= b.priced then return a.priced end
+        if (a.old ~= nil) ~= (b.old ~= nil) then return a.old == nil end
         if a.projectedNet ~= b.projectedNet then return a.projectedNet < b.projectedNet end
         return (a.recipe.name or "") < (b.recipe.name or "")
     end)

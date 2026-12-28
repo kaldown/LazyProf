@@ -31,6 +31,13 @@ function Text.NoPriceFor(names)
     return "no auction price for " .. Text.ItemList(names)
 end
 
+-- What a recipe that rests on old prices (alt.old) lacks.
+function Text.OldPriceFor(items)
+    local names = {}
+    for i, item in ipairs(items) do names[i] = item.name or "?" end
+    return "no current price for " .. Text.ItemList(names)
+end
+
 -- The second line of a "no price" gap: what the player can do.
 Text.GAP_NO_PRICE_HINT = "Scan the auction house, or choose a recipe and get the reagents yourself."
 

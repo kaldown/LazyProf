@@ -211,7 +211,25 @@ local function UnpricedReagents(recipe, inventory, prices, madePrices)
     return list
 end
 
--- Best first. A recipe that costs nothing (ScoreRecipe's second value,
+-- The reagents of `recipe` that would have to be bought at an old price
+-- (oldPrices[itemId], see PriceManager:OldPrices): { { itemId, name }, ... } in
+-- the recipe's order, nil when there is none. What the stock covers for one
+-- craft is no question of price.
+local function OldPriced(recipe, inventory, oldPrices)
+    if not oldPrices then return nil end
+    local list
+    for _, reagent in ipairs(recipe.reagents or {}) do
+        if oldPrices[reagent.itemId] and (inventory[reagent.itemId] or 0) < reagent.count then
+            list = list or {}
+            list[#list + 1] = { itemId = reagent.itemId, name = reagent.name }
+        end
+    end
+    return list
+end
+
+-- Best first. A recipe whose cost rests on an old price (alt.old: nobody may ask
+-- it any more) comes after every one that does not, whatever it seems to cost.
+-- Of the rest: a recipe that costs nothing (ScoreRecipe's second value,
 -- `leaves`: what one craft leaves the player) comes before every recipe that
 -- costs something; among those, the one that leaves more per craft; then the
 -- lowest score. A strategy that gives no second value is ranked by score
@@ -219,6 +237,7 @@ end
 -- recipe id comes first, so the order is total: which of two equal recipes
 -- wins never depends on the other candidates or on table.sort's order.
 local function Better(a, b)
+    if (a.old ~= nil) ~= (b.old ~= nil) then return a.old == nil end
     local freeA, freeB = a.leaves ~= nil, b.leaves ~= nil
     if freeA ~= freeB then return freeA end
     if freeA and a.leaves ~= b.leaves then return a.leaves > b.leaves end
@@ -265,6 +284,7 @@ local function ScoreCandidates(strategy, candidates, skill, targetSkill, invento
             craftCost = craftCost,
             stockCap = stockCap,
             unpriced = (not priced) or nil,
+            old = strategy.ranksByPrice and OldPriced(recipe, inventory, scoreCtx and scoreCtx.oldPrices) or nil,
             leftOut = leftOut,
         })
     end
@@ -353,15 +373,17 @@ end
 
 -- The scored entry of a remembered recipe, when the planner could choose it
 -- itself: it is among the candidates, obtainable and its cost is known.
+-- Nor one that rests on an old price while another recipe does not (those come
+-- first in the list).
 -- (A pin is the player's choice and may override that; a memory may not.)
 local function Replayable(alternatives, recipeId, accept)
+    local current = false
     for _, alt in ipairs(alternatives) do
+        local usable = not alt.recipe._isUnavailable and alt.score < math.huge and (not accept or accept(alt.recipe))
         if alt.recipe.id == recipeId then
-            if not alt.recipe._isUnavailable and alt.score < math.huge and (not accept or accept(alt.recipe)) then
-                return alt
-            end
-            return nil
+            return usable and not (alt.old and current) and alt or nil
         end
+        current = current or (usable and not alt.old)
     end
     return nil
 end
@@ -567,7 +589,8 @@ LazyProf.StrategyCore = {
     -- pins: optional pin list (Modules/Pathfinder/Pins.lua); with none the
     -- loop's output is what the optimizer picks.
     -- ctx: optional { rankSale = { [recipeId] = copper }, sale = { [recipeId] = copper },
-    --                 replay = { { from, to, recipeId }, ... }, allowGreen = bool }
+    --                 replay = { { from, to, recipeId }, ... }, allowGreen = bool,
+    --                 madePrices, oldPrices }
     --   allowGreen  are green recipes ordinary candidates? nil: by the setting
     --   rankSale  what one craft sells for, for the recipes whose ranking may
     --             use it (a strategy that ranks by cost takes it off)
@@ -583,11 +606,14 @@ LazyProf.StrategyCore = {
     --             read as whole skills - a real skill is a whole number, and
     --             a recipe was meant to change at one. Otherwise every change
     --             of recipe would cost the earlier recipe one more craft.
+    --   oldPrices { [itemId] = true }: prices nobody may ask any more. A
+    --             recipe that needs one bought ranks after every other
+    --             (a strategy that ranks by price)
     -- Without ctx the output is exactly what it was before sale values existed.
     Run = function(_core, self, currentSkill, targetSkill, recipes, inventory, prices, racialBonus, pins, ctx)
         racialBonus = racialBonus or 0
         local scoreCtx = { rankSale = ctx and ctx.rankSale or nil, sale = ctx and ctx.sale or nil, recipes = recipes,
-            madePrices = ctx and ctx.madePrices or nil }
+            madePrices = ctx and ctx.madePrices or nil, oldPrices = ctx and ctx.oldPrices or nil }
         local replay = ctx and ctx.replay or nil
         local allowGreen = ctx and ctx.allowGreen
         if allowGreen == nil then allowGreen = GreenSetting() end

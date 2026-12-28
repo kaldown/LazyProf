@@ -693,6 +693,9 @@ local function AlternativeTooltip(alt, stage, profile)
             local net = cost - sale
             lines[#lines + 1] = { text = (net < 0 and "Net gain: " or "Net cost: ") .. Money(math.abs(net)), r = 1, g = 1, b = 1 }
         end
+        if alt.old then
+            lines[#lines + 1] = { text = "N" .. Text.OldPriceFor(alt.old):sub(2) .. ": an older one is used", r = 1, g = 0.5, b = 0 }
+        end
         if alt.fee > 0 and sourceKnown then
             lines[#lines + 1] = { text = "Includes " .. Money(alt.fee) .. " to learn the recipe", r = 0.7, g = 0.7, b = 0.7 }
         elseif sourceKnown and Utils.FeeUnknown(recipe) then
@@ -996,13 +999,13 @@ end
 -- Only the first of the stage's alternatives is considered. They are sorted
 -- usable, covering the run and priced first, so when that one cannot be
 -- obtained, is left out for a long cooldown, cannot cover the run or has no
--- price, there is none to offer.
+-- price (or an old one), there is none to offer.
 -- None either on a run the player pinned or has finished, or whose own cost
 -- is not known.
 local function CloseAlternative(stage)
     if stage.pinned or stage.done or UnpricedToBuy(stage) then return nil end
     local alt = stage.alternatives and stage.alternatives[1]
-    if not alt or alt.unavailable or alt.leftOut or alt.covers == false or not alt.priced then return nil end
+    if not alt or alt.unavailable or alt.leftOut or alt.covers == false or not alt.priced or alt.old then return nil end
     local net = stage.outOfPocketCost + (stage.feeIncluded and 0 or (stage.fee or 0)) - (stage.sale or 0)
     if net > 0 and alt.costDelta <= Views.CLOSE_ALTERNATIVE * net then
         return alt
@@ -1477,7 +1480,8 @@ end
 --     run's own cost leaves out a reagent without a price), or how far it gets
 --     when it cannot cover the run; one without a price says under its name
 --     which reagents have none ("no auction price for ..."), one LazyProf never
---     picks by itself what is on a long cooldown (Text.LeftOutNote); half
+--     picks by itself what is on a long cooldown (Text.LeftOutNote), one that
+--     needs a reagent nobody is known to sell now which (Text.OldPriceFor); half
 --     strength when it cannot be obtained; a click shows its recipe details,
 --     Use puts it into the plan
 --   a last line saying what Use does
@@ -1524,6 +1528,9 @@ function Views.OtherRecipes(view, stage, ctx)
         }
         if alt.leftOut then
             row.sub = row.sub .. ", " .. Text.LeftOutNote(alt.leftOut)
+        end
+        if alt.old then
+            row.sub = row.sub .. ", " .. Text.OldPriceFor(alt.old)
         end
         if alt.covers == false then
             row.right, row.rightColor = ReachText(stage, alt), GREY

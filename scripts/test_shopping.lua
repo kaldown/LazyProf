@@ -389,6 +389,28 @@ T.section("whole copper", function()
     T.eq("and so is their sum", m.recipeCosts, 251)
 end)
 
+-- Making a bolt from cloth at a price nobody may ask any more is no saving.
+T.section("made from a material with an old price", function()
+    local peek = LazyProf.PriceManager.PeekPriceInfo
+    local old = { [CLOTH] = true }
+    LazyProf.PriceManager.PeekPriceInfo = function(self, itemId)
+        local info = peek(self, itemId)
+        info.old = old[itemId]
+        return info
+    end
+    local bolt = rowOf(calc(), BOLT)
+    T.check("the bolt has a current price: bought", not bolt.crafted and bolt.toBuy == 20, bolt.toBuy)
+    T.check("it can still be made by choice", bolt.craftable == true)
+    choose(BOLT, "craft")
+    T.check("and is when the player says so", rowOf(calc(), BOLT).crafted == true)
+    choose(BOLT, nil)
+    T.check("with the cloth owned its price does not matter", rowOf(calc({ inventory = { [CLOTH] = 80 },
+        breakdown = { [CLOTH] = { bags = 80 } } }), BOLT).crafted == true)
+    old[BOLT] = true
+    T.check("both old: the cheaper way, as ever", rowOf(calc(), BOLT).crafted == true)
+    LazyProf.PriceManager.PeekPriceInfo = peek
+end)
+
 T.section("recipes to learn", function()
     local function unlearned(id, name, info)
         return { id = id, name = name, learned = false, _sourceInfo = info,
