@@ -104,7 +104,7 @@ LazyProf.defaults = {
 -- settings, and what did not: the history is a save of its own.
 local RESET_KEEPS = "Not cleared: the history of what you crafted, bought and sold."
 LazyProf.RESET_MESSAGE = "Settings reset to defaults. Also cleared: the vendor prices and trainers LazyProf has seen; "
-    .. "every character's targets, chosen recipes, remembered routes, green recipe answers, and craft-or-buy choices; "
+    .. "every character's targets, chosen recipes, remembered routes, green recipe answers, craft-or-buy choices, and shopping orders; "
     .. "your own auction prices; the recipe lists read for the Profit tab and the recipes hidden there; "
     .. "window positions; the known recipes (read again when you open each profession). " .. RESET_KEEPS
 
@@ -578,8 +578,8 @@ LazyProf.options = {
                     name = "Reset All Settings",
                     desc = "Reset all settings to defaults. This also clears the vendor " ..
                            "prices and trainers LazyProf has seen, every character's " ..
-                           "targets, chosen recipes, remembered routes, green recipe answers and craft-or-buy " ..
-                           "choices, your own auction prices, the recipe lists read for the Profit tab and the recipes hidden there, " ..
+                           "targets, chosen recipes, remembered routes, green recipe answers, craft-or-buy " ..
+                           "choices and shopping orders, your own auction prices, the recipe lists read for the Profit tab and the recipes hidden there, " ..
                            "window positions and the known recipes " ..
                            "(read again when you open each profession). " .. RESET_KEEPS .. "\n\n" ..
                            "Same as /lp reset",
@@ -588,8 +588,8 @@ LazyProf.options = {
                     confirm = true,
                     confirmText = "Reset all settings to their defaults? This also clears the vendor " ..
                                   "prices and trainers LazyProf has seen, every character's " ..
-                                  "targets, chosen recipes, remembered routes, green recipe answers and craft-or-buy " ..
-                                  "choices, your own auction prices, the recipe lists read for the Profit tab and the recipes hidden there, " ..
+                                  "targets, chosen recipes, remembered routes, green recipe answers, craft-or-buy " ..
+                                  "choices and shopping orders, your own auction prices, the recipe lists read for the Profit tab and the recipes hidden there, " ..
                                   "window positions and the known recipes " ..
                                   "(read again when you open each profession). " .. RESET_KEEPS,
                     func = function()

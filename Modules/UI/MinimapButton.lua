@@ -62,6 +62,12 @@ function MinimapButton:Initialize()
     end
 end
 
+-- The settings were reset: the button goes by the new ones.
+function MinimapButton:Refresh()
+    if UsesCompartment() then return end
+    LDBIcon:Refresh("LazyProf", LazyProf.db.profile.minimap)
+end
+
 function MinimapButton:Show()
     if UsesCompartment() then return end
     LDBIcon:Show("LazyProf")

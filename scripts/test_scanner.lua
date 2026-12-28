@@ -507,7 +507,18 @@ T.section("profit settings against the real saved-settings library", function()
         db.global.profitYourPrices.a and db.global.profitBooks.leatherworking)
     LazyProf.db = db
     LazyProf.Recalculate = function() end
-    if LazyProf.ResetSettings then LazyProf:ResetSettings() else db:ResetDB() end
+    local panels, icon = {}, {}
+    local savedShell, savedButton = LazyProf.PanelShell, LazyProf.MinimapButton
+    LazyProf.PanelShell = { ResetPositions = function() panels[#panels + 1] = db.profile.profit.minLeave end }
+    LazyProf.MinimapButton = { Refresh = function() icon[#icon + 1] = db.profile.profit.minLeave end }
+    _G.LibStub = function() return { NewAddon = function(_, addon) return addon end } end
+    assert(loadfile("Core/Init.lua"))("LazyProf", LazyProf)
+    LazyProf.Recalculate = function() end
+    LazyProf:ResetSettings()
+    LazyProf.PanelShell, LazyProf.MinimapButton = savedShell, savedButton
+    T.eq("after the reset the characters still share one set of settings", db:GetCurrentProfile(), "Default")
+    T.eq("the shown panels go back to their place and size, after the reset", table.concat(panels, ","), "1000")
+    T.eq("the minimap button follows the new settings", table.concat(icon, ","), "1000")
     T.check("the reset empties the own prices and the read lists",
         next(db.global.profitYourPrices) == nil and next(db.global.profitBooks) == nil)
     T.check("the reset brings the profit defaults back", db.profile.profit.minLeave == 1000 and db.profile.profit.mode == "vendor")
@@ -696,7 +707,7 @@ T.section("init wiring", function()
         -- names everything that goes, so nothing is a surprise later.
         local msg = LazyProf.RESET_MESSAGE
         for _, what in ipairs({ "vendor prices", "trainers", "targets", "chosen recipes", "routes", "green recipe answers",
-                "craft-or-buy choices", "window positions", "known recipes" }) do
+                "craft-or-buy choices", "shopping orders", "window positions", "known recipes" }) do
             T.check("the message names what is cleared: " .. what, msg:find(what, 1, true) ~= nil, msg)
         end
         T.check("the message says nothing of remembered stock", not msg:find("remembered stock", 1, true), msg)
@@ -713,7 +724,8 @@ T.section("init wiring", function()
         T.check("Reset All Settings: its texts say nothing of remembered stock",
             not button.desc:find("remembered stock", 1, true) and not button.confirmText:find("remembered stock", 1, true)
             and not button.desc:find("bank", 1, true) and not button.confirmText:find("bank", 1, true), button.desc)
-        for _, what in ipairs({ "chosen recipes", "routes", "green recipe answers", "craft-or-buy choices", "window positions", "known recipes" }) do
+        T.check("Reset All Settings: its description names the shopping orders", button.desc:find("shopping orders", 1, true) ~= nil, button.desc)
+        for _, what in ipairs({ "chosen recipes", "routes", "green recipe answers", "craft-or-buy choices", "shopping orders", "window positions", "known recipes" }) do
             T.check("Reset All Settings: its confirmation names " .. what, button.confirmText:find(what, 1, true) ~= nil,
                 button.confirmText)
         end

@@ -283,12 +283,16 @@ end
 
 -- /lp reset and "Reset All Settings": every setting goes back to its default,
 -- and with the settings the rest of what the database holds (vendor prices,
--- trainers, the characters' targets, craft-or-buy choices and answers about
--- green recipes). The history is a save of its own and stays. Then what is
+-- trainers, the characters' targets, shopping orders, craft-or-buy choices and answers
+-- about green recipes). The history is a save of its own and stays. Then what is
 -- shown is planned and drawn again (Recalculate drops the frame's scan, which
 -- was made under the old settings).
 function LazyProf:ResetSettings()
-    self.db:ResetDB()
+    self.db:ResetDB(true)   -- (true: the one profile all characters share, as in OnInitialize)
+    -- What keeps something of the old settings: the panels their size, the minimap button
+    -- its table.
+    if self.PanelShell then self.PanelShell:ResetPositions() end
+    if self.MinimapButton then self.MinimapButton:Refresh() end
     if self.Pathfinder then
         self.Pathfinder.greenOffers = {}
     end
