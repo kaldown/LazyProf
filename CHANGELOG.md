@@ -4,6 +4,8 @@ All notable changes to LazyProf will be documented in this file.
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-28
+
 **Disenchant, a third way to sell on the Profit tab (WoW Forever).**
 
 ### Added

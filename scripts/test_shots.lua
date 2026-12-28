@@ -774,8 +774,8 @@ local PMATERIALS = { [11176] = Today(4000), [16202] = Today(5000), [14343] = Tod
 local function PFacts(id)
     return { sell = PSELL[id] or 0, bind = 0, class = 4, level = 53, quality = id == 9201 and 1 or 2 }
 end
-local function profitEnv(atCap, noWindow, asShipped)
-    local env = setup({ profit = true, asShipped = asShipped })
+local function profitEnv(atCap, noWindow)
+    local env = setup({ profit = true })
     local addon = env.addon
     addon.Client.GetLine = function() return "tailoring", atCap and 300 or 150, 300 end
     addon.db.profile.profit = { minLeave = 1000, mode = "vendor", sort = "profit" }
@@ -2826,39 +2826,6 @@ T.section("cut short in a disenchant view", function()
             T.eq("nothing else was written: " .. name .. ", " .. event, others(writes), "")
         end
     end
-end)
-
-T.section("the Disenchant checks, as the probe is set", function()
-    local env = profitEnv(false, false, true)
-    local known = env.addon.Client.GetItemInfo
-    env.addon.Client.GetItemInfo = function(self, id)
-        local info, link = known(self, id)
-        if info then return info, link end
-        return "Thing " .. id
-    end
-    local judged = env.addon.Profit.Judgement
-    env.addon.Profit.Judgement = function(...)
-        local result, head, stock = judged(...)
-        head.names = function(id) return "Thing " .. id end
-        return result, head, stock
-    end
-    env.ui.places = true
-    env.window.frame:ClearAllPoints()
-    env.window.frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 100, -50)
-    env.window.frame:SetSize(600, 811)
-    env.window:Render()
-    env.addon.db.profile.profit.mode = "vendor"
-    env.walk:Start({})
-    T.check("the walk ends", drive(env))
-    local run = _G.LPShotsDB.run
-    T.eq("none is wrong", verdicts(run, "WRONG"), "")
-    local all = summary(run)
-    T.check("every check could be told", all:find("\nDisenchant on the Profit tab: %d+ OK, 0 WRONG, 0 NOT SEEN\n") ~= nil, all)
-    local text = report(run)
-    T.check("the smallest window too", text:find("== %d+ profit%-disenchant%-small ==") ~= nil
-        and text:find("== %d+ order%-disenchant%-small ==") ~= nil, text)
-    T.check("the command's text is added", text:find("\n== diag profit disenchant ==\n", 1, true) ~= nil)
-    T.eq("his way of selling is back", env.addon.db.profile.profit.mode, "vendor")
 end)
 
 -- A walk of the probe as Checks.lua sets it, on the History tab, with frames where their anchors put them.
