@@ -59,8 +59,9 @@ end
 -- craft without a price makes the craft unusable here, owned or not). An item
 -- made on a long cooldown, or from a material only such a cooldown makes, has
 -- one only when the player chose "craft" for it.
--- One made from a reagent at an old price has an old price itself (added to
--- oldPrices, PriceManager:OldPrices).
+-- oldPrices (PriceManager:OldPrices; may be nil) is put right on the way: what
+-- the list makes is as old as the materials it buys for it, whatever the price
+-- of the item itself, so it is taken out or added here.
 local function CollectMadePrices(ids, prices, oldPrices)
     local made = {}
     local Resolver = LazyProf.MaterialResolver
@@ -72,9 +73,11 @@ local function CollectMadePrices(ids, prices, oldPrices)
         mode = profile.materialResolution or MR.COST_COMPARE
     end
     local choices = LazyProf.CharStore and LazyProf.CharStore:Get().craftChoices or {}
+    local madeOld = {}
     for _, itemId in ipairs(ids or {}) do
         local price = prices[itemId]
-        if not (price ~= nil and price > 0) then
+        local unpriced = not (price ~= nil and price > 0)
+        if unpriced or oldPrices then
             local choice = choices[itemId]
             local itemMode = mode
             if choice == "craft" then itemMode = MR.ALWAYS_CRAFT end
@@ -84,16 +87,18 @@ local function CollectMadePrices(ids, prices, oldPrices)
                 local result = Resolver:ResolveMaterial(itemId, 1, {}, prices, {}, itemMode, nil, choice == "craft")
                 if result.shouldCraft and result.craftRecipe and result.craftsNeeded and result.yield then
                     local each = result.craftCost / (result.craftsNeeded * result.yield)
-                    if each > 0 then
-                        made[itemId] = each
-                        for _, source in ipairs(oldPrices and result.sourceItems or {}) do
-                            if oldPrices[source.itemId] then oldPrices[itemId] = true end
+                    if unpriced and each > 0 then made[itemId] = each end
+                    if oldPrices then
+                        madeOld[itemId] = false
+                        for _, source in ipairs(result.sourceItems or {}) do
+                            if oldPrices[source.itemId] then madeOld[itemId] = true end
                         end
                     end
                 end
             end
         end
     end
+    for itemId, old in pairs(madeOld) do oldPrices[itemId] = old or nil end
     return made
 end
 

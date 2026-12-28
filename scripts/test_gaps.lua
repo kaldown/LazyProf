@@ -305,6 +305,19 @@ section("pathfinder", function()
     local marked
     for _, a in ipairs(path.steps[1].alternatives) do if a.recipe.id == 1 then marked = a.old end end
     check(p .. "old prices reach the plan", marked and marked[1].itemId == 101)
+    -- An old price of a reagent the list makes is no question: it goes by what the list buys.
+    local savedResolver, sourceItem = LazyProf.MaterialResolver, 900
+    LazyProf.MaterialResolver = { ResolveMaterial = function(_, itemId)
+        if itemId ~= 101 then return { shouldCraft = false, fromInventory = 0, toBuy = 1, sourceItems = {} } end
+        return { shouldCraft = true, fromInventory = 0, toBuy = 0, craftRecipe = { name = "Making" }, craftsNeeded = 1,
+            yield = 1, craftCost = 5, sourceItems = { { itemId = sourceItem, name = "Ore", totalNeeded = 1, fromInventory = 0, toBuy = 1 } } }
+    end }
+    path = LazyProf.Pathfinder:CalculateForProfession("testprof")
+    check(p .. "made from what has a current price: not old", not (path.planArgs.oldPrices or {})[101])
+    LazyProf.PriceManager.OldPrices = function() return { [sourceItem] = true } end
+    path = LazyProf.Pathfinder:CalculateForProfession("testprof")
+    check(p .. "made from what has an old one: old, though it could be bought", path.planArgs.oldPrices[101] == true)
+    LazyProf.MaterialResolver = savedResolver
     LazyProf.PriceManager.OldPrices = nil
     check(p .. "the path carries what the stages are built from",
         path.prices ~= nil and path.inventory ~= nil and path.milestones ~= nil)
