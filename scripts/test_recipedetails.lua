@@ -151,4 +151,22 @@ T.section("details follow the plan", function()
     T.check("the window closed: closed with it", not details.frame.shown)
 end)
 
+-- The bar a too low skill took away comes back with the word beside it.
+T.section("no skill to read", function()
+    local env = W.load("forever", { "Modules/UI/RecipeDetails.lua" })
+    local details = env.addon.RecipeDetails
+    details:Initialize()
+    local content = details.frame.content
+    env.addon.Client.GetLine = function() return nil end
+    details:Show(recipe(), 100)
+    T.eq("fixture: no bar for a recipe that cannot be learned yet", content.diffBg.shown, false)
+    details:Show(recipe())
+    T.eq("unknown", content.diffLabel.text, "Unknown")
+    T.check("with its bar", content.diffBg.shown and content.diffBar.shown)
+    details:Show(recipe(), 100)
+    local noRange = recipe(); noRange.skillRange = nil
+    details:Show(noRange, 260)
+    T.check("no thresholds in the data: the same", content.diffLabel.text == "Unknown" and content.diffBg.shown and content.diffBar.shown)
+end)
+
 T.finish()

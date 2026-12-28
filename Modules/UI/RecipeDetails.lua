@@ -498,6 +498,12 @@ function RecipeDetails:UpdateDifficultyBar(recipe, atSkillLevel)
     local range = recipe.skillRange
     local skillRequired = recipe.skillRequired
 
+    -- (A recipe out of reach, below, takes the bar away: the next one has it again.)
+    content.diffBg:Show()
+    content.diffBar:Show()
+    content.diffLabel:ClearAllPoints()
+    content.diffLabel:SetPoint("LEFT", content.diffBg, "RIGHT", 8, 0)
+
     -- Hide thresholds if no range data
     if not range then
         content.diffBar:SetVertexColor(0.5, 0.5, 0.5, 1)
@@ -535,12 +541,6 @@ function RecipeDetails:UpdateDifficultyBar(recipe, atSkillLevel)
         end
         return
     end
-
-    -- Show bars and restore label position (in case they were hidden)
-    content.diffBg:Show()
-    content.diffBar:Show()
-    content.diffLabel:ClearAllPoints()
-    content.diffLabel:SetPoint("LEFT", content.diffBg, "RIGHT", 8, 0)
 
     -- Subtract racial bonus for color calculation (same as pathfinder)
     local racialBonus = Utils.GetRacialProfessionBonus(LazyProf.Professions and LazyProf.Professions.active)
