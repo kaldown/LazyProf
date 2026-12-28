@@ -1202,7 +1202,8 @@ row has no "Your choice" line
 The report line says why: `the merchant window closed`, `not enough money`, `no free bag
 slot` (special-purpose bags are not counted), or `The game allows one purchase per click
 here` (click again for each stack). `the purchase did not go through` means nothing arrived
-for the first purchase; `/lp diag merchant` shows the stock, price and stack values involved.
+for the first purchase; `the last purchase is still on its way` means the game had not answered
+it yet and LazyProf does not buy the same thing twice (click again after a few seconds); `/lp diag merchant` shows the stock, price and stack values involved.
 
 ### Trainers Not Listed for a Recipe or a Rank
 

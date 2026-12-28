@@ -264,6 +264,43 @@ T.section("runner: purchases outside the click are refused", function()
     T.check("and does not switch modes", not runner:ClickOnly())
 end)
 
+-- The game can answer later than the runner waits: a second click must not buy
+-- the same thing again.
+T.section("runner: an answer that comes late", function()
+    local items = { item(1, 1, "Thread", 100), item(2, 2, "Dye", 50) }
+    local w = world({ items = items })
+    local result
+    local runner = Queue.NewRunner(w.deps)
+    local function click(...)
+        result = nil
+        runner:Start(Queue.Plan({ ... }, items).entries, function(r) result = r end)
+    end
+    click(row(1, "Thread", 20))
+    w.fireTimers()
+    T.eq("nothing in time: the run stops", result.stopped, "the purchase did not go through")
+    click(row(1, "Thread", 20))
+    T.eq("a second click at once buys nothing more", #w.bought, 1)
+    T.eq("... and says why", result and result.stopped, "the last purchase is still on its way")
+    click(row(1, "Thread", 20), row(2, "Dye", 5))
+    T.eq("other items are bought meanwhile", boughtList(w), "1x20 2x5")
+    w.arrive(runner)
+    T.eq("the late one arrived", w.bags[1], 20)
+    w.arrive(runner)
+    click(row(1, "Thread", 5))
+    T.eq("then the item can be bought again", boughtList(w), "1x20 2x5 1x5")
+    w.arrive(runner)
+
+    -- One that never comes is given up after a while.
+    w = world({ items = items, reject = function(n) return n == 1 end })
+    runner = Queue.NewRunner(w.deps)
+    click(row(1, "Thread", 20))
+    w.fireTimers()
+    w.fireTimers()
+    click(row(1, "Thread", 20))
+    w.arrive(runner)
+    T.eq("one that never comes: bought anew after a while", w.bags[1], 20)
+end)
+
 T.section("report", function()
     local skipped = { { name = "Rare Salt", reason = "limited stock" }, { name = "Token Ink", reason = "not sold for gold" } }
     T.eq("skipped items are named with their reason",
