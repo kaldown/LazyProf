@@ -419,17 +419,16 @@ LazyProf.options = {
             order = 3,
             args = {
                 desc = {
-                    name = "Vendor prices are always used first when known: from TSM/Auctionator merchant data, from merchants you have visited with LazyProf, or from the built-in vendor list. An Auctionator price from a scan you made this session (since login or /reload) comes next. Otherwise market sources are checked in order (TSM, then Auctionator).",
+                    name = "Vendor prices are always used first when known: what this character saw at a merchant, else the highest of TSM's and Auctionator's merchant data and the built-in vendor list. An Auctionator price from a scan you made this session (since login or /reload) comes next. Otherwise market sources are checked in order (TSM, then Auctionator).",
                     type = "description",
                     order = 1,
                 },
                 tsmNotInstalled = {
                     name = function()
-                        local source = "Vendor prices only"
                         if Auctionator and Auctionator.API and Auctionator.API.v1 then
-                            source = "Auctionator"
+                            return "|cFFFFCC00Recommendation:|r Install TradeSkillMaster (TSM) for accurate AH prices. Without TSM, prices may be less accurate or unavailable.\n\n|cFF888888Currently using: Auctionator|r"
                         end
-                        return "|cFFFFCC00Recommendation:|r Install TradeSkillMaster (TSM) for accurate AH prices. Without TSM, prices may be less accurate or unavailable.\n\n|cFF888888Currently using: " .. source .. "|r"
+                        return "|cFFFFCC00LazyProf needs Auctionator or TradeSkillMaster (TSM) for prices.|r Without one of them it plans nothing."
                     end,
                     type = "description",
                     order = 1.5,
