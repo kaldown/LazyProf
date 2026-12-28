@@ -138,6 +138,8 @@ T.section("the limits of an offer", function()
     T.eq("a copper less", offer({ spend = 200000, net = 150000, saves = 19999 }), nil)
     T.eq("1g", offer({ spend = 30000, net = 25000, saves = 10000 }), "cheaper")
     T.eq("under 1g, half of it", offer({ spend = 19998, net = 19998, saves = 9999 }), nil)
+    T.eq("10g of a dear plan, under a tenth", offer({ spend = 2230000, net = 1400000, saves = 100000 }), "cheaper")
+    T.eq("a copper less than 10g of it", offer({ spend = 2230000, net = 1400000, saves = 99999 }), nil)
     T.eq("dearer", offer({ spend = 200000, net = 150000, saves = -50000 }), nil)
     local stop = { { from = 290, to = 300 } }
     T.eq("1 point further is none", offer({ gaps = stop, greenGaps = { { from = 291, to = 300 } } }), nil)

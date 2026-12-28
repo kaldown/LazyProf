@@ -1349,10 +1349,11 @@ end
 
 -- An offer goes further when it covers more than this many skill points more;
 -- else it has to lower the net cost by this share of what the plan spends and
--- by this much copper.
+-- by this much copper, or by OFFER_ALWAYS whatever the plan spends.
 local OFFER_POINTS = 1
 local OFFER_SHARE = 0.10
 local OFFER_COPPER = 10000
+local OFFER_ALWAYS = 100000
 -- A cheaper plan that covers this much less is not cheaper, only shorter (a
 -- run can end a fraction past a whole skill, so equal plans differ by less).
 local OFFER_SHORTFALL = 0.1
@@ -1448,7 +1449,8 @@ function Pathfinder:GreenOffer(path)
         return offer
     end
     local saved = now.net - green.net
-    if offer.points > -OFFER_SHORTFALL and saved >= OFFER_COPPER and saved >= OFFER_SHARE * now.spend then
+    if offer.points > -OFFER_SHORTFALL and saved >= OFFER_COPPER
+            and (saved >= OFFER_SHARE * now.spend or saved >= OFFER_ALWAYS) then
         offer.kind = "cheaper"
         offer.copper = saved
         return offer
