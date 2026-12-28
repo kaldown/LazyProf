@@ -265,10 +265,14 @@ function GuideWindow:SetPath(path)
     -- A drag of the slider whose release was not heard belongs to the path
     -- shown so far: asking ends it and commits it there, before another
     -- path (maybe another profession's) takes its place.
-    if self.path and self.slider then
-        self.slider:IsHeld()
-    end
     local key = path and path.professionKey or nil
+    if self.path and self.slider then
+        local before = self.path
+        self.slider:IsHeld()
+        -- The commit planned again: that plan is for the target let go at, `path` for the
+        -- one before.
+        if self.path ~= before and self.path and self.path.professionKey == key then return end
+    end
     if key ~= self.profKey then
         self.profKey = key
         UseState(self, key)
