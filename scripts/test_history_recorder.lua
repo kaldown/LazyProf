@@ -935,6 +935,22 @@ T.section("what the mailbox did", function()
     T.check("refused, then closed", env.R:Mailbox():find("refused 1, closed 1; still waiting 0$"), env.R:Mailbox())
 end)
 
+-- The game refuses what is asked for while another request is under way, and does not
+-- say which it was: what it is just giving out must not be forgotten for that.
+T.section("one refused, the others given", function()
+    local env = Setup()
+    env.mails = { SoldMail(), Mail({ type = "expired", name = "Thick Leather", items = { [1] = { item = LEATHER, n = 20 } } }) }
+    env.inbox()
+    env.take(1, "money")
+    env.take(2, 1)
+    env.mailbox.onFailed()
+    env.gone(1)
+    T.eq("the one that was given is recorded", #env.H:Records(), 1)
+    env.take(1, 1)
+    env.gone(1)
+    T.eq("the refused one too, once it is given", #env.H:Records(), 2)
+end)
+
 T.section("a take that is no record", function()
     local env = Setup()
     env.mails = { SoldMail() }
@@ -945,7 +961,7 @@ T.section("a take that is no record", function()
     T.check("asked for twice: noted", env.noted("asked for already"), env.notes())
     env.mailbox.onFailed()
     env.inbox()
-    T.check("refused: none, and noted", #env.H:Records() == 0 and env.noted("refused"), env.notes())
+    T.check("refused: none, and noted", #env.H:Records() == 0 and env.noted("the game refused a take; 1 still waits"), env.notes())
     env.take(1, "money")
     env.gone(1)
     T.eq("again, and given: one", #env.H:Records(), 1)

@@ -7,14 +7,16 @@
 --
 --   LazyProf.HistoryTakes.New() -> log
 --   log:Take(take, now) -> waits, old      something was asked for. waits = false: the same
---                                          thing of the same mail already waits; ignored
+--                                          thing of the same mail already waits; its time
+--                                          begins anew
 --   log:Update(inbox, now) -> done, old    the inbox as it is now; done: the takes it shows
 --                                          to be done, in the order taken, each given once.
 --                                          `now` may be left out: nothing is given up then
---   log:Failed() -> dropped                the game refused a take. It does not say which, so
---                                          all that wait are given up
---   log:Close() -> dropped                 the mailbox was closed: the same
+--   log:Close() -> dropped                 the mailbox was closed: all that wait are given up
 --   log:Waiting() -> list                  the takes that still wait, in the order taken
+--   There is no word for a take the game refused: it does not say which one, and it refuses
+--   what is asked for while it is still giving out another. The refused one stays in the
+--   inbox and waits here until it is asked for again or its time is over.
 --   old, dropped: lists of the takes given up; `old`: for waiting over 30 seconds, or because
 --   their mail went without a sign that they were done.
 --
@@ -153,7 +155,10 @@ function Log:Take(take, now)
     local mail = { index = take.index, key = take.mail.key }
     for _, wait in ipairs(self.waiting) do
         if wait.mail.index == mail.index and wait.mail.key == mail.key then
-            if wait.take.slot == take.slot then return false, old end
+            if wait.take.slot == take.slot then
+                wait.at = now
+                return false, old
+            end
             mail = wait.mail
         end
     end
@@ -238,10 +243,6 @@ function Log:Waiting()
     local list = {}
     for i, wait in ipairs(self.waiting) do list[i] = wait.take end
     return list
-end
-
-function Log:Failed()
-    return self:GiveUp()
 end
 
 function Log:Close()

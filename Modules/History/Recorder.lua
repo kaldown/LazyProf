@@ -1238,7 +1238,10 @@ function R:Start()
         onUpdate = function(inbox) Guard("the inbox", R.OnInbox, R, inbox) end,
         onFailed = function()
             mailbox.refused = mailbox.refused + 1
-            NoteDropped(takes:Failed(), "the game refused it")
+            local waiting = #takes:Waiting()
+            if waiting > 0 then
+                R:Note("the game refused a take; " .. waiting .. (waiting == 1 and " still waits" or " still wait"))
+            end
         end,
         onClosed = function()
             mailbox.closed = mailbox.closed + 1

@@ -288,6 +288,12 @@ T.section("the report: a save of the version before", function()
     T.eq("reads as it did", Sales(OldSave()), want)
 end)
 
+T.section("the report: what the mailbox did", function()
+    local text = Sales(OldSave(), nil, { "a note" }, { mailbox = "mailbox this session: asked for 3 things" })
+    T.check("its line stands under the heading", text:find("oldest first) ==\nmailbox this session: asked for 3 things\na note", 1, true) ~= nil,
+        text:sub(-200))
+end)
+
 T.section("the report: how auctions ended", function()
     local at = os.date("%Y-%m-%d %H:%M", NOW)
     local function Words(record) return Sales({ record }):match("oldest first%) ==\n([^\n]*)") end

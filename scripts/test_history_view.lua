@@ -660,6 +660,8 @@ T.section("damaged records", function()
     for _, view in ipairs({ "listings", "crafts", "materials", "what" }) do
         T.check(view, HV.Panel(ledger, 1, Ui({ view = view })) ~= nil)
     end
+    local priced = Build({ Craft(1, T0 - 60, 1, 5), List(1, T0 - 30, 5, 100), Rec("sold", 1, T0, { units = 1, price = "3g", received = 5, cut = 1, deposit = 0 }) })
+    T.check("a sale whose price is no number", (pcall(HV.Panel, priced, 1, Ui({ view = "listings" }))))
     T.check("list and boxes", #HV.List(ledger, {}, Ui()) == 1 and #HV.Boxes(L.Totals(ledger)).boxes == 3)
 end)
 
