@@ -263,6 +263,7 @@ function GuideWindow:SetPath(path)
     -- the rest is not the plan the character follows.
     if path and not path.planFromOne then
         self.shoppingPath = path
+        self:RefreshMerchant()
     end
 end
 
@@ -1933,6 +1934,7 @@ end
 function GuideWindow:OnMargin(checked)
     LazyProf.db.profile.useMargin = checked and true or false
     self:Render()
+    self:RefreshMerchant()
 end
 
 function GuideWindow:OnSearch(text)
