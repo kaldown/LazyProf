@@ -917,13 +917,22 @@ end
 
 -- One orange line per reagent of the run the player gets himself (still to
 -- get, no price, not made by the list): "Raw Summer Bass: no auction price -
--- get it yourself". `crafted` as in ReagentChips.
-local function GetYourselfLines(rows, stage, crafted, card, alpha, onClick)
+-- get it yourself"; and per reagent still to get at an old price
+-- (PriceManager:OldPrices). `crafted` as in ReagentChips.
+local function PriceLines(rows, stage, view, crafted, card, alpha, onClick)
+    local args = view.path and view.path.planArgs
+    local old = args and args.oldPrices or {}
     for _, mat in ipairs(stage.materials or {}) do
+        local text
         if mat.missing > 0 and not mat.price and not crafted[mat.itemId] then
+            text = ": no auction price - get it yourself"
+        elseif mat.missing > 0 and old[mat.itemId] then
+            text = crafted[mat.itemId] and ": made of materials without a current price, older ones are counted"
+                or ": no current price, an older one is counted"
+        end
+        if text then
             rows[#rows + 1] = { kind = "line", card = card, stage = stage, wrap = true, color = ORANGE,
-                                text = tostring(mat.name or "Unknown") .. ": no auction price - get it yourself",
-                                alpha = alpha, onClick = onClick }
+                                text = tostring(mat.name or "Unknown") .. text, alpha = alpha, onClick = onClick }
         end
     end
 end
@@ -1174,7 +1183,7 @@ local function AddRun(rows, stage, learn, isCurrent, number, place, index, craft
 
     if open then
         CooldownLine(rows, stage, card, alpha, toggle)
-        GetYourselfLines(rows, stage, crafted, card, alpha, toggle)
+        PriceLines(rows, stage, view, crafted, card, alpha, toggle)
         AddOpenedRun(rows, stage, (learn and not learn.done) and learn or nil, view, ctx, card, toggle)
         return
     end
@@ -1183,7 +1192,7 @@ local function AddRun(rows, stage, learn, isCurrent, number, place, index, craft
         toggle = { text = "Details", onClick = toggle }, onClick = toggle, alpha = alpha,
     }
     CooldownLine(rows, stage, card, alpha, toggle)
-    GetYourselfLines(rows, stage, crafted, card, alpha, toggle)
+    PriceLines(rows, stage, view, crafted, card, alpha, toggle)
     -- Said once, in the run with the "Learn first" strip (a rank step can
     -- split a recipe into several runs); inside an opened run the same text
     -- is part of its learn lines.

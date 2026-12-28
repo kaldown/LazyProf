@@ -1066,6 +1066,26 @@ T.section("crafts tab: framed steps", function()
     T.eq("in stock: no caption", s.caption, nil)
     T.eq("in stock: every chip ticked", chipTexts(rows, "step:1"), "120 Rugged Leather [ok] / 12 Rune Thread [ok] / 24 Blue Dye [ok]")
 
+    -- A reagent to buy at a price nobody may ask any more: the step says which.
+    local older = suedePath()
+    older.planArgs = { oldPrices = { [RUGGED] = true, [DYE] = true } }
+    local function oldLines(view)
+        local out = {}
+        for _, r in ipairs(Views.Path(view, ctx)) do
+            if r.card == "step:1" and r.kind == "line" and r.text and r.text:find("price", 1, true) then
+                out[#out + 1] = r.text .. "@" .. table.concat(r.color, ",")
+            end
+        end
+        return table.concat(out, " / ")
+    end
+    T.eq("old price: named in the step, in orange", oldLines(suedeView({ path = older, inventory = { [DYE] = 64 } })),
+        "Rugged Leather: no current price, an older one is counted@1,0.5,0")
+    local madeView = suedeView({ path = older, inventory = { [DYE] = 64 } })
+    madeView.missing = { rows = { { itemId = RUGGED, crafted = true } } }
+    T.eq("old price: of what the list makes it from", oldLines(madeView),
+        "Rugged Leather: made of materials without a current price, older ones are counted@1,0.5,0")
+    T.eq("old price: nothing to buy, nothing said", oldLines(suedeView({ path = older, inventory = { [DYE] = 64, [RUGGED] = 120 } })), "")
+
     -- A reagent to buy without a price: a question mark, in orange.
     local unpriced = suedePath()
     unpriced.prices[RUNE] = nil
