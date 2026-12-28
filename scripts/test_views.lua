@@ -2276,6 +2276,9 @@ T.section("shopping rows", function()
     T.eq("automatic craft", find(rows, "Automatic craft").button.text, "I craft it")
     T.check("automatic craft: tooltip", find(rows, "Automatic craft").button.tooltip[1].text:find("automatically", 1, true) ~= nil)
     T.eq("automatic buy", find(rows, "Automatic buy").button.text, "I buy it")
+    rows = shop({ item(5, "Set to craft", { crafted = true, craftQuantity = 10, children = {}, alwaysCraft = true }) })
+    T.eq("crafted because the settings say so, cheaper or not", find(rows, "Set to craft").button.tooltip[1].text,
+        "Chosen automatically: your settings craft what can be crafted.")
 end)
 
 -- The Shopping tab: what is left to buy first, dearest first; then what the
@@ -2913,6 +2916,10 @@ T.section("arrow tooltip", function()
     T.eq("a gain is worded as a gain", t[11], "Net gain: | 17s")
     T.eq("the receipt and the tooltip agree", t[11], Views.Receipt(view)[3].label .. ": | " .. Views.Receipt(view)[3].amount)
 
+    -- A reagent nobody sells: no amount, as on the step itself.
+    view = shopView(makePath({ complete = true, prices = {} }))
+    T.eq("no price: the step's amount is not known", lines(view)[3], "Now: 19x Gloves | ?")
+
     -- Owned stock: the amount is what is left to pay.
     view = shopView(makePath({ complete = true }), { inventory = { [101] = 19 } })
     t = lines(view)
@@ -3201,7 +3208,7 @@ T.section("no-price gap", function()
     T.eq("panel: green row", chili.text, "Spiced Chili")
     T.eq("panel: green sub", chili.sub, "you know it")
     T.eq("panel: green right", chili.right, Utils.FormatMoneyShort(12345) .. " a point")
-    T.eq("panel: green right2", chili.right2, "8% chance")
+    T.eq("panel: green right2", chili.right2, "19% chance")
     T.eq("panel: last line", rows[#rows].text, "Use puts the recipe into the plan for skill 245 to 250 and plans again.")
     bass.button.onClick()
     T.eq("panel: Use calls onUseAlternative with the gap", calls[#calls], "use:Smoked Summer Bass:gap:245-250")

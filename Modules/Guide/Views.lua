@@ -673,7 +673,7 @@ local function AlternativeTooltip(alt, stage, profile)
         end
     end
     lines[#lines + 1] = { text = string.format("Difficulty: %s (%d%% skillup chance)", tostring(alt.color),
-        (alt.expectedSkillups or 0) * 100), r = 0.7, g = 0.7, b = 0.7 }
+        math.floor((alt.chance or 0) * 100 + 0.5)), r = 0.7, g = 0.7, b = 0.7 }
     if alt.covers == false then
         local text = "Gives no skill-ups in this range, so it cannot cover this run."
         if alt.coversTo > stage.fromDisplay then
@@ -1451,7 +1451,7 @@ local function GapRecipes(view, stage, ctx)
             row.right, row.rightColor = Short(Round(alt.costPerPoint)) .. " a point", WHITE
         end
         if alt.kind == "green" then
-            row.right2, row.right2Color = string.format("%d%% chance", math.floor(alt.expectedSkillups * 100 + 0.5)), GREY
+            row.right2, row.right2Color = string.format("%d%% chance", math.floor(alt.chance * 100 + 0.5)), GREY
         elseif alt.unpricedNames and #alt.unpricedNames > 0 then
             row.sub = row.sub .. ", " .. Text.NoPriceFor(alt.unpricedNames)
         end
@@ -1715,7 +1715,8 @@ local function ChoiceButton(row, ctx)
             lines[#lines + 1] = { text = "Your stock covers it, so nothing has to be crafted now.", r = 0.7, g = 0.7, b = 0.7 }
         end
     else
-        lines[#lines + 1] = { text = craft and "Chosen automatically: crafting is cheaper."
+        lines[#lines + 1] = { text = craft and row.alwaysCraft and "Chosen automatically: your settings craft what can be crafted."
+            or craft and "Chosen automatically: crafting is cheaper."
             or "Chosen automatically: buying is cheaper, or automatic crafting is off.", r = 1, g = 1, b = 1 }
     end
     if row.craftRecipeName then
@@ -2110,7 +2111,7 @@ function Views.ArrowTooltip(view)
     -- One stage as "<what>" and its cost (nil when it has none).
     local function describe(stage)
         if stage.kind == "craft" then
-            return Text.StageTitle(stage), Money(stage.outOfPocketCost)
+            return Text.StageTitle(stage), UnpricedToBuy(stage) and "?" or Money(stage.outOfPocketCost)
         elseif stage.kind == "learn" then
             -- (No fee on the VANILLA profile: it comes from recipe data that
             -- types every recipe as trainer-taught.)

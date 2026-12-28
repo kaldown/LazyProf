@@ -861,6 +861,7 @@ end
 --   priceSource the price's source ("Vendor", "TSM", ...); isVendor = sold by a vendor
 --   craftable   a recipe the character can craft makes it
 --   choice      the player's choice for the item ("craft" / "buy"), nil = automatic
+--   alwaysCraft the setting crafts it, cheaper or not (nil else)
 --   crafted     the item is crafted, not bought: craftRecipeName, professionKey,
 --               craftQuantity, craftCost and children = { { itemId, name, need }, ... }.
 --               Owned stock of the item itself is used before any is crafted;
@@ -1048,6 +1049,7 @@ function Pathfinder:CalculateMissingMaterials(steps, inventory, sourceBreakdown,
                 craftRecipeName = recipeName, professionKey = resolution.professionKey,
                 craftQuantity = toMake, craftCost = resolution.craftCost, children = children,
                 ownedUse = owned,
+                alwaysCraft = (resolutionMode == Constants.MATERIAL_RESOLUTION.ALWAYS_CRAFT) or nil,
             }
         else
             -- Bought (or already owned): its full need goes on, so an item
