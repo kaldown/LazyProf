@@ -284,6 +284,10 @@ function LazyProf:ResetSettings()
     if self.Pathfinder then
         self.Pathfinder.greenOffers = {}
     end
+    -- Looked up from the price source of the old settings, or from the merchant
+    -- prices that are gone now.
+    local prices = self.PriceManager
+    if prices and prices.Reset then prices:Reset() end
     self:Recalculate("settings reset")
 end
 

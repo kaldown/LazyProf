@@ -641,7 +641,12 @@ T.section("a reset", function()
     LazyProf.Pathfinder:SetGreen("tailoring", "yes")
     LazyProf.Pathfinder.greenOffers.alchemy = { offer = {} }
     LazyProf.db.ResetDB = function(db) db.global = { characters = {} } end
+    local order, plan = {}, LazyProf.Recalculate
+    LazyProf.PriceManager.Reset = function() order[#order + 1] = "prices" end
+    LazyProf.Recalculate = function(...) order[#order + 1] = "plan"; return plan(...) end
     LazyProf:ResetSettings()
+    LazyProf.Recalculate = plan
+    T.eq("forgets the prices looked up under the old settings before it plans", table.concat(order, ","), "prices,plan")
     T.eq("clears the answer", LazyProf.CharStore:Profession("tailoring").green, nil)
     T.eq("and every offer", next(LazyProf.Pathfinder.greenOffers), nil)
     T.check("the plan is without greens again", not uses(LazyProf.Pathfinder.currentPath, CUFFS))

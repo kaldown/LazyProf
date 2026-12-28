@@ -609,6 +609,15 @@ end)
 -- ===========================================================================
 -- /lp diag prices
 -- ===========================================================================
+section("reset", function()
+    local addon = loadPricing()
+    local pm = addon.PriceManager
+    pm:GetPriceInfo(2589); pm:MarketPrice(2589)
+    local had = next(pm.cache) ~= nil and next(pm.marketCache) ~= nil
+    pm:Reset()
+    check("reset: every looked-up price is forgotten", had and next(pm.cache) == nil and next(pm.marketCache) == nil)
+end)
+
 section("diagnostic", function()
     local p = "diag: "
     local addon = loadPricing({ uncached = { [7777] = true } })

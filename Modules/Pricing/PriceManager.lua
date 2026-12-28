@@ -234,10 +234,15 @@ function PriceManager:OldPrices(itemIds)
     return current and old or nil
 end
 
--- Clear price cache
-function PriceManager:ClearCache()
+-- Forget every price looked up, without a word.
+function PriceManager:Reset()
     self.cache = {}
     self.marketCache = {}
+end
+
+-- Clear price cache
+function PriceManager:ClearCache()
+    self:Reset()
     LazyProf:Print("Price cache cleared.")
 end
 
