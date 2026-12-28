@@ -1757,7 +1757,9 @@ function GuideWindow:Context()
             self:Recalculate("green recipes")
         end,
         onResetPin = function(stage)
-            LazyProf.Pathfinder:UnpinAt(self.path.professionKey, stage.from)
+            for _, skill in ipairs(stage.pinnedAt or { stage.from }) do
+                LazyProf.Pathfinder:UnpinAt(self.path.professionKey, skill)
+            end
             self:Recalculate("pin removed")
         end,
     }

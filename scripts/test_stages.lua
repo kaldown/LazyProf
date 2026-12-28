@@ -457,6 +457,25 @@ T.section("alternatives and pins", function()
     T.check("an unavailable alternative stays, flagged", st.alternatives[2].unavailable == true)
     T.check("pinned stage is marked", st.pinned == true)
     T.check("without pins it is not", not Stages.Build(path, { prices = PRICES, milestones = MILESTONES })[1].pinned)
+
+    -- Staying with a recipe longer: the choice begins inside the run it is now a part of.
+    pins = {}
+    LazyProf.Pins.Add(pins, 11, 21, 1)
+    st = Stages.Build(path, { prices = PRICES, milestones = MILESTONES, pins = pins })[1]
+    T.check("chosen for a part of the run: marked, and where the choice is", st.from == 1 and st.pinned == true
+        and st.pinnedAt and st.pinnedAt[1] == 11 and #st.pinnedAt == 1)
+    pins = {}
+    LazyProf.Pins.Add(pins, 11, 21, 2)
+    LazyProf.Pins.Add(pins, 21, 30, 1)
+    st = Stages.Build(path, { prices = PRICES, milestones = MILESTONES, pins = pins })[1]
+    T.check("another recipe chosen there, or this one after the run: not marked", not st.pinned)
+
+    -- The chance is the game's at the run's first skill, not what a craft brings on average.
+    path.steps[1].skillStart, path.steps[1].alternatives[2].expectedSkillups = 10.5, 0.97
+    st = Stages.Build(path, { prices = PRICES, milestones = MILESTONES })[1]
+    for _, alt in ipairs(st.alternatives) do
+        if alt.recipe == B then T.eq("the chance at the run's first skill", alt.chance, 1) end
+    end
 end)
 
 -- An alternative whose reagent has no price names that reagent.

@@ -73,6 +73,7 @@ local function GapAlternatives(gap, racialBonus)
         local out = {}
         for _, c in ipairs(list or {}) do
             local entry = { recipe = c.recipe, color = c.color, expectedSkillups = c.expectedSkillups,
+                chance = Utils.GetSkillUpChance(gap.from - racialBonus, c.recipe.skillRange),
                 fee = Stages.RecipeFee(c.recipe), kind = kind, costPerPoint = c.costPerPoint, unavailable = false }
             if not add or add(entry, c) ~= false then out[#out + 1] = entry end
         end
@@ -282,6 +283,7 @@ local function Alternatives(stage, inventoryBefore, prices, stagePay, saleValues
                 score = alt.score,
                 color = alt.color,
                 expectedSkillups = alt.expectedSkillups,
+                chance = Utils.GetSkillUpChance(stage.from - racialBonus, alt.recipe.skillRange),
                 craftCost = alt.craftCost,
                 fee = fee,
                 priced = priced,
@@ -581,7 +583,8 @@ function Stages.Build(path, opts)
             madeBase.Add(stage.recipe.itemId, stage.baseQuantity, stage)
             madeShown.Add(stage.recipe.itemId, stage.quantity, stage)
             stage.color, stage.colorChanges = Colors(stage.recipe, stage.from, stage.to, racialBonus)
-            stage.pinned = (LazyProf.Pins.Find(opts.pins, stage.from) == stage.recipe.id) or nil
+            stage.pinnedAt = LazyProf.Pins.Within(opts.pins, stage.recipe.id, stage.from, stage.to)
+            stage.pinned = stage.pinnedAt and true or nil
             stage.alternatives = Alternatives(stage, before, prices,
                 stage.outOfPocketCost + (stage.feeIncluded and 0 or stage.fee), saleValues, margin, racialBonus,
                 madePrices)
