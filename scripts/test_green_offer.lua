@@ -275,6 +275,7 @@ local function live(o, world)
     }
     env.window = LazyProf.GuideWindow
     LazyProf.Client.IsOpen = function() return true end
+    LazyProf.Client.KnowsRecipe = function() return nil end
     LazyProf.Client.GetLine = function() return path.professionKey, env.skill, 300 end
     LazyProf.Pathfinder.Calculate = function(self)
         self.currentPath = replan(LazyProf, path, env.skill)

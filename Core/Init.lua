@@ -305,6 +305,33 @@ function LazyProf:OnTradeSkillShow()
     self:ScheduleRecalculation("trade skill opened")
 end
 
+-- A recipe the shown plan still has to learn is learned now, or what teaches it was
+-- got: the plan would go on asking for it, with its price. Each is noticed once, so an
+-- answer that stays the same never plans again and again.
+local obtained = {}   -- [recipeId] = "learned" | "owned" | nil
+local function PlanRecipeObtained(path, live)
+    local changed = false
+    local Availability = LazyProf.RecipeAvailability
+    for _, step in ipairs(path and path.steps or {}) do
+        local recipe = step.recipe
+        if recipe and not recipe.learned then
+            local source = recipe._sourceInfo
+            local now
+            if live and LazyProf.Client:KnowsRecipe(recipe.id) then
+                now = "learned"
+            elseif Availability and source and source.type ~= "inventory"
+                    and Availability:FindRecipeInInventory(Availability:GetRecipeItemId(recipe)) then
+                now = "owned"
+            end
+            if obtained[recipe.id] ~= now then
+                obtained[recipe.id] = now
+                changed = changed or now ~= nil
+            end
+        end
+    end
+    return changed
+end
+
 function LazyProf:OnTradeSkillUpdate()
     -- PERFORMANCE FIX (GitHub Issue #3): Only recalculate when skill actually changes.
     -- The profession-window update event fires for many reasons (scrolling, UI
@@ -319,6 +346,8 @@ function LazyProf:OnTradeSkillUpdate()
         self:ScheduleRecalculation("skill changed")
     elseif profKey ~= self.lastCalculatedProfKey then
         self:ScheduleRecalculation("profession changed")
+    elseif self.Pathfinder and PlanRecipeObtained(self.Pathfinder.currentPath, true) then
+        self:ScheduleRecalculation("recipe obtained")
     end
 end
 
@@ -705,6 +734,11 @@ function LazyProf:RefreshShoppingList()
     end
     if planning then
         TakeStock(planning, inventory, sourceBreakdown, stockMeta)
+    end
+    -- (Both are asked: each notices for itself.)
+    local forLive = PlanRecipeObtained(live, true)
+    if PlanRecipeObtained(planning, false) or forLive then
+        self:ScheduleRecalculation("recipe obtained")
     end
 
     if window then
