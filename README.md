@@ -51,7 +51,7 @@ See [CraftLib's profession coverage](https://github.com/kaldown/CraftLib#profess
 
 ## Pricing
 
-**Vendor prices always come first** - reagents sold by NPCs (dyes, threads, vials, flux, etc.) use their fixed vendor price: from TSM or Auctionator's recorded merchant data, from merchants you have visited with LazyProf installed (it remembers what they sell for gold without a stock limit), or from the built-in vendor list. This prevents AH markup from inflating recipe costs.
+**Vendor prices always come first** - reagents sold by NPCs (dyes, threads, vials, flux, etc.) use their fixed vendor price: from merchants this character has visited with LazyProf installed (it remembers what they sell for gold without a stock limit), from TSM or Auctionator's recorded merchant data, or from the built-in vendor list. This prevents AH markup from inflating recipe costs.
 
 For non-vendor items, market sources are checked in order:
 1. **TSM** - Configurable pricing (Recent, MinBuyout, Market, or Regional)

@@ -120,8 +120,9 @@ the path chose other recipes than you expected, or you are not sure whether your
 data is current. Run it with a path calculated (open a profession window first). Works on
 every client.
 
-**Which price wins:** a vendor price first (a price seen at a merchant, then TSM's and
-Auctionator's merchant data, then the list of vendor items LazyProf ships); then an
+**Which price wins:** a vendor price first (what this character saw at a merchant, else the
+highest of TSM's and Auctionator's merchant data and the list of vendor items LazyProf ships,
+else what another of your characters saw: a reputation discount is one character's alone); then an
 Auctionator price `seen today`, once you have been at the auction house since login or
 /reload (a scan made this session is newer than the TSM data loaded at login; Auctionator
 only reports whole days, so "today" alone could be this morning); then the market sources in
@@ -179,7 +180,7 @@ client family.
 | `merchant: open=.. frameShown=.. numItems=N money=.. freeSlots=N` | Whether LazyProf saw the merchant open, how many items it lists, the character's copper and the free general-purpose bag slots (special bags are not counted). |
 | `raw[i] id=.. name=.. price=.. stackCount=.. numAvailable=.. isPurchasable=.. hasExtendedCost=.. currencyID=.. maxStack=..` | What the client reports for list index `i` (first 12). `numAvailable` is the stock: above zero is a limited supply, zero is sold out, **below zero is treated as unlimited**. `stackCount` is how many one purchase unit holds; `maxStack` the most one purchase may ask for. |
 | `adapter items=N` / `item[i] id=.. price=.. bundle=.. stock=.. maxStack=.. extendedCost=.. purchasable=..` | The same items as LazyProf uses them. |
-| `remembered vendor prices: N` | How many vendor prices LazyProf has seen at merchants so far (account-wide). Only reagents sold for gold without a stock limit are remembered. |
+| `remembered vendor prices: N` | How many vendor prices LazyProf has seen at merchants so far (all characters together). Only reagents sold for gold without a stock limit are remembered. |
 | `purchases: onePerClick=.. running=..` | `onePerClick=true` means a purchase made after the click never arrived, so this session buys one stack per click ("click again to continue"). |
 | `shopping list: <profession>, rows=N toBuyHere=N skipped=N total=..` | The list the panel works from (the whole shopping list of the path last shown in the LazyProf window this session) and what this merchant covers. `none yet this session` = open a profession or the LazyProf window first. |
 | `buy: Nx <name> (id ..) for ..` | One reagent "Buy all" would buy. |

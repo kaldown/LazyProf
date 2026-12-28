@@ -54,8 +54,9 @@ end
 --             never a stand-in such as its vendor sell value)
 --   detail    TSM: the price source key that answered (DBRecent, DBMarket, ...);
 --             Vendor: who knows the merchant price - the addon that recorded
---             it, "seen" (LazyProf saw it at a merchant) or "list" (the
---             shipped vendor-reagent list)
+--             it, "seen" (this character saw it at a merchant), "list" (the
+--             shipped vendor-reagent list) or "other" (only another
+--             character of the account saw it)
 --   ageDays   Auctionator: days since it last saw a price for the item
 --   old       true when nobody may ask that price any more: Auctionator last
 --             saw the item PRICE_STALE_DAYS ago or longer, or TSM knows an
@@ -300,6 +301,7 @@ function PriceManager.DescribeSource(info)
         return "Auctionator"
     elseif source == "Vendor" then
         if info.detail == "seen" then return "vendor price (seen at a vendor)" end
+        if info.detail == "other" then return "vendor price (seen by another character)" end
         if info.detail == "list" then return "vendor price (known vendor item)" end
         if info.detail then return "vendor price (recorded by " .. info.detail .. ")" end
         return "vendor price"

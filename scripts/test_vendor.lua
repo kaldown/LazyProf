@@ -132,6 +132,10 @@ T.section("this character's record and the profit judgement", function()
     n = visit({ item(VIAL, 106, { bundle = 5 }) })
     T.eq("a bundle whose unit price this character pays changes: dropped", n, 1)
     T.eq("... though the account-wide unit price is the same", Memory:Get(VIAL), 21)
+    PM.cache[VIAL] = { price = 22, source = "Vendor", timestamp = 1000 }
+    local _, moved = visit({ item(VIAL, 101, { bundle = 5 }) })
+    T.eq("a price that changed for this character alone is reported", table.concat(moved, ","), tostring(VIAL))
+    T.check("... and its cached price dropped", PM.cache[VIAL] == nil)
     n = visit({ item(SALT, 500, { stock = 3 }), item(SWORD, 5000), item(INK, 0, { extendedCost = true }) })
     T.eq("nothing recorded: nothing dropped", n, 0)
 
@@ -185,17 +189,30 @@ T.section("provider order", function()
     _G.TSM_API = { GetCustomPriceValue = function(source, key) return (source == "vendorbuy" and key == "i:1") and 105 or nil end }
     price, detail = Vendor:GetPrice(THREAD)
     T.check("a price seen at a merchant comes first", price == 120 and detail == "seen", tostring(price) .. " " .. tostring(detail))
-    local saved = Memory:Get(THREAD)
-    LazyProf.db.global.vendorPrices[THREAD] = nil
+    -- Another character's record (its reputation discount) is not this one's price.
+    local mine = CharStore:Get().vendorPrices
+    local saved = mine[THREAD]
+    mine[THREAD] = nil
     price, detail = Vendor:GetPrice(THREAD)
-    T.check("then TSM's merchant data", price == 105 and detail == "TSM", tostring(price) .. " " .. tostring(detail))
+    T.check("then the highest the others say, not the discount of another character",
+        price == 110 and detail == "Auctionator", tostring(price) .. " " .. tostring(detail))
+    _G.TSM_API = { GetCustomPriceValue = function(source, key) return (source == "vendorbuy" and key == "i:1") and 115 or nil end }
+    price, detail = Vendor:GetPrice(THREAD)
+    T.check("whichever of them that is", price == 115 and detail == "TSM", tostring(price) .. " " .. tostring(detail))
     _G.TSM_API = nil
     price, detail = Vendor:GetPrice(THREAD)
     T.check("then Auctionator's merchant data", price == 110 and detail == "Auctionator")
     _G.Auctionator = nil
     price, detail = Vendor:GetPrice(THREAD)
     T.check("then only the list", price == 90 and detail == "list")
-    LazyProf.db.global.vendorPrices[THREAD] = saved
+    _G.CraftLib = nil
+    price, detail = Vendor:GetPrice(THREAD)
+    T.check("known only from another character: still a vendor item, and named so",
+        price == 120 and detail == "other", tostring(price) .. " " .. tostring(detail))
+    T.eq("source text: another character", PM.DescribeSource({ source = "Vendor", detail = "other" }),
+        "vendor price (seen by another character)")
+    _G.CraftLib = { GetVendorBuyPrice = function(_, itemId) return itemId == SALT and 480 or (itemId == THREAD and 90 or nil) end }
+    mine[THREAD] = saved
     _G.TSM_API, _G.Auctionator = nil, nil
 
     -- Through the price manager every one of them is a vendor price.
@@ -210,7 +227,8 @@ T.section("provider order", function()
 end)
 
 T.section("sources", function()
-    LazyProf.db.global.vendorPrices[THREAD] = 120
+    LazyProf.db.global.vendorPrices[THREAD] = 118
+    CharStore:Get().vendorPrices[THREAD] = 120
     _G.CraftLib = { GetVendorBuyPrice = function(_, itemId) return itemId == THREAD and 90 or nil end }
     _G.Auctionator = { API = { v1 = { GetVendorPriceByItemID = function(_, itemId) return itemId == THREAD and 110 or nil end } } }
     _G.TSM_API = { GetCustomPriceValue = function(source, key) return (source == "vendorbuy" and key == "i:1") and 105 or nil end }
@@ -218,8 +236,8 @@ T.section("sources", function()
     local price, detail = Vendor:GetPrice(THREAD)
     T.check("vendor: GetPrice unchanged", price == 120 and detail == "seen", tostring(price) .. " " .. tostring(detail))
     local s = Vendor:Sources(THREAD)
-    T.check("vendor: Sources gives all four",
-        s.seen == 120 and s.TSM == 105 and s.Auctionator == 110 and s.list == 90,
+    T.check("vendor: Sources gives them all",
+        s.seen == 120 and s.other == 118 and s.TSM == 105 and s.Auctionator == 110 and s.list == 90,
         tostring(s.seen) .. " " .. tostring(s.TSM) .. " " .. tostring(s.Auctionator) .. " " .. tostring(s.list))
     local none = Vendor:Sources(SWORD)
     T.check("vendor: Sources of an unknown item is empty", next(none) == nil)

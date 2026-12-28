@@ -252,7 +252,7 @@ local function ReadFixed(itemId)
     local vendor = LazyProf.PriceProviders and LazyProf.PriceProviders.vendor
     if vendor and vendor.Sources then
         local sources = vendor:Sources(itemId)
-        -- Not "seen": that is the account-wide merchant memory (another
+        -- Not "other": that is the account-wide merchant memory (another
         -- character's discount may sit in it, and it is rounded).
         local best, which
         for _, key in ipairs({ "TSM", "Auctionator", "list" }) do
