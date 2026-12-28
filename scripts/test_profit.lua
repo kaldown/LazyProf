@@ -1655,7 +1655,7 @@ T.section("not learned: what proves one, and how to get it", function()
     toLearn = Hood()
     facts = toLearn.Facts()
     T.check("stock: the guild bank has a way too", toLearn.proof == "stock" and facts.ways[1].kind == "stock"
-        and facts.ways[1].location.type == "other", Dump(facts))
+        and facts.ways[1].location.type == "guildBank", Dump(facts))
     env.stock = {}
 
     -- A trainer who was visited.

@@ -307,6 +307,8 @@ local function InventoryPlace(location)
     if location.type == "bags" then return "in your bags" end
     if location.type == "bank" then return "in your bank" end
     if location.type == "mail" then return "in your mail" end
+    if location.type == "auctions" then return "in your own auctions" end
+    if location.type == "guildBank" then return "in the guild bank" end
     if location.type == "alt" then return "on your alt " .. tostring(location.character) end
     return "you already own the recipe"
 end
@@ -318,6 +320,7 @@ function Text.LearnShort(stage, profile)
     local info = stage.sourceInfo
     if not info then return "not currently obtainable" end
     if info.type == "inventory" then return InventoryPlace(info.location) end
+    if info.type == "starter" then return "comes with the profession" end
     if info.type == "trainer" then return "trainer" end
     if info.type == "vendor" then
         local currency = LazyProf.Utils.FormatCurrency(info.currency)
@@ -354,6 +357,8 @@ function Text.LearnLines(stage, profile, professionName)
         add("You chose this recipe yourself; you will need to obtain it.")
     elseif info.type == "inventory" then
         add("The recipe is " .. InventoryPlace(info.location) .. ". Use it to learn the recipe.", "good")
+    elseif info.type == "starter" then
+        add("Comes with the profession.", "good")
     elseif info.type == "trainer" then
         local who = info.npcName
         if not who or who:find("^Any ") then

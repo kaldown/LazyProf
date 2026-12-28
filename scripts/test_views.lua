@@ -164,6 +164,8 @@ T.section("header", function()
     T.check("price line turns orange when prices are stale", h.priceColor[1] == 1 and h.priceColor[2] == 0.5)
     h = Views.Header(makeView(makePath(), { priceLines = lines, priceSummary = { total = 3, stale = 0, unpriced = 1 } }))
     T.check("and when a reagent has no price", h.priceColor[2] == 0.5)
+    h = Views.Header(makeView(makePath(), { priceLines = lines, priceSummary = { total = 3, stale = 0, unpriced = 0, average = 1 } }))
+    T.check("and when one is not listed now", h.priceColor[2] == 0.5)
     T.eq("no price lines: empty text", Views.Header(makeView(makePath())).priceText, "")
     T.eq("no path: bare title", Views.Header({}).title, "LazyProf")
 end)
@@ -704,6 +706,13 @@ T.section("learn and rank text", function()
         "The recipe is in your bags. Use it to learn the recipe. / Requires skill 150")
     T.eq("on an alt", texts(Text.LearnLines(learn({ type = "inventory", location = { type = "alt", character = "Bankalt" } }), "SOD", "Tailoring")),
         "The recipe is on your alt Bankalt. Use it to learn the recipe. / Requires skill 150")
+    T.eq("in the own auctions", texts(Text.LearnLines(learn({ type = "inventory", location = { type = "auctions" } }), "FOREVER", "Tailoring")),
+        "The recipe is in your own auctions. Use it to learn the recipe. / Requires skill 150")
+    T.eq("in the guild bank", texts(Text.LearnLines(learn({ type = "inventory", location = { type = "guildBank" } }), "FOREVER", "Tailoring")),
+        "The recipe is in the guild bank. Use it to learn the recipe. / Requires skill 150")
+    T.eq("comes with the profession", texts(Text.LearnLines(learn({ type = "starter", cost = 0 }), "FOREVER", "Tailoring")),
+        "Comes with the profession. / Requires skill 150")
+    T.eq("comes with the profession, in few words", Text.LearnShort(learn({ type = "starter", cost = 0 }), "FOREVER"), "comes with the profession")
     T.eq("auction house, with its price", texts(Text.LearnLines(learn({ type = "ah", price = 7000, source = "TSM" }), "WOTLK", "Tailoring")),
         "Listed on the auction house. / Price: 70s (TSM) / Requires skill 150")
     T.eq("no resolved source", texts(Text.LearnLines(learn(nil), "FOREVER", "Tailoring")),

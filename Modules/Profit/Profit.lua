@@ -222,7 +222,7 @@ local function Rule(profKey, saved, learned, order, stock)
     local ask = {
         location = function(itemId)
             if not InStock(itemId) then return nil end
-            -- It names no place for the guild bank and his own auctions.
+            -- It names no place where the stock knows none.
             return LazyProf.RecipeAvailability:FindRecipeInInventory(itemId) or { type = "other" }
         end,
         auction = function(itemId)

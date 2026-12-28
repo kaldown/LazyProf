@@ -50,6 +50,26 @@ local function recipe(id, source, learned)
     }
 end
 
+-- What everybody gets with the profession: a character who has not learned it
+-- yet is planned with it.
+section("availability: comes with the profession", function()
+    local ok, info = Avail:IsRecipeAvailable(recipe(90, { type = "starter" }))
+    check("starter: obtainable", ok == true, ok)
+    check("starter: free, and says what it is", info and info.type == "starter" and info.cost == 0, info and info.type)
+end)
+
+section("availability: a pattern owned elsewhere", function()
+    local scan, where = LazyProf.Inventory, nil
+    LazyProf.Inventory = { ScanAll = function() return { [700] = 1 }, { [700] = where } end }
+    for _, place in ipairs({ "bags", "bank", "mail", "auctions", "guildBank" }) do
+        where = { [place] = 1 }
+        local ok, info = Avail:IsRecipeAvailable(recipe(91, { type = "drop", itemId = 700 }))
+        check("owned in " .. place .. ": obtainable, and from there",
+            ok == true and info.type == "inventory" and info.location.type == place, ok)
+    end
+    LazyProf.Inventory = scan
+end)
+
 local ahPrices = {}
 Avail.GetAHPrice = function(_, itemId) return ahPrices[itemId], ahPrices[itemId] and "TSM" or nil end
 
