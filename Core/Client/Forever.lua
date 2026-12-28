@@ -342,18 +342,18 @@ function Client:RecipeCooldown(recipeId)
     return ReadCooldown(recipeId, C_TradeSkillUI.GetRecipeCooldown, _G.GetSpellBaseCooldown)
 end
 
--- An item's vendor sell value in copper (11th return of C_Item.GetItemInfo)
--- and bind type (14th; Enum.ItemBind) once the client has its data
--- (ItemDocumentation.lua:626-655). nil while it is not cached; the data is
+-- An item's vendor sell value in copper (11th return of C_Item.GetItemInfo),
+-- bind type (14th; Enum.ItemBind), quality (3rd), item level (4th) and class
+-- id (12th) once the client has its data (ItemDocumentation.lua:626-655). nil while it is not cached; the data is
 -- then asked for, so a later call reads it.
 function Client:ItemFacts(itemId)
     if not C_Item.IsItemDataCachedByID(itemId) then
         C_Item.RequestLoadItemDataByID(itemId)
         return nil
     end
-    local sell, _, _, bind = select(11, C_Item.GetItemInfo(itemId))
+    local _, _, quality, level, _, _, _, _, _, _, sell, class, _, bind = C_Item.GetItemInfo(itemId)
     if sell == nil then return nil end
-    return { sell = sell, bind = bind }
+    return { sell = sell, bind = bind, quality = quality, level = level, class = class }
 end
 
 -- The client's version and build, as "1.60.1.71037".

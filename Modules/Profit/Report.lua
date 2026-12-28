@@ -3,12 +3,13 @@
 -- It calls no game function itself; item names come in through head.names. How to get a
 -- recipe that is not learned it asks LazyProf.ProfitView.LearnLines, which reads the stock,
 -- the price addons and the trainer memory (recipe.toLearn.Facts); without such a recipe
--- the text follows from the arguments alone.
+-- the text follows from the arguments alone (and LazyProf.ProfitView.CutPercent).
 --
 --   ProfitReport.Money(copper) -> "1g 15s 85c" (zero parts left out)
 --   ProfitReport.Lines(result, head) -> { line, ... }
+--   ProfitReport.ReasonText(reason, head) -> why a recipe cannot be judged (row.reason)
 --
--- head = { profession, mode = "vendor" | "auction", minLeave, crafts,
+-- head = { profession, mode = "vendor" | "auction" | "disenchant", minLeave, crafts,
 --          book = { build, count, learned, ms, savedAt }, books = { name, ... },
 --          oldBooks = { name, ... } (of another game build or reader, not used),
 --          sources = { auctionator, tsm }, todayCount (Auctionator's of today, own
@@ -18,6 +19,9 @@
 --          unlearned = ProfitUnlearned.Resolve's counts | nil when switched off, skill = the
 --          character's in the profession | nil (for a recipe not learned),
 --          hidden = how many the player's hiding leaves out | nil for none,
+--          check = our figures beside Auctionator's, in mode "disenchant" | nil when it has
+--          none: { compared, near, ratio (nil when none was compared),
+--                  apart = { { itemId, ours, theirs, ratio (theirs / ours) }, ... } },
 --          loading, cooldownCalls = { recipe, spell }, names(itemId) -> s,
 --          facts = { withOutput, several, range, cooldown,
 --                    cooldowns = { { name, by }, ... }, notItem, has10482,
@@ -26,6 +30,9 @@
 -- A recipe with `toLearn` says "(not learned, <what proves it>)" after its name, with how to
 -- get it under it; a maker of a reagent says "(not learned)". A row that is there for the
 -- shopping order alone (row.orderOnly) is neither written nor counted.
+--
+-- In mode "disenchant" a recipe that has nothing to disenchant (reason `noDisenchant`) is
+-- counted by its reason in the head and stands in no group.
 --
 -- A line never suggests a profit the figures do not hold: an unjudged recipe
 -- prints no figure at all, a pay-at-most figure at or below 0 prints "-", and a
@@ -40,6 +47,7 @@ LazyProf.ProfitReport = R
 local SPELL_CALL = "GetSpell" .. "BaseCooldown"
 
 local LEAVE_STEPS = { 0, 500, 1000, 2000, 5000 }
+local MAX_APART = 40   -- lines of the check against Auctionator
 
 function R.Money(copper)
     copper = math.floor(copper or 0)
@@ -108,8 +116,18 @@ local ODD = {
     ["no schematic"] = "the game gives no details of it",
 }
 
+local NO_DISENCHANT = {
+    ["not"] = "%s cannot be disenchanted",
+    bound = "%s binds when picked up, and this character has no Enchanting",
+    unknown = "what %s disenchants into is not known yet",
+    nothing = "%s disenchants into less than one copper at these prices",
+}
+
 local REASONS = {
     noPrice = function(r, head)
+        if r.outcome then
+            return "no price for " .. head.names(r.itemId) .. ", which it disenchants into: scan the auction house"
+        end
         if r.crafted then
             return "no auction price for " .. head.names(r.itemId) .. ", and no vendor buys it: scan the auction house"
         end
@@ -131,6 +149,9 @@ local REASONS = {
         return ODD[r.odd] or "the game's data for it cannot be used (" .. tostring(r.odd) .. ")"
     end,
     noVendor = function() return "sells to no vendor" end,
+    noDisenchant = function(r, head)
+        return (NO_DISENCHANT[r.why] or NO_DISENCHANT.unknown):format(head.names(r.itemId))
+    end,
 }
 
 function R.ReasonText(reason, head)
@@ -143,6 +164,41 @@ local ReasonText = R.ReasonText
 ---------------------------------------------------------------------------
 -- Head
 ---------------------------------------------------------------------------
+-- A recipe with nothing to disenchant: counted in the head, in no group.
+local function LeftOut(row) return row.reason and row.reason.kind == "noDisenchant" end
+
+local function CheckLines(check, head, out)
+    if not check then
+        out[#out + 1] = "check against Auctionator: not available"
+        return
+    end
+    local line = "check against Auctionator: " .. check.compared .. " items compared"
+    if check.ratio then
+        line = line .. ", " .. check.near .. " alike, usual ratio " .. string.format("%.2f", check.ratio)
+    end
+    out[#out + 1] = line
+    for i = 1, math.min(#check.apart, MAX_APART) do
+        local item = check.apart[i]
+        out[#out + 1] = "  " .. head.names(item.itemId) .. ": ours " .. Money(item.ours) ..
+            ", Auctionator " .. Money(item.theirs)
+    end
+end
+
+local function DisenchantHead(result, head, out)
+    out[#out + 1] = "sell to disenchant: an average over many crafts, after the " ..
+        LazyProf.ProfitView.CutPercent() .. "% cut; one craft can bring much less or more"
+    local left = { ["not"] = 0, bound = 0, unknown = 0, nothing = 0 }
+    for _, row in ipairs(result.groups.unjudged) do
+        if LeftOut(row) and not row.orderOnly then
+            local why = left[row.reason.why] and row.reason.why or "unknown"   -- (as ReasonText words it)
+            left[why] = left[why] + 1
+        end
+    end
+    out[#out + 1] = "left out: cannot be disenchanted " .. left["not"] .. ", bind when picked up " .. left.bound ..
+        ", not known yet " .. left.unknown .. (left.nothing > 0 and ", under a copper " .. left.nothing or "")
+    CheckLines(head.check, head, out)
+end
+
 local function HeadLines(result, head, out)
     local line = "diag profit: " .. head.profession .. " sell to=" .. head.mode ..
         " a craft must leave at least " .. Money(head.minLeave)
@@ -217,6 +273,8 @@ local function HeadLines(result, head, out)
         out[#out + 1] = "sell to auction: potential - counts the lowest listed price less the cut and says " ..
             "nothing about how many will sell; one stray listing looks the same as a market; " ..
             "a price two sources disagree on sorts last"
+    elseif head.mode == "disenchant" then
+        DisenchantHead(result, head, out)
     end
 end
 
@@ -256,7 +314,8 @@ end
 
 local function RowLine(row, head)
     local name = RowName(row)
-    local line = name .. ": costs " .. Money(row.C) .. " sells for " .. Money(row.S)
+    local line = name .. ": costs " .. Money(row.C) ..
+        (head.mode == "disenchant" and " disenchants for " or " sells for ") .. Money(row.S)
     if row.saleInfo then line = line .. " (" .. row.saleInfo.source .. ")" end
     if row.M_b == 0 then
         line = line .. " leaves " .. Money(row.leaves) ..
@@ -281,6 +340,13 @@ local function RowLine(row, head)
             ": at the dearer price it leaves " .. Money(row.leavesDearer)
     end
     return line
+end
+
+-- "75% 2-5 x Dream Dust at 12s (Auctionator, today)"
+local function OutcomeLine(outcome, head)
+    local number = outcome.from == outcome.to and outcome.from or outcome.from .. "-" .. outcome.to
+    return "  disenchants into: " .. outcome.chance .. "% " .. number .. " x " .. head.names(outcome.itemId) ..
+        " at " .. Money(outcome.price) .. " (" .. outcome.info.source .. ")"
 end
 
 local function ItemLine(item, head)
@@ -360,6 +426,9 @@ end
 
 local function JudgedRow(row, head, out)
     out[#out + 1] = RowLine(row, head)
+    if head.mode == "disenchant" then
+        for _, outcome in ipairs(row.disenchant.outcomes) do out[#out + 1] = OutcomeLine(outcome, head) end
+    end
     LearnLines(row, head, out)
     for _, item in ipairs(row.items) do out[#out + 1] = ItemLine(item, head) end
     for _, made in ipairs(row.made) do
@@ -402,6 +471,7 @@ local function Title(group, count, head)
     local t = TITLES[group]
     local name = t[1]
     if t[2] and head.mode == "auction" then name = name .. ", auction sales are potential" end
+    if t[2] and head.mode == "disenchant" then name = name .. ", on average" end
     return "== " .. name .. " (" .. count .. ") =="
 end
 
@@ -443,7 +513,7 @@ function R.Lines(result, head)
     for _, group in ipairs(groups) do
         local rows = {}
         for _, row in ipairs(result.groups[group]) do
-            if not row.orderOnly then rows[#rows + 1] = row end
+            if not row.orderOnly and not LeftOut(row) then rows[#rows + 1] = row end
         end
         out[#out + 1] = Title(group, #rows, head)
         for _, row in ipairs(rows) do

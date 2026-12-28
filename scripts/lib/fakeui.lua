@@ -265,10 +265,13 @@ function M.install(opts)
             function f:SetMaxLetters(n) self.maxLetters = n end
             function f:SetAutoFocus(a) self.autoFocus = a end
             -- (The client's input box selects its whole text when it gets the
-            -- keyboard, and loses the keyboard when it is hidden.)
+            -- keyboard, takes it from the box that had it, and loses it when it is
+            -- hidden.)
             function f:SetFocus()
-                if not self.focused then self.selected = true end
-                self.focused = true
+                if self.focused then return end
+                local before = ui.keyboard
+                if before and before ~= self then before:ClearFocus() end
+                self.selected, self.focused, ui.keyboard = true, true, self
             end
             function f:HighlightText(from, to) self.selected = not (from == 0 and to == 0) end
             function f:GetCursorPosition() return self.cursor or #self.text end
@@ -293,6 +296,7 @@ function M.install(opts)
             function f:ClearFocus()
                 local was = self.focused
                 self.focused = false
+                if ui.keyboard == self then ui.keyboard = nil end
                 if was and self.scripts.OnEditFocusLost then self.scripts.OnEditFocusLost(self) end
             end
             function f:HasFocus() return self.focused or false end

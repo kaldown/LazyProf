@@ -386,6 +386,33 @@ T.section("your price", function()
     LazyProf.Client = { GetItemInfo = function() return nil end }
 end)
 
+T.section("Auctionator alone, for the check of what an item disenchants into", function()
+    reset()
+    T.eq("no such call: said", Prices:HasAuctionatorDisenchant(), false)
+    T.eq("no such call: no value", Prices:AuctionatorDisenchant(ITEM), nil)
+    local askedBy
+    _G.Auctionator.API.v1.GetDisenchantPriceByItemID = function(caller, id)
+        askedBy = caller
+        if id == 7 then error("no data") end
+        return id == ITEM and 10587 or nil
+    end
+    T.eq("the call is there", Prices:HasAuctionatorDisenchant(), true)
+    T.eq("its value", Prices:AuctionatorDisenchant(ITEM), 10587)
+    T.eq("asked under the addon's name", askedBy, "LazyProf")
+    T.eq("an item without one", Prices:AuctionatorDisenchant(101), nil)
+    T.eq("an error is no value", Prices:AuctionatorDisenchant(7), nil)
+
+    aucPrice[ITEM], aucAge[ITEM], tsm.DBMinBuyout[ITEM] = 500, 9, 300
+    LazyProf.db.global.profitYourPrices = { house = { [ITEM] = { price = 42, day = 1 } } }
+    LazyProf.CharStore:Get().profitHouse = "house"
+    T.eq("fixture: the player's own price counts", Prices:BuyMarket(ITEM).price, 42)
+    T.eq("Auctionator's price whatever its age, before TSM and the player's", Prices:AuctionatorPrice(ITEM), 500)
+    T.eq("none", Prices:AuctionatorPrice(101), nil)
+    _G.Auctionator = nil
+    T.check("without Auctionator: nothing", Prices:AuctionatorPrice(ITEM) == nil
+        and Prices:AuctionatorDisenchant(ITEM) == nil and Prices:HasAuctionatorDisenchant() == false)
+end)
+
 T.section("scan time", function()
     local houseKey = "eu-pvp Alliance"
     local now = 5000

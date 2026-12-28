@@ -14,6 +14,7 @@ loadfile("Core/Constants.lua")("LazyProf", LazyProf)
 loadfile("Modules/Guide/Text.lua")("LazyProf", LazyProf)
 loadfile("Modules/Profit/Report.lua")("LazyProf", LazyProf)
 loadfile("Modules/Profit/Engine.lua")("LazyProf", LazyProf)
+loadfile("Modules/Profit/Disenchant.lua")("LazyProf", LazyProf)
 loadfile("Modules/Profit/View.lua")("LazyProf", LazyProf)
 loadfile("Modules/Profit/Unlearned.lua")("LazyProf", LazyProf)
 local debugLines = {}
@@ -180,7 +181,9 @@ local function BoxText(cost)
     local out = {}
     for i, box in ipairs(cost.boxes) do
         out[i] = box.caption .. " " .. box.amount
-        for _, note in ipairs(box.notes) do out[i] = out[i] .. " (" .. note.label .. " " .. note.amount .. ")" end
+        for _, note in ipairs(box.notes) do
+            out[i] = out[i] .. " (" .. (note.text or note.label .. " " .. note.amount) .. ")"
+        end
     end
     return table.concat(out, "; ")
 end
@@ -1824,6 +1827,310 @@ T.section("the small sums: tooltips, colours, a plain profit box", function()
     T.check("plain without a sum too", V.Boxes(nil, "vendor", nil, 0, true).boxes[3].plain)
 end)
 
+-- Sold as what it disenchants into ----------------------------------------------------
+
+local DUST, ESSENCE, SHARD = 11176, 16202, 14343   -- of green armour of item level 51 to 55
+
+-- The leggings bring 93s 5c on average and leave 19s 55c; the vest is no gear.
+local function Disenchanting(over)
+    local o = { mode = "disenchant", facts = { [8212] = { sell = 5000, bind = 0, quality = 2, level = 52, class = 4 } },
+        materials = { [DUST] = World.market(3000), [ESSENCE] = World.market(4000), [SHARD] = World.market(20000) },
+        names = { [DUST] = "Dream Dust", [ESSENCE] = "Lesser Eternal Essence", [SHARD] = "Small Brilliant Shard" } }
+    for key, value in pairs(over or {}) do o[key] = value end
+    return o
+end
+
+T.section("disenchant: the columns", function()
+    local columns, shown, way = V.Columns("disenchant", "ifsold")
+    local out = {}
+    for i, c in ipairs(columns) do out[i] = c.key .. "=" .. c.text .. (c.sub and "(" .. c.sub .. ")" or "") .. (c.sortable and "*" or "") end
+    T.eq("columns", table.concat(out, " "),
+        "name=Recipe(per craft) cost=Cost* sale=Disenchant(on average)* profit=Profit* ifsold=If sold*")
+    T.eq("sorted", shown .. " " .. way, "ifsold down")
+    T.eq("no such column in the others", select(2, V.Columns("vendor", "ifsold")) .. " " .. select(2, V.Columns("auction", "ifsold")),
+        "profit profit")
+    T.eq("nor theirs here", select(2, V.Columns("disenchant", "unsold")), "profit")
+    T.eq("what the way of selling counts", V.DisenchantTip(), "What the dust, essences and shards bring on average, after the "
+        .. "5% cut. One craft can bring much less or more; over many it evens out.")
+end)
+
+T.section("disenchant: the list", function()
+    local function List(over, ui, more)
+        local state, rows = World.state(Disenchanting(over))
+        for key, value in pairs(more or {}) do state[key] = value end
+        local list, first = V.List(state, {}, ui or {})
+        return ListText(list), list, first, rows, state
+    end
+    local LEFT = "\n[1 recipe left out: nothing to disenchant.]"
+    local text, list, first, rows, state = List()
+    T.eq("figures, and a line for what is left out", text, "Wild Leather Leggings: 73s 50c / 93s 5c / 19s 55c / -" .. LEFT)
+    T.eq("profit blue", Color(list[1].cells[3].color), BLUE)
+    T.eq("no listing: grey", Color(list[1].cells[4].color), GREY)
+    T.check("left out: no place in the list", not V.Listed(rows[VEST], state) and V.Listed(rows[LEGGINGS], state))
+    T.check("the line", list[2].kind == "line" and list[2].note == "noDisenchant" and first == LEGGINGS)
+    T.eq("its hover", TipText(list[2].tooltip), "1 cannot be disenchanted")
+    text, list = List({ minLeave = 3000 })
+    T.eq("nothing leaves it", text, "[Nothing leaves 30s at today's prices, on average. The most is 19s 55c: "
+        .. "Wild Leather Leggings.]" .. LEFT)
+    T.eq("nothing earns", (List({ minLeave = 0, prices = { [4304] = World.market(900) } })),
+        "[Nothing earns at today's prices, on average.]" .. LEFT)
+    T.eq("held back while some are to come", (List(nil, nil, { pending = true })), "Wild Leather Leggings: 73s 50c / 93s 5c / 19s 55c / -")
+    T.eq("a loss is red", Color(select(2, List({ minLeave = 0, prices = { [4304] = World.market(900) } },
+        { search = "leggings" }))[2].cells[3].color), RED)
+
+    T.eq("a search: last, under a line of their own", (List(nil, { search = "wild" })),
+        "Wild Leather Leggings: 73s 50c / 93s 5c / 19s 55c / -\n[Cannot be disenchanted]\nWild Leather Vest: - / - / - / -")
+    text, list, first = List(nil, { search = "vest" })
+    T.eq("a search: only such a one", text .. " " .. first, "[Cannot be disenchanted]\nWild Leather Vest: - / - / - / - " .. VEST)
+    T.eq("a search: its reason", TipText(list[2].tooltip), "Wild Leather Vest cannot be disenchanted")
+    T.eq("a search: listed, it still has no figure", (List({ sales = { [8211] = World.market(20000) } }, { search = "vest" })),
+        "[Cannot be disenchanted]\nWild Leather Vest: - / - / - / -")
+    T.eq("a material without a price: like any other", (List({ materials = {} }, { folds = { unjudged = true } })),
+        "[1 without a price]\nWild Leather Leggings: - / - / - / -" .. LEFT)
+end)
+
+T.section("disenchant: how many are left out, and why", function()
+    local rows = { Row("Earns", 2000, 5000) }
+    local function Left(why, name)
+        local row = Unjudged(name or "Left")
+        row.recipe.output = 1
+        row.reason = { kind = "noDisenchant", why = why, itemId = 1 }
+        rows[#rows + 1] = row
+        return row
+    end
+    local state = { kind = "ok", result = { rows = rows }, stock = {},
+        head = { mode = "disenchant", minLeave = Z, names = function(id) return "Item " .. id end, scan = { age = 0 } } }
+    local function Line(ui)
+        for _, line in ipairs(V.List(state, {}, ui or {})) do
+            if line.note == "noDisenchant" then return line.text .. " / " .. TipText(line.tooltip) end
+        end
+    end
+    T.eq("none: no line", Line(), nil)
+    Left("unknown").orderOnly = true
+    local hidden = Left("not")
+    state.hidden = { ids = { [hidden.recipe.id] = true }, shown = false, count = 1, toLearn = 0, list = {}, away = 1 }
+    T.eq("there for the order, or hidden: not counted", Line(), nil)
+    Left("not") Left("not") Left("bound") Left("bound") Left("unknown") Left("unknown")
+    T.eq("one line for each reason that has any", Line(), "6 recipes left out: nothing to disenchant. / 2 cannot be disenchanted; "
+        .. "2 bind when picked up, and you have no Enchanting; 2 not known yet")
+    Left("nothing") Left("nothing") Left("a new one")
+    T.eq("under a copper; a reason nobody named", Line(), "9 recipes left out: nothing to disenchant. / 2 cannot be disenchanted; "
+        .. "2 bind when picked up, and you have no Enchanting; 3 not known yet; 2 bring less than a copper")
+    state.hidden.shown = true
+    T.check("hidden ones shown: counted", Line():find("^10 recipes left out") ~= nil)
+    T.eq("not in a search", Line({ search = "left" }), nil)
+    T.eq("no fold for them", V.StateRows(state, "Leatherworking"), nil)
+
+    -- (one he has not learned: as the list would show it)
+    state.hidden.shown = false
+    local grey = Left("not")
+    grey.recipe.toLearn = { proof = "data" }
+    T.check("not learned: counted", Line():find("^10 recipes left out") ~= nil, Line())
+    grey.orderOnly = true
+    T.check("not learned, there for the order: not counted", Line():find("^9 recipes left out") ~= nil, Line())
+end)
+
+T.section("disenchant: nothing but what is left out", function()
+    local function Text(rows, mode)
+        local out = {}
+        for _, line in ipairs(V.StateRows({ kind = "ok", result = { rows = rows }, stock = {},
+            head = { mode = mode or "disenchant" } }, "Leatherworking") or {}) do out[#out + 1] = line.text end
+        return table.concat(out, " / ")
+    end
+    local function Left()
+        local row = Unjudged("Left")
+        row.reason = { kind = "noDisenchant", why = "not", itemId = 1 }
+        return row
+    end
+    T.eq("its own line says it all", Text({ Left(), Left() }), "")
+    T.eq("one lacks a price", Text({ Left(), Unjudged("Priceless") }), "No recipe can be judged.")
+    T.eq("no recipe at all", Text({}), "No recipe can be judged.")
+end)
+
+T.section("disenchant: if sold", function()
+    -- what the auction mode says under the same title, for the same recipes and prices
+    local seen, bad, none = 0, 0, 0
+    for i = 1, 60 do
+        local over = { sales = { [8212] = World.market(3000 + i * 400), [8211] = i % 2 == 0 and World.market(i * 300) or nil },
+            facts = { [8212] = { sell = 5000, bind = 0, quality = 2, level = 52, class = 4 },
+                      [8211] = { sell = 4000, bind = 0, quality = 3, level = 52, class = 4 } }, minLeave = 0 }
+        local _, here = World.state(Disenchanting(over))
+        over.mode = "auction"
+        local there = World.state(over)
+        local cells = {}
+        for _, row in ipairs(V.List(there, {}, { search = "wild" })) do
+            if row.recipeId then cells[row.recipeId] = row.cells[3] end   -- (its "If sold")
+        end
+        for _, desc in ipairs(V.List(World.state(Disenchanting({ sales = over.sales, facts = over.facts, minLeave = 0 })), {},
+            { search = "wild" })) do
+            if desc.recipeId then
+                local row, cell = here[desc.recipeId], desc.cells[4]
+                if row.auction.info then
+                    seen = seen + 1
+                    if cell.text ~= cells[desc.recipeId].text or Color(cell.color) ~= Color(cells[desc.recipeId].color) then bad = bad + 1 end
+                else
+                    none = none + 1
+                    if cell.text ~= "-" or V.IfSold(row) ~= nil then bad = bad + 1 end
+                end
+            end
+        end
+    end
+    T.eq("the auction mode's figure and colour, else none", bad, 0)
+    T.check("enough was tried", seen > 60 and none > 10, seen .. " " .. none)
+    local state, rows = World.state(Disenchanting({ materials = {}, sales = { [8212] = World.market(20000) } }))
+    local listed = V.List(state, {}, { folds = { unjudged = true } })
+    T.check("a material without a price: none, though its listing counts", rows[LEGGINGS].auction.info ~= nil
+        and V.IfSold(rows[LEGGINGS]) == nil)
+    T.eq("... and its cell", listed[2].text .. " " .. listed[2].cells[4].text, "Wild Leather Leggings -")
+
+    local function Sale(C, S, listed) return { C, { auction = { S = S, info = listed and {} or nil } } } end
+    local list = {}
+    for name, sale in pairs({ A = Sale(1000, 3000, true), B = Sale(1000, 9000, false), C = Sale(1000, 5000, true), D = Sale(9000, 5000, true) }) do
+        list[#list + 1] = Row(name, 2000, sale[1], 100, sale[2])
+    end
+    local state = OkState(list)
+    state.head = { mode = "disenchant", minLeave = Z, names = tostring }
+    state.stock = {}
+    T.eq("sorted by it, none last", Order(V.List(state, { sort = "ifsold" }, {})), "C A D B")
+    T.eq("... the other way round too", Order(V.List(state, { sort = "ifsold", reversed = true }, {})), "D A C B")
+    state.head.mode = "vendor"
+    T.eq("a mode without it goes by profit", Order(V.List(state, { sort = "ifsold" }, {})), "A B C D")
+end)
+
+T.section("disenchant: the boxes", function()
+    local panel = PanelOf(Disenchanting({ sales = { [8212] = World.market(20000) } }), LEGGINGS)
+    -- (listed at 2g: 1g 90s after the cut)
+    T.eq("fifty", BoxText(panel.cost), "Disenchants for 46g 52s 50c (on average); Reagents 36g 75s (to buy 32g 64s 28c); "
+        .. "Profit 9g 77s 50c (if sold 58g 25s) (at max prices " .. LazyProf.ProfitReport.Money(panel.sum.atMax) .. ")")
+    T.check("at max prices it still leaves Min profit", panel.sum.atMax >= 50 * Z, panel.sum.atMax)
+    T.eq("blue", Color(panel.cost.boxes[1].amountColor) .. ", " .. Color(panel.cost.boxes[3].amountColor), BLUE .. ", " .. BLUE)
+    for _, note in ipairs(panel.cost.boxes[3].notes) do T.check("a hover on " .. note.label, note.tooltip ~= nil) end
+    panel = PanelOf(Disenchanting(), LEGGINGS, { n = 1 })
+    T.check("no listing: nothing on it", not BoxText(panel.cost):find("if sold", 1, true), BoxText(panel.cost))
+    local sum = { sale = 100, cost = 300, profit = -200, unsoldProfit = -250, stillToBuy = 0, short = {} }
+    local cost = V.Boxes(sum, "disenchant", "Sells for", 0, nil, nil, nil, nil, -50)
+    T.eq("a loss red, another caption", BoxText(cost) .. " " .. Color(cost.boxes[3].amountColor),
+        "Sells for 1s (on average); Reagents 3s (to buy 0c); Profit -2s (if sold -50c) " .. RED)
+    T.eq("no sum", BoxText(V.Boxes(nil, "disenchant", nil, 0, nil, nil, nil, nil, 7)), "Disenchants for -; Reagents -; Profit -")
+end)
+
+T.section("disenchant: what the recipe disenchants into", function()
+    local function Text(row)
+        return row.text .. ": " .. row.cols[1] .. " | " .. row.cols[2] .. " | "
+            .. (row.colBoxes[3] and "[" .. row.cols[3] .. "]" or row.cols[3]) .. (row.colSubs[3] and " " .. row.colSubs[3] or "")
+    end
+    local now = os.time({ year = 2026, month = 12, day = 21, hour = 12 })
+    local yours = World.market(4000)
+    yours.yours, yours.source = true, "your price, typed 2026-12-21"
+    local over = Disenchanting({ scan = { now = now, age = 0 }, materials = { [DUST] = World.market(3000, 2), [ESSENCE] = yours,
+        [SHARD] = World.market(20000) } })
+    local panel, ui = PanelOf(over, LEGGINGS, { n = 10, houseKey = "eu-pvp Horde" })
+    local block = panel.outcomes
+    local titles = {}
+    for i, title in ipairs(block.titles) do titles[i] = title.key .. "=" .. title.text end
+    T.eq("titles", table.concat(titles, " "), "name=Disenchants into chance=Chance gives=Gives price=Price")
+    T.eq("dust, of an earlier day", Text(block.rows[1]), "Dream Dust: 75% | 2-5 | [30s] |cffff800019 Dec|r")
+    T.eq("essence, his own price", Text(block.rows[2]) .. " " .. block.rows[2].colBoxes[3],
+        "Lesser Eternal Essence: 22% | 1-2 | [40s] yours yours")
+    T.eq("shard", Text(block.rows[3]), "Small Brilliant Shard: 3% | 1 | [2g]")
+    local row = block.rows[1]
+    T.eq("a row", table.concat({ row.kind, row.layout, row.priceCol, row.place, row.itemId, row.icon }, " "),
+        "cols item 3 out/11176 11176 icon11176")
+    T.eq("how many come", TipText(row.tooltip) .. " " .. TipText(block.rows[3].tooltip),
+        "About 26 from 10 crafts. Less than 1 from 10 crafts.")
+    T.eq("the price's hover", TipText(row.colButtons[3].tooltip), "Auctionator; Click to type your own price")
+    row.colButtons[3].onClick()
+    T.eq("a click types his own", ui.clicks[1], "price 11176")
+    T.eq("the note says the day", panel.note, "price of Dream Dust is from 19 Dec")
+    T.eq("no foot", block.foot, nil)
+    panel = PanelOf(over, LEGGINGS, { n = 1 })
+    T.eq("one craft, and without a house no box", TipText(panel.outcomes.rows[3].tooltip) .. " "
+        .. tostring(panel.outcomes.rows[1].colBoxes[3]), "Less than 1 from 1 craft. nil")
+
+    -- a price missing, and one too old: the block is where he can give them
+    over = Disenchanting({ scan = { now = now, age = 0 }, materials = { [DUST] = World.market(3000, 4), [ESSENCE] = World.market(4000) } })
+    panel = PanelOf(over, LEGGINGS, { houseKey = "eu-pvp Horde" })
+    T.eq("none, and too old to count", Text(panel.outcomes.rows[1]) .. ", " .. Text(panel.outcomes.rows[3]),
+        "Dream Dust: 75% | 2-5 | [30s] |cffff800017 Dec|r, Small Brilliant Shard: 3% | 1 | [-]")
+    T.eq("... grey", Color(panel.outcomes.rows[1].colColors[3]) .. " " .. Color(panel.outcomes.rows[3].colColors[3]), GREY .. " " .. GREY)
+    T.check("... no figure to start from", panel.outcomes.rows[1].price == nil and panel.outcomes.rows[3].price == nil)
+    T.eq("... the boxes and the note", BoxText(panel.cost) .. " " .. panel.note .. " " .. panel.tooltip[2][1],
+        "Disenchants for -; Reagents -; Profit - no price for Small Brilliant Shard no price for Small Brilliant Shard, "
+        .. "which it disenchants into: scan the auction house")
+
+    -- several items a craft, and gear that sometimes gives one thing more
+    local epic = World.recipe(500, 600, 2, { { 4304, 1 } })
+    local function Epic(name)
+        return PanelOf(Disenchanting({ recipes = { epic }, judge = { 500 }, facts = { [600] = { sell = 1, bind = 0, quality = 4,
+            level = 65, class = 2 } }, materials = { [20725] = World.market(50000) },
+            names = { [20725] = "Nexus Crystal", [274030] = name } }), 500, { n = 3 })
+    end
+    block = Epic("Malleable Essence of Nature").outcomes
+    T.eq("always one of two items", Text(block.rows[1]) .. " " .. TipText(block.rows[1].tooltip),
+        "Nexus Crystal: 100% | 1 | 5g About 6 from 3 crafts.")
+    T.eq("the foot", block.foot, "Sometimes also gives Malleable Essence of Nature. Not counted.")
+    T.eq("no foot while its name loads", Epic("item 274030").outcomes.foot, nil)
+
+    for _, mode in ipairs({ "vendor", "auction" }) do
+        T.eq(mode .. ": no such block", PanelOf(Disenchanting({ mode = mode }), LEGGINGS).outcomes, nil)
+    end
+end)
+
+T.section("disenchant: a recipe that is left out", function()
+    local function Says(over, id)
+        local panel = PanelOf(Disenchanting(over), id, { found = true, houseKey = "eu-pvp Horde" })
+        return tostring(panel.note) .. " / " .. ButtonText(panel) .. " / " .. BoxText(panel.cost) .. " / "
+            .. (panel.outcomes and #panel.outcomes.rows .. " outcomes" or "none")
+    end
+    local REST = " / Add 50 to Shopping off add / Disenchants for -; Reagents -; Profit - / "
+    T.eq("no gear", Says(nil, VEST), "Wild Leather Vest cannot be disenchanted" .. REST .. "none")
+    local bound = { [8212] = { sell = 5000, bind = 1, quality = 2, level = 52, class = 4 } }
+    T.eq("bound", Says({ facts = bound }, LEGGINGS),
+        "Wild Leather Leggings binds when picked up, and this character has no Enchanting" .. REST .. "none")
+    T.eq("under a copper: he can put it right there", Says({ materials = { [DUST] = World.market(0), [ESSENCE] = World.market(0),
+        [SHARD] = World.market(1) } }, LEGGINGS),
+        "Wild Leather Leggings disenchants into less than one copper at these prices" .. REST .. "3 outcomes")
+end)
+
+T.section("disenchant: the notes", function()
+    local function Found(over, id)
+        return PanelOf(Disenchanting(over), id or LEGGINGS, { n = 1, found = true })
+    end
+    T.eq("under Min profit", Found({ minLeave = 10000 }).note, "Leaves 19s 55c on average, under your Min profit of 1g")
+    T.eq("a loss", Found({ prices = { [4304] = World.market(900) } }).note, "Loses 68s 45c at today's prices, on average")
+    local over = { facts = { [8212] = { sell = 11600, bind = 0, quality = 2, level = 52, class = 4 } } }
+    T.eq("a vendor pays more", Found(over).note, "A vendor pays 1g 16s, more than disenchanting.")
+    local list = V.List(World.state(Disenchanting(over)), {}, {})
+    T.check("... no dot for it", not list[1].mark and TipText(list[1].tooltip) == "A vendor pays 1g 16s, more than disenchanting.")
+    over.mode = "auction"
+    T.check("... only here", not TipText(Found(over).tooltip):find("disenchanting", 1, true))
+    local taken = World.market(3000)
+    taken.disagree = true
+    T.eq("a material two sources disagree on", Found({ materials = { [DUST] = taken, [ESSENCE] = World.market(4000),
+        [SHARD] = World.market(20000) } }).note, "prices disagree")
+end)
+
+T.section("the button of a recipe in Shopping another way", function()
+    local WAYS = { vendor = { "Sell to a vendor", "sold to a vendor" }, auction = { "Sell at auction", "sold at auction" },
+        disenchant = { "Disenchant", "disenchanted" } }
+    for mode, new in pairs(WAYS) do
+        for saved, old in pairs(WAYS) do
+            if mode ~= saved then
+                local text, tip = V.Resell(mode, saved)
+                T.eq(saved .. " to " .. mode, text .. ": " .. tip, new[1] .. ": In Shopping this recipe counts as " .. old[2]
+                    .. ". Press to count it as " .. new[2] .. ", with new max prices.")
+            end
+        end
+    end
+    local _, rows = World.state()
+    local panel = PanelOf(Disenchanting(), LEGGINGS, { order = OrderOf({ [HIDE] = "make" }, { rows[LEGGINGS], 50, "auction" }) })
+    T.eq("on the panel", ButtonText(panel) .. ": " .. TipText(panel.button.tooltip), "Disenchant on update: "
+        .. "In Shopping this recipe counts as sold at auction. Press to count it as disenchanted, with new max prices.")
+    panel = PanelOf(nil, LEGGINGS, { order = OrderOf({ [HIDE] = "make" }, { rows[LEGGINGS], 50, "disenchant" }) })
+    T.eq("back to a vendor", ButtonText(panel) .. ": " .. TipText(panel.button.tooltip), "Sell to a vendor on update: "
+        .. "In Shopping this recipe counts as disenchanted. Press to count it as sold to a vendor, with new max prices.")
+end)
+
 T.section("list: no recipe asks for a price under today's, in every world above", function()
     local seen, bad = { rows = 0, max = 0 }, { under = 0, hidden = 0, add = 0, note = 0 }
     for _, world in ipairs(worlds) do
@@ -1835,7 +2142,8 @@ T.section("list: no recipe asks for a price under today's, in every world above"
         for id, row in pairs(byId) do
             local reaches = row.group ~= "unjudged" and row.leaves >= state.head.minLeave
             local away = state.hidden and state.hidden.ids[id] and not state.hidden.shown
-            if (listed[id] or false) ~= (not away and (reaches or row.group == "unjudged")) then bad.hidden = bad.hidden + 1 end
+            local priceless = row.group == "unjudged" and row.reason.kind ~= "noDisenchant"
+            if (listed[id] or false) ~= (not away and (reaches or priceless)) then bad.hidden = bad.hidden + 1 end
             local panel = V.Panel(state, row, PanelUi(world.ctx, { n = 1 }))
             if panel.button.enabled and not reaches then bad.add = bad.add + 1 end
             if reaches then

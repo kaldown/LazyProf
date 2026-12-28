@@ -1,13 +1,14 @@
 -- Modules/Profit/Engine.lua
 -- The profit engine: what a craft sells for, whether each reagent is made or
 -- bought, what a batch of crafts costs today, and the highest price worth
--- paying for each reagent. Pure: it reads no game function and nothing of the
--- addon; everything arrives in `ctx`.
+-- paying for each reagent. Pure: it reads no game function, and of the addon it calls
+-- ProfitDisenchant.Each alone (pure as well); everything else arrives in `ctx`.
 --
 --   E.Frac(n, d), E.Add(a, b), E.Mul(a, b), E.Lcm(a, b)   exact fractions { n, d }
---   E.Sale(R, ctx) -> { S, vendorS, note, disagree, loading, info, listing }
+--   E.Sale(R, ctx) -> { S, vendorS, note, disagree, loading, info, listing, side }
 --       listing: at auction, the market price of one item before the cut, also where the
 --       vendor's price counts instead; nil when there is none or it is too old to count
+--       side: in mode "disenchant", what `row.disenchant` is (see below)
 --   E.TooOld(info, ctx) -> whether a market price is too old to use
 --   E.Tree(R, ctx) -> { leaves, made, mixed, choices, missing }
 --   E.Cost(tree)   -> { batch, F_b, M_b } (nil while something is missing)
@@ -22,17 +23,22 @@
 --   E.Regroup(row, minLeave) -> a row of its own that says what `row` does, standing where
 --       another ctx.minLeave puts it. Where it stands already its fields are read through to
 --       `row`: read them by name, never walk it as plain data
+--   E.SoldAs(row, mode, minLeave) -> the row as if its craft were sold that way, or nil
 --
 -- E.Judge is E.JudgeOne for every id of ctx.judge, then E.Group. Judged in parts, with one
 -- `ctx`, the result is the same.
 --
--- ctx = { mode = "vendor" | "auction", minLeave, cutPercent, staleDays,
+-- ctx = { mode = "vendor" | "auction" | "disenchant", minLeave, cutPercent, staleDays,
 --         recipes = { [id] = R }, judge = { id, ... },
 --         price(itemId) -> PriceInfo, market(itemId) -> PriceInfo,
 --         facts(itemId) -> { sell, bind } | nil (loading), bound(facts) -> bool,
 --         stock = { [itemId] = n }, crafts = n | nil,
 --         orderOnly = { [id] = true } | nil: recipes judged for the shopping order alone;
---             their rows have `orderOnly` = true and `counts` leaves them out }
+--             their rows have `orderOnly` = true and `counts` leaves them out,
+--         disenchant(itemId, facts) -> { outcomes, also } | nil, why   (as ProfitDisenchant.Of),
+--         material(itemId) -> PriceInfo: what one of the materials is bought for at auction }
+--             the last two are asked in every mode; without both no row has `disenchant`, and
+--             nothing can be judged in mode "disenchant"
 -- E.JudgeOne sets ctx.judging to the id of the recipe while it is at it, so what answers
 -- `price` and `facts` can tell for which one it is asked.
 --
@@ -109,13 +115,46 @@
 --   auction      { S, vendorS, note, info, disagree, listing }: E.Sale at the auction house,
 --                whatever ctx.mode is; nil while the crafted item is loading.
 --
+-- What the crafted item disenchants into (every row but an odd one, whatever ctx.mode is; nil
+-- while the crafted item is loading; in the other two modes no figure of the row comes from it):
+--   disenchant   { S = what the materials of one craft bring on average, after the cut (each
+--                  item's figure rounded down, times the lowest yield), vendorS,
+--                  outcomes = { { itemId, chance, from, to, price, info }, ... } | nil: the
+--                    materials in the data's order; chance in whole percent; price = the auction
+--                    price of one, there also when it is too old to count (E.TooOld(info, ctx)),
+--                    nil without one; info = its PriceInfo,
+--                  also = an item that sometimes comes out besides and is not counted | nil,
+--                  why, missing: S is 0 exactly when one of them is there,
+--                  disagree = the sources disagree on the price of the outcome that brings the
+--                    most (false when S is 0) }
+--     why        there is no value: "not", "unknown" or "bound" from ctx.disenchant (then there
+--                are no outcomes), or "nothing": every price is known, and what one item brings
+--                is less than a copper.
+--     missing    { kind = "noPrice" | "old", itemId, days }: a material without a usable price;
+--                with one of them missing there is no value.
+--   In mode "disenchant" S is that of `disenchant`, tags.disagree its `disagree`, saleInfo and
+--   saleNote are nil, and a recipe without a value has the reason { kind = "noDisenchant", why,
+--   itemId = the crafted item } or `missing` with `outcome` = true. Without the two readers
+--   the reason is `noDisenchant` with why "unknown", and the row has no `disenchant`.
+--
+-- Sold another way: a recipe that sells for nothing in ctx.mode has no figures, though its
+-- cost may be known and another way of selling may bring something.
+--   costs        { tree, choices, layout, batch, F_b, M_b, C } as a row with figures has them,
+--                when the sale is all that is wrong and another way brings something. The row's
+--                own `choices` and `layout` can be of another tree: what stands behind a missing
+--                sale (a maker short of a bound reagent) is looked at for `costs` only.
+--                E.SoldAs reads it, nobody else.
+--   costsReason  why there are no `costs` though another way brings something: what else is
+--                wrong with the recipe, the reason it has in a mode it sells in.
+--
 -- Sources that disagree: `leavesDearer` is what a craft leaves with every reagent of
 -- `disputed` at the higher of its two prices (the same make-or-buy choices); nil when
 -- the prices used are not the lower ones. It moves no other figure, group or order.
 --
 -- Groups: `earns` (leaves Z today), `falls` (would at lower market prices),
 -- `never` (the fixed part alone is too dear), `unjudged` (one reason; no cost,
--- no figures: such a row never shows a profit).
+-- no figures: such a row never shows a profit; the one exception is `costs` above,
+-- which speaks of another way of selling).
 local ADDON_NAME, LazyProf = ...
 
 local E = {}
@@ -178,6 +217,49 @@ local function TooOld(info, ctx)
 end
 E.TooOld = TooOld
 
+-- What the crafted item disenchants into and what that brings (row.disenchant, see the
+-- header); nil when ctx cannot tell.
+local function DisenchantSale(R, ctx, facts, vendorS)
+    if not (ctx.disenchant and ctx.material) then return nil end
+    local side = { S = 0, vendorS = vendorS, disagree = false }
+    local found, why = ctx.disenchant(R.output, facts)
+    if not found then
+        side.why = why
+        return side
+    end
+    side.outcomes, side.also = {}, found.also
+    local prices, most, disagree = {}, -1, false
+    for i, outcome in ipairs(found.outcomes) do
+        local itemId, chance, from, to = outcome[1], outcome[2], outcome[3], outcome[4]
+        local info = ctx.material(itemId)
+        local price = info and info.kind == "market" and info.price or nil
+        side.outcomes[i] = { itemId = itemId, chance = chance, from = from, to = to, price = price, info = info }
+        local missing
+        if not price then
+            missing = { kind = "noPrice", itemId = itemId }
+        elseif TooOld(info, ctx) then
+            missing = { kind = "old", itemId = itemId, days = info.ageDays }
+        end
+        if missing then
+            if not side.missing or MISSING_ORDER[missing.kind] < MISSING_ORDER[side.missing.kind] then
+                side.missing = missing
+            end
+        else
+            prices[i] = price
+            local brings, disputed = chance * (from + to) * price, info.disagree and true or false
+            if brings > most then
+                most, disagree = brings, disputed
+            elseif brings == most then
+                disagree = disagree or disputed
+            end
+        end
+    end
+    if side.missing then return side end
+    side.S = LazyProf.ProfitDisenchant.Each(found.outcomes, prices, ctx.cutPercent) * Qmin(R)
+    if side.S > 0 then side.disagree = disagree else side.why = "nothing" end
+    return side
+end
+
 function E.Sale(R, ctx)
     local result = { disagree = false }
     local facts = ctx.facts(R.output)
@@ -188,6 +270,12 @@ function E.Sale(R, ctx)
     local qmin = Qmin(R)
     local vendorS = (facts.sell or 0) * qmin
     result.vendorS, result.S = vendorS, vendorS
+    if ctx.mode == "disenchant" then
+        local side = DisenchantSale(R, ctx, facts, vendorS)
+        result.side, result.S = side, side and side.S or 0
+        result.disagree = side ~= nil and side.disagree
+        return result
+    end
     if ctx.mode ~= "auction" then return result end
 
     if ctx.bound(facts) then
@@ -644,6 +732,14 @@ local GROUP_ORDER = { "earns", "falls", "unjudged", "never" }
 -- Why a recipe that sells for nothing cannot be judged. An auction price that
 -- is absent or too old may be the reason; else nobody pays for the item.
 local function NoSaleReason(R, ctx, sale)
+    if ctx.mode == "disenchant" then
+        local side = sale.side or { why = "unknown" }
+        local missing = side.missing
+        if missing then
+            return { kind = missing.kind, itemId = missing.itemId, days = missing.days, outcome = true }
+        end
+        return { kind = "noDisenchant", why = side.why, itemId = R.output }
+    end
     if sale.note == "no auction price" then
         return { kind = "noPrice", itemId = R.output, crafted = true }
     end
@@ -733,6 +829,36 @@ local function GroupOf(row, minLeave)
     return (row.M_b == 0 or row.S_b - row.Z_b - row.F_b <= 0) and "never" or "falls"
 end
 
+-- The reagents of a tree as a row lists them: `items` (bought or bound) and `made`.
+local function Listed(tree, ctx)
+    local items, mades = {}, {}
+    for i, leaf in ipairs(tree.leaves) do
+        items[i] = { itemId = leaf.itemId, units = leaf.units, kind = leaf.kind, info = leaf.info,
+                     price = leaf.price, have = ctx.stock[leaf.itemId] or 0 }
+    end
+    for i, made in ipairs(tree.made) do
+        mades[i] = { itemId = made.itemId, maker = made.maker, units = made.units }
+    end
+    return items, mades
+end
+
+local function CraftCost(batch, F_b, M_b) return math.ceil((F_b + M_b) / batch) end
+
+-- `row.costs` (see the header) of a recipe that sells for nothing in ctx.mode; nil, and
+-- what it is, when something else is wrong with it too; nil when no way of selling brings
+-- anything.
+local function CostsUnsold(R, ctx, row)
+    local auction, side = row.auction, row.disenchant
+    -- (the auction sale is never under the vendor's)
+    if not (auction and auction.S > 0 or side and side.S > 0) then return nil end
+    local tree, reason = TreeAndReason(R, ctx, { S = 1 })
+    if reason then return nil, reason end
+    local items, made = Listed(tree, ctx)
+    local cost = E.Cost(tree)
+    return { tree = tree, choices = tree.choices, layout = E.Layout(R, tree, items, made, ctx.stock),
+             batch = cost.batch, F_b = cost.F_b, M_b = cost.M_b, C = CraftCost(cost.batch, cost.F_b, cost.M_b) }
+end
+
 local function JudgeRecipe(R, ctx)
     local row = { recipe = R, items = {}, made = {} }
     row.tags = {
@@ -752,20 +878,19 @@ local function JudgeRecipe(R, ctx)
     local tree, reason = TreeAndReason(R, ctx, sale)
     row.S, row.vendorS, row.saleNote, row.saleInfo = sale.S, sale.vendorS, sale.note, sale.info
     row.auction, row.choices = AuctionSale(R, ctx), tree.choices
+    row.disenchant = sale.side
+    if not sale.loading and ctx.mode ~= "disenchant" then
+        row.disenchant = DisenchantSale(R, ctx, ctx.facts(R.output), sale.vendorS)
+    end
     row.tags.disagree = sale.disagree
-    for i, leaf in ipairs(tree.leaves) do
-        row.items[i] = { itemId = leaf.itemId, units = leaf.units, kind = leaf.kind, info = leaf.info,
-                         price = leaf.price, have = ctx.stock[leaf.itemId] or 0 }
-    end
-    for i, made in ipairs(tree.made) do
-        row.made[i] = { itemId = made.itemId, maker = made.maker, units = made.units }
-    end
+    row.items, row.made = Listed(tree, ctx)
     row.layout = E.Layout(R, tree, row.items, row.made, ctx.stock)
     row.stockCrafts = E.StockCrafts(R, tree, ctx.stock)
 
     row.reason = reason
     if reason then
         row.group = "unjudged"
+        if sale.S == 0 and reason.kind ~= "loading" then row.costs, row.costsReason = CostsUnsold(R, ctx, row) end
         return row
     end
 
@@ -773,7 +898,7 @@ local function JudgeRecipe(R, ctx)
     local batch, F_b, M_b = cost.batch, cost.F_b, cost.M_b
     row.batch, row.F_b, row.M_b, row.tree = batch, F_b, M_b, tree
     row.S_b, row.Z_b = batch * row.S, batch * Z
-    row.C = math.ceil((F_b + M_b) / batch)
+    row.C = CraftCost(batch, F_b, M_b)
     row.leaves = row.S - row.C
     Dispute(row, tree)
     if batch > 1 then row.tags.batch = batch end
@@ -866,18 +991,37 @@ function E.Regroup(row, minLeave)
     return copy
 end
 
--- The row as if its craft were sold the other way (mode "vendor" | "auction"), whatever the
--- mode it was judged in: what it sells for, leaves, its group and `Z_b`; so also a plan built
--- from it (ProfitPlan). nil for a row without figures or without that sale. Not worked out
--- again: the pay-at-most figures of its reagents, `room` and `above`.
-function E.SoldAs(row, mode)
-    if row.group == "unjudged" then return nil end
+-- The row as if its craft were sold another way (mode "vendor" | "auction" | "disenchant"),
+-- whatever the mode it was judged in: what it sells for, leaves, its group and `Z_b`; so also a
+-- plan built from it (ProfitPlan). nil without that sale and for a row whose cost is not known.
+-- A row without figures that has `costs` is sold with those and has no reason then (false): it
+-- was never held against an amount to leave, so that needs `minLeave` (nil without it). A row
+-- with figures keeps its own amount, and `minLeave` is not read. Not worked out again: what
+-- else speaks of the sale of `row` (saleInfo, saleNote, its tags, leavesDearer, sellInstead), the
+-- pay-at-most figures of its reagents, `room` and `above`; from `costs` also `items`, `made`
+-- and what a row without figures lacks.
+function E.SoldAs(row, mode, minLeave)
+    local costs
+    if row.group == "unjudged" then
+        costs = row.costs
+        if not (costs and minLeave) then return nil end
+    end
     local S = row.vendorS
-    if mode == "auction" then S = row.auction and row.auction.S end
+    if mode == "auction" then
+        S = row.auction and row.auction.S
+    elseif mode == "disenchant" then
+        S = row.disenchant and row.disenchant.S
+    end
     if not S or S <= 0 then return nil end
     if S == row.S then return row end
-    local sold = setmetatable({ S = S, S_b = row.batch * S, leaves = S - row.C }, { __index = row })
-    sold.group = GroupOf(sold, row.Z_b / row.batch)
+    local sold = { S = S }
+    if costs then
+        for key, value in pairs(costs) do sold[key] = value end
+        sold.Z_b, sold.reason = costs.batch * minLeave, false
+    end
+    setmetatable(sold, { __index = row })
+    sold.S_b, sold.leaves = sold.batch * S, S - sold.C
+    sold.group = GroupOf(sold, sold.Z_b / sold.batch)
     return sold
 end
 

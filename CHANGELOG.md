@@ -4,6 +4,16 @@ All notable changes to LazyProf will be documented in this file.
 
 ## [Unreleased]
 
+**Disenchant, a third way to sell on the Profit tab (WoW Forever).**
+
+### Added
+
+- A third way to sell on the Profit tab: the "Disenchant" button beside "Vendor" and "Auction". Each craft is valued at what its dust, essences and shards bring on average, after the auction house's 5% cut. Under the sums the materials are listed with their chance, how many come out and their price, and you can type a price of your own. "If sold" in the list is what the craft would leave sold at auction instead.
+- What a craft brings by disenchanting is an average: one craft can bring much less or much more, over many it evens out.
+- Recipes that cannot be disenchanted are left out of the list, with a line that counts them: what is no gear or cannot be disenchanted, what binds when picked up while this character has no Enchanting, and what is not known yet (blue gear of item level 5 to 20 and items the game's data does not describe). The search finds them, without figures.
+- Recipes to disenchant go into the shopping order like others, tagged "Disenchant", with what one disenchants for and their max prices.
+- `/lp diag profit disenchant` shows the figures behind the list: the materials of each recipe with their chances and prices, and a comparison with Auctionator's disenchant value.
+
 ## [0.21.0] - 2026-12-27
 
 **A History tab for what you craft and sell (WoW Forever).** After the update quit the game and start it again: `/reload` does not load new files.

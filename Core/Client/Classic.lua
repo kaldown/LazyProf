@@ -159,12 +159,12 @@ function Client:RecipeCooldown(recipeId)
     return nil
 end
 
--- An item's vendor sell value in copper (11th return of GetItemInfo) and bind
--- type (14th); nil while the client has no data for it.
+-- An item's vendor sell value in copper (11th return of GetItemInfo), bind
+-- type (14th), quality (3rd), item level (4th) and class id (12th); nil while the client has no data for it.
 function Client:ItemFacts(itemId)
-    local sell, _, _, bind = select(11, GetItemInfo(itemId))
+    local _, _, quality, level, _, _, _, _, _, _, sell, class, _, bind = GetItemInfo(itemId)
     if sell == nil then return nil end
-    return { sell = sell, bind = bind }
+    return { sell = sell, bind = bind, quality = quality, level = level, class = class }
 end
 
 -- The client's version and build, as "1.15.8.65000".

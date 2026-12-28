@@ -15,7 +15,7 @@ Run these in-game to check addon health:
 /lp diag               -- List available diagnostics
 /lp diag learned       -- Dump learned-recipe detection state (copyable window; Classic-family clients)
 /lp diag forever       -- Dump WoW Forever client facts and adapter results (copyable window)
-/lp diag profit [auction] [x<N>] [<amount>] -- Your recipes of the open (or last read) profession judged for profit (copyable window; WoW Forever)
+/lp diag profit [auction | disenchant] [x<N>] [<amount>] -- Your recipes of the open (or last read) profession judged for profit (copyable window; WoW Forever)
 /lp diag sales         -- What you crafted, listed and sold, as LazyProf recorded it (copyable window; WoW Forever)
 /lp history            -- What you crafted and put up for sale (WoW Forever)
 /lp diag prices        -- List every reagent price of the path, where it came from and which route was kept (copyable window)
@@ -254,12 +254,12 @@ result is sold, and how much to pay per reagent at most; or when a figure of tha
 wrong. It follows the Profit tab's `Unlearned` button: with it on, recipes you have not learned are
 judged too (all at once). WoW Forever only: on another client the command prints one line and does nothing.
 
-`/lp diag profit [auction] [x<N>] [<amount>]`, in any order, for this one run only:
+`/lp diag profit [auction | disenchant] [x<N>] [<amount>]`, in any order, for this one run only:
 
 | Argument | Meaning |
 |----------|---------|
 | (none) | Sell to a vendor; a craft must leave at least 10s. |
-| `auction` / `vendor` | Where the crafted item is sold. An auction sale is potential: nothing says how many will sell. |
+| `auction` / `vendor` / `disenchant` | Where the crafted item goes. An auction sale is potential: nothing says how many will sell. `disenchant`: what its dust, essences and shards bring on average. |
 | `x20` | Also count need, have and to buy for 20 crafts (1 to 10000). |
 | `20s`, `1g50s`, `1g 50s`, `0`, `150` | What a craft must leave at least; a plain number is copper. Give one amount: a second one that does not go on with the first in a smaller coin (`20s 30s`, `150 20s`) is not understood. |
 
@@ -294,6 +294,17 @@ Two things only a visit settles:
 | `pay at most: ..` and the three lines under it | How to read the figures (below). |
 | `recipes that leave at least, at the prices shown: 0c N, 5s N, ..` | How many judged recipes leave that much a craft at those prices, which can be a day or two old. |
 | `sell to auction: potential - ..` | With `auction` only: what the sale price does not say. |
+| `sell to disenchant: an average over many crafts, after the 5% cut; one craft can bring much less or more` | With `disenchant` only: what the figures mean. |
+| `left out: cannot be disenchanted N, bind when picked up N, not known yet N` | With `disenchant` only: recipes with nothing to disenchant; they stand in no group. `cannot be disenchanted`: no gear, or gear the game marks so. `bind when picked up`: this character has no Enchanting, so nobody else can disenchant it for you. `not known yet`: what the item disenchants into is not known (blue gear of item level 5 to 20, and items the game's data does not describe). `, under a copper N` follows when an item brings less than one copper at these prices. |
+| `check against Auctionator: N items compared, N alike, usual ratio R` | With `disenchant` only. For each item whose materials all have an Auctionator price, LazyProf's sum before the cut (from Auctionator's prices alone, however old) is set beside Auctionator's own disenchant value. The ratio is Auctionator's figure divided by ours, the middle one of all: `0.95` means Auctionator takes the 5% cut off, `1.00` that it does not. `alike`: within 5% of that ratio, or no more than a copper off. Under it, up to 40 lines `<item>: ours X, Auctionator Y`, furthest first: our chances, or the prices Auctionator used, differ for that item. `check against Auctionator: not available`: this Auctionator has no such figure to give. |
+
+**The rows with `disenchant`** say `disenchants for X` in place of `sells for X`, the value of one craft
+on average after the cut, and under the row one line per material:
+`disenchants into: 75% 2-5 x Dream Dust at 12s (Auctionator, today)`, the chance, how many come out,
+and the price that counts (yours first, then the auction price; three days old or more does not
+count). A recipe with a material without a counting price is under `Cannot be judged`, with
+`no price for <material>, which it disenchants into: scan the auction house`. The group titles
+end in `, on average`.
 
 **The four groups**
 
@@ -436,14 +447,25 @@ Profit where that was Crafts.
 
 | Control | What it does |
 |---------|--------------|
-| `Sell to` | `Vendor`: the crafted item is sold to a vendor; that money is sure and drawn green. `Auction`: sold at the auction house after the cut; that money is potential, drawn blue, and every row also says what the craft leaves if it does not sell. |
+| `Sell to` | `Vendor`: the crafted item is sold to a vendor; that money is sure and drawn green. `Auction`: sold at the auction house after the cut; that money is potential, drawn blue, and every row also says what the craft leaves if it does not sell. `Disenchant`: the crafted item is disenchanted and its materials sold; drawn blue, and an average (see below). |
 | `Min profit` | The amount one craft must leave. It filters the list and sets every max price. Three boxes: gold, silver, copper. What is written counts when the typing rests, without Enter; an empty box is 0. |
 | `Unlearned` | On (lit, the default): recipes you have not learned are judged and listed too. Off: they go at once, and nothing is worked out for them. The choice is kept, for every profession. |
 | `Show hidden` | Only while the profession has a recipe you have hidden (hover it: how many). On (lit): they stand in the list where their figures put them, faded. Off (always after a login or `/reload`): they are not there, and nothing is worked out for them, unless the shopping order has them. In a narrow window it says `Hidden`. |
 | `Hide`, `Unhide` | At the bottom left of the chosen recipe. Hides that recipe, or puts it back. Kept for this character and profession until you change it, also when you learn the recipe. Hiding never changes the shopping order, and other recipes can still count on making a reagent with it. |
 
-In a narrow window the words `per craft` and then the label `Sell to` give way, so that the button
-fits.
+In a narrow window the words `per craft` and then the label `Sell to` give way (at the default width
+the label `Sell to` is gone already), and at the narrowest the buttons `Unlearned` and `Show hidden`
+go to a line of their own.
+
+**`Sell to` `Disenchant`:** every figure is what the materials bring on average, after the 5% cut:
+one craft can bring much less or much more. The list has `Cost`, `Disenchant` (on average), `Profit`
+and `If sold` (what a craft would leave sold at auction instead, `-` without a counting listing).
+Under the sums the block `Disenchants into` lists each material with its chance, how many come out
+and its price; hover a row for about how many to expect from the number of crafts chosen, and click a
+price to type your own. The boxes read `Disenchants for` (with `on average`) - `Reagents` = `Profit`.
+A recipe whose materials have no counting price is under `N without a price`. Recipes with nothing to
+disenchant are not listed: a line says `N recipes left out: nothing to disenchant.` (hover it for how
+many for which reason), and the search finds them under `Cannot be disenchanted`, without figures.
 
 **The list:** only the recipes that leave at least `Min profit` at today's prices, one row each with
 what a craft costs, what it sells for and its profit. A recipe that would need cheaper reagents than
@@ -596,7 +618,11 @@ counts them all the same.
 - Under a recipe's name stands what one item of it costs to make at today's prices, the way the
   order makes it, and what it sells for: `Each: cost 73s 50c, AH price 1g 44s 50c` (before the cut),
   or `vendor pays` for a recipe added with `Sell to` on `Vendor`. Where a vendor pays more than the
-  auction house it says both; the boxes then count the vendor.
+  auction house it says both; the boxes then count the vendor. A recipe added with `Sell to` on
+  `Disenchant` has the tag `Disenchant` and reads `Each: cost 1g 85s, disenchants for 2g 40s`, on
+  average after the cut; with a material without a counting price, an orange line says which instead.
+  Over an order with such a recipe the first box reads `Sells for`, in blue, with `on average` when
+  every recipe is to be disenchanted.
 - **A red line `Loses 30g 84s 80c at today's prices, even if it sells. Blue Dragonscale costs 34s 79c,
   your max price is 9s 42c.`** stands under a recipe that sells for less than its materials cost now.
   It is judged alone, with its number of crafts and its own `Buy` / `Make` choices, and what you own
@@ -606,6 +632,7 @@ counts them all the same.
   lose: hover the line, it says so. The material named is the one that adds most to the loss by being above the max price
   this recipe was added with (in the total a lower one of another recipe can stand); none is named
   when all are at or under it. `(your own price)` follows a price you typed.
+  A recipe to disenchant ends its loss with `..., on average.` in place of `..., even if it sells.`
   `..., sold to a vendor`: the recipe was added for the auction house, but no listing counts there
   (none, too old, or a vendor pays more). A recipe that earns less than your `Min profit` has no such
   line, nor one with an orange line. With more than one recipe in the order, `1 recipe loses 30g 84s 80c`
@@ -621,8 +648,9 @@ counts them all the same.
   change and the recipe still leaves your `Min profit`. With another recipe in the order that has a
   lower max price for the same reagent, the total goes on showing the lower one.
 - Back on the Profit tab the button of such a recipe reads `In Shopping`, `Set to N` after you
-  changed the number, or `Sell at auction` / `Sell to a vendor` when the tab sells the other way than
-  the recipe was added with; that changes the way it is sold and takes new max prices with it.
+  changed the number, or `Sell at auction` / `Sell to a vendor` / `Disenchant` when the tab sells
+  another way than the recipe was added with; that changes the way it is sold and takes new max prices
+  with it.
 - A recipe you have not learned keeps its grey name in the order, with `Learn first: ...` under
   `Each:`; a maker you have not learned gets `Learn first: <maker>, ...`, but only when crafts of it
   are left to do after your stock. That line tells the cheapest way with a known price, the one the
@@ -644,7 +672,7 @@ counts them all the same.
 | Text | Meaning |
 |------|---------|
 | `only N crafts: <reagent> cannot be bought` | The recipe needs a reagent that cannot be bought and your stock covers N crafts. Above N no sum is shown. |
-| `recipe changed: update it in Shopping` (Profit tab), `recipe changed: update max prices` (order), or `recipe changed` and why there are no new max prices to take | The game's recipe no longer matches the saved one (a patch, or a reagent's own recipe now has a cooldown). The order shows no sum, and the merchant panel buys nothing for it, until you update. When it leaves `Min profit` only the way the Profit tab sells and not the way it is sold in the order, the update is on the Profit tab: `Sell at auction` or `Sell to a vendor`. `choose Sell to Auction on the Profit tab` stands for an item no vendor buys. `recipe changed: remove it in Shopping to add it again` stands for one that is all made: its row there has nothing to update. |
+| `recipe changed: update it in Shopping` (Profit tab), `recipe changed: update max prices` (order), or `recipe changed` and why there are no new max prices to take | The game's recipe no longer matches the saved one (a patch, or a reagent's own recipe now has a cooldown). The order shows no sum, and the merchant panel buys nothing for it, until you update. When it leaves `Min profit` only the way the Profit tab sells and not the way it is sold in the order, the update is on the Profit tab: `Sell at auction`, `Sell to a vendor` or `Disenchant`. `recipe changed: remove it in Shopping to add it again` stands for one that is all made: its row there has nothing to update. |
 | `open <Profession> once to check ...` | A reagent is made with another profession whose recipe list was not read since a game update. Open that profession's window once; the sums come back with the same max prices. Until then both tabs show the saved max prices and no sum, and there is no `Update max prices`. |
 | `no price`, `no auction price`, `no price for <reagent>` | Nobody charges a price LazyProf knows: scan the auction house or type a price of your own. |
 | `too old` | The listing is older than LazyProf counts; its date stands small under the price. |

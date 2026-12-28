@@ -17,10 +17,10 @@ Development helpers. Nothing here is part of the addon package (`.pkgmeta` leave
 Once:
 
 1. `make shots-install`.
-2. Restart the game and enable **LPShots** in its addon list. Nothing else has to be switched on.
+2. `/reload` and enable **LPShots** in its addon list. Nothing else has to be switched on.
 
 After every login a green line in the chat says "LPShots is on". No line: the addon is not
-loaded (not enabled, or the game was not restarted since the install).
+loaded (not enabled, or no `/reload` since the install).
 
 The panel shows while the LazyProf window is shown, at its bottom right, and goes with it: beside
 a profession window, or after a pick in the list of LazyProf's minimap button (not with that list
@@ -68,7 +68,7 @@ end and never saved.
 
 The report's head says what was asked for:
 `runs: as-found, history (2 of 43 scenes); smallest window: history (1); extras: sales`. An entry's
-`extras` adds `sales`, `profit` or `times` (below) to the report.
+`extras` adds `sales`, `profit`, `disenchant` or `times` (below) to the report.
 
 ## The views
 
@@ -101,10 +101,13 @@ In this order; a view that is asked for and has nothing to show is skipped, and 
 | `profit-reached` | Min profit typed down to 0, so that every recipe that earns is listed; the same report lines. Skipped when nothing earns at all. The player's own amount is put back. |
 | `profit-unlearned` | The button "Unlearned" turned on (put back after) and, once all is judged, the first grey recipe of the list chosen, at no Min profit when none is listed. Skipped when there is no recipe not learned. |
 | `profit-hidden` | "Show hidden" pressed and the first hidden recipe chosen. When the player has hidden none, the walk hides the chosen one for this view. What was hidden, and whether it was shown, is put back. |
+| `profit-disenchant` | "Sell to" set to Disenchant (put back after), and the first listed recipe that says what it disenchants into chosen, at no Min profit when none is listed. The report has the block under the sums (`chosen outcomes titles:` and a row per material: name, chance, how many, price). Skipped when no listed recipe has the block. |
+| `profit-disenchant-out` | "Sell to" Disenchant, and the first recipe left out as having nothing to disenchant (by name) typed into the search box and chosen (`left out: <name>`). Skipped when nothing is left out. |
 | `profit-price-box` | The box of a price of the player's own, over the first reagent that offers it. The walk types nothing, and Enter in this box saves nothing: it only closes it. The box holds the keyboard until the next view (a redraw meanwhile closes it). |
 | `profit-bottom` | The end of the Profit list (only when it scrolls). |
 | `history-tooltip` | The game's tooltip of an item the player crafted, beside the window: of those with crafted units left the one crafted last. The report has `item: <id> <name>`, `costs: <n> crafted left, low <copper>, high <copper>, about <yes or no>, lacks <item id, yes or no>, last <date and time>` (`not known` where it is not), `block: <yes or no>` (does the tooltip have the part LazyProf adds?), and the tooltip's lines under `tooltip:`. Skipped when no crafted item with a recorded cost is left, or in a build without the history. |
 | `order` | The Shopping tab with the shopping order (at the cap that tab is the order anyway; the `shopping*` scenes above show the leveling list below the cap). No line in the report while the order is empty. |
+| `order-disenchant` | An order the walk fills with one craft of a recipe, added while "Sell to" is Disenchant. Skipped as `order-50` is, and when no recipe can be added that way. |
 | `order-50` | An order the walk fills itself with the button "Add 50 to Shopping", for the chosen recipe (the next one that can be added when it cannot). The player's own order is set aside and put back. Skipped while a merchant is open. |
 | `order-two`, `order-two-bottom` | The same with 50 crafts of one recipe and 20 of another, at no Min profit; skipped when fewer than two recipes earn. The end of the list when it scrolls. |
 | `order-made` | An order of two of its own after some crafts: 12 of 50 counted for the first recipe, the second finished ("All 1 made"). Skipped as `order-two` is. |
@@ -113,10 +116,15 @@ In this order; a view that is asked for and has nothing to show is skipped, and 
 
 With the extra `times` the walk then judges the Profit tab three times with the button "Unlearned" off and
 three times on (the game stands still for about a second) and writes the times under
-`== judging times ==`; the button is put back.
+`== judging times ==`; the button is put back. When the player sells another way, the same is done
+once more with "Sell to" Disenchant (`sell to disenchant, ...`, as long again), and the way of selling
+is put back.
 
 With the extra `profit` the text of `/lp diag profit`, at the player's own settings, goes into the
 report under `== diag profit ==`: there is nothing to type or to paste.
+
+With the extra `disenchant` the text of `/lp diag profit disenchant` follows under
+`== diag profit disenchant ==`.
 
 With the extra `sales` the text of `/lp diag sales` follows under `== diag sales ==`.
 

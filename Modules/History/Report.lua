@@ -247,7 +247,8 @@ local function Add(parts, before, copper, after)
     if Num(copper) then parts[#parts + 1] = before .. Money(copper) .. (after or "") end
 end
 
-local SELL_TO = { auction = ", to sell at auction", vendor = ", to sell to a vendor" }
+local SELL_TO = { auction = ", to sell at auction", vendor = ", to sell to a vendor",
+    disenchant = ", to disenchant" }
 
 local function Table(value) return type(value) == "table" and value or {} end
 

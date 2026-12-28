@@ -208,6 +208,8 @@ T.section("the report: the records in words", function()
         order = true, sellTo = "vendor", cost = 1000, vendor = 100, listing = 300, listingDays = 1, spent = { copper = 2000, parts = {} } })),
         at .. " crafted 10 x Blue Leggings (2 crafts, counted in the order, to sell to a vendor): materials 20s"
         .. "; at that time: one craft 10s, a vendor pays 1s each, the auction price 3s each (1 day old)")
+    T.check("a craft of the order to disenchant", Words(Rec("craft", { crafts = 1, units = 1, order = true,
+        sellTo = "disenchant", spent = { copper = 2000, parts = {} } })):find("counted in the order, to disenchant)", 1, true))
     T.eq("a craft of no order, cost not known", Words(Rec("craft", { crafts = 1, vendor = 0, listing = 5, listingDays = 4,
         spent = { lacks = THREAD, parts = { { item = THREAD, n = 1 } } } })),
         at .. " crafted 1 x Blue Leggings (1 craft): materials not known (no price for Rune Thread; 1 x Rune Thread not known)"

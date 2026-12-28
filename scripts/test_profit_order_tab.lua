@@ -13,6 +13,7 @@ local W = require("scripts.lib.window")
 local T = require("scripts.lib.check").new()
 
 local PROFIT_FILES = { "Modules/Profit/Report.lua", "Modules/Profit/Engine.lua", "Modules/Profit/Items.lua",
+    "Modules/Profit/DisenchantData.lua", "Modules/Profit/Disenchant.lua",
     "Modules/Profit/Profit.lua" }
 date = date or os.date   -- a global of the game
 

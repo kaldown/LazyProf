@@ -5,10 +5,17 @@
 --
 --   ProfitPrices:BeginRun()        forget what the last run read
 --   ProfitPrices:Lookup(itemId)    PriceInfo of a reagent to buy: fixed first, else BuyMarket
---   ProfitPrices:BuyMarket(itemId) PriceInfo of a reagent from the auction side, the
---                                  player's own price first (cost side only)
+--   ProfitPrices:BuyMarket(itemId) PriceInfo of a reagent, or of a material an item
+--                                  disenchants into, from the auction side, the player's
+--                                  own price first (never for a crafted item)
 --   ProfitPrices:Market(itemId)    PriceInfo from the auction readers only, never the
 --                                  player's own price (what a crafted item sells for)
+--   ProfitPrices:AuctionatorPrice(itemId)       copper | nil: Auctionator's price alone,
+--                                  however old it is
+--   ProfitPrices:AuctionatorDisenchant(itemId)  copper | nil: what Auctionator says the item
+--                                  brings when disenchanted
+--   ProfitPrices:HasAuctionatorDisenchant()     whether it can tell. These three are for
+--                                  the check in /lp diag profit disenchant; no figure uses them
 --   ProfitPrices:Sources()         { auctionator = bool, tsm = bool }
 --   ProfitPrices:HouseKey()        the auction house own prices belong to: the one
 --                                  visited last (CharStore profitHouse), else the
@@ -34,7 +41,8 @@
 -- (day = floor(Client:Now() / 86400), the day it was typed). Read only here:
 -- the leveling planner's price chain never sees it. It is a price to BUY a
 -- reagent at: the first reader of MARKET_ORDER for Lookup / BuyMarket only,
--- never for Market (a sale price is never what the player typed). It counts as
+-- never for Market (what a crafted item sells for is never what the player typed; what the
+-- dust, essences and shards are worth can be: one price an item). It counts as
 -- of today, is never too old and never disputed; a vendor's fixed price still
 -- wins over it.
 -- Scan times: db.global.profitScans[houseKey] = server time.
@@ -203,7 +211,7 @@ local function Info(kind, price, source, ageDays, tooOld, disagree)
              tooOld = tooOld and true or false, disagree = disagree and true or false }
 end
 
--- withYours: the player's own price is read (cost side only).
+-- withYours: the player's own price is read (never for a crafted item).
 local function ReadMarket(itemId, withYours)
     local disagree, dearer = false, nil
     local pm = LazyProf.PriceManager
@@ -283,6 +291,20 @@ function ProfitPrices:Lookup(itemId)
         memo[itemId] = info
     end
     return info
+end
+
+function ProfitPrices:AuctionatorPrice(itemId)
+    return (Auctionator(itemId))
+end
+
+function ProfitPrices:AuctionatorDisenchant(itemId)
+    local provider = Provider("auctionator")
+    return provider and provider:DisenchantPrice(itemId) or nil
+end
+
+function ProfitPrices:HasAuctionatorDisenchant()
+    local provider = Provider("auctionator")
+    return provider ~= nil and provider:HasDisenchantPrice()
 end
 
 function ProfitPrices:Sources()

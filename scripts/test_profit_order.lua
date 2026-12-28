@@ -270,6 +270,18 @@ T.section("new figures", function()
     T.eq("the refused ones changed nothing", Text(), "1x30 auction, 2x50 vendor")
 end)
 
+T.section("a recipe to disenchant", function()
+    Fresh()
+    local pick = Pick(1, { 11 })
+    pick.mode = "disenchant"
+    T.eq("added", O:Add(LW, pick, {}), true)
+    T.eq("read back from the save", Text(), "1x50 disenchant")
+    O:SetCount(LW, 1, 20)
+    T.eq("found, with a new number", O:Find(LW, 1).mode .. " " .. O:Find(LW, 1).n, "disenchant 20")
+    T.eq("sold another way", tostring(O:Update(LW, 1, Plan(1, { 11 }), "vendor")) .. " " .. Text(), "true 1x20 vendor")
+    T.eq("and back", tostring(O:Update(LW, 1, Plan(1, { 11 }), "disenchant")) .. " " .. Text(), "true 1x20 disenchant")
+end)
+
 T.section("new max prices keep the way each reagent is got", function()
     Fresh()
     O:Add(LW, Pick(1, { 11, 12 }), {})                      -- both could only be bought

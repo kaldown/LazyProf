@@ -3,7 +3,8 @@
 -- The profit engine: what a craft sells for, whether a reagent is made or
 -- bought, what a batch of crafts costs, the highest price worth paying per
 -- reagent and the group of each recipe. The engine is pure: it is loaded here
--- with an empty addon table and no game stubs at all.
+-- with an empty addon table and no game stubs at all. The sections on disenchanting at the
+-- end judge the shared world (scripts/lib/profitworld.lua) instead.
 --
 -- Run from the addon root:  lua5.1 scripts/test_profit_engine.lua
 
@@ -1672,6 +1673,328 @@ tags={cooldown=false disagree=false}]],
         ["odd"] = JudgeOne(Recipe(6, 100, 1, { { 51, 1 } }, { odd = "no item" }), { facts = SELLS }),
     }
     for name, want in pairs(WANT) do T.eq("as it was: " .. name, RowText(rows[name]), want) end
+end)
+
+---------------------------------------------------------------------------
+-- The third sale: what the crafted item disenchants into
+---------------------------------------------------------------------------
+local World = require("scripts.lib.profitworld")
+local WE = World.engine
+local PlanAddon = { ProfitEngine = WE }
+loadfile("Modules/Profit/Plan.lua")("LazyProf", PlanAddon)
+local Plan = PlanAddon.ProfitPlan
+
+local GAUNTLETS, SHARD, LEATHER = 8347, 11177, 5001
+local DUST, ESSENCE, BRILLIANT = 11176, 16202, 14343   -- green armour of item level 51 to 55
+local function Gear(quality, level, sell, bind)
+    return { sell = sell or 0, bind = bind or 0, quality = quality, level = level, class = 4 }
+end
+local function Disputed(price, dearer)
+    local info = World.market(price)
+    info.disagree, info.dearer = true, dearer
+    return info
+end
+-- One recipe (id 1) that makes `yield` Dragonscale Gauntlets for 2g 38s 14c.
+local function Gauntlets(overrides, yield)
+    local o = { mode = "disenchant", recipes = { World.recipe(1, GAUNTLETS, yield or 1, { { LEATHER, 2 } }) },
+                judge = { 1 }, prices = { [LEATHER] = World.market(11907) },
+                facts = { [GAUNTLETS] = Gear(3, 44, 11600) }, materials = { [SHARD] = World.market(10587) } }
+    for key, value in pairs(overrides or {}) do o[key] = value end
+    local _, byId, ctx = World.judge(o)
+    return byId[1], ctx
+end
+
+T.section("disenchant: the value of a craft", function()
+    local row = Gauntlets()
+    T.check("gauntlets: a shard at 1g 5s 87c brings 1g 0s 57c, the craft loses 1g 37s 57c", row.S == 10057
+        and row.C == 23814 and row.leaves == -13757 and row.S_b == 10057 and row.reason == nil, row.S)
+    T.check("gauntlets: no auction sale's source or note", row.saleInfo == nil and row.saleNote == nil
+        and row.vendorS == 11600 and row.tags.disagree == false)
+    local side = row.disenchant
+    T.check("gauntlets: the side", side.S == 10057 and side.vendorS == 11600 and side.why == nil
+        and side.missing == nil and side.also == nil and side.disagree == false and #side.outcomes == 1)
+    local one = side.outcomes[1]
+    T.check("gauntlets: what comes out", one.itemId == SHARD and one.chance == 100 and one.from == 1 and one.to == 1
+        and one.price == 10587 and one.info.source == "Auctionator")
+    T.eq("two at a time bring twice the rounded figure", Gauntlets(nil, 2).S, 20114)
+
+    for _, mode in ipairs({ "vendor", "auction" }) do
+        local other = Gauntlets({ mode = mode })
+        T.check(mode .. " mode: the same side, the sale is the vendor's", other.S == 11600
+            and Differs(other.disenchant, side, {}) == nil)
+    end
+
+    -- one item as reagent (dear) and as material (cheap): each figure follows its own reader
+    local both = Gauntlets({ recipes = { World.recipe(1, GAUNTLETS, 1, { { SHARD, 1 } }) },
+                             prices = { [SHARD] = World.market(5000) } })
+    T.check("a reagent price and a material price of one item", both.C == 5000 and both.S == 10057
+        and both.leaves == 5057, both.C)
+
+    local three = Gauntlets({ facts = { [GAUNTLETS] = Gear(2, 53) }, materials = {
+        [DUST] = World.market(300), [ESSENCE] = World.market(4000), [BRILLIANT] = World.market(9001) } })
+    T.eq("green armour of 51 to 55: three outcomes", three.S,
+        math.floor((525 * 300 + 66 * 4000 + 6 * 9001) * 95 / 20000))
+    T.check("... each with its chance, number and price, in the data's order", #three.disenchant.outcomes == 3
+        and three.disenchant.outcomes[2].itemId == ESSENCE and three.disenchant.outcomes[2].chance == 22
+        and three.disenchant.outcomes[2].to == 2 and three.disenchant.outcomes[2].price == 4000)
+
+    local epic = Gauntlets({ facts = { [GAUNTLETS] = Gear(4, 65) }, materials = { [20725] = World.market(90000) } })
+    T.check("an epic: the essence that sometimes comes besides is named, not counted", epic.S == 85500
+        and epic.disenchant.also == 274030 and #epic.disenchant.outcomes == 1, epic.S)
+end)
+
+T.section("disenchant: why there is no value", function()
+    local GREEN = { [GAUNTLETS] = Gear(2, 53, 10000) }
+    local function Green(dust, essence, shard)
+        return Gauntlets({ facts = GREEN, materials = { [DUST] = dust, [ESSENCE] = essence, [BRILLIANT] = shard } })
+    end
+    local M = World.market
+    local none = Green(M(300), nil, M(9000))
+    T.check("one of three without a price: no value", ReasonIs(none, "noPrice", ESSENCE) and none.reason.outcome == true
+        and none.S == 0 and none.leaves == nil and none.disenchant.S == 0
+        and none.disenchant.missing.kind == "noPrice" and none.disenchant.missing.itemId == ESSENCE
+        and none.disenchant.why == nil, ReasonText(none))
+    T.check("... what is known of the others stands beside it", #none.disenchant.outcomes == 3
+        and none.disenchant.outcomes[1].price == 300 and none.disenchant.outcomes[2].price == nil)
+    local old = Green(M(300), M(4000), M(9000, 3))
+    T.check("three days old: too old", ReasonIs(old, "old", BRILLIANT, 3) and old.reason.outcome == true
+        and old.disenchant.missing.days == 3 and old.disenchant.outcomes[3].info.ageDays == 3, ReasonText(old))
+    T.eq("two days old counts", Green(M(300), M(4000), M(9000, 2)).reason, nil)
+    T.check("no price at all is said before one too old", ReasonIs(Green(M(300, 4), nil, M(9000)), "noPrice", ESSENCE))
+    T.check("a vendor's price is none", ReasonIs(Green(World.fixed(300), M(4000), M(9000)), "noPrice", DUST))
+
+    local function Why(facts, enchanting, output)
+        local id = output or GAUNTLETS
+        return Gauntlets({ recipes = { World.recipe(1, id, 1, { { LEATHER, 2 } }) }, facts = { [id] = facts },
+                           enchanting = enchanting })
+    end
+    local function Says(row, why)
+        return row.group == "unjudged" and row.reason.kind == "noDisenchant" and row.reason.why == why
+            and row.reason.itemId == row.recipe.output and row.disenchant.why == why and row.S == 0
+            and row.vendorS == 10000 and row.disenchant.missing == nil
+    end
+    T.check("no gear: not, though a vendor pays 1g", Says(Why({ sell = 10000, bind = 0 }), "not"))
+    T.check("marked by the game: not", Says(Why(Gear(3, 44, 10000), nil, 11287), "not"))
+    T.check("a band not known: unknown", Says(Why(Gear(3, 15, 10000)), "unknown"))
+    T.check("binds when picked up, no Enchanting: bound", Says(Why(Gear(3, 44, 10000, 1)), "bound"))
+    T.eq("... with Enchanting it counts", Why(Gear(3, 44, 10000, 1), true).S, 10057)
+    T.check("everything known and worth less than a copper: nothing",
+        Says(Gauntlets({ facts = { [GAUNTLETS] = Gear(3, 44, 10000) }, materials = { [SHARD] = M(1) } }), "nothing"))
+
+    local loading = Gauntlets({ facts = { [GAUNTLETS] = false } })
+    T.check("loading: no side, the reason of before", ReasonIs(loading, "loading", GAUNTLETS) and loading.disenchant == nil)
+    local reagent = Gauntlets({ prices = {}, facts = { [GAUNTLETS] = { sell = 10000, bind = 0 } } })
+    T.eq("no value comes before a reagent without a price", reagent.reason.kind, "noDisenchant")
+    T.eq("a value and a reagent without a price: that one", ReasonText(Gauntlets({ prices = {} })),
+        "unjudged noPrice " .. LEATHER .. " nil")
+    local odd = Gauntlets({ recipes = { World.recipe(1, GAUNTLETS, 1, { { LEATHER, 2 } }, { odd = "no item" }) } })
+    T.check("odd: no side", odd.disenchant == nil and odd.costs == nil)
+
+    local bare = JudgeOne(LEGGINGS, { prices = LEGGINGS_PRICES, facts = LEGGINGS_FACTS })
+    T.eq("without the readers no row has a side", bare.disenchant, nil)
+end)
+
+T.section("disenchant: sources disagree", function()
+    local GREEN = { [GAUNTLETS] = Gear(2, 53, 100) }
+    -- of 300, 4000 and 9000 the essence brings most (264000), then the dust (157500), the shard 54000
+    local function Marked(dust, essence, shard, mode)
+        return Gauntlets({ mode = mode, facts = GREEN,
+            materials = { [DUST] = dust, [ESSENCE] = essence, [BRILLIANT] = shard } })
+    end
+    local M = World.market
+    local dear = Marked(M(300), Disputed(4000), M(9000))
+    T.check("the outcome that brings the most is disputed: marked", dear.tags.disagree == true
+        and dear.disenchant.disagree == true)
+    local cheap = Marked(Disputed(300), M(4000), Disputed(9000))
+    T.check("the dearest alone brings less: not marked", cheap.tags.disagree == false
+        and cheap.disenchant.disagree == false)
+    T.eq("two bring the same, one of them disputed: marked", Marked(M(330), Disputed(2625), M(10)).tags.disagree, true)
+    local vendor = Marked(M(300), Disputed(4000), M(9000), "vendor")
+    T.check("in vendor mode the side is marked, not the row", vendor.tags.disagree == false
+        and vendor.disenchant.disagree == true)
+    local none = Marked(nil, Disputed(4000), M(9000))
+    T.check("without a value nothing is marked", none.tags.disagree == false and none.disenchant.disagree == false)
+end)
+
+T.section("costs of a recipe that has no sale this way", function()
+    local NOGEAR = { [GAUNTLETS] = { sell = 30000, bind = 0 } }
+    local row = Gauntlets({ facts = NOGEAR })
+    local costs = row.costs
+    T.check("costs: beside a row without a value", row.group == "unjudged" and row.C == nil and row.tree == nil
+        and costs.batch == 1 and costs.F_b == 0 and costs.M_b == 23814 and costs.C == 23814 and costs.tree ~= nil
+        and costs.choices == costs.tree.choices and #costs.layout == 1 and costs.layout[1].item.price == 11907)
+    local sold = WE.SoldAs(row, "vendor", 1000)
+    T.check("sold to a vendor from there", sold.S == 30000 and sold.leaves == 6186 and sold.Z_b == 1000
+        and sold.group == "earns" and sold.reason == false and sold.recipe == row.recipe)
+    T.eq("without the amount to leave: none", WE.SoldAs(row, "vendor"), nil)
+    T.eq("the way that brings nothing: none", WE.SoldAs(row, "disenchant", 1000), nil)
+    local copy = WE.Regroup(row, 7000)
+    local again = WE.SoldAs(copy, "vendor", 7000)
+    local direct = WE.SoldAs(row, "vendor", 7000)
+    T.eq("from a copy for another amount to leave: the group of that amount", again.group, "falls")
+    for _, key in ipairs({ "S", "S_b", "Z_b", "F_b", "M_b", "C", "batch", "leaves", "group", "tree", "choices",
+                           "layout", "reason", "recipe" }) do
+        T.check("... and the same " .. key .. " as from the row", again[key] ~= nil and again[key] == direct[key])
+    end
+    T.check("nothing is written into the row", row.group == "unjudged" and row.S == 0 and row.batch == nil)
+    T.eq("no way brings anything: no costs", Gauntlets({ facts = { [GAUNTLETS] = { sell = 0, bind = 0 } } }).costs, nil)
+    local unpriced = Gauntlets({ facts = NOGEAR, prices = {} })
+    T.check("a reagent without a price: no costs, and why", unpriced.costs == nil
+        and unpriced.costsReason.kind == "noPrice" and unpriced.costsReason.itemId == LEATHER)
+    T.check("... the reason it has where it sells", Differs(unpriced.costsReason,
+        Gauntlets({ facts = NOGEAR, prices = {}, mode = "vendor" }).reason, {}) == nil)
+    T.eq("with costs there is none", row.costsReason, nil)
+    T.eq("a row with figures has none", Gauntlets().costs, nil)
+
+    local unsold = Gauntlets({ mode = "vendor", facts = { [GAUNTLETS] = Gear(3, 44) } })
+    T.check("no vendor buys it, disenchanting brings something", ReasonIs(unsold, "noVendor", GAUNTLETS)
+        and WE.SoldAs(unsold, "disenchant", 0).leaves == -13757)
+
+    -- 50 can be made with a bound 60 the player has none of: judged with 50 bought
+    local barred = { recipes = { World.recipe(1, GAUNTLETS, 1, { { 50, 1 } }), World.recipe(2, 50, 1, { { 60, 1 } }) },
+                     prices = { [50] = World.market(300) }, stock = {},
+                     facts = { [GAUNTLETS] = { sell = 1000, bind = 0 }, [60] = { sell = 5, bind = 1 } } }
+    local bought = Gauntlets(barred)
+    T.check("a maker short of a bound reagent: the costs are of buying", bought.costs and bought.costs.C == 300
+        and bought.costs.choices[1].how == "buy", bought.costs and bought.costs.C)
+    barred.prices = {}
+    T.eq("... and there are none when it cannot be bought", Gauntlets(barred).costs, nil)
+end)
+
+-- Random worlds: three recipes over makers three deep, vendor, auction, old and missing
+-- prices, bound reagents, items still loading; what they make is gear or not, of a vendor
+-- who pays or does not.
+local function RandomWorld(random)
+    local M, F = World.market, World.fixed
+    local function Reagents(from)
+        local list, had = {}, {}
+        for _ = 1, random(1, 3) do
+            local item = 100 + random(from, 9)
+            if not had[item] then had[item] = true; list[#list + 1] = { item, random(1, 6) } end
+        end
+        return list
+    end
+    local o = { recipes = {}, judge = { 1, 2, 3 }, prices = {}, sales = {}, facts = {}, materials = {}, stock = {},
+                minLeave = random(0, 4) * 500, enchanting = random(1, 2) == 1 }
+    for id = 1, 3 do
+        local output = 900 + id
+        o.recipes[id] = World.recipe(id, output, random(1, 2), Reagents(1),
+            random(1, 30) == 1 and { odd = "no item" } or nil)
+        local sell = random(1, 3) > 1 and random(200, 30000) or 0
+        local kind = random(1, 8)
+        if kind == 1 then o.facts[output] = { sell = sell, bind = 0 }
+        elseif kind == 2 and random(1, 4) == 1 then o.facts[output] = false
+        else o.facts[output] = Gear(random(2, 4), random(10, 70), sell, random(1, 4) == 1 and 1 or 0) end
+        if random(1, 3) > 1 then o.sales[output] = M(random(200, 40000), random(0, 3)) end
+    end
+    for item = 1, 9 do
+        local id, kind = 100 + item, random(1, 20)
+        if kind <= 13 then o.prices[id] = M(random(1, 900), random(1, 9) == 1 and 3 or random(0, 2))
+        elseif kind <= 17 then o.prices[id] = F(random(1, 300)) end
+        if random(1, 12) == 1 then o.facts[id] = { sell = random(0, 50), bind = 1 }
+        elseif random(1, 60) == 1 then o.facts[id] = false end
+        if random(1, 3) == 1 then o.stock[id] = random(1, 40) end
+        if item < 6 and random(1, 2) == 1 then
+            o.recipes[#o.recipes + 1] = World.recipe(10 + item, id, random(1, 3), Reagents(item + 1))
+        end
+    end
+    for _, band in ipairs(World.bands) do
+        for _, outcome in ipairs(band.outcomes or {}) do
+            if o.materials[outcome[1]] == nil then
+                local info = random(1, 5) == 1 and Disputed(random(1, 30000)) or M(random(1, 30000), random(0, 2))
+                o.materials[outcome[1]] = random(1, 12) == 1 and M(500, 3) or random(1, 12) > 1 and info or false
+            end
+        end
+    end
+    return o
+end
+local MODES = { "vendor", "auction", "disenchant" }
+local function InMode(o, mode)
+    o.mode = mode
+    return World.judge(o)
+end
+
+T.section("sold another way equals judging it that way", function()
+    math.randomseed(20261227)
+    local FIELDS = { "S", "S_b", "Z_b", "F_b", "M_b", "C", "leaves", "group", "batch", "vendorS" }
+    local wrong, planned, made, nothing, why = nil, nil, nil, nil, nil
+    local seen = { figures = 0, none = 0, costs = 0, sides = 0, reasons = 0 }
+    for case = 1, 1500 do
+        local o, judged = RandomWorld(math.random), {}
+        for _, mode in ipairs(MODES) do local _, byId = InMode(o, mode); judged[mode] = byId end
+        for id = 1, 3 do
+            for _, a in ipairs(MODES) do
+                for _, b in ipairs(MODES) do
+                    local from, want = judged[a][id], judged[b][id]
+                    local got = WE.SoldAs(from, b, o.minLeave)
+                    local name = case .. ": " .. id .. " " .. a .. " to " .. b
+                    if want.group == "unjudged" then
+                        seen.none = seen.none + 1
+                        if got then nothing = nothing or name end
+                        if from.costsReason and want.S and want.S > 0 then
+                            seen.reasons = seen.reasons + 1
+                            if Differs(from.costsReason, want.reason, {}, "reason") then why = why or name end
+                        end
+                    elseif not got then
+                        nothing = nothing or name
+                    else
+                        seen.figures = seen.figures + 1
+                        if from.costs then seen.costs = seen.costs + 1 end
+                        if b == "disenchant" then seen.sides = seen.sides + 1 end
+                        for _, field in ipairs(FIELDS) do
+                            if got[field] ~= want[field] then wrong = wrong or name .. " " .. field end
+                        end
+                        if got.reason then wrong = wrong or name .. " reason" end
+                        local differs = Differs(Plan.Build(got, o.stock), Plan.Build(want, o.stock), {}, "plan")
+                        if differs then planned = planned or name .. " " .. differs end
+                        if Differs(got.choices, want.choices, {}, "choices") or Differs(got.tree, want.tree, {}, "tree")
+                            then made = made or name end
+                        local layout = Differs(got.layout, want.layout,
+                            { payAll = true, paySingle = true, never = true, orBuy = true }, "layout")
+                        if layout then made = made or name .. " " .. layout end
+                    end
+                end
+            end
+        end
+    end
+    local counts = seen.figures .. " with figures, " .. seen.none .. " without, " .. seen.costs .. " from costs, "
+        .. seen.sides .. " to disenchant"
+    T.eq("the figures of a row judged that way (" .. counts .. ")", wrong, nil)
+    T.eq("the same plan", planned, nil)
+    T.eq("the same choices, tree and layout", made, nil)
+    T.eq("none exactly where that judgement has no figures", nothing, nil)
+    T.eq("... and why it has none", why, nil)
+    T.check("enough of each was tried", seen.figures > 3000 and seen.none > 3000 and seen.costs > 500
+        and seen.sides > 1000 and seen.reasons > 300, counts .. " " .. seen.reasons)
+end)
+
+T.section("vendor and auction rows are what they were", function()
+    math.randomseed(20261228)
+    local moved, order, sides = nil, nil, 0
+    local ADDED = { disenchant = true, costs = true, costsReason = true }
+    for case = 1, 400 do
+        local o = RandomWorld(math.random)
+        o.crafts = 7
+        for _, mode in ipairs({ "vendor", "auction" }) do
+            o.mode = mode
+            local ctx, bare = World.ctx(o), World.ctx(o)
+            bare.disenchant, bare.material = nil, nil
+            local with, without = WE.Judge(ctx), WE.Judge(bare)
+            if Differs(with.counts, without.counts, {}) then order = order or case end
+            for i, row in ipairs(without.rows) do
+                if row.disenchant ~= nil then moved = moved or case .. " a side" end
+                if with.rows[i].recipe ~= row.recipe then order = order or case
+                else
+                    if with.rows[i].disenchant then sides = sides + 1 end
+                    local differs = Differs(with.rows[i], row, ADDED)
+                    if differs then moved = moved or case .. " " .. differs end
+                end
+            end
+        end
+    end
+    T.eq("every field of a row", moved, nil)
+    T.eq("the order of the rows and the counts", order, nil)
+    T.check("... with a side beside them", sides > 1500, sides)
 end)
 
 T.finish()
