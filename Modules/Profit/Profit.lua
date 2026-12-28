@@ -777,7 +777,7 @@ end
 --   that call
 -- ratio: an item's is theirs / ours; the check's own is the middle one of them (nil when
 -- nothing was compared): Auctionator taking the cut off first shows there. apart: more than
--- CHECK_APART off that ratio, furthest first; near: the others, counted.
+-- CHECK_APART off that ratio and more than a copper, furthest first; near: the others, counted.
 local CHECK_APART = 0.05
 local function CheckAuctionator(rows)
     local Prices = LazyProf.ProfitPrices
@@ -815,7 +815,8 @@ local function CheckAuctionator(rows)
     check.ratio = ratio
     local function Off(item) return math.abs(item.ratio - ratio) end
     for _, item in ipairs(items) do
-        if Off(item) > CHECK_APART * ratio then
+        -- (Both figures are whole copper: one lost by rounding is no difference.)
+        if Off(item) > CHECK_APART * ratio and Off(item) * item.ours > 1.5 then
             check.apart[#check.apart + 1] = item
         else
             check.near = check.near + 1

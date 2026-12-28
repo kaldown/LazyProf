@@ -732,6 +732,13 @@ T.section("disenchant: the check against Auctionator", function()
         and env.has("  Piece 1: ours 1g, Auctionator 90s") and env.has("  Piece 4: ours 1g, Auctionator 2g"), env.text)
     local far, near = env.text:find("  Piece 4: ours", 1, true), env.text:find("  Piece 1: ours", 1, true)
     T.check("the furthest first", far and near and far < near)
+
+    -- a few copper: a copper lost by rounding is no other figure, two are
+    env.auction[SHARD] = 11
+    theirs[9001], theirs[9002], theirs[9003], theirs[9004], theirs[9005] = 10, 10, 10, 9, 8
+    env.run("disenchant 20s")
+    T.check("rounding is not listed", env.has("check against Auctionator: 5 items compared, 4 alike, usual ratio 0.91")
+        and env.has("  Piece 5: ours 11c, Auctionator 8c") and not env.text:find("  Piece 4: ours", 1, true), env.text)
 end)
 
 T.section("slash", function()
