@@ -12,6 +12,8 @@
 --     noView = { ["words of a point"] = "why no view can show it" } | nil
 --     scenes = { ... }, small = { ... } | nil     views, and those made once more with the
 --                                                 window at its smallest size
+--     plan = "tailoring" | nil     the profession whose plan the leveling views are made on,
+--                                  whatever the window shows (Walk.PLAN; the first named counts)
 --     extras = { "sales" } | nil                  reports added after the walk (Walk.EXTRAS)
 --     checks = { { says = "what must be true", scenes = { ... },
 --                  test = function(ctx) -> true | false, why | nil, why it cannot be told } }
@@ -83,7 +85,7 @@ local plan = {
         "The number of crafts is counted", "Green recipes are offered whenever" },
     noView = {
         ["Your reputation discount at a vendor"] = "it takes two characters at one vendor",
-        ["A sale, a purchase or a returned auction"] = "the line \"mailbox this session\" of the sales report tells it",
+        ["A sale, a purchase or a returned auction"] = "the mailbox log tells it (Mail.lua; mail.txt)",
         ["A profession you have not learned yet"] = "the walk plans no other profession than the one open",
         ["A pattern in your own auctions"] = "it takes such a pattern",
         ["A recipe you just learned"] = "it takes learning one",
@@ -98,6 +100,8 @@ local plan = {
         ["`/lp diag sales` shows what happened"] = "it is in the sales report added after the walk",
     },
     scenes = LEVELING,
+    -- (Nobody here has learned it: every recipe has to be, and most trainer's fees are not known.)
+    plan = "tailoring",
     extras = { "sales" },
     checks = {
         { says = "no step asks for more crafts than its skill points take", scenes = { "crafts" }, test = function(ctx)
@@ -151,4 +155,5 @@ local function Collect(key, into)
 end
 NS.Walk.RUN = Collect("scenes", { "as-found" })
 NS.Walk.SMALL = Collect("small", {})
+for _, feature in ipairs(NS.Walk.FEATURES) do NS.Walk.PLAN = NS.Walk.PLAN or feature.plan end
 for _, name in ipairs(Collect("extras", {})) do NS.Walk.EXTRAS[name] = true end

@@ -4,8 +4,10 @@
 -- report.txt (what every view showed) and shots.tsv (one line per
 -- screenshot: index, scene, result, clock, crop x y w h, screen w h), and into
 -- sales.txt the sales reports kept when a character logged out, the newest
--- first. A file with these and no walk gives sales.txt alone. The report's
--- "== checks ==" part is printed as well: what is wrong is read there first.
+-- first, and into mail.txt what happened at the mailbox (Mail.lua), the newest visit
+-- first. A file with these and no walk gives them alone. The report's
+-- "== checks ==" part and the verdict of each visit to the mailbox are printed as
+-- well: what is wrong is read there first.
 --
 --   lua5.1 scripts/shots/report.lua <folder with LPShots.lua>
 
@@ -48,7 +50,12 @@ table.sort(kept, function(a, b)
     return a.name < b.name
 end)
 
-if not run and #kept == 0 then
+local visits = {}
+for _, visit in ipairs(type(db.mail) == "table" and db.mail or {}) do
+    if type(visit) == "table" and type(visit.lines) == "table" then table.insert(visits, 1, visit) end
+end
+
+if not run and #kept == 0 and #visits == 0 then
     io.stderr:write("report: no run in LPShots.lua (press 1, then 2, in game)\n")
     os.exit(1)
 end
@@ -63,8 +70,23 @@ if #kept > 0 then
     write(dir .. "/sales.txt", table.concat(parts, "\n"))
     print("sales: " .. #kept .. " characters in sales.txt")
 end
+if #visits > 0 then
+    local out = {}
+    print("mailbox: " .. #visits .. " visits in mail.txt")
+    for _, visit in ipairs(visits) do
+        local head = string.format("%s, %s", tostring(visit.who), tostring(visit.at))
+        out[#out + 1] = "== mailbox: " .. head .. " =="
+        for _, line in ipairs(type(visit.verdict) == "table" and visit.verdict or { "NOT SEEN: the visit has no end" }) do
+            out[#out + 1] = tostring(line)
+            print("  " .. head .. " | " .. tostring(line))
+        end
+        for _, line in ipairs(visit.lines) do out[#out + 1] = "  " .. tostring(line) end
+        out[#out + 1] = ""
+    end
+    write(dir .. "/mail.txt", table.concat(out, "\n"))
+end
 if not run then
-    print("report: no walk in LPShots.lua, only the sales reports")
+    print("report: no walk in LPShots.lua, only the sales reports and the mailbox")
     os.exit(0)
 end
 

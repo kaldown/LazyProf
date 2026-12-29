@@ -9,7 +9,8 @@ Development helpers. Nothing here is part of the addon package (`.pkgmeta` leave
 |---|---|
 | `LPShots/` | A second, small addon for WoW Forever (interface 16001). It shows a panel with two numbered buttons and a line that says which one is next. **1** walks the LazyProf window through the views asked for (see "The checks" below), takes one screenshot per view with the game's own screenshot call and checks each view. **2** reloads the interface, which is when the game writes the report to disk. |
 | `shots.sh` | `get`: copies the probe's report (`LPShots.lua`), LazyProf's saved file (`LazyProf.lua`) and the screenshots of the last hour into `exchange/inbox/get-<date>-<time>/`. `install` / `remove`: the link in the game's AddOns folder. `report`: the two scripts below on the newest copy. `file`: report, then move the folder to `exchange/ui/<date>-<topic>/`. |
-| `report.lua` | `LPShots.lua` to `report.txt` (what every view showed, see "The report" below) and `shots.tsv`; the sales reports of the characters that logged out to `sales.txt`. Prints what the checks found. |
+| `LPShots/Mail.lua` | The mailbox log: no button, no command. While a mailbox is open it writes down who takes what, what the game answers, how the inbox changes and what LazyProf records, and ends with a verdict (see "The mailbox" below). |
+| `report.lua` | `LPShots.lua` to `report.txt` (what every view showed, see "The report" below) and `shots.tsv`; the sales reports of the characters that logged out to `sales.txt`; the visits to the mailbox to `mail.txt`. Prints what the checks found. |
 | `crop.py` | Cuts each screenshot to the LazyProf frames (`cropped/NN-scene.png`). Needs Pillow. |
 
 ## Use
@@ -127,6 +128,27 @@ With the extra `disenchant` the text of `/lp diag profit disenchant` follows und
 `== diag profit disenchant ==`.
 
 With the extra `sales` the text of `/lp diag sales` follows under `== diag sales ==`.
+
+## The plan the leveling views are made on
+
+An entry's `plan = "tailoring"` makes the `crafts*`, `shopping*`, `recipe-details` and
+`other-recipes` views on that profession's plan, whatever the window shows: at 300 of 300 there is
+nothing to level and nothing to check. The walk opens the plan itself (the report says so), goes
+back to what the window showed, and puts back that profession's saved plan data. So any LazyProf
+window will do to press 1.
+
+## The mailbox
+
+Every visit to a mailbox is kept, on every character, also over a reload (the last 12):
+`LPShotsDB.mail`. When the mailbox closes a green line in the chat has the verdict, and
+`make shots-report` prints it and writes `mail.txt`, the newest visit first:
+`OK: 5 auction mails emptied, 5 recorded, 5 requests` or `WRONG: ...; not recorded: 1 expired
+<item>`. The lines under it tell what happened in order, with the seconds: each request and which
+addon made it (`by Blizzard_MailFrame` is the game's own window), `MAIL_SUCCESS` / `MAIL_FAILED`,
+the inbox at each change (`told` by an event, or `seen, not told`), each record, and what still lay
+there at the end. What lay there and is gone at the character's next visit without a record is
+said at that visit. Letters that are not the auction house's are only counted: no sender, no
+subject. The log listens and looks; it takes nothing.
 
 ## Sales reports without a walk
 

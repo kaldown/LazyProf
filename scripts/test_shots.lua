@@ -1950,6 +1950,88 @@ T.section("planning another profession: each profession's Profit state is put ba
     T.eq("the planned profession's state", uiState(env.window.profitUis.alchemy), sb)
 end)
 
+-- Walk.PLAN: at the cap there is nothing to level, so the views of a plan are made on the
+-- plan of a profession named, and the window goes back to what it showed.
+T.section("the views of a plan are made on the profession named, everything put back", function()
+    local function state(env)
+        local window = env.window
+        return table.concat({ tostring(window.mode), tostring(window.profKey), tostring(window.tab), tostring(window.chosenTab),
+            tostring(window.planning), tostring(window.kept), tostring(window.returnToPlanning), tostring(window.path),
+            tostring(window.shoppingPath), tostring(window.frame:IsShown()), window.frame:GetWidth(), window.frame:GetHeight(),
+            tostring(env.addon.CharStore:Get().professions.alchemy ~= nil) }, "|")
+    end
+    local LEVELING = "crafts,crafts-open-1,shopping,crafts-more"
+    local function prepare(env)
+        env.walk.RUN, env.walk.PLAN = { "as-found", "crafts", "crafts-open-1", "crafts-more", "shopping", "profit" }, "alchemy"
+        for name in pairs(env.walk.EXTRAS) do env.walk.EXTRAS[name] = false end
+        local plan = env.addon.Pathfinder.CalculateForProfession
+        env.addon.Pathfinder.CalculateForProfession = function(self, key, opts)
+            env.addon.CharStore:Profession(key).route = { { from = 1, to = 2, recipeId = 3 } }   -- (as the planner keeps it)
+            return plan(self, key, opts)
+        end
+    end
+
+    local env = profitEnv(true)
+    prepare(env)
+    local before = state(env)
+    T.check("the walk starts", env.walk:Start({}))
+    T.check("the walk ends", drive(env))
+    local run = _G.LPShotsDB.run
+    T.eq("the views", names(run), "as-found," .. LEVELING .. ",profit")
+    T.check("said in the report", report(run):find("\nview: planning alchemy, opened by the probe for the views of a plan: skill ", 1, true) ~= nil, report(run))
+    T.check("Crafts are of the plan", (scene(run, "crafts") or ""):find("Alchemy", 1, true) ~= nil, scene(run, "crafts"))
+    T.check("Profit is the player's own again", (scene(run, "profit") or ""):find("Tailoring", 1, true) ~= nil, scene(run, "profit"))
+    T.eq("as found", state(env), before)
+    T.check("nothing failed on the way back", report(run):find("restore failed", 1, true) == nil, report(run))
+
+    -- Cut short while the plan is shown.
+    for _, name in ipairs({ "crafts", "shopping" }) do
+        for _, event in ipairs({ "PLAYER_LOGOUT", "PLAYER_REGEN_DISABLED" }) do
+            env = profitEnv(true)
+            prepare(env)
+            before = state(env)
+            env.walk:Start({})
+            for _ = 1, 200 do
+                local shots = env.walk.run.shots
+                if shots[#shots] and shots[#shots].name == name then break end
+                env.ui.runTimers()
+                if env.pending then env.pending = false env.ui.event("SCREENSHOT_SUCCEEDED") end
+            end
+            env.ui.combat = event == "PLAYER_REGEN_DISABLED"
+            env.ui.event(event)
+            if env.ui.combat then   -- (combat hides the window; it comes back after it)
+                T.check("hidden in combat", not env.window.frame:IsShown())
+                env.ui.combat = false
+                env.ui.event("PLAYER_REGEN_ENABLED")
+            end
+            T.check("stopped in " .. name, not env.walk.running)
+            T.eq("as found after " .. event .. " in " .. name, state(env), before)
+        end
+    end
+
+    -- A planning view of the player's own, and a saved plan of the profession named.
+    env = profitEnv(true)
+    env.open = false
+    env.window:OnProfessionClosed()
+    env.window:OpenPlanning("tailoring")
+    prepare(env)
+    env.addon.CharStore:Profession("alchemy").target = 77
+    before = state(env)
+    env.walk:Start({})
+    T.check("from planning: it ends", drive(env))
+    T.eq("from planning: as found", state(env), before)
+    T.eq("the saved target", env.addon.CharStore:Profession("alchemy").target, 77)
+    T.eq("no route of the probe's is kept", env.addon.CharStore:Profession("alchemy").route, nil)
+
+    -- The profession named is the one shown, with something to level: nothing is opened.
+    env = profitEnv(false)
+    prepare(env)
+    env.walk.PLAN = "tailoring"
+    env.walk:Start({})
+    T.check("on it already: it ends", drive(env))
+    T.check("on it already: no other view opened", report(_G.LPShotsDB.run):find("opened by the probe", 1, true) == nil)
+end)
+
 T.section("a player who sells at auction gets the vendor scene, not a skipped one", function()
     local env = profitEnv(true)
     env.addon.db.profile.profit.mode = "auction"
