@@ -678,18 +678,24 @@ function R:Mailbox()
     return text .. "; still waiting " .. #waiting .. (waiting[1] and ": " .. table.concat(waiting, ", ") or "")
 end
 
+local function KeepDone(done)
+    mailbox.recorded = mailbox.recorded + #done
+    for _, take in ipairs(done) do Guard("keeping the mail", RecordTake, take) end
+end
+
 function R:OnTake(take)
     if take.mail.type == "bought" then take.opened = Opened(take) end
-    local waits, old = takes:Take(take, GetTime())
+    local waits, old, done = takes:Take(take, GetTime())
     mailbox.asked, mailbox.again = mailbox.asked + 1, mailbox.again + (waits and 0 or 1)
+    KeepDone(done)
     NoteDropped(old, "no answer came")
     if not waits then NoteDropped({ take }, "asked for already") end
 end
 
 function R:OnInbox(inbox)
     local done, old = takes:Update(inbox, GetTime())
-    mailbox.looks, mailbox.recorded = mailbox.looks + 1, mailbox.recorded + #done
-    for _, take in ipairs(done) do Guard("keeping the mail", RecordTake, take) end
+    mailbox.looks = mailbox.looks + 1
+    KeepDone(done)
     NoteDropped(old, "no answer came")
 end
 

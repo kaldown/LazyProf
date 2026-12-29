@@ -6,9 +6,12 @@
 -- caller hands over the time (seconds with a fraction).
 --
 --   LazyProf.HistoryTakes.New() -> log
---   log:Take(take, now) -> waits, old      something was asked for. waits = false: the same
---                                          thing of the same mail already waits; its time
---                                          begins anew
+--   log:Take(take, now) -> waits, old, done   something was asked for. waits = false: the
+--                                          same thing of the same mail already waits; its time
+--                                          begins anew. done: as of Update, by the inbox this
+--                                          take was asked with: who asks as soon as the game
+--                                          says "done" is ahead of the update, and an equal
+--                                          mail then stands in the place of the one given out
 --   log:Update(inbox, now) -> done, old    the inbox as it is now; done: the takes it shows
 --                                          to be done, in the order taken, each given once.
 --                                          `now` may be left out: nothing is given up then
@@ -151,13 +154,19 @@ function Log:See(look)
 end
 
 function Log:Take(take, now)
-    local old = self:GiveUp(now)
+    local old, done = self:GiveUp(now), {}
+    if self.waiting[1] and self.looked ~= take.inbox then
+        local lost
+        done, lost = self:Update(take.inbox)
+        for _, other in ipairs(lost) do old[#old + 1] = other end
+        self.looked = take.inbox
+    end
     local mail = { index = take.index, key = take.mail.key }
     for _, wait in ipairs(self.waiting) do
         if wait.mail.index == mail.index and wait.mail.key == mail.key then
             if wait.take.slot == take.slot then
                 wait.at = now
-                return false, old
+                return false, old, done
             end
             mail = wait.mail
         end
@@ -166,7 +175,7 @@ function Log:Take(take, now)
     if self.looked ~= take.inbox then self:See(Look(take.inbox)) end
     self.looked = take.inbox
     self.waiting[#self.waiting + 1] = { take = take, at = now, mail = mail }
-    return true, old
+    return true, old, done
 end
 
 function Log:Update(inbox, now)

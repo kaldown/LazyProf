@@ -951,6 +951,38 @@ T.section("one refused, the others given", function()
     T.eq("the refused one too, once it is given", #env.H:Records(), 2)
 end)
 
+-- An addon that empties the mailbox can ask for the next mail when the game says "done",
+-- before the inbox update is told. An equal mail stands in the place of the one given out.
+T.section("equal mails asked for ahead of the inbox update", function()
+    for _, count in ipairs({ 2, 3, 6 }) do
+        local env = Setup()
+        for i = 1, count do
+            env.mails[i] = Mail({ type = "expired", name = "Thick Leather", items = { [1] = { item = LEATHER, n = 1 } } })
+        end
+        env.inbox()
+        env.take(1, 1)
+        for _ = 2, count do
+            table.remove(env.mails, 1)   -- given out, and nothing told yet
+            env.take(1, 1)
+            env.inbox()
+        end
+        env.gone(1)
+        T.eq(count .. " equal ones: each recorded once", #env.H:Records(), count)
+        T.eq(count .. ": none counts as asked for twice", env.R:Mailbox():match("things, (%d+) of them again"), "0")
+    end
+
+    local env = Setup()
+    env.mails = { SoldMail(), SoldMail() }
+    env.inbox()
+    env.take(1, "money")
+    env.take(1, "money")
+    T.eq("asked for twice and nothing given out: none", #env.H:Records(), 0)
+    env.gone(1)
+    T.eq("one given out: one", #env.H:Records(), 1)
+    env.gone(1)
+    T.eq("the other went without being asked for: none", #env.H:Records(), 1)
+end)
+
 T.section("a take that is no record", function()
     local env = Setup()
     env.mails = { SoldMail() }
