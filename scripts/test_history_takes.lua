@@ -45,6 +45,27 @@ local function Without(mails, index)
     return left
 end
 
+-- One mail cannot be read any more while another can again: as many are unread as before,
+-- yet the thing may be in the one that is unread now.
+T.section("another mail is the unread one now", function()
+    local unread = Mail(nil, { [1] = 1 })
+    local before = { unread, Sold("s") }
+    local log = Takes.New()
+    log:Take(Take(before, 2, "money"), 0)
+    T.eq("in doubt: not done", #log:Update(Inbox({ Expired("e"), Mail(nil, nil, true) }), 1), 0)
+    local back = { Expired("e"), Sold("s") }
+    T.eq("there it is", #log:Update(Inbox(back), 2), 0)
+    log:Take(Take(back, 2, "money"), 3)
+    T.eq("given at last: once", #log:Update(Inbox({ back[1], Mail("s") }), 4), 1)
+
+    log = Takes.New()
+    log:Take(Take(before, 2, "money"), 0)
+    T.eq("the same one unread all the time is no doubt", #log:Update(Inbox({ unread, Mail("s") }), 1), 1)
+    log = Takes.New()
+    log:Take(Take(before, 2, "money"), 0)
+    T.eq("nor when it went with what was taken", #log:Update(Inbox({ unread }), 1), 1)
+end)
+
 ---------------------------------------------------------------------------
 T.section("one mail", function()
     local log = Takes.New()

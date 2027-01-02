@@ -15,7 +15,8 @@
 --   log:Update(inbox, now) -> done, old    the inbox as it is now; done: the takes it shows
 --                                          to be done, in the order taken, each given once.
 --                                          `now` may be left out: nothing is given up then
---   log:Close() -> dropped                 the mailbox was closed: all that wait are given up
+--   log:Close() -> dropped                 the mailbox was closed, or is opened anew: all that
+--                                          wait are given up
 --   log:Waiting() -> list                  the takes that still wait, in the order taken
 --   There is no word for a take the game refused: it does not say which one, and it refuses
 --   what is asked for while it is still giving out another. The refused one stays in the
@@ -53,9 +54,9 @@
 -- then though the thing is still there, and once more when it is asked for again and given;
 -- the other mail's take does not count. (In one update never more takes of a slot are done
 -- than things left it.)
--- And an inbox told shorter than it is for a moment: what waits counts then. When the inbox
--- is back and the same thing is asked for again, it counts a second time once it is given,
--- whether the first asking was refused or is still under way.
+-- And an inbox told shorter than it is for a moment while the mailbox is open: what waits
+-- counts then. When the inbox is back and the same thing is asked for again, it counts a
+-- second time once it is given, whether the first asking was refused or is still under way.
 -- And a mail that cannot be read for one look while its key changes: a take of it can count
 -- though it still holds its thing, and a second time when the take is then refused and
 -- repeated. (That needs a mail that could be read before, an invoice that comes late, an
@@ -258,7 +259,11 @@ function Log:Update(inbox, now)
         end
     end
     local place = Follow(self.last, look, asked)
-    local hidden = math.max(0, look.unread - before.unread)
+    -- Mails that cannot be read now and could before: each may hold what was asked for.
+    local hidden = look.unread
+    for index, now in pairs(place) do
+        if not self.last.mails[index].key and not look.mails[now].key then hidden = hidden - 1 end
+    end
     self:See(look)
     local changed = self.changed
 
