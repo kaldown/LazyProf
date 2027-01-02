@@ -20,8 +20,7 @@
 --   There is no word for a take the game refused: it does not say which one, and it refuses
 --   what is asked for while it is still giving out another. The refused one stays in the
 --   inbox and waits here until it is asked for again or its time is over.
---   old, dropped: lists of the takes given up; `old`: for waiting over 30 seconds, or because
---   their mail went without a sign that they were done.
+--   old, dropped: lists of the takes given up; `old`: for waiting over 30 seconds.
 --
 --   take  = { index = place of the mail, slot = attachment index | "money",
 --             inbox = the inbox when it was asked for, mail = { key = text, ... } }, given
@@ -31,12 +30,14 @@
 --           key nil: that mail cannot be read. At is asked within Take and Update only, and
 --           by Update only while something waits
 --
--- When a take is done. `gone` is by how many mails the inbox became shorter. For each take
--- in turn:
---   its mail is still in its place and the thing is not in it any more, or
---   the place holds something else, or an equal mail, and one of `gone` is left for this
---   mail (one for all things taken from it); the mails behind it move up by one.
--- Both only while the things of that kind became fewer: the mails that hold something in
+-- When a take is done. Each look at the inbox is laid beside the one before (`Follow`), which
+-- tells where every mail is now and which are gone: the game leaves an emptied mail in its
+-- place and takes it away a moment later, often after the next mail was asked for, and all
+-- behind it move up. A take is done when
+--   its mail is still there and the thing is not in it any more, or its mail is gone, or else
+--   (equal mails cannot be told apart) a thing of its kind left the inbox that no other take
+--   accounts for.
+-- All only while the things of that kind became fewer: the mails that hold something in
 -- this slot are counted, those with this key and those of all keys, and no more takes are
 -- done than either number fell. So neither a mail that went for another reason (closed when
 -- empty) nor an equal one in its place counts for a take still under way.
@@ -95,24 +96,87 @@ function Log:GiveUp(now)
 end
 
 -- What the inbox holds: { total = mails, unread = mails that cannot be read,
--- all = { [slot] = mails that hold something there }, of = { [key] = the same of this key } }.
+-- all = { [slot] = mails that hold something there }, of = { [key] = the same of this key },
+-- mails = { { key | nil, holds = { [slot] = true } }, ... } by their place }.
 local function Look(inbox)
-    local look = { total = inbox.total, unread = 0, all = {}, of = {} }
+    local look = { total = inbox.total, unread = 0, all = {}, of = {}, mails = {} }
     for index = 1, inbox.total do
         local key, money, slots = inbox.At(index)
+        local holds = {}
+        for slot in pairs(slots or {}) do holds[slot] = true end
+        if money then holds.money = true end
+        look.mails[index] = { key = key, holds = holds }
         if key then
             local of = look.of[key] or {}
             look.of[key] = of
             local function Count(slot)
                 of[slot], look.all[slot] = (of[slot] or 0) + 1, (look.all[slot] or 0) + 1
             end
-            if money then Count("money") end
-            for slot in pairs(slots or {}) do Count(slot) end
+            for slot in pairs(holds) do Count(slot) end
         else
             look.unread = look.unread + 1
         end
     end
     return look
+end
+
+-- How well a mail of the look before can be one of this look, nil when it cannot: nothing
+-- comes back into a mail. asked = { [slot] = true } | nil: what is asked for of the old one.
+-- Of equal mails the one that goes is rather one that was asked for.
+local function Alike(old, new, asked)
+    if not (old.key and new.key) then return 2 end
+    if old.key ~= new.key then return 1 end
+    for slot in pairs(new.holds) do
+        if not old.holds[slot] then return nil end
+    end
+    for slot in pairs(asked or {}) do
+        if new.holds[slot] then return 10 end
+    end
+    return 11
+end
+
+-- Where the mails of one look are in the next: { [old place] = new place }, without those that
+-- are gone. The order never changes; of all ways to lay one beside the other the best is taken
+-- (the longest common subsequence, weighed by Alike). asked: { [old place] = { [slot] = true } }.
+local function Follow(before, after, asked)
+    local old, new, place = before.mails, after.mails, {}
+    local first, last, shift = 1, #old, #new - #old
+    -- (What is the same at both ends and not asked for needs no weighing.)
+    local function Same(i, j)
+        if asked[i] or not (old[i] and new[j]) or Alike(old[i], new[j]) ~= 11 then return false end
+        for slot in pairs(old[i].holds) do if not new[j].holds[slot] then return false end end
+        return next(old[i].holds) ~= nil
+    end
+    while last >= 1 and last + shift >= 1 and Same(last, last + shift) do
+        place[last] = last + shift
+        last = last - 1
+    end
+    local lastNew = last + shift
+    local best = {}
+    for i = last + 1, first, -1 do
+        best[i] = {}
+        for j = lastNew + 1, 1, -1 do
+            if i > last or j > lastNew then
+                best[i][j] = 0
+            else
+                local alike = Alike(old[i], new[j], asked[i])
+                best[i][j] = math.max(best[i + 1][j], best[i][j + 1], alike and alike + best[i + 1][j + 1] or 0)
+            end
+        end
+    end
+    local i, j = first, 1
+    while i <= last and j <= lastNew do
+        local alike = Alike(old[i], new[j], asked[i])
+        if alike and best[i][j] == alike + best[i + 1][j + 1] then
+            place[i] = j
+            i, j = i + 1, j + 1
+        elseif best[i][j] == best[i + 1][j] then
+            i = i + 1
+        else
+            j = j + 1
+        end
+    end
+    return place
 end
 
 local function Raise(counts, others)
@@ -185,14 +249,18 @@ function Log:Update(inbox, now)
         self.seen = nil
         return {}, old
     end
-    local before, look = self.seen, Look(inbox)
-    local gone = math.max(0, before.total - look.total)
+    local before, look, asked = self.seen, Look(inbox), {}
+    for _, wait in ipairs(self.waiting) do
+        local index = wait.mail.index
+        if index then
+            asked[index] = asked[index] or {}
+            asked[index][wait.take.slot] = true
+        end
+    end
+    local place = Follow(self.last, look, asked)
     local hidden = math.max(0, look.unread - before.unread)
     self:See(look)
     local changed = self.changed
-
-    local done, waiting = {}, self.waiting
-    local vanished = {}   -- [mail] = true
 
     -- Whether the things of this slot became fewer, those of this key and all together;
     -- one of them is then used up.
@@ -205,44 +273,35 @@ function Log:Update(inbox, now)
         return true
     end
 
-    -- Whether the inbox shows this mail without what was in the slot: "emptied", "gone" or nil.
+    -- Whether the inbox shows this mail without what was in the slot.
     local function Shows(mail, slot)
-        if vanished[mail] then return "emptied" end
-        local key, money, slots = nil, nil, nil
-        if mail.index <= inbox.total then
-            key, money, slots = inbox.At(mail.index)
-            if not key then return nil end
-        end
-        local there = slot == "money" and money or slots and slots[slot]
-        if key == mail.key and not there then return "emptied" end
-        return gone > 0 and "gone" or nil
+        local now = mail.index and place[mail.index]
+        if not now then return true end
+        return look.mails[now].key == mail.key and not look.mails[now].holds[slot]
     end
 
-    self.waiting = {}
-    for _, wait in ipairs(waiting) do
-        local mail, slot = wait.mail, wait.take.slot
-        local how = Shows(mail, slot)
-        if how and Fell(mail.key, slot) then
-            done[#done + 1] = wait.take
-            if how == "gone" then
-                gone = gone - 1
-                vanished[mail] = true
-                local moved = {}
-                for _, other in ipairs(waiting) do
-                    if other.mail.index > mail.index and not moved[other.mail] then
-                        moved[other.mail] = true
-                        other.mail.index = other.mail.index - 1
-                    end
-                end
+    local isDone = {}
+    for _, sure in ipairs({ true, false }) do
+        for i, wait in ipairs(self.waiting) do
+            if not isDone[i] and (not sure or Shows(wait.mail, wait.take.slot)) then
+                isDone[i] = Fell(wait.mail.key, wait.take.slot)
             end
-        else
-            self.waiting[#self.waiting + 1] = wait
         end
     end
-    -- (What still waits for a mail that went can never be shown any more.)
-    for i = #self.waiting, 1, -1 do
-        if vanished[self.waiting[i].mail] then old[#old + 1] = table.remove(self.waiting, i).take end
+    local done, waiting, moved = {}, {}, {}
+    for i, wait in ipairs(self.waiting) do
+        local mail = wait.mail
+        if not moved[mail] then
+            moved[mail] = true
+            mail.index = mail.index and place[mail.index]   -- (nil: it is gone)
+        end
+        if isDone[i] then
+            done[#done + 1] = wait.take
+        else   -- (also one whose mail is gone: a key that changed can have left it in doubt)
+            waiting[#waiting + 1] = wait
+        end
     end
+    self.waiting = waiting
     self.seen = nil
     self:See(look)
     return done, old

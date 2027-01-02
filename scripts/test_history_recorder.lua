@@ -983,6 +983,57 @@ T.section("equal mails asked for ahead of the inbox update", function()
     T.eq("the other went without being asked for: none", #env.H:Records(), 1)
 end)
 
+-- As the game's own "Open all" does it (a visit logged on 2 January 2027: 6 of 14 mails lost). A
+-- mail stays in its place when it is emptied and goes a moment later; the next one is asked for
+-- in between, and moves up by one before it is emptied.
+T.section("the emptied mail goes after the next one was asked for", function()
+    local function Expired(name, item, stacks)
+        local items = {}
+        for slot, n in ipairs(stacks) do items[slot] = { item = item, n = n } end
+        return Mail({ type = "expired", name = name, items = items })
+    end
+    local function Inbox()
+        return { SoldMail(2), SoldMail(), SoldMail(3), SoldMail(), Expired("Scale", 15410, { 8 }), Expired("Worn", 8165, { 20, 4 }),
+            Expired("Air", 7082, { 11 }), Expired("Fire", 7078, { 2 }), Expired("Cover", 277044, { 1 }), Expired("Cover", 277044, { 1 }),
+            Expired("Cover", 277044, { 1 }), Expired("Spaulders", 277043, { 1 }), Expired("Spaulders", 277043, { 1 }),
+            Expired("Spaulders", 277043, { 1 }) }
+    end
+    -- late(n): whether the emptied mail in front is still there when the n-th thing is asked for.
+    local function Visit(late)
+        local env = Setup()
+        env.mails = Inbox()
+        env.inbox()
+        local asked = 0
+        while env.mails[1] do
+            local index = 1
+            local function Empty(mail) return mail.money == 0 and next(mail.items) == nil end
+            if Empty(env.mails[1]) then
+                asked = asked + 1
+                if late(asked) and env.mails[2] then index = 2 else env.gone(1) end
+            end
+            local mail = env.mails[index]
+            if mail then
+                local emptied = { items = {} }   -- (the recorder keeps the mail as it was when asked for)
+                for key, value in pairs(mail) do if key ~= "items" then emptied[key] = value end end
+                for slot, value in pairs(mail.items) do emptied.items[slot] = value end
+                local slot = mail.money > 0 and "money" or #mail.items
+                env.take(index, slot)
+                if index == 2 then env.gone(1) index = 1 end
+                if slot == "money" then emptied.money = 0 else emptied.items[slot] = nil end
+                env.mails[index] = emptied
+                env.inbox()
+            end
+        end
+        return env
+    end
+    for name, late in pairs({ always = function() return true end, never = function() return false end,
+                              ["every second"] = function(n) return n % 2 == 0 end, ["every third"] = function(n) return n % 3 == 0 end }) do
+        local env = Visit(late)
+        T.eq(name .. ": every thing is recorded, once", #env.H:Records(), 15)
+        T.check(name .. ": nothing waits any more", env.R:Mailbox():find("still waiting 0$"), env.R:Mailbox())
+    end
+end)
+
 T.section("a take that is no record", function()
     local env = Setup()
     env.mails = { SoldMail() }
