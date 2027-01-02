@@ -4,6 +4,10 @@ All notable changes to LazyProf will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- The leveling plan looks at the whole way to your target and can change the recipe at every skill point. A recipe that costs a fee is taken when it pays off later. Many plans get a few percent cheaper, some a tenth, and by LazyProf's own count none gets dearer.
+
 ## [0.23.0] - 2027-01-02
 
 **A leveling plan you can trust more: prices, trainer fees and the number of crafts.**

@@ -2159,6 +2159,13 @@ T.section("the plan data is gathered after the last view", function()
                 if ends then _G.C_Timer.After(1, done) end
             end,
             Lacks = function() return env.lacks or {} end,
+            SKILL_UP_SAYS = "fast",
+            SkillUp = function(_, key)
+                env.asked = key
+                if env.slow == nil then return true, "90 ms" end
+                if env.slow then return false, "200 ms" end
+                return nil, "no figure"
+            end,
             Lines = function(run) return { "1 profession", "cooking: " .. run.plans[1] } end,
         }
         env.ui.fire(env.ns.Panel.walkButton, "OnClick")
@@ -2174,7 +2181,16 @@ T.section("the plan data is gathered after the last view", function()
     T.check("its lines are in the report", report(run):find("\n== plan data ==\n1 profession\ncooking: data\n", 1, true) ~= nil, report(run))
     T.check("named in the head", report(run):find("; extras: plans\n", 1, true) ~= nil)
 
-    T.check("enough", report(run):find("\nPlans: 1 OK, 0 WRONG, 0 NOT SEEN\n", 1, true) ~= nil, report(run))
+    T.check("enough", report(run):find("\nPlans: 2 OK, 0 WRONG, 0 NOT SEEN\n", 1, true) ~= nil, report(run))
+
+    T.check("asked of a profession", env.asked ~= nil and env.asked == (env.walk.PLAN or env.window.profKey), env.asked)
+
+    for slow, line in pairs({ [true] = "WRONG | plan data | fast | 200 ms", [false] = "NOT SEEN | plan data | fast | no figure" }) do
+        env = start(true)
+        env.slow = slow
+        drive(env)
+        T.check("a skill-up: " .. line, report(_G.LPShotsDB.run):find("\n  " .. line .. "\n", 1, true) ~= nil, report(_G.LPShotsDB.run))
+    end
 
     env = start(true, { "no scan", "no stock" })
     drive(env)
@@ -2188,6 +2204,40 @@ T.section("the plan data is gathered after the last view", function()
     env.ui.event("PLAYER_REGEN_DISABLED")
     T.check("combat stops it", not env.walk.running and not env.alive())
     T.check("the report says so", report(_G.LPShotsDB.run):find("\nstopped: combat\n", 1, true) ~= nil)
+    T.check("its checks were not seen", report(_G.LPShotsDB.run):find("\nPlans: 0 OK, 0 WRONG, 2 NOT SEEN\n", 1, true) ~= nil, report(_G.LPShotsDB.run))
+end)
+
+-- The checks of Checks.lua on plans made up for them.
+T.section("the whole way was searched, and nothing that covers as much is cheaper", function()
+    local checks = {}
+    for _, feature in ipairs(setup().walk.FEATURES) do
+        for _, check in ipairs(feature.checks or {}) do checks[check.says] = check.test end
+    end
+    local function of(says, route)
+        local ok, why = checks[says]({ window = { path = route and { route = route } } })
+        return tostring(ok) .. (why and (": " .. why) or "")
+    end
+    local function route(kept, margin, ...)
+        local out = { kept = kept, keepMargin = margin, candidates = {} }
+        for i, c in ipairs({ ... }) do out.candidates[i] = { key = c[1], net = c[2], eligible = c[3] ~= false } end
+        return out
+    end
+    local searched, cheapest = "the whole way was searched", "the plan is not dearer than any other route that covers as much"
+    if not (checks[searched] and checks[cheapest]) then return end   -- (looked at and taken out)
+    T.eq("no plan", of(searched, nil), "nil: no plan in the window")
+    T.eq("searched", of(searched, route("market", nil, { "market", 5 }, { "search", 6 })), "true")
+    T.eq("carried on with the stock", of(searched, route("market", nil, { "market", 5 }, { "searchstock", 6 })), "true")
+    T.eq("not searched", of(searched, route("market", nil, { "market", 5 }, { "sale", 6 })), "false: only market, sale")
+    T.eq("no plan, no costs", of(cheapest, nil), "nil: no plan in the window")
+    T.eq("the cheapest", of(cheapest, route("search", nil, { "market", 5 }, { "search", 4 })), "true")
+    T.eq("a tie", of(cheapest, route("market", nil, { "market", 5 }, { "search", 5 })), "true")
+    T.eq("a dearer one", of(cheapest, route("market", nil, { "market", 5 }, { "search", 4 })), "false: market costs 5 copper, search 4")
+    T.eq("a cheaper one that covers less", of(cheapest, route("market", nil, { "market", 5 }, { "search", 1, false })), "true")
+    T.eq("the plan in hand, within its margin", of(cheapest, route("previous", 10, { "market", 50 }, { "search", 30 }, { "previous", 40 })), "true")
+    T.eq("and beyond it", of(cheapest, route("previous", 10, { "market", 50 }, { "search", 29 }, { "previous", 40 })),
+        "false: previous costs 40 copper, search 29")
+    T.eq("the margin is the plan in hand's alone", of(cheapest, route("market", 10, { "market", 50 }, { "search", 45 }, { "previous", 60 })),
+        "false: market costs 50 copper, search 45")
 end)
 
 -- The history ------------------------------------------------------------------------

@@ -2179,14 +2179,22 @@ local function PlansReport(self)
     for _, line in ipairs(NS.Plans.Lines(self.run)) do Add(self, line) end
 end
 
--- Is the plan data enough? A check of the feature that asked for it.
-local function CheckPlans(self)
+-- The checks of the plan data, of the feature that asked for it: is it enough, and is a
+-- skill-up in the profession whose plan was walked planned fast enough? stopped: why there is none.
+local function CheckPlans(self, stopped)
     for _, feature in ipairs(Walk.FEATURES) do
         for _, name in ipairs(feature.extras or {}) do
             if name == "plans" then
+                local view, enough, fast = { name = "plan data" }, { says = "the plan data is enough" }, { says = NS.Plans.SKILL_UP_SAYS }
+                if stopped then
+                    Result(self, feature, view, enough, "NOT SEEN", stopped)
+                    Result(self, feature, view, fast, "NOT SEEN", stopped)
+                    return
+                end
                 local lacks = NS.Plans.Lacks(self.run)
-                Result(self, feature, { name = "plan data" }, { says = "the plan data is enough" },
-                    #lacks == 0 and "OK" or "WRONG", #lacks > 0 and table.concat(lacks, "; ") or nil)
+                Result(self, feature, view, enough, #lacks == 0 and "OK" or "WRONG", #lacks > 0 and table.concat(lacks, "; ") or nil)
+                local ok, figure = NS.Plans.SkillUp(self.run, Walk.PLAN or self.window.profKey)
+                Result(self, feature, view, fast, ok and "OK" or ok == nil and "NOT SEEN" or "WRONG", figure)
                 return
             end
         end
@@ -2209,7 +2217,7 @@ local function Finish(self, why)
             if not self.checked[Key(scene)] then NotSeen(self, scene, "the walk was stopped") end
         end
     end
-    if not why and Walk.EXTRAS.plans and NS.Plans then pcall(CheckPlans, self) end
+    if Walk.EXTRAS.plans and NS.Plans then pcall(CheckPlans, self, why and "the walk was stopped" or nil) end
     local summed, wrong = pcall(Summary, self)
     if not summed then Add(self, "checks failed:", tostring(wrong)) wrong = 0 end
     for _, name in ipairs(EXTRAS) do

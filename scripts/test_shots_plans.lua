@@ -93,8 +93,21 @@ end
 T.section("every profession is written down", function()
     local env = load(TWO)
     local before, professions = dump(env.store), env.store.professions
+    env.addon.Pathfinder.searched = { cooking = { mark = 1 } }
+    env.addon.Pathfinder.searchedGreen = { cooking = { mark = 2 } }
+    local plan, runs = env.addon.Pathfinder.PlanRoutes, {}
+    env.addon.Pathfinder.PlanRoutes = function(self, args)
+        local steps, meta, route = plan(self, args)
+        runs[#runs + 1] = (args.memo and "memo " or "") .. tostring(route.searched) .. (args.previous and " previous" or "")
+        return steps, meta, route
+    end
     collect(env)
     T.check("it ends", env.done)
+    T.eq("asked for, planned, timed anew, then found and carried on", table.concat(runs, ", "),
+        -- (A profession not learned is planned with a memory: an empty one, so searched anew.)
+        "new, memo new, new, new, new, memo new, memo carried previous, memo new, new, new, memo new, memo carried previous")
+    T.eq("the planner's own searched routes are left alone",
+        dump(env.addon.Pathfinder.searched) .. dump(env.addon.Pathfinder.searchedGreen), "{cooking={mark=1}}{cooking={mark=2}}")
     local plans = env.run.plans
     T.eq("the stock", dump(plans.stock), "{2589=25,2672=40}")
     T.eq("and where it lies", dump(plans.places), "{2589={bags=25},2672={bags=40}}")
@@ -106,6 +119,7 @@ T.section("every profession is written down", function()
         T.eq(key .. ": from skill 1, known or not", data.from, 1)
         T.eq(key .. ": to the cap, not to the saved target", data.to, 300)
         T.eq(key .. ": timed three times", #(data.ms or {}), 3)
+        T.eq(key .. ": a skill-up timed", data.carried, 5)
         T.eq(key .. ": every item has data", #data.nodata, 0)
         local missing = 0
         for _, recipe in ipairs(env.addon.Professions.registry[key].recipes) do
@@ -128,7 +142,27 @@ T.section("every profession is written down", function()
     T.eq("Auctionator's own answer", plans.auctionator[2672], "2673 2")
     T.eq("the player's own plan", dump(plans.saved.cooking), before:match("cooking=(%b{})"))
     T.eq("known recipes", tostring(cooking.known) .. " " .. tostring(plans.professions.firstAid.known), "1 nil")
-    T.check("a line a profession", #lines == 4 and lines[3]:find("^cooking: skill 1 to 300, %d+ prices %(0 old%), %d+ crafts sell, 0 items without data, kept %a+, planned in 5 5 5 ms$") ~= nil, lines[3])
+    T.check("a line a profession", #lines == 4 and lines[3]:find("^cooking: skill 1 to 300, %d+ prices %(0 old%), %d+ crafts sell, 0 items without data, kept %a+, planned anew in 5 5 5 ms, carried on in 5 ms$") ~= nil, lines[3])
+end)
+
+T.section("is a skill-up fast enough", function()
+    local Plans = load(TWO).ns.Plans
+    local function of(data)
+        local ok, why = Plans.SkillUp({ plans = { professions = { cooking = data } } }, "cooking")
+        return tostring(ok) .. ": " .. tostring(why)
+    end
+    T.eq("what is asked", Plans.SKILL_UP_SAYS, "a skill-up plans in under 150 ms")
+    T.eq("fast", of({ carried = 149 }), "true: cooking: 149 ms")
+    T.eq("slow", of({ carried = 150 }), "false: cooking: 150 ms")
+    T.eq("not timed", of({}), "nil: cooking: no searched route was carried on")
+    T.eq("no plan", of({ notice = "noData" }), "nil: cooking: no plan (noData)")
+    T.eq("another profession", of(nil), "nil: no plan data of cooking")
+    T.eq("no data at all", tostring(Plans.SkillUp({}, "cooking")), "nil")
+    local env = load(TWO)
+    env.addon.RouteSearch.Ranges = function() end
+    collect(env)
+    T.eq("nothing searched: no figure", env.run.plans.professions.cooking.carried, nil)
+    T.check("and the line says so", env.ns.Plans.Lines(env.run)[3]:find(" ms, not carried on$") ~= nil, env.ns.Plans.Lines(env.run)[3])
 end)
 
 -- A plan made again from nothing but what was written down costs the same.
