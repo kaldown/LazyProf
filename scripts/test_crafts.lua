@@ -66,4 +66,59 @@ for _, key in ipairs(PROFESSIONS) do
     end)
 end
 
+-- Utils works the chance out in its loops instead of asking GetSkillUpChance for
+-- every point, for speed: it must say the same to the last bit, or plans move.
+T.section("the quick loops say what the plain ones say", function()
+    local Utils = LazyProf.Utils
+    local ROUNDING = 1e-6
+    local function After(skill, range, bonus)
+        local craft = 1
+        while craft > ROUNDING do
+            local chance = Utils.GetSkillUpChance(skill - bonus, range)
+            if chance <= 0 then break end
+            local pointEnd = math.floor(skill + ROUNDING) + 1
+            local toFill = (pointEnd - skill) / chance
+            if toFill > craft then
+                skill = skill + craft * chance
+                break
+            end
+            skill, craft = pointEnd, craft - toFill
+        end
+        return Utils.SnapSkill(skill)
+    end
+    local function Until(skill, stopAt, range, bonus)
+        local crafts = 0
+        while skill < stopAt do
+            local chance = Utils.GetSkillUpChance(skill - bonus, range)
+            if chance <= 0 then break end
+            crafts, skill = crafts + 1 / chance, skill + 1
+        end
+        return crafts
+    end
+    math.randomseed(20270102)
+    local cases, offAfter, offUntil, moved, some = 20000, 0, 0, 0, 0
+    for i = 1, cases do
+        local orange = math.random(1, 280)
+        -- (every tenth one without a skill-up range, as broken data has it)
+        local yellow = orange + math.random(0, 30)
+        local gray = i % 10 == 0 and yellow - math.random(0, 3) or yellow + math.random(1, 60)
+        local range = { orange = orange, yellow = yellow, green = math.floor((yellow + gray) / 2), gray = gray }
+        local bonus = ({ 0, 0, 5, 15 })[math.random(4)]
+        local skill = math.random(orange, math.max(orange, gray + 2)) + bonus
+        if i % 3 ~= 0 then skill = skill + math.random() end
+        if i % 7 == 0 then skill = math.floor(skill) + ROUNDING * (math.random() * 4 - 2) end
+        local stopAt = skill + math.random(0, 80)
+        local after, crafts = After(skill, range, bonus), Until(skill, stopAt, range, bonus)
+        if Utils.SkillAfterCraft(skill, range, bonus) ~= after then offAfter = offAfter + 1 end
+        if Utils.CraftsUntil(skill, stopAt, range, bonus) ~= crafts then offUntil = offUntil + 1 end
+        if after > skill then moved = moved + 1 end
+        if crafts > 0 then some = some + 1 end
+    end
+    T.check("the skill after a craft", offAfter == 0, offAfter .. " of " .. cases .. " differ")
+    T.check("the crafts up to a skill", offUntil == 0, offUntil .. " of " .. cases .. " differ")
+    T.check("most cases give a point", moved > cases / 2 and some > cases / 2, moved .. ", " .. some)
+    T.check("no bonus is a bonus of 0", Utils.SkillAfterCraft(100, { orange = 90, yellow = 95, green = 105, gray = 115 })
+        == Utils.SkillAfterCraft(100, { orange = 90, yellow = 95, green = 105, gray = 115 }, 0))
+end)
+
 T.finish()

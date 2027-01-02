@@ -607,6 +607,26 @@ local function SameRanges(a, b)
     return true
 end
 
+-- Does the strategy's loop walk the same way along both? `replay` is the plan in
+-- hand, `ranges` a searched route (whole skills). Off the skill it was planned
+-- at, the loop reads a plan's bounds as whole skills (StrategyCore.Run,
+-- ctx.replay) and looks at nothing behind the start: those are compared.
+local function SameWalk(replay, ranges, startSkill)
+    if replay.at == startSkill then return false end
+    local function Ahead(list)
+        local ahead = {}
+        for _, range in ipairs(list) do
+            local to = math.floor(range.to)
+            if to > startSkill then
+                ahead[#ahead + 1] = { from = math.max(startSkill, math.floor(range.from)), to = to,
+                    recipeId = range.recipeId }
+            end
+        end
+        return ahead
+    end
+    return SameRanges(Ahead(replay), Ahead(ranges))
+end
+
 -- The plan in hand is kept unless another route saves more than this share
 -- of what the market route costs with nothing owned. Each replanning rounds
 -- crafts a little differently, so two routes that really cost the same differ
@@ -653,7 +673,8 @@ local KEEP_MARGIN = 0.05
 --           whatever lies beyond the remembered route is planned like
 --           "stock". Only when such a route reaches past the start and the
 --           character owns a usable reagent (nothing was bought for a route
---           while nothing is owned, so nothing can be stranded).
+--           while nothing is owned, so nothing can be stranded). Where it is
+--           the same way as a searched route, that one's walk is used.
 -- Every candidate is costed the same way - Account over its steps with the
 -- real stock: what is left to buy, plus recipes, minus what the crafts sell
 -- for. Candidates are compared by coverage first, then by that amount: the
@@ -707,11 +728,13 @@ function Pathfinder:PlanRoutes(args)
         local rankSale = sale.rank
         if memo and RouteSearch.Same(memo, args, stock) then
             built[#built + 1] = build(memo.key, stock or {}, rankSale, memo.ranges)
+            built[#built].ranges = memo.ranges
             return "carried"
         end
         local kept, keptRanges
         local function add(key, ranges)
             local candidate = build(key, stock or {}, rankSale, ranges)
+            candidate.ranges = ranges
             built[#built + 1] = candidate
             local more = kept and candidate.gapLength - kept.gapLength or 0
             if not kept or more < -GAP_TOLERANCE or (more <= GAP_TOLERANCE and candidate.net < kept.net) then
@@ -742,7 +765,15 @@ function Pathfinder:PlanRoutes(args)
         if stock then
             local replay = ValidRanges(args.previous, args.startSkill)
             if replay then
-                previous = build("previous", stock, sale.rank, replay)
+                -- Usually it is the searched route: that one is not walked twice.
+                for _, candidate in ipairs(built) do
+                    if not previous and candidate.ranges and SameWalk(replay, candidate.ranges, args.startSkill) then
+                        previous = {}
+                        for field, value in pairs(candidate) do previous[field] = value end
+                        previous.key = "previous"
+                    end
+                end
+                previous = previous or build("previous", stock, sale.rank, replay)
             end
         end
     else

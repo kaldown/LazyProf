@@ -86,17 +86,6 @@ local function Fee(recipe)
     return 0
 end
 
--- Crafts from skill `from` to `to`, at least 1.
-local function CraftsOver(recipe, from, to, racialBonus)
-    local crafts = 0
-    for skill = from, to - 1 do
-        local chance = Utils.GetSkillUpChance(skill - racialBonus, recipe.skillRange)
-        if chance <= 0 then break end
-        crafts = crafts + 1 / chance
-    end
-    return max(1, crafts)
-end
-
 -- Would the loop keep green recipes from bridging a point because of this
 -- recipe, left out for a long cooldown? As BridgeHeld in StrategyCore.lua:
 -- when it lacks nothing else but the price of a cooldown's material.
@@ -120,7 +109,7 @@ local function Know(recipe, first, last, args, stock, racialBonus)
         local owned = stock and stock[itemId] or 0
         local toBuy = reagent.count   -- a craft
         if owned > 0 then
-            crafts = crafts or CraftsOver(recipe, first, last, racialBonus)
+            crafts = crafts or max(1, Utils.CraftsUntil(first, last, recipe.skillRange, racialBonus))
             toBuy = max(0, reagent.count * crafts - owned) / crafts
         end
         if toBuy > 0 then

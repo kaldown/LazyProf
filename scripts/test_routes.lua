@@ -1554,6 +1554,49 @@ T.section("a searched route is carried on", function()
         T.check("and within a hundredth of its cost", math.abs(net - want) <= 0.01 * want, net .. " / " .. want)
     end
 
+    -- The plan in hand that is the searched route is not walked a second time.
+    local cheapest = LazyProf.PathfinderStrategies.cheapest
+    local Calculate, replays = cheapest.Calculate, 0
+    cheapest.Calculate = function(self, from, to, recipes, inventory, prices, bonus, pins, ctx)
+        if ctx and ctx.replay then replays = replays + 1 end
+        return Calculate(self, from, to, recipes, inventory, prices, bonus, pins, ctx)
+    end
+    local function walk(steps)
+        local out = {}
+        for _, step in ipairs(steps) do
+            out[#out + 1] = string.format("%d %d %.9f", step.recipe.id, step.quantity, step.skillEnd)
+        end
+        return table.concat(out, ", ")
+    end
+    memo = {}
+    local first, firstRoute = go(facts(100, memo))
+    T.eq("fixture: the plan in hand is the searched route, whatever its name",
+        candidate(firstRoute, firstRoute.kept).net, candidate(firstRoute, "searchstock").net)
+    local inHand = LazyProf.Pathfinder:RouteRanges(first, 100)
+    local function carriedOn(skill, previous)
+        local a = own(facts(skill, memo), 105 - skill)
+        a.previous, replays = previous, 0
+        local steps, on = go(a)
+        return steps, on, replays
+    end
+    local steps, on, walked = carriedOn(101, inHand)
+    T.check("fixture: carried on", on.searched == "carried")
+    T.eq("the plan in hand is the same route: one walk", walked, 1)
+    T.eq("and both stand among the candidates", candidate(on, "previous").net, candidate(on, "searchstock").net)
+    local a = own(facts(101), 4)
+    local alone = Calculate(cheapest, 101, 130, a.recipes, a.inventory, a.prices, 0, {},
+        { rankSale = a.sale.rank, sale = a.sale.values, replay = inHand, allowGreen = false })
+    T.eq("what walking it gives", walk(steps), walk(alone))
+    local other = {}
+    for i, range in ipairs(inHand) do other[i] = { from = range.from, to = range.to, recipeId = range.recipeId } end
+    other.at, other[#other].to = 100, other[#other].to - 2
+    _, on, walked = carriedOn(101, other)
+    T.eq("another route is walked", walked, 2)
+    T.check("as a candidate of its own", candidate(on, "previous") ~= nil and candidate(on, "searchstock") ~= nil)
+    _, _, walked = carriedOn(100, inHand)
+    T.eq("from the skill it was planned at its bounds are no whole skills: walked", walked, 2)
+    cheapest.Calculate = Calculate
+
     -- Covering more goes before costing less (the world of "the search over the
     -- whole route" where the stock is counted twice).
     memo = {}
