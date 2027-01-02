@@ -31,6 +31,7 @@ LazyProf/
 │   │   ├── Pins.lua           # Pinned recipes as skill ranges
 │   │   ├── StrategyCore.lua   # The simulation loop both strategies share (gaps, bridges, pins,
 │   │   │                      # carrying on a remembered route, stock counted against whole runs)
+│   │   ├── RouteSearch.lua    # The cheapest recipe for every skill point of the whole way
 │   │   ├── Strategies/        # Cheapest.lua, Fastest.lua: scoring and step sizes
 │   │   ├── MaterialResolver.lua # Craft-or-buy for intermediate reagents (one level)
 │   │   └── Pathfinder.lua     # Path calculation, candidate routes, the one accounting of what
@@ -109,7 +110,7 @@ Defines `STRATEGY`, `DISPLAY_MODE`, `PRICE_SOURCE`, `TSM_PRICE_SOURCE`, `MATERIA
 **Responsibilities**:
 - Dispatch to the strategy (the window and the settings no longer offer a choice: the path is always the Cheapest one; a profile saved on Fastest uses Cheapest)
 - Plan from the character's real skill to the target skill set for the profession (the last cap by default)
-- Plan the candidate routes (`PlanRoutes`). Under Cheapest up to four: `market` (market prices, nothing owned, always), `sale` (ranked with sale values), `stock` (as `sale`, with the owned stock) and `previous` (the route kept last, carried on from the current skill). The one the player pays least for is kept; the plan in hand is kept over small differences and never above the market route. Fastest plans one route (it is not reachable from the window or the settings)
+- Plan the candidate routes (`PlanRoutes`). Under Cheapest up to six: `market` (market prices, nothing owned, always), `sale` (ranked with sale values), `stock` (as `sale`, with the owned stock), `search` and `searchstock` (found by `RouteSearch` over the whole way, without and with the owned stock; at a skill-up the better one is carried on without a search) and `previous` (the route kept last, carried on from the current skill). The one the player pays least for is kept; the plan in hand is kept over small differences and never above the market route. Fastest plans one route (it is not reachable from the window or the settings)
 - Remember the kept route per character and profession as recipe-per-skill-range (`RouteRanges`, `ExtendRanges`, `ForgetRoute`)
 - Define what the player pays, once (`Account`): the shopping list of a set of craft steps, less what the crafts sell for. Route comparisons and every total shown use it
 - Keep pinned recipes: a pin covers a skill range and is saved per character and profession (`PinRange`/`UnpinAt`/`ClearPins`); pinning or unpinning forgets the remembered route over that range
@@ -122,7 +123,13 @@ See ADR-017 in [DECISIONS.md](DECISIONS.md) for why the routes are chosen this w
 
 **Purpose**: The one simulation loop both strategies run.
 
-At each simulated skill it scores the candidates, picks the best (a pin overrides the choice; a remembered range is followed when the planner could choose that recipe itself), sizes the run and moves on. A range with no usable recipe is bridged with a green recipe while its skill-up chance is at least 10%, otherwise recorded as a gap. A run that follows a pin or a remembered range ends with that range. `ReagentCostPerCraft` counts owned stock against the whole run a recipe would get, not against one craft; with nothing owned it gives the plain market cost.
+At each simulated skill it scores the candidates, picks the best (a pin overrides the choice; a remembered or searched range is followed when the planner could choose that recipe itself), sizes the run and moves on. A range with no usable recipe is bridged with a green recipe while its skill-up chance is at least 10%, otherwise recorded as a gap. A run that follows a pin or such a range ends with it. `ReagentCostPerCraft` counts owned stock against the whole run a recipe would get, not against one craft; with nothing owned it gives the plain market cost.
+
+### RouteSearch.lua
+
+**Purpose**: Find the recipe for every skill point so that the whole way to the target costs least.
+
+`Ranges` works out the least cost of standing at each skill with each recipe in hand, a fee paid when changing to a recipe, and returns the cheapest way as skill ranges. The simulation loop follows them like a remembered route. `Keep` and `Same` say whether a found route may be carried on at the next calculation: `Keep` copies the facts it was found from into a table of the caller, `Same` compares them. Pure: no client call, nothing saved. Only Cheapest uses it.
 
 ### Strategies/Cheapest.lua & Fastest.lua
 

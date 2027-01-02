@@ -65,6 +65,7 @@ local FILES = {
     "Modules/Recipes/Cooldowns.lua",
     "Modules/Pathfinder/Pins.lua",
     "Modules/Pathfinder/StrategyCore.lua",
+    "Modules/Pathfinder/RouteSearch.lua",
     "Modules/Guide/Text.lua",
     "Modules/Guide/Stages.lua",
     "Modules/Guide/Views.lua",

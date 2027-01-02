@@ -295,6 +295,7 @@ function LazyProf:ResetSettings()
     if self.MinimapButton then self.MinimapButton:Refresh() end
     if self.Pathfinder then
         self.Pathfinder.greenOffers = {}
+        self.Pathfinder.searched, self.Pathfinder.searchedGreen = {}, {}
     end
     -- Looked up from the price source of the old settings, or from the merchant
     -- prices that are gone now.

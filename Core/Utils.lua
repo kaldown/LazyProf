@@ -128,6 +128,8 @@ function Utils.FormatMoneyShort(copper)
     return cop .. "c"
 end
 
+local floor = math.floor
+
 -- Sums of chances come out this close to a whole skill, not on it.
 local SKILL_ROUNDING = 1e-6
 
@@ -172,13 +174,17 @@ end
 -- colours move up by it). A point takes 1 / chance crafts; where a craft fills
 -- a point, what is left of it counts at the next point's chance. So N crafts
 -- in a row get exactly as far as N crafts do on average, and never past gray.
+-- A plan asks this some ten thousand times: the chance is GetSkillUpChance's,
+-- worked out here (scripts/test_crafts.lua holds the two together).
 function Utils.SkillAfterCraft(skill, skillRange, racialBonus)
     racialBonus = racialBonus or 0
-    local craft = 1   -- the part of the craft not used yet
+    local gray, yellow = skillRange.gray, skillRange.yellow
+    local craft = yellow < gray and 1 or 0   -- the part of the craft not used yet
     while craft > SKILL_ROUNDING do
-        local chance = Utils.GetSkillUpChance(skill - racialBonus, skillRange)
-        if chance <= 0 then break end
-        local pointEnd = math.floor(skill + SKILL_ROUNDING) + 1
+        local point = floor(skill - racialBonus + SKILL_ROUNDING)
+        if point >= gray then break end
+        local chance = point <= yellow and 1 or (gray - point) / (gray - yellow)
+        local pointEnd = floor(skill + SKILL_ROUNDING) + 1
         local toFill = (pointEnd - skill) / chance
         if toFill > craft then
             skill = skill + craft * chance
@@ -187,6 +193,21 @@ function Utils.SkillAfterCraft(skill, skillRange, racialBonus)
         skill, craft = pointEnd, craft - toFill
     end
     return Utils.SnapSkill(skill)
+end
+
+-- The crafts it takes on average from `skill` to `stopAt`, or to gray when that
+-- comes first: 1 / chance for every point begun. Worked out as above.
+function Utils.CraftsUntil(skill, stopAt, skillRange, racialBonus)
+    local gray, yellow = skillRange.gray, skillRange.yellow
+    local crafts = 0
+    if yellow >= gray then return crafts end
+    while skill < stopAt do
+        local point = floor(skill - racialBonus + SKILL_ROUNDING)
+        if point >= gray then break end
+        crafts = crafts + (point <= yellow and 1 or 1 / ((gray - point) / (gray - yellow)))
+        skill = skill + 1
+    end
+    return crafts
 end
 
 -- Get skill color based on current skill vs recipe ranges

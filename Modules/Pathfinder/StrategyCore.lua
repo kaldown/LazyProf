@@ -81,6 +81,35 @@ local function BridgeCut(strategy, recipe, skill, quantity, racialBonus)
     return math.max(1, allowed)
 end
 
+-- What one unit of an item costs, nil when nothing says: a reagent with no buy
+-- price that the shopping list makes is priced by what making it costs
+-- (madePrices, see Pathfinder); never written into `prices`.
+local function PriceOf(itemId, prices, madePrices)
+    local price = prices[itemId]
+    if price ~= nil and price > 0 then return price end
+    local made = madePrices and madePrices[itemId]
+    if made ~= nil and made > 0 then return made end
+    return nil
+end
+
+-- The reagents to buy for one craft over a run of `quantity` crafts.
+local function CostOver(recipe, quantity, inventory, prices, madePrices)
+    local cost = 0
+    for _, reagent in ipairs(recipe.reagents) do
+        local price = PriceOf(reagent.itemId, prices, madePrices) or 0
+        local owned = inventory[reagent.itemId] or 0
+        if owned <= 0 then
+            cost = cost + (price * reagent.count)
+        else
+            local toBuy = math.max(0, reagent.count * quantity - owned)
+            if toBuy > 0 then
+                cost = cost + price * toBuy / quantity
+            end
+        end
+    end
+    return cost
+end
+
 -- What one craft of `recipe` costs in reagents at `skill`, counting owned
 -- stock against the whole run the recipe would get, not against one craft:
 -- owning enough for a single craft must not make a run of fifty look free.
@@ -103,45 +132,16 @@ end
 -- otherwise.
 local function ReagentCostPerCraft(strategy, recipe, skill, targetSkill, inventory, prices, racialBonus, ctx)
     local memo = ctx and ctx.costMemo
-    -- A reagent with no buy price that the shopping list makes is priced by
-    -- what making it costs (ctx.madePrices, see Pathfinder); never written
-    -- into `prices`.
-    local madePrices = ctx and ctx.madePrices
-    local function priceOf(itemId)
-        local price = prices[itemId]
-        if price ~= nil and price > 0 then return price end
-        local made = madePrices and madePrices[itemId]
-        if made ~= nil and made > 0 then return made, true end
-        return nil
-    end
     local known = memo and memo[recipe]
     if known then
         return known[1], known[2], known[3]
     end
-
-    -- The cost of one craft over a run of `quantity` crafts (nil: nothing
-    -- owned is looked at, so no quantity is needed).
-    local function costOver(quantity)
-        local cost = 0
-        for _, reagent in ipairs(recipe.reagents) do
-            local price = priceOf(reagent.itemId) or 0
-            local owned = inventory[reagent.itemId] or 0
-            if owned <= 0 then
-                cost = cost + (price * reagent.count)
-            else
-                local toBuy = math.max(0, reagent.count * quantity - owned)
-                if toBuy > 0 then
-                    cost = cost + price * toBuy / quantity
-                end
-            end
-        end
-        return cost
-    end
+    local madePrices = ctx and ctx.madePrices
 
     local cost, priced, cap = 0, true, nil
     local quantity
     for _, reagent in ipairs(recipe.reagents) do
-        local price = priceOf(reagent.itemId)
+        local price = PriceOf(reagent.itemId, prices, madePrices)
         local hasPrice = price ~= nil
         if not hasPrice then
             price = 0
@@ -183,7 +183,7 @@ local function ReagentCostPerCraft(strategy, recipe, skill, targetSkill, invento
     if not priced then
         cap = nil
     elseif cap then
-        cost = costOver(cap)
+        cost = CostOver(recipe, cap, inventory, prices, madePrices)
     end
 
     if memo then
@@ -248,7 +248,8 @@ end
 -- Score every candidate and return the alternatives list, best first (Better).
 -- ScoreRecipe is called with the superset
 -- (recipe, skill, targetSkill, inventory, prices, racialBonus, purchasedRecipes, scoreCtx);
--- a strategy ignores what it does not use. scoreCtx is the run's context
+-- a strategy ignores what it does not use, and may leave out the values after
+-- the score (`leaves`, see Better, and the expected skill-ups). scoreCtx is the run's context
 -- (see Run): { rankSale, sale, recipes }; this pass also marks it as a bridge
 -- pass or not and starts a fresh per-recipe cost memo. A recipe left out for
 -- a long cooldown keeps its cost for display but no score (see the header).
@@ -264,12 +265,12 @@ local function ScoreCandidates(strategy, candidates, skill, targetSkill, invento
     end
     local alternatives = {}
     for _, recipe in ipairs(candidates) do
-        local score, leaves = strategy:ScoreRecipe(recipe, skill, targetSkill, inventory, prices, racialBonus,
+        local score, leaves, expectedSkillups = strategy:ScoreRecipe(recipe, skill, targetSkill, inventory, prices, racialBonus,
             purchasedRecipes, scoreCtx)
         local leftOut = LazyProf.Cooldowns:Of(recipe)
         if leftOut then score, leaves = math.huge, nil end
         local color = Utils.GetSkillColor(effectiveSkill, recipe.skillRange)
-        local expectedSkillups = strategy:GetExpectedSkillups(recipe, skill, racialBonus)
+        expectedSkillups = expectedSkillups or strategy:GetExpectedSkillups(recipe, skill, racialBonus)
 
         -- Per-craft cost for display, by the same rule the scoring uses
         local craftCost, priced, stockCap = ReagentCostPerCraft(strategy, recipe, skill, targetSkill,
@@ -595,10 +596,11 @@ LazyProf.StrategyCore = {
     --   rankSale  what one craft sells for, for the recipes whose ranking may
     --             use it (a strategy that ranks by cost takes it off)
     --   sale      what one craft sells for, put on the steps (saleEach, sale)
-    --   replay    a remembered route to carry on with: where no pin applies,
-    --             the remembered recipe of the range covering the simulated
+    --   replay    a route to follow, the remembered one or a searched one
+    --             (RouteSearch.Ranges: whole skills, no `at`): where no pin
+    --             applies, the recipe of the range covering the simulated
     --             skill is used when the planner could choose it itself, and
-    --             its run ends where the range ends. The route's bounds are
+    --             its run ends where the range ends. A remembered route's bounds are
     --             expected skills, with fractions; carried on from the very
     --             skill it was planned at (replay.at) they are used as they
     --             are and the same steps come out. From any other skill the

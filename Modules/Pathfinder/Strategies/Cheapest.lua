@@ -86,7 +86,8 @@ LazyProf.PathfinderStrategies.cheapest = {
     -- purchasedRecipes: table of recipe IDs already "bought" in this simulation
     -- ctx: optional run context (StrategyCore.Run); ctx.rankSale[recipeId] is
     --      what one craft sells for, when that may be used for ranking
-    -- Returns score, leaves. `leaves` is set only for a recipe that costs
+    -- Returns score, leaves, and what GetExpectedSkillups says (nil when it was
+    -- not asked). `leaves` is set only for a recipe that costs
     -- nothing once what its craft sells for is taken off (or its reagents are
     -- owned): what one craft leaves the player, at least zero. The zero floor
     -- cannot tell such recipes apart, so they are ranked by it, first
@@ -178,7 +179,7 @@ LazyProf.PathfinderStrategies.cheapest = {
             leaves = math.max(0, (saleValue or 0) - reagentCost - feePerPoint)
         end
 
-        return costPerSkillup + rangeBonus + difficultyBonus, leaves
+        return costPerSkillup + rangeBonus + difficultyBonus, leaves, expectedSkillups
     end,
 
     -- Calculate total cost and skillups for a given quantity (used after best is chosen)
@@ -237,21 +238,7 @@ LazyProf.PathfinderStrategies.cheapest = {
         -- Stop at whichever comes first: target skill or gray
         local stopAt = math.min(targetSkill, recipe.skillRange.gray + racialBonus)
 
-        local totalCrafts = 0
-        local simSkill = currentSkill
-
-        while simSkill < stopAt do
-            local effSkill = simSkill - racialBonus
-            local skillupChance = Utils.GetSkillUpChance(effSkill, recipe.skillRange)
-
-            if skillupChance <= 0 then
-                break
-            end
-
-            -- Expected crafts for 1 skill point at this probability
-            totalCrafts = totalCrafts + (1 / skillupChance)
-            simSkill = simSkill + 1
-        end
+        local totalCrafts = Utils.CraftsUntil(currentSkill, stopAt, recipe.skillRange, racialBonus)
 
         return math.max(1, totalCrafts)  -- At least 1 to avoid division by zero
     end,

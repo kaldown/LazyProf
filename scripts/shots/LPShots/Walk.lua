@@ -588,8 +588,10 @@ Walk.FEATURES = {}   -- what is checked (see Checks.lua)
 --   profit   the text of "/lp diag profit": most of a report's size
 --   disenchant  the text of "/lp diag profit disenchant"
 --   sales    the text of "/lp diag sales": what the history has recorded
-Walk.EXTRAS = { times = false, profit = false, disenchant = false, sales = false }
-local EXTRAS = { "times", "profit", "disenchant", "sales" }   -- in the order they are written
+--   plans    what the leveling planner plans from, every profession (Plans.lua): worked out
+--            after the last view, which takes some seconds; kept in LPShotsDB.run.plans
+Walk.EXTRAS = { times = false, profit = false, disenchant = false, sales = false, plans = false }
+local EXTRAS = { "times", "profit", "disenchant", "sales", "plans" }   -- in the order they are written
 
 -- Each scene sets its view up and says whether there is something to shoot.
 -- `late` (optional) runs once the view has settled and may still say no.
@@ -2169,7 +2171,38 @@ local function Summary(self)
     return all
 end
 
-local EXTRA_REPORTS = { times = JudgingTimes, profit = ProfitReport, disenchant = DisenchantReport, sales = SalesReport }
+-- The head of each profession's plan data (the data itself: LPShotsDB.run.plans).
+local function PlansReport(self)
+    if not NS.Plans then return end
+    Add(self, "")
+    Add(self, "== plan data ==")
+    for _, line in ipairs(NS.Plans.Lines(self.run)) do Add(self, line) end
+end
+
+-- The checks of the plan data, of the feature that asked for it: is it enough, and is a
+-- skill-up planned fast enough in every profession? stopped: why there is none.
+local function CheckPlans(self, stopped)
+    for _, feature in ipairs(Walk.FEATURES) do
+        for _, name in ipairs(feature.extras or {}) do
+            if name == "plans" then
+                local view, enough, fast = { name = "plan data" }, { says = "the plan data is enough" }, { says = NS.Plans.SKILL_UP_SAYS }
+                if stopped then
+                    Result(self, feature, view, enough, "NOT SEEN", stopped)
+                    Result(self, feature, view, fast, "NOT SEEN", stopped)
+                    return
+                end
+                local lacks = NS.Plans.Lacks(self.run)
+                Result(self, feature, view, enough, #lacks == 0 and "OK" or "WRONG", #lacks > 0 and table.concat(lacks, "; ") or nil)
+                local ok, figure = NS.Plans.SkillUp(self.run)
+                Result(self, feature, view, fast, ok and "OK" or ok == nil and "NOT SEEN" or "WRONG", figure)
+                return
+            end
+        end
+    end
+end
+
+local EXTRA_REPORTS = { times = JudgingTimes, profit = ProfitReport, disenchant = DisenchantReport, sales = SalesReport,
+    plans = PlansReport }
 
 local function Finish(self, why)
     if not self.running then return end
@@ -2184,6 +2217,7 @@ local function Finish(self, why)
             if not self.checked[Key(scene)] then NotSeen(self, scene, "the walk was stopped") end
         end
     end
+    if Walk.EXTRAS.plans and NS.Plans then pcall(CheckPlans, self, why and "the walk was stopped" or nil) end
     local summed, wrong = pcall(Summary, self)
     if not summed then Add(self, "checks failed:", tostring(wrong)) wrong = 0 end
     for _, name in ipairs(EXTRAS) do
@@ -2347,7 +2381,10 @@ Next = function(self)
         self.at = self.at + 1
         local scene = self.scenes[self.at]
         if not scene then
-            Finish(self)
+            if not (Walk.EXTRAS.plans and NS.Plans) then return Finish(self) end
+            local run = self.run
+            NS.Plans.Collect(self.addon, run, function() return self.running and self.run == run end,
+                function(text) Status(self, text) end, function() Finish(self) end)
             return
         end
         if not WindowShown(self.window) then

@@ -2140,6 +2140,106 @@ T.section("the extras one by one", function()
     end
 end)
 
+-- The collecting itself: scripts/test_shots_plans.lua.
+T.section("the plan data is gathered after the last view", function()
+    local function start(ends, lacks)
+        local env = setup({ panel = true })
+        live(env)
+        env.walk.RUN = { "as-found" }
+        env.lacks = lacks
+        env.walk.FEATURES = { { name = "Plans", extras = { "plans" } } }
+        for name in pairs(env.walk.EXTRAS) do env.walk.EXTRAS[name] = name == "plans" end
+        env.ns.Plans = {
+            Collect = function(addon, run, alive, status, done)
+                env.atStart = { addon == env.addon, run == env.walk.run, alive(), #run.shots }
+                env.alive = alive
+                status("plan data: cooking (1 of 9)")
+                env.said = env.screenMessage
+                run.plans = { "data" }
+                if ends then _G.C_Timer.After(1, done) end
+            end,
+            Lacks = function() return env.lacks or {} end,
+            SKILL_UP_SAYS = "fast",
+            SkillUp = function(run)
+                env.asked = run
+                if env.slow == nil then return true, "90 ms" end
+                if env.slow then return false, "200 ms" end
+                return nil, "no figure"
+            end,
+            Lines = function(run) return { "1 profession", "cooking: " .. run.plans[1] } end,
+        }
+        env.ui.fire(env.ns.Panel.walkButton, "OnClick")
+        return env
+    end
+    local env = start(true)
+    T.check("the walk ends", drive(env))
+    T.eq("with the addon, this walk, under way, after the picture", table.concat({ tostring(env.atStart[1]), tostring(env.atStart[2]),
+        tostring(env.atStart[3]), env.atStart[4] }, " "), "true true true 1")
+    T.check("the screen says to wait", tostring(env.said):find("wait for the sound", 1, true) ~= nil, env.said)
+    local run = _G.LPShotsDB.run
+    T.eq("the data is saved with the walk", run.plans[1], "data")
+    T.check("its lines are in the report", report(run):find("\n== plan data ==\n1 profession\ncooking: data\n", 1, true) ~= nil, report(run))
+    T.check("named in the head", report(run):find("; extras: plans\n", 1, true) ~= nil)
+
+    T.check("enough", report(run):find("\nPlans: 2 OK, 0 WRONG, 0 NOT SEEN\n", 1, true) ~= nil, report(run))
+
+    T.check("asked of this walk", env.asked ~= nil and env.asked == run)
+
+    for slow, line in pairs({ [true] = "WRONG | plan data | fast | 200 ms", [false] = "NOT SEEN | plan data | fast | no figure" }) do
+        env = start(true)
+        env.slow = slow
+        drive(env)
+        T.check("a skill-up: " .. line, report(_G.LPShotsDB.run):find("\n  " .. line .. "\n", 1, true) ~= nil, report(_G.LPShotsDB.run))
+    end
+
+    env = start(true, { "no scan", "no stock" })
+    drive(env)
+    T.check("not enough: a wrong check with what is missing", report(_G.LPShotsDB.run):find(
+        "\n  WRONG | plan data | the plan data is enough | no scan; no stock\n", 1, true) ~= nil, report(_G.LPShotsDB.run))
+    T.check("the panel says so", tostring(env.ns.Panel.status:GetText()):find("1 check wrong", 1, true) ~= nil, env.ns.Panel.status:GetText())
+
+    env = start(false)
+    drive(env)
+    T.check("it is waited for", env.walk.running and env.alive())
+    env.ui.event("PLAYER_REGEN_DISABLED")
+    T.check("combat stops it", not env.walk.running and not env.alive())
+    T.check("the report says so", report(_G.LPShotsDB.run):find("\nstopped: combat\n", 1, true) ~= nil)
+    T.check("its checks were not seen", report(_G.LPShotsDB.run):find("\nPlans: 0 OK, 0 WRONG, 2 NOT SEEN\n", 1, true) ~= nil, report(_G.LPShotsDB.run))
+end)
+
+-- The checks of Checks.lua on plans made up for them.
+T.section("the whole way was searched, and nothing that covers as much is cheaper", function()
+    local checks = {}
+    for _, feature in ipairs(setup().walk.FEATURES) do
+        for _, check in ipairs(feature.checks or {}) do checks[check.says] = check.test end
+    end
+    local function of(says, route)
+        local ok, why = checks[says]({ window = { path = route and { route = route } } })
+        return tostring(ok) .. (why and (": " .. why) or "")
+    end
+    local function route(kept, margin, ...)
+        local out = { kept = kept, keepMargin = margin, candidates = {} }
+        for i, c in ipairs({ ... }) do out.candidates[i] = { key = c[1], net = c[2], eligible = c[3] ~= false } end
+        return out
+    end
+    local searched, cheapest = "the whole way was searched", "the plan is not dearer than any other route that covers as much"
+    if not (checks[searched] and checks[cheapest]) then return end   -- (looked at and taken out)
+    T.eq("no plan", of(searched, nil), "nil: no plan in the window")
+    T.eq("searched", of(searched, route("market", nil, { "market", 5 }, { "search", 6 })), "true")
+    T.eq("carried on with the stock", of(searched, route("market", nil, { "market", 5 }, { "searchstock", 6 })), "true")
+    T.eq("not searched", of(searched, route("market", nil, { "market", 5 }, { "sale", 6 })), "false: only market, sale")
+    T.eq("no plan, no costs", of(cheapest, nil), "nil: no plan in the window")
+    T.eq("the cheapest", of(cheapest, route("search", nil, { "market", 5 }, { "search", 4 })), "true")
+    T.eq("a tie", of(cheapest, route("market", nil, { "market", 5 }, { "search", 5 })), "true")
+    T.eq("a dearer one", of(cheapest, route("market", nil, { "market", 5 }, { "search", 4 })), "false: market costs 5 copper, search 4")
+    T.eq("a cheaper one that covers less", of(cheapest, route("market", nil, { "market", 5 }, { "search", 1, false })), "true")
+    T.eq("the plan in hand, within its margin", of(cheapest, route("previous", 10, { "market", 50 }, { "search", 30 }, { "previous", 40 })), "true")
+    T.eq("and beyond it", of(cheapest, route("previous", 10, { "market", 50 }, { "search", 29 }, { "previous", 40 })),
+        "false: previous costs 40 copper, search 29")
+    T.eq("the margin is the plan in hand's alone", of(cheapest, route("market", 10, { "market", 50 }, { "search", 45 }, { "previous", 60 })),
+        "false: market costs 50 copper, search 45")
+end)
+
 -- The history ------------------------------------------------------------------------
 
 -- A history whose costs are `state`, and a tooltip whose lines can be read: an item's name,
@@ -2250,7 +2350,7 @@ end
 
 T.section("the sales report is part of the walk's report", function()
     local env = setup({ asShipped = true })
-    env.walk.EXTRAS.sales = true
+    for name in pairs(env.walk.EXTRAS) do env.walk.EXTRAS[name] = name == "sales" end
     withSales(env)
     live(env)
     local show, say = env.addon.ShowDiagnosticOutput, env.addon.Print

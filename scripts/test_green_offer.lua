@@ -205,6 +205,27 @@ T.section("working it out changes nothing", function()
     T.check("no memo is left behind", LazyProf.RecipeAvailability._memo == nil)
 end)
 
+T.section("its searched route is a memory of its own", function()
+    local path, LazyProf = tailoring({ from = 230, own = { [14048] = 20 } })
+    local Pathfinder = LazyProf.Pathfinder
+    local memo = Pathfinder.searched.tailoring
+    T.check("fixture: the plan has one", memo ~= nil and memo.ranges ~= nil)
+    local before = dump(memo)
+    local PlanRoutes, route = Pathfinder.PlanRoutes, nil
+    Pathfinder.PlanRoutes = function(...)
+        local steps, meta
+        steps, meta, route = PlanRoutes(...)
+        return steps, meta, route
+    end
+    Pathfinder:GreenOffer(path)
+    T.eq("the offer is searched", route.searched, "new")
+    T.eq("the plan's memory is as it was", dump(memo), before)
+    local nextPath = replan(LazyProf, path, 231)
+    T.eq("the next plan is carried on", nextPath.route.searched, "carried")
+    Pathfinder:GreenOffer(nextPath)
+    T.eq("and so is its offer", route.searched, "carried")
+end)
+
 T.section("the answer", function()
     local path, LazyProf = tailoring({ from = 230 })
     local Pathfinder, store = LazyProf.Pathfinder, LazyProf.CharStore:Profession("tailoring")
@@ -641,6 +662,8 @@ T.section("a reset", function()
     env.advance(3)
     LazyProf.Pathfinder:SetGreen("tailoring", "yes")
     LazyProf.Pathfinder.greenOffers.alchemy = { offer = {} }
+    T.check("fixture: searched routes are kept", next(LazyProf.Pathfinder.searched) ~= nil)
+    LazyProf.Pathfinder.searched.alchemy, LazyProf.Pathfinder.searchedGreen.alchemy = {}, {}
     LazyProf.db.ResetDB = function(db) db.global = { characters = {} } end
     local order, plan = {}, LazyProf.Recalculate
     LazyProf.PriceManager.Reset = function() order[#order + 1] = "prices" end
@@ -650,6 +673,8 @@ T.section("a reset", function()
     T.eq("forgets the prices looked up under the old settings before it plans", table.concat(order, ","), "prices,plan")
     T.eq("clears the answer", LazyProf.CharStore:Profession("tailoring").green, nil)
     T.eq("and every offer", next(LazyProf.Pathfinder.greenOffers), nil)
+    T.check("and the searched routes", LazyProf.Pathfinder.searched.alchemy == nil
+        and LazyProf.Pathfinder.searchedGreen.alchemy == nil)
     T.check("the plan is without greens again", not uses(LazyProf.Pathfinder.currentPath, CUFFS))
 end)
 

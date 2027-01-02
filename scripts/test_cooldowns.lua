@@ -162,9 +162,10 @@ T.section("a green bridge without such a recipe works as before", function()
 end)
 
 T.section("leatherworking at real prices: today's recipes", function()
-    -- The recipes of the runs as planned before cooldown recipes were left out.
+    -- The recipes of the runs as planned before cooldown recipes were left out;
+    -- the first is the searched route, which saves changing to 19048 and back.
     for _, case in ipairs({
-        { 225, "trainer", nil, "10548 10558 19049 19048 19049 1254974" },
+        { 225, "trainer", nil, "10548 10558 19049 1254974", 1999002 },
         { 250, "trainer", nil, "19049 1254974" },
         { 285, "trainer", nil, "1254974" },
         { 225, "all", nil, "10548 10558 19051 19075 1255019" },
@@ -178,6 +179,10 @@ T.section("leatherworking at real prices: today's recipes", function()
         local p = string.format("leatherworking %d, %s known, patterns %s", case[1], case[2], tostring(case[3]))
         T.eq(p, table.concat(World.recipes(path), " "), case[4])
         T.eq(p .. ": no gap", #path.gaps, 0)
+        if case[5] then
+            T.eq(p .. ": the searched route is kept", path.route.kept, "search")
+            T.eq(p .. ": its net", math.floor(has(path.route.candidates, "key", "search").net + 0.5), case[5])
+        end
     end
 end)
 

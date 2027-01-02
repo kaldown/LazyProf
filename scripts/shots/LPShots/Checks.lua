@@ -57,8 +57,57 @@ local function Same(a, b)
     return true
 end
 
--- (Nothing waits to be looked at.)
-NS.Walk.FEATURES = {}
+-- For the entries: the routes the shown plan was chosen from (path.route, see
+-- Pathfinder:PlanRoutes). -> route | nil, why
+local function RouteOf(ctx)
+    local route = ctx.window.path and ctx.window.path.route
+    if not route then return nil, "no plan in the window" end
+    return route
+end
+
+-- (A route carried on goes by the name of the better search, which can be "searchstock".)
+local function Searched(ctx)
+    local route, why = RouteOf(ctx)
+    if not route then return nil, why end
+    local keys = {}
+    for i, candidate in ipairs(route.candidates) do
+        if candidate.key == "search" or candidate.key == "searchstock" then return true end
+        keys[i] = candidate.key
+    end
+    return false, "only " .. table.concat(keys, ", ")
+end
+
+-- The plan in hand may cost the keep margin more than another route.
+local function NotDearer(ctx)
+    local route, why = RouteOf(ctx)
+    if not route then return nil, why end
+    local kept
+    for _, candidate in ipairs(route.candidates) do
+        if candidate.key == route.kept then kept = candidate end
+    end
+    if not kept then return false, "the kept route is not among them: " .. tostring(route.kept) end
+    local allowed = kept.net - 0.5   -- (half a copper of rounding)
+    if kept.key == "previous" then allowed = allowed - (route.keepMargin or 0) end
+    for _, candidate in ipairs(route.candidates) do
+        if candidate ~= kept and candidate.eligible and candidate.net < allowed then
+            return false, string.format("%s costs %.0f copper, %s %.0f", kept.key, kept.net, candidate.key, candidate.net)
+        end
+    end
+    return true
+end
+
+NS.Walk.FEATURES = {
+    { name = "The plan looks at the whole way",
+      changelog = { "The leveling plan looks at the whole way to your target" },
+      open = "its views were seen on 2027-01-02; the times of a skill-up were not, since planning got faster",
+      plan = "tailoring", scenes = { "crafts", "crafts-open-1", "shopping" }, small = { "crafts" },
+      extras = { "plans" },
+      checks = {
+          { says = "the whole way was searched", scenes = { "crafts" }, test = Searched },
+          { says = "the plan is not dearer than any other route that covers as much", scenes = { "crafts" }, test = NotDearer },
+      },
+      look = { "Do the steps read as a sensible plan, no recipe for a single craft between two runs of another?" } },
+}
 
 -- What the walk runs is what the features ask for, after the window as it was found.
 local function Collect(key, into)
