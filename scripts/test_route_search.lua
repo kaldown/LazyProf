@@ -421,6 +421,7 @@ T.section("the facts a route was found from", function()
         { "what a craft sells for", function(a) a.sale.rank[A] = 4 end },
         { "a craft that sells now", function(a) a.sale.rank[B] = 1 end },
         { "no sale values", function(a) a.sale = nil end },
+        { "a sale value that may not rank", function(a) a.sale.values = { [B] = 9 } end },
         { "the target", function(a) a.targetSkill = 129 end },
         { "the racial bonus", function(a) a.racialBonus = 15 end },
         { "green recipes allowed", function(a) a.allowGreen = true end },
@@ -450,6 +451,14 @@ T.section("the facts a route was found from", function()
     T.eq("not the same: a lower start", same(nil, nil, 99), false)
 
     T.eq("still the same after all that", same(), true)
+
+    -- B's range begins at 110. Its fee is counted there, once.
+    local function learned(a) a.recipes[2].learned = true end
+    T.eq("at the skill where its range begins: still to be learned there", same(nil, nil, 110), true)
+    T.eq("inside its range and not learned: the fee is still ahead", same(nil, nil, 111), false)
+    T.eq("inside its range and learned", same(learned, nil, 111), true)
+    T.eq("inside its range with the pattern in the bags",
+        same(function(a) a.recipes[2]._testSource = { type = "inventory" } end, nil, 111), true)
     T.eq("nothing of the route lies ahead", (function()
         RS.Keep(memo, facts(100), nil, { { from = 100, to = 110, recipeId = A } }, "search")
         return RS.Same(memo, facts(110), nil)

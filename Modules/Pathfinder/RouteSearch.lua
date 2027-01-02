@@ -19,9 +19,11 @@
 --             has no GetCandidates
 --     cost    copper by the rule below, below zero when the crafts leave more
 --
--- From one skill point to the next only the skill changes and stock is used
--- up, and the rest of a best route is the best rest. So a found route can be
--- carried on as long as what it was worked out from is the same:
+-- For a player who follows a best route, the rest of it is the best rest: from
+-- one skill point to the next only the skill changes, stock is used up, and the
+-- recipe in hand has been learned. So a found route can be carried on as long
+-- as what it was worked out from is the same and no fee it paid on the way is
+-- still to be paid:
 --
 --   RouteSearch.Keep(memo, args, stock, ranges, key)
 --     writes into memo (a table of the caller) the route, its name, and a copy
@@ -33,11 +35,14 @@
 --     args.choices (what else the caller's comparison of routes depends on: a
 --     string and a table; both may be nil); equal prices, madePrices and
 --     oldPrices; the same pins past the start; for every recipe that can still
---     give a point the same rank value and the same cost of learning it (or
---     the same way of being out of reach) - a recipe of the route may cost
---     less by now, as when it was learned or its pattern bought; the start is
---     not lower; no item of stock is more than it was; and a part of the route
---     still lies ahead
+--     give a point the same sale values (args.sale.rank and .values) and the
+--     same cost of learning it (or the same way of being out of reach) - a
+--     recipe of the route, the part behind the start included, may cost less by
+--     now, as when it was learned or its pattern bought; no recipe whose range
+--     the start lies inside still costs something to learn (the points were
+--     gained another way, and its fee may not pay off over what is left); the
+--     start is not lower; no item of stock is more than it was (less is taken
+--     for used up, wherever it went); and a part of the route still lies ahead
 --
 -- The rule. Least cost of standing at a skill with a recipe in hand:
 --   cost(s + 1, r) = crafts(s, r) x net(r) - leaves(r)
@@ -309,6 +314,7 @@ function RouteSearch.Keep(memo, args, stock, ranges, key)
     memo.settings, memo.choices = args.settings, Copy(args.choices)
     memo.prices, memo.madePrices = Copy(args.prices), Copy(args.madePrices)
     memo.oldPrices, memo.rank = Copy(args.oldPrices), Copy(args.sale and args.sale.rank)
+    memo.values = Copy(args.sale and args.sale.values)
     memo.stock = Copy(stock)
     memo.pins = PinsPast(args.pins, args.startSkill)
     memo.standings = {}
@@ -334,17 +340,23 @@ function RouteSearch.Same(memo, args, stock)
         return false
     end
 
-    local onRoute = {}
-    for _, range in ipairs(ranges) do onRoute[range.recipeId] = true end
+    -- On the route; and begun before the start, so to have been learned by now.
+    local onRoute, begun = {}, {}
+    for _, range in ipairs(ranges) do
+        onRoute[range.recipeId] = true
+        if range.from < args.startSkill and range.to > args.startSkill then begun[range.recipeId] = true end
+    end
     local rank = args.sale and args.sale.rank or NONE
+    local values = args.sale and args.sale.values or NONE
     for _, recipe in ipairs(args.recipes) do
         local id = recipe.id
         local first = Reach(recipe, args, racialBonus)
         if first then
-            if rank[id] ~= memo.rank[id] then return false end
+            if rank[id] ~= memo.rank[id] or values[id] ~= memo.values[id] then return false end
             local before, now = memo.standings[id], Standing(recipe, first, args, racialBonus)
             local cheaper = onRoute[id] and type(before) == "number" and type(now) == "number" and now < before
             if now ~= before and not cheaper then return false end
+            if begun[id] and type(now) == "number" and now > 0 then return false end
         end
     end
     return true

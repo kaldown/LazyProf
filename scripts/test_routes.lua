@@ -1602,6 +1602,24 @@ T.section("a searched route is carried on", function()
     _, route = go(own(facts(105, memo), 0))
     T.check("all of an item used up: carried on", searches == 0 and candidate(route, "searchstock") ~= nil, searches)
 
+    -- Six points gained some other way: what he would have learned at 100 is
+    -- not learned, and for the points left its fee does not pay off any more.
+    local function aside(skill, kept, known)
+        local a = own(facts(skill, kept), 0)
+        a.targetSkill, a.sale, a.prices = 112, nil, { [X] = 100, [Y] = 10 }
+        a.recipes = { one(1, X, {}), one(2, Y, { source = { type = "trainer", cost = 800 } }) }
+        a.recipes[2].learned = known or false
+        return a
+    end
+    memo = {}
+    go(aside(100, memo))
+    T.check("fixture: learned at the start", #memo.ranges == 1 and memo.ranges[1].recipeId == 2)
+    _, route = go(aside(106, memo, true))
+    T.check("learned as planned: carried on", searches == 0 and route.searched == "carried", searches)
+    _, route = go(aside(106, memo))
+    T.check("not learned on the way: searched again", searches == 1 and route.searched == "new", searches)
+    T.eq("and the new route leaves it alone", candidate(route, "search").net, 600)
+
     memo = {}
     local pinned = facts(100, memo)
     pinned.pins = { { from = 100, to = 102, recipeId = 3 } }
