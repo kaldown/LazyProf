@@ -99,6 +99,7 @@ end
 NS.Walk.FEATURES = {
     { name = "The plan looks at the whole way",
       changelog = { "The leveling plan looks at the whole way to your target" },
+      open = "its views were seen on 2027-01-02; the times of a skill-up were not, since planning got faster",
       plan = "tailoring", scenes = { "crafts", "crafts-open-1", "shopping" }, small = { "crafts" },
       extras = { "plans" },
       checks = {
