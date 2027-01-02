@@ -2160,8 +2160,8 @@ T.section("the plan data is gathered after the last view", function()
             end,
             Lacks = function() return env.lacks or {} end,
             SKILL_UP_SAYS = "fast",
-            SkillUp = function(_, key)
-                env.asked = key
+            SkillUp = function(run)
+                env.asked = run
                 if env.slow == nil then return true, "90 ms" end
                 if env.slow then return false, "200 ms" end
                 return nil, "no figure"
@@ -2183,7 +2183,7 @@ T.section("the plan data is gathered after the last view", function()
 
     T.check("enough", report(run):find("\nPlans: 2 OK, 0 WRONG, 0 NOT SEEN\n", 1, true) ~= nil, report(run))
 
-    T.check("asked of a profession", env.asked ~= nil and env.asked == (env.walk.PLAN or env.window.profKey), env.asked)
+    T.check("asked of this walk", env.asked ~= nil and env.asked == run)
 
     for slow, line in pairs({ [true] = "WRONG | plan data | fast | 200 ms", [false] = "NOT SEEN | plan data | fast | no figure" }) do
         env = start(true)

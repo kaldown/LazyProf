@@ -2180,7 +2180,7 @@ local function PlansReport(self)
 end
 
 -- The checks of the plan data, of the feature that asked for it: is it enough, and is a
--- skill-up in the profession whose plan was walked planned fast enough? stopped: why there is none.
+-- skill-up planned fast enough in every profession? stopped: why there is none.
 local function CheckPlans(self, stopped)
     for _, feature in ipairs(Walk.FEATURES) do
         for _, name in ipairs(feature.extras or {}) do
@@ -2193,7 +2193,7 @@ local function CheckPlans(self, stopped)
                 end
                 local lacks = NS.Plans.Lacks(self.run)
                 Result(self, feature, view, enough, #lacks == 0 and "OK" or "WRONG", #lacks > 0 and table.concat(lacks, "; ") or nil)
-                local ok, figure = NS.Plans.SkillUp(self.run, Walk.PLAN or self.window.profKey)
+                local ok, figure = NS.Plans.SkillUp(self.run)
                 Result(self, feature, view, fast, ok and "OK" or ok == nil and "NOT SEEN" or "WRONG", figure)
                 return
             end

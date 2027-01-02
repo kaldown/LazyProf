@@ -25,11 +25,15 @@
 --     notice   why there is no plan (then nothing else), or error
 --     skill    this character's own, 0 without the profession
 --     known    recipes it is known to have learned (nil: its list was never read)
---     from, to, bonus, green, kept, nodata = { itemId, ... } (crafted items the client gave no data of),
---     ms = { ... }                     milliseconds of PlanRoutes searching anew, a few times
---     carried                          milliseconds of PlanRoutes when it carries the searched
---                                      route on and has the plan in hand to compare, as at a
---                                      skill-up (nil: it carried nothing on)
+--     from, to, bonus, green, kept, nodata = { itemId, ... } (crafted items the client gave no data of,
+--                                      of the recipes a plan can choose),
+--     ms = { ... }                     milliseconds of PlanRoutes searching anew, a few times,
+--                                      without a plan in hand
+--     skillups = { { skill, ms }, ... }  milliseconds of PlanRoutes at a skill-up to that skill: it
+--                                      carries the searched route on and has the plan in hand to
+--                                      compare; what the plan crafted before is learned, the stock
+--                                      is still whole (none: it carried nothing on)
+--     carried                          the longest of them, nil without one
 --     candidates = { [key] = net }     what each route costs by the planner's own account
 --     prices = { [itemId] = copper }, sources = { [itemId] = "<source> <detail> <days>" },
 --     made = { [itemId] = copper }, old = { [itemId] = true },
@@ -45,6 +49,7 @@ local WAIT = 0.5     -- seconds between two looks for item data
 local TRIES = 50     -- looks at one profession
 local TIMES = 3      -- PlanRoutes is timed this often
 local SKILL_UP = 150 -- milliseconds a plan at a skill-up may take
+local STOPS = { 2, 75, 150, 225 }   -- skills a skill-up is timed at
 
 local SETTINGS = { "strategy", "materialResolution", "suggestUnlearnedRecipes", "includeGreenRecipes",
     "includeCurrencyRecipes", "saleValueMode", "includeBankItems", "includeAltCharacters", "includeGuildBank",
@@ -91,13 +96,16 @@ local function Standing(addon, recipe)
     return tostring(info.type) .. ":" .. tostring(info.type == "ah" and info.price or info.cost or "?")
 end
 
--- The crafted items of a path's recipes the client has no data of: what they sell for is missing.
-local function NoData(addon, path)
+-- The crafted items the client has no data of, of the recipes a plan can choose (standings:
+-- { [recipe id] = Standing }): what they sell for is missing.
+local function NoData(addon, path, standings)
     local out, asked = {}, {}
     for _, recipe in ipairs(path.planArgs.recipes) do
-        local id = recipe.itemId
-        if id and not asked[id] and addon.Client:GetItemInfo(id) == nil then out[#out + 1] = id end
-        if id then asked[id] = true end
+        local id, standing = recipe.itemId, standings[recipe.id]
+        if id and not asked[id] and standing ~= "no" and standing ~= "blocked" and recipe.skillRequired < path.targetSkill then
+            asked[id] = true
+            if addon.Client:GetItemInfo(id) == nil then out[#out + 1] = id end
+        end
     end
     return out
 end
@@ -106,12 +114,13 @@ local function Record(addon, path, all)
     local args, recipes = path.planArgs, all.recipes
     local auctionator = addon.PriceProviders and addon.PriceProviders.auctionator
     local out = { from = path.currentSkill, to = path.targetSkill, bonus = path.racialBonus, green = args.allowGreen,
-        kept = path.route.kept, nodata = NoData(addon, path), ms = { path.route.ms }, candidates = {},
+        kept = path.route.kept, ms = { path.route.ms }, candidates = {},
         prices = Copy(path.prices), sources = {}, made = Copy(path.madePrices), old = Copy(args.oldPrices),
         values = Copy(path.sale.values), rank = {} }
     for id in pairs(path.sale.rank or {}) do out.rank[id] = true end
     for _, candidate in ipairs(path.route.candidates) do out.candidates[candidate.key] = candidate.net end
     for _, recipe in ipairs(args.recipes) do recipes[recipe.id] = Standing(addon, recipe) end
+    out.nodata = NoData(addon, path, recipes)
     for itemId in pairs(out.prices) do
         local info = addon.PriceManager:PeekPriceInfo(itemId)
         out.sources[itemId] = table.concat({ tostring(info.source), tostring(info.detail or "-"), tostring(info.ageDays or "-") }, " ")
@@ -132,10 +141,12 @@ local function Line(key, data)
     local function Count(t) local n = 0 for _ in pairs(t) do n = n + 1 end return n end
     local ms = {}
     for i, value in ipairs(data.ms) do ms[i] = string.format("%.0f", value) end
+    local ups = {}
+    for i, up in ipairs(data.skillups or {}) do ups[i] = string.format("%.0f at %d", up.ms, up.skill) end
     return string.format("%s: skill %s to %s, %d prices (%d old), %d crafts sell, %d items without data, kept %s, planned anew in %s ms, %s",
         key, tostring(data.from), tostring(data.to), Count(data.prices), Count(data.old), Count(data.values), #data.nodata,
         tostring(data.kept), table.concat(ms, " "),
-        data.carried and string.format("carried on in %.0f ms", data.carried) or "not carried on")
+        #ups > 0 and "a skill-up in ms: " .. table.concat(ups, ", ") or "not carried on")
 end
 
 -- Write the plan data of every profession into `run` (LPShotsDB.run). alive() -> may it go on?;
@@ -171,24 +182,43 @@ function Plans.Collect(addon, run, alive, status, done)
         if ok then return route, steps end
     end
 
-    -- A skill-up, timed: the first run finds the route, the second carries it on. The memory
-    -- is this function's own table, never the planner's (Pathfinder.searched).
-    local function Carry(i, path)
-        local args = Copy(path.planArgs)
-        args.memo = {}
-        local _, steps = Routes(args)
-        After(GAP, function()
-            if steps then
-                args.previous = addon.Pathfinder:RouteRanges(steps, args.startSkill)
+    -- Skill-ups, timed: the first run finds the route, each other one carries it on at a skill
+    -- further up, a skill-up later than the plan in hand. The memory is this function's own
+    -- table, never the planner's (Pathfinder.searched).
+    local function SkillUps(i, path)
+        local data, memo = out.professions[keys[i]], {}
+        local first = Copy(path.planArgs)
+        first.memo = memo
+        local _, steps = Routes(first)
+        local previous = steps and addon.Pathfinder:RouteRanges(steps, first.startSkill)
+        data.skillups = {}
+        local function At(n)
+            local skill = STOPS[n]
+            if not (skill and previous and memo.ranges) then return After(GAP, function() Write(i + 1, 0) end) end
+            if skill > first.startSkill and skill < first.targetSkill then
+                local begun, args = {}, Copy(path.planArgs)
+                for _, range in ipairs(memo.ranges) do begun[range.recipeId] = begun[range.recipeId] or range.from < skill end
+                args.startSkill, args.memo, args.previous, args.recipes = skill, memo, previous, {}
+                for k, recipe in ipairs(path.planArgs.recipes) do
+                    if begun[recipe.id] then
+                        recipe = Copy(recipe)
+                        recipe.learned = true
+                    end
+                    args.recipes[k] = recipe
+                end
                 local route = Routes(args)
-                if route and route.searched == "carried" then out.professions[keys[i]].carried = route.ms end
+                if route and route.ms and route.searched == "carried" then
+                    data.skillups[#data.skillups + 1] = { skill = skill, ms = route.ms }
+                    data.carried = math.max(data.carried or 0, route.ms)
+                end
             end
-            After(GAP, function() Write(i + 1, 0) end)
-        end)
+            After(GAP, function() At(n + 1) end)
+        end
+        After(GAP, function() At(1) end)
     end
 
     local function Time(i, path, times)
-        if times >= TIMES then return Carry(i, path) end
+        if times >= TIMES then return SkillUps(i, path) end
         local args = Copy(path.planArgs)
         args.memo = nil   -- (else it would carry on what the calculation found)
         local route = Routes(args)
@@ -271,15 +301,20 @@ function Plans.Lacks(run)
     return out
 end
 
--- Is a skill-up in this profession planned fast enough? -> true | false | nil (not known), the
--- figure or why there is none. Its way from skill 1 to the cap was timed, the longest there is.
+-- Is a skill-up planned fast enough in every profession? -> true | false | nil (not known), the
+-- longest one or why there is none.
 Plans.SKILL_UP_SAYS = string.format("a skill-up plans in under %d ms", SKILL_UP)
-function Plans.SkillUp(run, key)
-    local data = run.plans and run.plans.professions[key]
-    if not data then return nil, "no plan data of " .. tostring(key) end
-    if data.notice then return nil, key .. ": no plan (" .. data.notice .. ")" end
-    if not data.carried then return nil, key .. ": no searched route was carried on" end
-    return data.carried < SKILL_UP, string.format("%s: %.0f ms", key, data.carried)
+function Plans.SkillUp(run)
+    local longest, where
+    for key, data in pairs(run.plans and run.plans.professions or {}) do
+        for _, up in ipairs(data.skillups or {}) do
+            if not longest or up.ms > longest then
+                longest, where = up.ms, string.format("%s at skill %d: %.0f ms", key, up.skill, up.ms)
+            end
+        end
+    end
+    if not longest then return nil, "no searched route was carried on" end
+    return longest < SKILL_UP, where
 end
 
 -- What was written down, a line a profession, for the report.

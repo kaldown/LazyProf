@@ -137,13 +137,15 @@ says to wait for the sound. Every profession is planned from skill 1 to its cap,
 character knows as known, and `LPShotsDB.run.plans` keeps all such a plan depends on: the prices
 with their source and age, the last auction scan, what the crafts sell for, the owned stock, how each recipe can be had and
 for what fee, the settings, each candidate route's cost and the planner's milliseconds: three times for a
-plan searched anew, and once for a skill-up, when it carries the searched route on.
+plan searched anew without a plan in hand, and once for a skill-up at each of a few skills (2, 75,
+150, 225), when it carries the searched route on and has the plan in hand to compare.
 The head of `LPShots/Plans.lua` names the fields; the report has a line per profession under
-`== plan data ==`, ending `planned anew in <ms> <ms> <ms> ms, carried on in <ms> ms` (`not carried on`
-when there was no searched route). A skill-up in the walked plan's profession must take under 150 ms,
-timed over its whole way from skill 1: a check of its own, `NOT SEEN` without a figure. Whether the
+`== plan data ==`, ending `planned anew in <ms> <ms> <ms> ms, a skill-up in ms: <ms> at 2, <ms> at 75, ...`
+(`not carried on` when there was no searched route). A skill-up must take under 150 ms in every
+profession at every one of these skills: a check of its own that names the longest, `NOT SEEN`
+without a figure. Whether the
 data is enough is a check too: `WRONG` names what is missing (an
-old auction scan, no stock, crafted items without data, a profession never opened). Nothing of the player's saved plan data is used or changed. A planner that is
+old auction scan, no stock, crafted items without data of recipes a plan can choose, a profession never opened). Nothing of the player's saved plan data is used or changed. A planner that is
 given this data outside the game makes the same plans to the copper (`scripts/test_shots_plans.lua`).
 
 ## The plan the leveling views are made on
