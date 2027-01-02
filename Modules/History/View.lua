@@ -636,7 +636,7 @@ local function Listings(item, now, slack)
         if not e.listing and not e.covered then
             local known = e.known or {}
             local price = known.price or known.bid
-            if e.how == "sold" and e.price and e.units and e.units > 0 and same(e, "money") then price = e.price / e.units end
+            if e.how == "sold" and type(e.price) == "number" and type(e.units) == "number" and e.units > 0 and same(e, "money") then price = e.price / e.units end
             local text, color = EndText(e, nil, slack)
             entries[#entries + 1] = { e = e, price = price, text = text, color = color, time = e.at or e.taken or 0,
                 order = #item.listings + i }

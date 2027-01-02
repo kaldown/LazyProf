@@ -43,6 +43,12 @@
 -- selling, the search or a saved size, nor on the Profit tab a price of the player's
 -- own, nor anything in the player's own shopping order.
 --
+-- The views of the leveling plan (Crafts, the leveling list on Shopping, and what opens from
+-- them) need a profession that has something to level. When Walk.PLAN names one, they are made
+-- on that profession's plan, whatever the window shows (a planning view, as a pick in the
+-- minimap button's list opens it); the window then goes back to what it showed, and the
+-- saved plan data of that profession and the merchant's list are put back.
+--
 -- A walk runs the scenes Walk.RUN names, no other, then those Walk.SMALL names with the
 -- window at its smallest size (its own is put back and never saved); after the last one the
 -- reports switched on in Walk.EXTRAS are added. The report's head says which these were.
@@ -656,6 +662,7 @@ SCENES[#SCENES + 1] = { name = "shopping-bottom",
     late = function(self) return ScrollToEnd(self.window) end }
 SCENES[#SCENES + 1] = { name = "crafts-more", setup = function(self) return Base(self, "path", true) end }
 SCENES[#SCENES + 1] = { name = "shopping-more", setup = function(self) return LevelingList(self, true) end }
+for i = 2, #SCENES do SCENES[i].leveling = true end   -- (all so far but "as-found")
 
 -- The Profit tab (only where it is shown). Each scene starts from the state
 -- the walk found (Base) and changes at most the chosen recipe, the folds, the
@@ -1737,6 +1744,63 @@ local function MakeSmall(self)
     return true
 end
 
+-- The leveling plan ---------------------------------------------------------------
+
+local function HasPlan(window)
+    local path = window.path
+    if not (path and path.steps and path.steps[1]) then return false end
+    for _, key in ipairs(window:ShownTabs()) do
+        if key == "path" then return true end
+    end
+    return false
+end
+
+-- The window on the plan of the profession Walk.PLAN names; nothing when it shows that one,
+-- or none is named.
+local function ShowPlan(self)
+    local addon, window, key = self.addon, self.window, Walk.PLAN
+    if self.found or not key or not addon.Professions:Get(key) then return end
+    if window.profKey == key and HasPlan(window) then return end
+    local store = addon.CharStore:Get()
+    self.found = {
+        mode = window.mode, planning = window.planning, kept = window.kept and Copy(window.kept) or nil,
+        returnToPlanning = window.returnToPlanning, dockPending = window.dockPending,
+        shoppingPath = window.shoppingPath, key = key,
+        saved = store.professions and store.professions[key] and addon.Utils.DeepCopy(store.professions[key]) or nil,
+    }
+    self.small = false
+    window:OpenPlanning(key)
+    local path = window.path
+    Add(self, "")
+    Add(self, string.format("view: planning %s, opened by the probe for the views of a plan: %s", key,
+        path and string.format("skill %s to %s, %d steps", tostring(path.currentSkill), tostring(path.targetSkill), #(path.steps or {}))
+        or "no plan"))
+end
+
+-- The window back on what it showed before ShowPlan.
+local function ShowFound(self)
+    local found, addon, window = self.found, self.addon, self.window
+    if not found then return end
+    self.found, self.small = nil, false
+    local store = addon.CharStore:Get()
+    if store.professions then store.professions[found.key] = found.saved end
+    window.planning, window.kept = found.planning, found.kept
+    window.returnToPlanning, window.dockPending = found.returnToPlanning, found.dockPending
+    if found.mode == "planning" then
+        window:DisplayPlanning()
+    elseif found.mode == "history" then
+        window:Hide()
+        window:OpenHistory()
+    elseif addon.Client:IsOpen() then
+        window:DisplayLive()
+    else   -- (the profession window was closed during the walk)
+        window:ClosePlanning()
+    end
+    -- (Last: showing a path makes it the merchant's.)
+    window.shoppingPath = found.shoppingPath
+    if window.RefreshMerchant then window:RefreshMerchant() end
+end
+
 local function Restore(self)
     local addon, window, before = self.addon, self.window, self.before
     -- Saved settings and the choice of tab first, written directly.
@@ -1754,6 +1818,7 @@ local function Restore(self)
         window.orderFolds = Copy(before.orderFolds)
     end)
     -- Then what is on screen.
+    Step(self, "what the window showed", function() ShowFound(self) end)
     Step(self, "hover", function()
         if self.hovered then
             RunScript(self.hovered, "OnLeave")
@@ -1799,7 +1864,7 @@ local function Restore(self)
         end
     end)
     Step(self, "window size", function()
-        if self.small then window.frame:SetSize(before.width, before.height) end
+        if self.small or self.planned then window.frame:SetSize(before.width, before.height) end
         self.small = false
     end)
     Step(self, "view", function()
@@ -1854,7 +1919,7 @@ local function Asked()
     for _, scene in ipairs(SCENES) do
         if Named(scene.name, Walk.SMALL) then
             out[#out + 1] = { name = scene.name .. "-small", declared = scene.name, small = true, setup = scene.setup,
-                late = scene.late, profit = scene.profit, order = scene.order }
+                late = scene.late, profit = scene.profit, order = scene.order, leveling = scene.leveling }
         end
     end
     return out
@@ -2289,6 +2354,12 @@ Next = function(self)
             Finish(self, "the LazyProf window closed")
             return
         end
+        if scene.leveling then
+            ShowPlan(self)
+            self.planned = self.planned or self.found ~= nil
+        else
+            ShowFound(self)
+        end
         local absent = false
         if scene.profit then
             absent = true
@@ -2332,7 +2403,7 @@ function Walk:Start(opts)
     self.at = 0
     self.hovered, self.detailsOpened, self.openedPlanning = nil, false, false
     self.waiting, self.shot, self.sceneLines, self.orderAside = nil, nil, nil, nil
-    self.hiddenAside = nil
+    self.hiddenAside, self.found, self.planned = nil, nil, false
     self.noTab = nil
     self.gaveUp, self.keep, self.results, self.checked, self.small = {}, {}, {}, {}, false
     self.scenes = Asked()

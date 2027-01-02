@@ -148,6 +148,20 @@ echo 'os.execute("touch '"$TMP"'/pwned")' > "$TMP/empty/LPShots.lua"
 lua5.1 "$REPO/scripts/shots/report.lua" "$TMP/empty" > /dev/null 2>&1
 check "the saved file cannot run commands" test ! -e "$TMP/pwned"
 
+# The log of the mailbox, the newest visit first, its verdict printed.
+mkdir "$TMP/mail"
+cat > "$TMP/mail/LPShots.lua" <<'LUA'
+LPShotsDB = { ["mail"] = {
+    { ["who"] = "Seller", ["at"] = "2026-12-29 21:00:00", ["lines"] = { "0.10 first" }, ["verdict"] = { "OK: 4 of 4" } },
+    { ["who"] = "Seller", ["at"] = "2026-12-29 22:00:00", ["lines"] = { "0.10 second" }, ["verdict"] = { "WRONG: 3 of 4" } },
+    "damaged",
+} }
+LUA
+lua5.1 "$REPO/scripts/shots/report.lua" "$TMP/mail" > "$TMP/report6.out" 2>&1
+check "the mailbox alone: succeeds" test $? -eq 0
+check "the verdict is printed" has "$TMP/report6.out" "  Seller, 2026-12-29 22:00:00 | WRONG: 3 of 4"
+check "the newest visit first" test "$(grep -n '0.10' "$TMP/mail/mail.txt" | head -1 | grep -c second)" -eq 1
+
 # crop (needs Pillow)
 if python3 -c "import PIL" 2>/dev/null; then
     python3 - "$OUT" <<'PY'

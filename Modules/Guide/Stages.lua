@@ -73,6 +73,7 @@ local function GapAlternatives(gap, racialBonus)
         local out = {}
         for _, c in ipairs(list or {}) do
             local entry = { recipe = c.recipe, color = c.color, expectedSkillups = c.expectedSkillups,
+                chance = Utils.GetSkillUpChance(gap.from - racialBonus, c.recipe.skillRange),
                 fee = Stages.RecipeFee(c.recipe), kind = kind, costPerPoint = c.costPerPoint, unavailable = false }
             if not add or add(entry, c) ~= false then out[#out + 1] = entry end
         end
@@ -176,9 +177,8 @@ function Stages.RunIcon(recipe)
     return QUESTION_MARK, true
 end
 
--- The skill a craft stage has to bring the character to: its end, but not
--- beyond its recipe's grey point. (The expected gain of a run's last craft
--- can carry stage.to a fraction past grey, where no craft of it is made.)
+-- The skill a craft stage has to bring the character to: its end, but never
+-- beyond its recipe's grey point, where no craft of it helps.
 local function RunEnd(stage, racialBonus)
     return math.max(stage.from, math.min(stage.to, stage.recipe.skillRange.gray + racialBonus))
 end
@@ -230,7 +230,7 @@ local function CraftsOver(recipe, from, to, racialBonus)
             return nil, skill
         end
         crafts = crafts + 1
-        skill = skill + chance
+        skill = Utils.SkillAfterCraft(skill, range, racialBonus)
     end
     return math.max(1, crafts), nil
 end
@@ -283,6 +283,7 @@ local function Alternatives(stage, inventoryBefore, prices, stagePay, saleValues
                 score = alt.score,
                 color = alt.color,
                 expectedSkillups = alt.expectedSkillups,
+                chance = Utils.GetSkillUpChance(stage.from - racialBonus, alt.recipe.skillRange),
                 craftCost = alt.craftCost,
                 fee = fee,
                 priced = priced,
@@ -290,6 +291,8 @@ local function Alternatives(stage, inventoryBefore, prices, stagePay, saleValues
                 covers = true,
                 unavailable = alt.recipe._isUnavailable and true or false,
                 leftOut = alt.leftOut,
+                -- The reagents it needs bought at an old price ({ itemId, name })
+                old = alt.old,
                 -- The reagents with no price to buy or make them and not
                 -- owned for its crafts, by name ("no auction price for ...").
                 unpricedNames = unpricedNames,
@@ -315,7 +318,7 @@ local function Alternatives(stage, inventoryBefore, prices, stagePay, saleValues
     end
     -- Usable ones first (then those left out for a long cooldown, then those
     -- that cannot be obtained); of those, the ones that cover the run, cheapest for
-    -- the player first, then the ones that do not, furthest reach first.
+    -- the player first (one that rests on an old price after the others), then the ones that do not, furthest reach first.
     table.sort(out, function(a, b)
         if a.unavailable ~= b.unavailable then return not a.unavailable end
         if (a.leftOut ~= nil) ~= (b.leftOut ~= nil) then return a.leftOut == nil end
@@ -325,6 +328,7 @@ local function Alternatives(stage, inventoryBefore, prices, stagePay, saleValues
             return (a.recipe.name or "") < (b.recipe.name or "")
         end
         if a.priced ~= b.priced then return a.priced end
+        if (a.old ~= nil) ~= (b.old ~= nil) then return a.old == nil end
         if a.projectedNet ~= b.projectedNet then return a.projectedNet < b.projectedNet end
         return (a.recipe.name or "") < (b.recipe.name or "")
     end)
@@ -579,7 +583,8 @@ function Stages.Build(path, opts)
             madeBase.Add(stage.recipe.itemId, stage.baseQuantity, stage)
             madeShown.Add(stage.recipe.itemId, stage.quantity, stage)
             stage.color, stage.colorChanges = Colors(stage.recipe, stage.from, stage.to, racialBonus)
-            stage.pinned = (LazyProf.Pins.Find(opts.pins, stage.from) == stage.recipe.id) or nil
+            stage.pinnedAt = LazyProf.Pins.Within(opts.pins, stage.recipe.id, stage.from, stage.to)
+            stage.pinned = stage.pinnedAt and true or nil
             stage.alternatives = Alternatives(stage, before, prices,
                 stage.outOfPocketCost + (stage.feeIncluded and 0 or stage.fee), saleValues, margin, racialBonus,
                 madePrices)

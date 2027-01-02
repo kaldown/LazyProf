@@ -457,6 +457,25 @@ T.section("alternatives and pins", function()
     T.check("an unavailable alternative stays, flagged", st.alternatives[2].unavailable == true)
     T.check("pinned stage is marked", st.pinned == true)
     T.check("without pins it is not", not Stages.Build(path, { prices = PRICES, milestones = MILESTONES })[1].pinned)
+
+    -- Staying with a recipe longer: the choice begins inside the run it is now a part of.
+    pins = {}
+    LazyProf.Pins.Add(pins, 11, 21, 1)
+    st = Stages.Build(path, { prices = PRICES, milestones = MILESTONES, pins = pins })[1]
+    T.check("chosen for a part of the run: marked, and where the choice is", st.from == 1 and st.pinned == true
+        and st.pinnedAt and st.pinnedAt[1] == 11 and #st.pinnedAt == 1)
+    pins = {}
+    LazyProf.Pins.Add(pins, 11, 21, 2)
+    LazyProf.Pins.Add(pins, 21, 30, 1)
+    st = Stages.Build(path, { prices = PRICES, milestones = MILESTONES, pins = pins })[1]
+    T.check("another recipe chosen there, or this one after the run: not marked", not st.pinned)
+
+    -- The chance is the game's at the run's first skill, not what a craft brings on average.
+    path.steps[1].skillStart, path.steps[1].alternatives[2].expectedSkillups = 10.5, 0.97
+    st = Stages.Build(path, { prices = PRICES, milestones = MILESTONES })[1]
+    for _, alt in ipairs(st.alternatives) do
+        if alt.recipe == B then T.eq("the chance at the run's first skill", alt.chance, 1) end
+    end
 end)
 
 -- An alternative whose reagent has no price names that reagent.
@@ -508,10 +527,10 @@ T.section("an alternative's crafts over the run", function()
     local function crafts(r, from, to, bonus)
         local n, skill = 0, from
         while skill < to - 1e-6 do
-            local chance = LazyProf.Utils.GetSkillUpChance(skill - (bonus or 0), r.skillRange)
-            if chance <= 0 or n >= 1000 then return n, false end
+            local after = LazyProf.Utils.SkillAfterCraft(skill, r.skillRange, bonus)
+            if after <= skill or n >= 1000 then return n, false end
             n = n + 1
-            skill = skill + chance
+            skill = after
         end
         return n, true
     end
@@ -592,9 +611,8 @@ T.section("an alternative's crafts over the run", function()
     T.eq("the planner's own count is the rule's", planned[1].baseQuantity, (crafts(R, planned[1].from, planned[1].to)))
 end)
 
--- A run followed to its recipe's grey point ends a fraction past it: the last
--- craft's expected gain carries it over. An alternative that turns grey at the
--- same point covers that run just as well.
+-- A run followed to its recipe's grey point ends there. An alternative that
+-- turns grey at the same point covers that run just as well.
 T.section("an alternative with the run's own grey point", function()
     local MatA = { { itemId = 101, count = 1, name = "MatA" } }
     local Half = { { itemId = 104, count = 1, name = "Cheap" } }
@@ -620,7 +638,7 @@ T.section("an alternative with the run's own grey point", function()
             local st = Stages.Build(path, { prices = PRICES, milestones = MILESTONES, racialBonus = bonus, marginPercent = margin })[1]
             local by = {}
             for _, a in ipairs(st.alternatives) do by[a.recipe.id] = a end
-            T.check(l .. "fixture: the run ends a fraction past grey", st.to > 20 + bonus and st.to < 21 + bonus, st.to)
+            T.eq(l .. "the run ends at its grey point, never past it", st.to, 20 + bonus)
             T.check(l .. "the twin covers the run", by[2].covers == true and by[2].coversTo == nil, by[2].coversTo)
             T.eq(l .. "the twin: the same crafts", by[2].craftsDelta, 0)
             T.eq(l .. "the twin: the same cost", by[2].costDelta, 0)

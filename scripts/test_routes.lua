@@ -267,7 +267,7 @@ T.section("stock scoring: nothing owned is the old score, to the last bit", func
             local toBuy = math.max(0, reagent.count - 0)
             actualCost = actualCost + (price * toBuy)
         end
-        local expected = Utils.GetSkillUpChance(skill, r.skillRange)
+        local expected = Utils.SkillAfterCraft(skill, r.skillRange) - skill
         local costPerSkillup = actualCost / expected
         local rangeBonus = 0
         if r.skillRange.gray > skill then

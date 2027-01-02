@@ -59,7 +59,10 @@ end
 -- craft without a price makes the craft unusable here, owned or not). An item
 -- made on a long cooldown, or from a material only such a cooldown makes, has
 -- one only when the player chose "craft" for it.
-local function CollectMadePrices(ids, prices)
+-- oldPrices (PriceManager:OldPrices; may be nil) is put right on the way: what
+-- the list makes is as old as the materials it buys for it, whatever the price
+-- of the item itself, so it is taken out or added here.
+local function CollectMadePrices(ids, prices, oldPrices)
     local made = {}
     local Resolver = LazyProf.MaterialResolver
     if not Resolver then return made end
@@ -70,9 +73,11 @@ local function CollectMadePrices(ids, prices)
         mode = profile.materialResolution or MR.COST_COMPARE
     end
     local choices = LazyProf.CharStore and LazyProf.CharStore:Get().craftChoices or {}
+    local madeOld = {}
     for _, itemId in ipairs(ids or {}) do
         local price = prices[itemId]
-        if not (price ~= nil and price > 0) then
+        local unpriced = not (price ~= nil and price > 0)
+        if unpriced or oldPrices then
             local choice = choices[itemId]
             local itemMode = mode
             if choice == "craft" then itemMode = MR.ALWAYS_CRAFT end
@@ -82,11 +87,18 @@ local function CollectMadePrices(ids, prices)
                 local result = Resolver:ResolveMaterial(itemId, 1, {}, prices, {}, itemMode, nil, choice == "craft")
                 if result.shouldCraft and result.craftRecipe and result.craftsNeeded and result.yield then
                     local each = result.craftCost / (result.craftsNeeded * result.yield)
-                    if each > 0 then made[itemId] = each end
+                    if unpriced and each > 0 then made[itemId] = each end
+                    if oldPrices then
+                        madeOld[itemId] = false
+                        for _, source in ipairs(result.sourceItems or {}) do
+                            if oldPrices[source.itemId] then madeOld[itemId] = true end
+                        end
+                    end
                 end
             end
         end
     end
+    for itemId, old in pairs(madeOld) do oldPrices[itemId] = old or nil end
     return made
 end
 
@@ -276,7 +288,10 @@ function Pathfinder:BuildPath(run)
 
     -- One-level craft costs of the reagents without a buy price that the
     -- shopping list would make (never written into `prices`).
-    local madePrices = CollectMadePrices(askedIds, prices)
+    -- Which prices nobody may ask any more (nil: none, or all of them)
+    local pm = LazyProf.PriceManager
+    local oldPrices = pm.OldPrices and pm:OldPrices(askedIds) or nil
+    local madePrices = CollectMadePrices(askedIds, prices, oldPrices)
 
     -- Log owned materials summary (guarded: GetItemInfo + string building per
     -- owned item runs every recalc and is wasted when debug logging is off)
@@ -332,7 +347,7 @@ function Pathfinder:BuildPath(run)
     local planArgs = {
         strategy = strategy, strategyName = strategyName,
         startSkill = startSkill, targetSkill = targetSkill, recipes = run.recipes,
-        prices = prices, madePrices = madePrices, racialBonus = racialBonus, pins = pins,
+        prices = prices, madePrices = madePrices, oldPrices = oldPrices, racialBonus = racialBonus, pins = pins,
         inventory = inventory, sourceBreakdown = sourceBreakdown, sale = sale,
         previous = remembered, allowGreen = self:GreensAllowed(profKey),
     }
@@ -566,6 +581,7 @@ local KEEP_MARGIN = 0.05
 --       racialBonus, pins, inventory, sourceBreakdown (the real stock),
 --       sale (SaleValue:Build; may be nil), previous (the route the last
 --       calculation kept, as RouteRanges gives it; may be nil), madePrices,
+--       oldPrices (PriceManager:OldPrices; may be nil),
 --       allowGreen (are green recipes ordinary candidates? nil: the setting)
 -- Cheapest builds, in this order:
 --   market  market prices, nothing owned, sale values not used for ranking -
@@ -618,7 +634,7 @@ function Pathfinder:PlanRoutes(args)
         local steps, meta = strategy:Calculate(args.startSkill, args.targetSkill, args.recipes, inventory,
             args.prices, args.racialBonus, args.pins,
             { rankSale = rankSale, sale = saleValues, replay = replay, madePrices = args.madePrices,
-              allowGreen = args.allowGreen })
+              oldPrices = args.oldPrices, allowGreen = args.allowGreen })
         local account = self:Account(steps, args.inventory, args.sourceBreakdown, args.prices, saleValues)
         return {
             key = key, steps = steps, meta = meta,
@@ -809,7 +825,7 @@ local function WholeCopper(copper)
 end
 
 -- One-time cost of getting an unlearned recipe (0 when learned, free or
--- unknown), in whole copper.
+-- unknown: Utils.FeeUnknown tells the last apart), in whole copper.
 local function RecipeCost(recipe)
     local info = recipe and not recipe.learned and recipe._sourceInfo
     if not info then return 0 end
@@ -845,6 +861,7 @@ end
 --   priceSource the price's source ("Vendor", "TSM", ...); isVendor = sold by a vendor
 --   craftable   a recipe the character can craft makes it
 --   choice      the player's choice for the item ("craft" / "buy"), nil = automatic
+--   alwaysCraft the setting crafts it, cheaper or not (nil else)
 --   crafted     the item is crafted, not bought: craftRecipeName, professionKey,
 --               craftQuantity, craftCost and children = { { itemId, name, need }, ... }.
 --               Owned stock of the item itself is used before any is crafted;
@@ -853,7 +870,8 @@ end
 -- buyTotal, the sum of the rows' (whole-copper) costs, and recipeRows = { { recipe, name,
 -- cost, sourceInfo, currency }, ... }: one per unlearned recipe that costs
 -- something, by name - gold (cost), a currency (the source's currency table;
--- cost is 0 when it is the only price) or both; recipeCosts is the gold.
+-- cost is 0 when it is the only price) or both - or whose trainer's fee is
+-- not known (feeUnknown = true, cost 0); recipeCosts is the gold.
 -- made = { [itemId] = n }: what later steps take from the path's own earlier
 -- crafts (left out of every count above); usedCrafts = { [recipeId] = n }:
 -- the crafts of each recipe used that way.
@@ -1031,6 +1049,7 @@ function Pathfinder:CalculateMissingMaterials(steps, inventory, sourceBreakdown,
                 craftRecipeName = recipeName, professionKey = resolution.professionKey,
                 craftQuantity = toMake, craftCost = resolution.craftCost, children = children,
                 ownedUse = owned,
+                alwaysCraft = (resolutionMode == Constants.MATERIAL_RESOLUTION.ALWAYS_CRAFT) or nil,
             }
         else
             -- Bought (or already owned): its full need goes on, so an item
@@ -1272,10 +1291,12 @@ function Pathfinder:CalculateMissingMaterials(steps, inventory, sourceBreakdown,
             -- A recipe paid for with a currency costs something too.
             local info = (not recipe.learned) and recipe._sourceInfo or nil
             local currency = (info and Utils.FormatCurrency(info.currency)) and info.currency or nil
-            if cost > 0 or currency then
+            -- So does one whose trainer's fee is not known: its row says so.
+            local feeUnknown = Utils.FeeUnknown(recipe) or nil
+            if cost > 0 or currency or feeUnknown then
                 recipeRows[#recipeRows + 1] = {
                     recipe = recipe, name = recipe.name or "Unknown", cost = cost, sourceInfo = recipe._sourceInfo,
-                    currency = currency,
+                    currency = currency, feeUnknown = feeUnknown,
                 }
                 recipeCosts = recipeCosts + cost
             end
@@ -1349,10 +1370,11 @@ end
 
 -- An offer goes further when it covers more than this many skill points more;
 -- else it has to lower the net cost by this share of what the plan spends and
--- by this much copper.
+-- by this much copper, or by OFFER_ALWAYS whatever the plan spends.
 local OFFER_POINTS = 1
 local OFFER_SHARE = 0.10
 local OFFER_COPPER = 10000
+local OFFER_ALWAYS = 100000
 -- A cheaper plan that covers this much less is not cheaper, only shorter (a
 -- run can end a fraction past a whole skill, so equal plans differ by less).
 local OFFER_SHORTFALL = 0.1
@@ -1448,7 +1470,8 @@ function Pathfinder:GreenOffer(path)
         return offer
     end
     local saved = now.net - green.net
-    if offer.points > -OFFER_SHORTFALL and saved >= OFFER_COPPER and saved >= OFFER_SHARE * now.spend then
+    if offer.points > -OFFER_SHORTFALL and saved >= OFFER_COPPER
+            and (saved >= OFFER_SHARE * now.spend or saved >= OFFER_ALWAYS) then
         offer.kind = "cheaper"
         offer.copper = saved
         return offer

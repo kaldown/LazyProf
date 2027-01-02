@@ -176,7 +176,7 @@ A scan is cached for the frame. The frame's scan answers only while the stock se
 
 **Purpose**: Abstract pricing across multiple providers with caching, and remember where each price came from.
 
-**Reagent price chain**: a vendor buy price first (the price seen at a merchant, then TSM's and Auctionator's merchant records, then the shipped vendor list); then an Auctionator price seen today, once the auction house was visited this session; then the market providers in the configured order (TSM, Auctionator); otherwise the item has no price (source "none") - never its vendor sell value or a placeholder. Prices are cached for 5 minutes; leaving the auction house expires the cache.
+**Reagent price chain**: a vendor buy price first (what this character saw at a merchant, else the highest of TSM's and Auctionator's merchant records and the shipped vendor list, else what another character saw); then an Auctionator price seen today, once the auction house was visited this session; then the first market provider in the configured order (TSM, Auctionator) whose price is not old (`info.old`: Auctionator's from `PRICE_STALE_DAYS` on, a TSM average of an item nobody lists), then an old one; otherwise the item has no price (source "none") - never its vendor sell value or a placeholder. Prices are cached for 5 minutes; leaving the auction house expires the cache.
 
 `MarketPrice` gives what the auction addons say an item goes for (never a vendor price); the sale value of a crafted item is built on it. `PathSummary` / `SummaryLines` count a path's prices by source and word the warnings; `RunDiagnostic` is `/lp diag prices`.
 

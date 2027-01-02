@@ -183,8 +183,8 @@ section("provenance", function()
     check(p .. "GetPrice keeps its two returns", select(1, pm:GetPrice(2589)) == 120
         and select(2, pm:GetPrice(2589)) == "TSM")
 
-    info = pm:GetPriceInfo(2592)
-    check(p .. "TSM fallback value is named", info.price == 400 and info.detail == "DBMarket",
+    info = pm:GetPriceInfo(5000)
+    check(p .. "TSM fallback value is named", info.price == 1000 and info.detail == "DBMinBuyout",
         tostring(info.detail))
 
     info = pm:GetPriceInfo(2320)
@@ -225,6 +225,54 @@ section("provenance", function()
     pm.providers = savedProviders
     pm.auctionHouseVisited = false
     now = 1000
+end)
+
+-- ===========================================================================
+-- What can be bought now, against what an addon merely remembers: an Auctionator price of
+-- PRICE_STALE_DAYS or more, and a TSM average of an item nobody lists.
+-- ===========================================================================
+section("old prices", function()
+    local p = "old prices: "
+    local addon = loadPricing()
+    local pm = addon.PriceManager
+    -- 2592 has no TSM listing, only DBMarket; Auctionator saw it a day ago.
+    local info = pm:GetPriceInfo(2592)
+    check(p .. "a listing Auctionator saw comes before an average of an unlisted item",
+        info.price == 900 and info.source == "Auctionator" and not info.old, tostring(info.price) .. " " .. tostring(info.detail))
+    check(p .. "for what a craft sells for as well", pm:MarketPrice(2592) == 900, pm:MarketPrice(2592))
+    auctionatorPrices[2592] = nil
+    pm.cache, pm.marketCache = {}, {}
+    info = pm:GetPriceInfo(2592)
+    check(p .. "nothing else known: the average, marked", info.price == 400 and info.detail == "DBMarket" and info.old == true)
+    check(p .. "described as what it is", pm.DescribeSource(info) == "TSM DBMarket, not listed now", pm.DescribeSource(info))
+    check(p .. "nobody pays an average: no sale price", pm:MarketPrice(2592) == nil, pm:MarketPrice(2592))
+    -- An average the player chose as the source, of an item that is listed.
+    addon.db.profile.tsmPriceSource = "DBMarket"
+    tsmValues.DBMinBuyout["i:2592"] = 380
+    pm.cache, pm.marketCache = {}, {}
+    info = pm:GetPriceInfo(2592)
+    check(p .. "the player's own choice of an average holds for a listed item", info.price == 400 and not info.old)
+    check(p .. "and is what it sells for", pm:MarketPrice(2592) == 400)
+    resetTsm()
+    resetAuctionator()
+    addon.db.profile.tsmPriceSource = "DBRecent"
+
+    check(p .. "an Auctionator price of 5 days is old", pm:GetPriceInfo(4306).old == true)
+    auctionatorAges[4306] = 2
+    pm.cache = {}
+    check(p .. "one of 2 days is not", not pm:GetPriceInfo(4306).old)
+    auctionatorAges[4306] = 5
+    pm.cache = {}
+    check(p .. "a vendor's never is", not pm:GetPriceInfo(2320).old)
+
+    -- What the planner is told: the old ones, as long as there is a current one to hold them against.
+    local old = pm:OldPrices({ 2589, 2320, 4306, 2996 })
+    check(p .. "the planner is told which", old and old[4306] == true and not old[2589] and not old[2320] and not old[2996])
+    check(p .. "every auction price old: none stands out", pm:OldPrices({ 2320, 4306, 2996 }) == nil)
+    check(p .. "none old: nothing", pm:OldPrices({ 2589, 2320 }) == nil)
+    resetAuctionator()
+    addon = loadPricing({ tsm = false, age = false })
+    check(p .. "an Auctionator that does not tell ages: not called old", not addon.PriceManager:GetPriceInfo(4306).old)
 end)
 
 -- A "none" cached before the auction addons had their data (at login) is
@@ -442,7 +490,7 @@ section("summary", function()
     local ids = pm:PathReagentIds(path)
     check(p .. "unique reagent ids", #ids == 7, #ids)
     local s = pm:PathSummary(path)
-    check(p .. "counts", s.total == 7 and s.tsm == 2 and s.vendor == 1 and s.auctionator == 1
+    check(p .. "counts", s.total == 7 and s.tsm == 1 and s.vendor == 1 and s.auctionator == 2
         and s.unpriced == 3,
         string.format("%d %d %d %d %d", s.total, s.tsm, s.vendor, s.auctionator, s.unpriced))
     check(p .. "no estimate or loading counts", s.estimate == nil and s.loading == nil)
@@ -476,6 +524,18 @@ section("summary", function()
     s = pm:PathSummary(path)
     check(p .. "at the threshold is stale", s.stale == 1)
     resetAuctionator()
+
+    auctionatorPrices[2592] = nil
+    pm.cache = {}
+    s = pm:PathSummary(path)
+    check(p .. "a TSM average of an unlisted item is counted", s.average == 1 and s.tsm == 2, tostring(s.average))
+    local said = pm.SummaryLines(s)
+    local line
+    for _, l in ipairs(said) do if l.kind == "average" then line = l end end
+    check(p .. "and said", line and line.problem and line.text
+        == "1 reagent is not listed now: counted at TSM's average - scan the auction house.", line and line.text)
+    resetAuctionator()
+    pm.cache = {}
 
     check(p .. "empty path", pm:PathSummary({ steps = {} }).total == 0 and pm:PathSummary(nil).total == 0)
 end)
@@ -549,6 +609,15 @@ end)
 -- ===========================================================================
 -- /lp diag prices
 -- ===========================================================================
+section("reset", function()
+    local addon = loadPricing()
+    local pm = addon.PriceManager
+    pm:GetPriceInfo(2589); pm:MarketPrice(2589)
+    local had = next(pm.cache) ~= nil and next(pm.marketCache) ~= nil
+    pm:Reset()
+    check("reset: every looked-up price is forgotten", had and next(pm.cache) == nil and next(pm.marketCache) == nil)
+end)
+
 section("diagnostic", function()
     local p = "diag: "
     local addon = loadPricing({ uncached = { [7777] = true } })
@@ -562,7 +631,7 @@ section("diagnostic", function()
     check(p .. "providers line", text:find("tsm=true auctionator=true auctionatorAge=true", 1, true) ~= nil, text)
     check(p .. "TSM sync note", text:find("TSM does not tell other addons when its data was synced", 1, true) ~= nil)
     check(p .. "summary line",
-        text:find("summary: reagents=6 tsm=2 auctionator=1 vendor=1 noPrice=2 stale=1 oldestAuctionatorDays=5", 1, true) ~= nil, text)
+        text:find("summary: reagents=6 tsm=1 auctionator=2 vendor=1 noPrice=2 stale=1 notListed=0 oldestAuctionatorDays=5", 1, true) ~= nil, text)
     check(p .. "no sell-fallback setting in the sources line", text:find("sellFallback=", 1, true) == nil, text)
     check(p .. "no estimate or loading counts", text:find("estimate=", 1, true) == nil
         and text:find("summary:[^\n]*loading=") == nil, text)

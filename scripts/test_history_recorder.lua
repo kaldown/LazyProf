@@ -935,6 +935,133 @@ T.section("what the mailbox did", function()
     T.check("refused, then closed", env.R:Mailbox():find("refused 1, closed 1; still waiting 0$"), env.R:Mailbox())
 end)
 
+-- The game refuses what is asked for while another request is under way, and does not
+-- say which it was: what it is just giving out must not be forgotten for that.
+T.section("one refused, the others given", function()
+    local env = Setup()
+    env.mails = { SoldMail(), Mail({ type = "expired", name = "Thick Leather", items = { [1] = { item = LEATHER, n = 20 } } }) }
+    env.inbox()
+    env.take(1, "money")
+    env.take(2, 1)
+    env.mailbox.onFailed()
+    env.gone(1)
+    T.eq("the one that was given is recorded", #env.H:Records(), 1)
+    env.take(1, 1)
+    env.gone(1)
+    T.eq("the refused one too, once it is given", #env.H:Records(), 2)
+end)
+
+-- An addon that empties the mailbox can ask for the next mail when the game says "done",
+-- before the inbox update is told. An equal mail stands in the place of the one given out.
+T.section("equal mails asked for ahead of the inbox update", function()
+    for _, count in ipairs({ 2, 3, 6 }) do
+        local env = Setup()
+        for i = 1, count do
+            env.mails[i] = Mail({ type = "expired", name = "Thick Leather", items = { [1] = { item = LEATHER, n = 1 } } })
+        end
+        env.inbox()
+        env.take(1, 1)
+        for _ = 2, count do
+            table.remove(env.mails, 1)   -- given out, and nothing told yet
+            env.take(1, 1)
+            env.inbox()
+        end
+        env.gone(1)
+        T.eq(count .. " equal ones: each recorded once", #env.H:Records(), count)
+        T.eq(count .. ": none counts as asked for twice", env.R:Mailbox():match("things, (%d+) of them again"), "0")
+    end
+
+    local env = Setup()
+    env.mails = { SoldMail(), SoldMail() }
+    env.inbox()
+    env.take(1, "money")
+    env.take(1, "money")
+    T.eq("asked for twice and nothing given out: none", #env.H:Records(), 0)
+    env.gone(1)
+    T.eq("one given out: one", #env.H:Records(), 1)
+    env.gone(1)
+    T.eq("the other went without being asked for: none", #env.H:Records(), 1)
+end)
+
+-- As the game's own "Open all" does it (a visit logged on 2 January 2027: 6 of 14 mails lost). A
+-- mail stays in its place when it is emptied and goes a moment later; the next one is asked for
+-- in between, and moves up by one before it is emptied.
+-- The game does not say that the mailbox was closed. A take it refused must not count by the
+-- first look at the inbox of the next visit, which can show a mail before it is all there.
+T.section("the mailbox opened again", function()
+    local env = Setup()
+    local sale = SoldMail()
+    env.mails = { sale, SoldMail(3) }
+    env.take(1, "money")
+    env.mailbox.onFailed()
+    env.mailbox.onOpened()
+    env.mails = {}
+    env.inbox()
+    T.eq("what waited then does not count", #env.H:Records(), 0)
+    env.mails = { sale, SoldMail(3) }
+    env.inbox()
+    env.take(1, "money")
+    env.gone(1)
+    env.inbox()
+    T.eq("asked for again and given: once", #env.H:Records(), 1)
+
+    env = Setup()
+    env.mails = { SoldMail() }
+    env.take(1, "money")
+    env.gone(1)
+    env.inbox()
+    env.mailbox.onOpened()
+    T.eq("what was given before stays", #env.H:Records(), 1)
+end)
+
+T.section("the emptied mail goes after the next one was asked for", function()
+    local function Expired(name, item, stacks)
+        local items = {}
+        for slot, n in ipairs(stacks) do items[slot] = { item = item, n = n } end
+        return Mail({ type = "expired", name = name, items = items })
+    end
+    local function Inbox()
+        return { SoldMail(2), SoldMail(), SoldMail(3), SoldMail(), Expired("Scale", 15410, { 8 }), Expired("Worn", 8165, { 20, 4 }),
+            Expired("Air", 7082, { 11 }), Expired("Fire", 7078, { 2 }), Expired("Cover", 277044, { 1 }), Expired("Cover", 277044, { 1 }),
+            Expired("Cover", 277044, { 1 }), Expired("Spaulders", 277043, { 1 }), Expired("Spaulders", 277043, { 1 }),
+            Expired("Spaulders", 277043, { 1 }) }
+    end
+    -- late(n): whether the emptied mail in front is still there when the n-th thing is asked for.
+    local function Visit(late)
+        local env = Setup()
+        env.mails = Inbox()
+        env.inbox()
+        local asked = 0
+        while env.mails[1] do
+            local index = 1
+            local function Empty(mail) return mail.money == 0 and next(mail.items) == nil end
+            if Empty(env.mails[1]) then
+                asked = asked + 1
+                if late(asked) and env.mails[2] then index = 2 else env.gone(1) end
+            end
+            local mail = env.mails[index]
+            if mail then
+                local emptied = { items = {} }   -- (the recorder keeps the mail as it was when asked for)
+                for key, value in pairs(mail) do if key ~= "items" then emptied[key] = value end end
+                for slot, value in pairs(mail.items) do emptied.items[slot] = value end
+                local slot = mail.money > 0 and "money" or #mail.items
+                env.take(index, slot)
+                if index == 2 then env.gone(1) index = 1 end
+                if slot == "money" then emptied.money = 0 else emptied.items[slot] = nil end
+                env.mails[index] = emptied
+                env.inbox()
+            end
+        end
+        return env
+    end
+    for name, late in pairs({ always = function() return true end, never = function() return false end,
+                              ["every second"] = function(n) return n % 2 == 0 end, ["every third"] = function(n) return n % 3 == 0 end }) do
+        local env = Visit(late)
+        T.eq(name .. ": every thing is recorded, once", #env.H:Records(), 15)
+        T.check(name .. ": nothing waits any more", env.R:Mailbox():find("still waiting 0$"), env.R:Mailbox())
+    end
+end)
+
 T.section("a take that is no record", function()
     local env = Setup()
     env.mails = { SoldMail() }
@@ -945,7 +1072,7 @@ T.section("a take that is no record", function()
     T.check("asked for twice: noted", env.noted("asked for already"), env.notes())
     env.mailbox.onFailed()
     env.inbox()
-    T.check("refused: none, and noted", #env.H:Records() == 0 and env.noted("refused"), env.notes())
+    T.check("refused: none, and noted", #env.H:Records() == 0 and env.noted("the game refused a take; 1 still waits"), env.notes())
     env.take(1, "money")
     env.gone(1)
     T.eq("again, and given: one", #env.H:Records(), 1)

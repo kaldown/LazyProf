@@ -1,38 +1,36 @@
-1 learn 2393 trainer 0
-1.00-10.00 craft 2393 x9 26820 orange
-10 learn 2385 trainer 0
-10.00-15.00 craft 2385 x5 9460 orange
-15 learn 8776 trainer 0
-15.00-55.59 craft 8776 x41 77572 orange
+1 learn 2963 starter 0
+1.00-29.62 craft 2963 x29 51794 orange
+29 learn 8776 trainer 0
+29.62-55.26 craft 8776 x26 49192 orange
 55 learn 2402 trainer 0
-55.59-70.59 craft 2402 x15 29490 orange
+55.26-70.26 craft 2402 x15 29490 orange
 75 rank
-70.59-97.33 craft 2402 x33 64878 orange
+70.26-97.23 craft 2402 x33 64878 orange
 97 learn 3848 trainer 0
-97.33-119.80 craft 3848 x24 118104 orange
-119 learn 3869 vendor 800
-119.80-125.11 craft 3869 x7 42553 orange
+97.23-120.47 craft 3848 x25 123025 orange
+120 learn 3869 vendor 800
+120.47-125.01 craft 3869 x6 36474 yellow
 125 learn 3852 trainer 0
-125.11-140.33 craft 3852 x21 150318 yellow
+125.01-140.35 craft 3852 x21 150318 yellow
 140 learn 3865 trainer 0
-140.33-147.01 craft 3865 x7 21210 orange
+140.35-147.06 craft 3865 x7 21210 orange
 150 rank
 147 learn 12089 vendor 4500
-147.01-165.01 craft 12089 x18 251010 orange
+147.06-165.06 craft 12089 x18 251010 orange
 165 learn 3862 vendor 1500
-165.01-175.01 craft 3862 x10 125740 orange
+165.06-175.06 craft 3862 x10 125740 orange
 175 learn 12050 trainer 0
-175.01-195.53 craft 12050 x21 120120 orange
+175.06-195.57 craft 12050 x21 120120 orange
 195 learn 12080 vendor 4000
-195.53-204.97 craft 12080 x11 72050 orange
-204 learn 12072 trainer 0
-204.97-219.75 craft 12072 x20 190220 orange
+195.57-205.06 craft 12080 x11 72050 orange
+205 learn 12072 trainer 0
+205.06-219.87 craft 12072 x20 190220 yellow
 219 learn 18402 trainer 0
-219.75-220.75 craft 18402 x1 15345 orange
+219.87-220.87 craft 18402 x1 15345 orange
 225 rank
-220.75-235.53 craft 18402 x17 260865 orange
+220.87-235.64 craft 18402 x17 260865 orange
 235 learn 18409 vendor 12000
-235.53-250.38 craft 18409 x17 369240 orange
+235.64-250.48 craft 18409 x17 369240 orange
 250 learn 1257487 vendor 100000
-250.38-280.47 craft 1257487 x36 957456 orange
-280.47-300.00 gap cooldown
+250.48-280.09 craft 1257487 x35 930860 orange
+280.09-300.00 gap cooldown

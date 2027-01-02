@@ -209,7 +209,15 @@ function LazyProf:OnItemInfoReceived(event, itemId, success)
 end
 
 function LazyProf:SlashCommand(input)
-    local cmd = strlower(input or "")
+    local cmd = strlower(input or ""):match("^%s*(.-)%s*$")
+
+    -- What opens a window of LazyProf's cannot in combat: said once, for all of them.
+    local opens = cmd == "browse" or cmd == "log" or cmd:sub(1, 5) == "diag "
+        or (cmd == "history" and self.ClientFamily == "forever")
+    if opens and InCombatLockdown() then
+        self:Print("Not in combat: try again after the fight.")
+        return
+    end
 
     if cmd == "browse" then
         if self.ProfessionBrowser then
@@ -275,15 +283,23 @@ end
 
 -- /lp reset and "Reset All Settings": every setting goes back to its default,
 -- and with the settings the rest of what the database holds (vendor prices,
--- trainers, the characters' targets, craft-or-buy choices and answers about
--- green recipes). The history is a save of its own and stays. Then what is
+-- trainers, the characters' targets, shopping orders, craft-or-buy choices and answers
+-- about green recipes). The history is a save of its own and stays. Then what is
 -- shown is planned and drawn again (Recalculate drops the frame's scan, which
 -- was made under the old settings).
 function LazyProf:ResetSettings()
-    self.db:ResetDB()
+    self.db:ResetDB(true)   -- (true: the one profile all characters share, as in OnInitialize)
+    -- What keeps something of the old settings: the panels their size, the minimap button
+    -- its table.
+    if self.PanelShell then self.PanelShell:ResetPositions() end
+    if self.MinimapButton then self.MinimapButton:Refresh() end
     if self.Pathfinder then
         self.Pathfinder.greenOffers = {}
     end
+    -- Looked up from the price source of the old settings, or from the merchant
+    -- prices that are gone now.
+    local prices = self.PriceManager
+    if prices and prices.Reset then prices:Reset() end
     self:Recalculate("settings reset")
 end
 
@@ -301,6 +317,33 @@ function LazyProf:OnTradeSkillShow()
     self:ScheduleRecalculation("trade skill opened")
 end
 
+-- A recipe the shown plan still has to learn is learned now, or what teaches it was
+-- got: the plan would go on asking for it, with its price. Each is noticed once, so an
+-- answer that stays the same never plans again and again.
+local obtained = {}   -- [recipeId] = "learned" | "owned" | nil
+local function PlanRecipeObtained(path, live)
+    local changed = false
+    local Availability = LazyProf.RecipeAvailability
+    for _, step in ipairs(path and path.steps or {}) do
+        local recipe = step.recipe
+        if recipe and not recipe.learned then
+            local source = recipe._sourceInfo
+            local now
+            if live and LazyProf.Client:KnowsRecipe(recipe.id) then
+                now = "learned"
+            elseif Availability and source and source.type ~= "inventory"
+                    and Availability:FindRecipeInInventory(Availability:GetRecipeItemId(recipe)) then
+                now = "owned"
+            end
+            if obtained[recipe.id] ~= now then
+                obtained[recipe.id] = now
+                changed = changed or now ~= nil
+            end
+        end
+    end
+    return changed
+end
+
 function LazyProf:OnTradeSkillUpdate()
     -- PERFORMANCE FIX (GitHub Issue #3): Only recalculate when skill actually changes.
     -- The profession-window update event fires for many reasons (scrolling, UI
@@ -315,6 +358,8 @@ function LazyProf:OnTradeSkillUpdate()
         self:ScheduleRecalculation("skill changed")
     elseif profKey ~= self.lastCalculatedProfKey then
         self:ScheduleRecalculation("profession changed")
+    elseif self.Pathfinder and PlanRecipeObtained(self.Pathfinder.currentPath, true) then
+        self:ScheduleRecalculation("recipe obtained")
     end
 end
 
@@ -701,6 +746,11 @@ function LazyProf:RefreshShoppingList()
     end
     if planning then
         TakeStock(planning, inventory, sourceBreakdown, stockMeta)
+    end
+    -- (Both are asked: each notices for itself.)
+    local forLive = PlanRecipeObtained(live, true)
+    if PlanRecipeObtained(planning, false) or forLive then
+        self:ScheduleRecalculation("recipe obtained")
     end
 
     if window then

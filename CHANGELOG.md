@@ -4,6 +4,32 @@ All notable changes to LazyProf will be documented in this file.
 
 ## [Unreleased]
 
+**A leveling plan you can trust more: prices, trainer fees and the number of crafts.**
+
+### Changed
+
+- An auction price of 3 days or older, or TSM's average for something nobody lists now, no longer competes with today's prices. A recipe that needs one is planned only where no recipe with current prices reaches, and the step says which price is old.
+- Your reputation discount at a vendor or a trainer stays with that character. Your other characters are no longer planned with it.
+- A trainer's fee LazyProf does not know is called "fee not known" in the step, the cost, the shopping list and the tooltip, instead of counting as free without a word. Visit the trainer once and the plan has it.
+- The number of crafts is counted skill point by skill point, as the game does it. The shopping list asks for fewer spare crafts: about 1% less, and 3 to 8% less with green recipes allowed.
+- Green recipes are offered whenever they save 10g or more, also in an expensive plan.
+
+### Fixed
+
+- A sale, a purchase or a returned auction could be missing from the History tab when the mailbox was emptied quickly. What was missed before cannot be brought back.
+- A profession you have not learned yet can be planned from skill 1: the recipes that come with it are used, and cost nothing.
+- A pattern in your own auctions or in the guild bank counts as yours: the plan no longer tells you to buy it.
+- A recipe you just learned, or whose pattern you just bought, no longer stays under "Learn" with its price until the next skill-up.
+- After "Use" on the recipe of the step before, the step says "Your choice" and has its Reset button.
+- With a merchant open, "Buy all" bought for the plan before your last change (another target, another profession). It buys what the window shows now; when the list changed under your click it buys nothing and says so.
+- At a merchant that answers slowly, a second click on Buy no longer buys the same thing twice.
+- "Reset All Settings" and `/lp reset`: your characters go on sharing one set of settings (after a reset each had its own), the prices already looked up are forgotten, the window goes back to its default size at once, and the texts say that the shopping orders of all characters are cleared too.
+- Recipe details no longer say where to learn a recipe you know when opened from the search, show the difficulty at the skill of the profession in the window, follow the plan while they are open, and close with the window.
+- A target set with the slider is kept when the mouse button is let go outside the window just before a new plan comes.
+- `/lp browse` shows the profession list; it was opened out of sight. Commands that open a window say so when they cannot in combat.
+- The arrow's tooltip shows "?" for a step with a reagent nobody sells, instead of an amount. The chance shown for another recipe is the one at that skill.
+- `/lp diag sales` shows what happened at the mailbox this session.
+
 ## [0.22.0] - 2026-12-28
 
 **Disenchant, a third way to sell on the Profit tab (WoW Forever).**

@@ -288,6 +288,12 @@ T.section("the report: a save of the version before", function()
     T.eq("reads as it did", Sales(OldSave()), want)
 end)
 
+T.section("the report: what the mailbox did", function()
+    local text = Sales(OldSave(), nil, { "a note" }, { mailbox = "mailbox this session: asked for 3 things" })
+    T.check("its line stands under the heading", text:find("oldest first) ==\nmailbox this session: asked for 3 things\na note", 1, true) ~= nil,
+        text:sub(-200))
+end)
+
 T.section("the report: how auctions ended", function()
     local at = os.date("%Y-%m-%d %H:%M", NOW)
     local function Words(record) return Sales({ record }):match("oldest first%) ==\n([^\n]*)") end
@@ -374,6 +380,17 @@ T.section("the command", function()
     addon:SlashCommand("diag sales")
     T.check("shown to copy", env.text and env.text:match("^sales: nothing recorded yet%.\n") ~= nil, env.text)
     T.eq("and said", env.printed[1], "diag sales: output ready - copy it from the window that opened.")
+
+    local calm = _G.InCombatLockdown
+    _G.InCombatLockdown = function() return true end
+    for _, command in ipairs({ "diag sales", "diag profit x2", "history", "browse", "log" }) do
+        env.printed, env.text = {}, nil
+        addon:SlashCommand(command)
+        T.eq(command .. " in combat: one word, and no other", Join(env.printed), "Not in combat: try again after the fight.")
+        T.eq(command .. " in combat: nothing opens", env.text, nil)
+    end
+    _G.InCombatLockdown = calm
+    env.printed = {}
 
     addon.History:Add({ kind = "craft", item = LEGGINGS, units = 1, crafts = 1 })
     C = addon.HistoryCosts

@@ -694,6 +694,33 @@ section("init", function()
     check(p .. "onUpdate switching to an unregistered line recalcs", recalcs[4] == "profession changed", recalcs[4])
     line[1] = "tailoring"
 
+    -- A recipe the plan still has to learn: learned, or its pattern got, it is planned again, once.
+    recalcs = {}
+    local learned, owned = {}, {}
+    addon.lastCalculatedSkill, addon.lastCalculatedProfKey = 153, "tailoring"
+    addon.Client.KnowsRecipe = function(_self, id) return learned[id] end
+    addon.RecipeAvailability = {
+        GetRecipeItemId = function(_self, recipe) return recipe.source.itemId end,
+        FindRecipeInInventory = function(_self, id) return owned[id] and { type = "bags" } or nil end,
+    }
+    addon.Inventory = { ScanAll = function() return {}, {} end }
+    local cape = { id = 7, learned = false, source = { itemId = 70 }, _sourceInfo = { type = "ah" } }
+    addon.Pathfinder = { currentPath = { steps = { { recipe = { id = 6, learned = true } }, { recipe = cape } } } }
+    startCallbacks.onUpdate()
+    addon:RefreshShoppingList()
+    check(p .. "still to learn: nothing", #recalcs == 0, recalcs[1])
+    owned[70] = true
+    addon:RefreshShoppingList()
+    addon:RefreshShoppingList()
+    startCallbacks.onUpdate()
+    check(p .. "its pattern got: planned again once", #recalcs == 1 and recalcs[1] == "recipe obtained", table.concat(recalcs, ","))
+    owned[70], learned[7] = nil, true
+    startCallbacks.onUpdate()
+    startCallbacks.onUpdate()
+    check(p .. "learned: planned again once", #recalcs == 2 and recalcs[2] == "recipe obtained", table.concat(recalcs, ","))
+    addon.Pathfinder, addon.RecipeAvailability, addon.Inventory = nil, nil, nil
+    recalcs = { 1, 2, 3, 4 }
+
     addon:OnBagUpdate("BAG_UPDATE", 2)
     check(p .. "bag update while open refreshes the list", refreshes == 1)
     open = false

@@ -209,7 +209,7 @@ local SURFACE = { "IsOpen", "AnchorFrame", "PanelOffsetX", "GetLine", "NoDataPro
                   "StartTrainer", "TrainerInfo", "TrainerServices", "RunTrainerDiagnostic",
                   "BagContents", "IsSelfFoundCharacter", "Now", "RunStockDiagnostic",
                   "KnowsSpell", "ItemTooltipText", "ColorblindMode", "AuctionHouseKey",
-                  "RecipeBook", "RecipeCount", "RecipeCooldown", "ItemFacts", "BuildString",
+                  "RecipeBook", "RecipeCount", "KnowsRecipe", "RecipeCooldown", "ItemFacts", "BuildString",
                   "StartCrafts", "StartLogout", "StartMail", "StartAuctions", "StartAuctionEnds",
                   "StartItemTooltip" }
 
@@ -1295,6 +1295,8 @@ section("recipe book", function()
     check(p .. "no cooldown calls -> none told for one recipe", Client:RecipeCooldown(18560) == nil)
     C_TradeSkillUI.GetRecipeCooldown, _G.GetSpellBaseCooldown = savedCd, savedBase
 
+    check(p .. "KnowsRecipe: a learned one, one that is not, one that is none", Client:KnowsRecipe(10572) == true
+        and Client:KnowsRecipe(10482) == nil and Client:KnowsRecipe(999999) == nil)
     check(p .. "RecipeCount with the window open", Client:RecipeCount() == #ids, Client:RecipeCount())
 
     -- No book: someone else's list, no recipe ids, the window closed.
@@ -1306,7 +1308,8 @@ section("recipe book", function()
     C_TradeSkillUI.GetAllRecipeIDs = function() return ids end
     local closedClient = Client
     _G.ProfessionsFrame.visible = false
-    check(p .. "nil with the window closed", closedClient:RecipeBook() == nil and closedClient:RecipeCount() == nil)
+    check(p .. "nil with the window closed", closedClient:RecipeBook() == nil and closedClient:RecipeCount() == nil
+        and closedClient:KnowsRecipe(10572) == nil)
     _G.ProfessionsFrame.visible = true
 
     -- Item facts: vendor sell value (11th), bind type (14th), quality (3rd),
@@ -1589,7 +1592,7 @@ section("mail", function()
     local missing = addon.Client:StartMail(callbacks)
     check(p .. "nothing is missing", type(missing) == "table" and #missing == 0)
     local frame = frames[1]
-    check(p .. "its events", #frames == 1 and sortedKeys(frame.events) == "MAIL_CLOSED,MAIL_FAILED,MAIL_INBOX_UPDATE,MAIL_SUCCESS",
+    check(p .. "its events", #frames == 1 and sortedKeys(frame.events) == "MAIL_CLOSED,MAIL_FAILED,MAIL_INBOX_UPDATE,MAIL_SHOW,MAIL_SUCCESS",
         sortedKeys(frame.events))
     check(p .. "the three ways to take", sortedKeys(hooks) == "AutoLootMailItem,TakeInboxItem,TakeInboxMoney", sortedKeys(hooks))
 
@@ -1776,6 +1779,11 @@ section("mail", function()
     callbacks.onSucceeded = function() closed = closed + 10 end
     frame:OnEvent("MAIL_SUCCESS", 8212)
     check(p .. "one done", failed == 1 and closed == 11)
+    frame:OnEvent("MAIL_SHOW")   -- (nobody asks: no error)
+    local shown = 0
+    callbacks.onOpened = function() shown = shown + 1 end
+    frame:OnEvent("MAIL_SHOW")
+    check(p .. "a mailbox opened", shown == 1 and closed == 11 and #updates == 1)
 
     for _, name in ipairs({ "MAIL_FAILED", "TakeInboxMoney" }) do
         frames, hooks, unknown = {}, {}, name

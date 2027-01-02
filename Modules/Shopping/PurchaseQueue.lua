@@ -32,6 +32,10 @@ LazyProf.PurchaseQueue = Queue
 -- How long to wait for a purchase to arrive before giving up on it.
 Queue.ARRIVAL_TIMEOUT = 2.0
 
+-- How much longer such a purchase may still come: until then its units are not
+-- bought again, whatever is clicked.
+Queue.LATE_TIME = 5.0
+
 -- Stock as the merchant reports it: above zero is a limited supply, zero is
 -- sold out, below zero is unlimited.
 local function StockReason(stock)
@@ -87,7 +91,7 @@ Runner.__index = Runner
 -- count(itemId) -> how many are in the bags, buy(index, quantity),
 -- after(seconds, fn).
 function Queue.NewRunner(deps)
-    return setmetatable({ deps = deps, clickOnly = false, running = false }, Runner)
+    return setmetatable({ deps = deps, clickOnly = false, running = false, late = {} }, Runner)
 end
 
 function Runner:IsRunning()
@@ -106,10 +110,32 @@ function Runner:Start(entries, onDone)
     self.waiting = nil
     self.queue = {}
     self.result = { bought = {} }
+    local any = false
     for _, entry in ipairs(entries or {}) do
-        self.queue[#self.queue + 1] = { itemId = entry.itemId, name = entry.name, remaining = entry.quantity }
+        local remaining = math.max(0, entry.quantity - self:OnItsWay(entry.itemId))
+        any = any or remaining > 0
+        self.queue[#self.queue + 1] = { itemId = entry.itemId, name = entry.name, remaining = remaining,
+            held = entry.quantity - remaining }   -- not bought now: may still arrive
+    end
+    if not any and #self.queue > 0 then
+        return self:Finish("the last purchase is still on its way")
     end
     self:Next(true)
+end
+
+-- Units of an item paid for and given up on that can still arrive.
+function Runner:OnItsWay(itemId)
+    local units = 0
+    for waiting in pairs(self.late) do
+        if waiting.entry.itemId == itemId then
+            if self.deps.count(itemId) >= waiting.before + waiting.chunk then
+                self.late[waiting] = nil   -- it came
+            else
+                units = units + waiting.chunk
+            end
+        end
+    end
+    return units
 end
 
 local function FindItem(items, itemId)
@@ -127,7 +153,7 @@ function Runner:Finish(reason, clickOnly)
     result.clickOnly = clickOnly or nil
     local remaining = 0
     for _, entry in ipairs(self.queue) do
-        if not entry.dropped then remaining = remaining + entry.remaining end
+        if not entry.dropped then remaining = remaining + entry.remaining + entry.held end
     end
     result.remaining = remaining
     if self.onDone then self.onDone(result) end
@@ -221,6 +247,8 @@ function Runner:OnTimeout(waiting)
     if Arrived(self, waiting) then
         return self:Advance()
     end
+    self.late[waiting] = true
+    self.deps.after(Queue.LATE_TIME, function() self.late[waiting] = nil end)
     if waiting.inClick then
         return self:Finish("the purchase did not go through")
     end

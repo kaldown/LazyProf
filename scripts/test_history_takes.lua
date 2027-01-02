@@ -45,6 +45,27 @@ local function Without(mails, index)
     return left
 end
 
+-- One mail cannot be read any more while another can again: as many are unread as before,
+-- yet the thing may be in the one that is unread now.
+T.section("another mail is the unread one now", function()
+    local unread = Mail(nil, { [1] = 1 })
+    local before = { unread, Sold("s") }
+    local log = Takes.New()
+    log:Take(Take(before, 2, "money"), 0)
+    T.eq("in doubt: not done", #log:Update(Inbox({ Expired("e"), Mail(nil, nil, true) }), 1), 0)
+    local back = { Expired("e"), Sold("s") }
+    T.eq("there it is", #log:Update(Inbox(back), 2), 0)
+    log:Take(Take(back, 2, "money"), 3)
+    T.eq("given at last: once", #log:Update(Inbox({ back[1], Mail("s") }), 4), 1)
+
+    log = Takes.New()
+    log:Take(Take(before, 2, "money"), 0)
+    T.eq("the same one unread all the time is no doubt", #log:Update(Inbox({ unread, Mail("s") }), 1), 1)
+    log = Takes.New()
+    log:Take(Take(before, 2, "money"), 0)
+    T.eq("nor when it went with what was taken", #log:Update(Inbox({ unread }), 1), 1)
+end)
+
 ---------------------------------------------------------------------------
 T.section("one mail", function()
     local log = Takes.New()
@@ -116,16 +137,20 @@ T.section("a take that fails", function()
     log:Update(Inbox(mails))
     local take = Take(mails, 1, 1)
     log:Take(take, 0)
-    local dropped = log:Failed()
-    T.check("it is given up, and told", #dropped == 1 and dropped[1] == take)
-    T.eq("none", #log:Update(Inbox(mails)), 0)
+    T.eq("the thing is still there: none", #log:Update(Inbox(mails), 1), 0)
     log:Take(Take(mails, 1, 1), 5)
-    T.eq("taken again and gone: one", #log:Update(Inbox({ mails[2] })), 1)
+    T.eq("taken again and gone: one", #log:Update(Inbox({ mails[2] }), 6), 1)
 
     log:Take(Take({ mails[2] }, 1, 1), 6)
     T.eq("a closed mailbox gives up what waits", #log:Close(), 1)
     T.eq("none after it", #log:Update(Inbox({})), 0)
-    T.check("nothing waits: nothing given up", #log:Failed() == 0 and #log:Close() == 0)
+    T.eq("nothing waits: nothing given up", #log:Close(), 0)
+
+    -- Asked for again: its time begins anew.
+    log, mails = Takes.New(), { Sold("a"), Sold("b") }
+    log:Take(Take(mails, 1, "money"), 0)
+    log:Take(Take(mails, 1, "money"), 20)
+    T.eq("asked again after 20 s, given after 45: one", #log:Update(Inbox({ mails[2] }), 45), 1)
 end)
 
 T.section("too old", function()
@@ -237,7 +262,6 @@ T.section("a mail no update has shown yet", function()
     log:Update(Inbox({ Sold("no invoice"), Mail("read") }))
     log:Take(Take({ Sold("invoice"), Mail("read") }, 1, "money"), 0)
     T.eq("an emptied mail closed, the money still there: none", #log:Update(Inbox({ Sold("invoice") })), 0)
-    log:Failed()
     log:Take(Take({ Sold("invoice") }, 1, "money"), 2)
     T.eq("refused, taken again, given: one", #log:Update(Inbox({})), 1)
 end)
@@ -247,7 +271,6 @@ T.section("a mail whose key changes while its take waits", function()
     log:Take(Take({ Sold("k1"), Mail("read") }, 1, "money"), 0)
     count = count + #log:Update(Inbox({ Sold("k2") }))
     T.eq("an emptied mail closed, the money still there: none", count, 0)
-    log:Failed()
     log:Take(Take({ Sold("k2") }, 1, "money"), 2)
     T.eq("refused, taken again, given: one", #log:Update(Inbox({})), 1)
 
@@ -272,7 +295,6 @@ T.section("a key changes while another mail goes", function()
         end
         Count(log:Update(Inbox({ Sold("a, invoice") })))
         T.eq(name .. ": a is not counted while it holds its money", count, 0)
-        log:Failed()
         log:Take(Take({ Sold("a, invoice") }, 1, "money"), 1)
         Count(log:Update(Inbox({})))
         T.eq(name .. ": refused, taken again, given: a once", count, 1)
@@ -333,7 +355,7 @@ T.section("nothing waits", function()
     log:Take(Take({ Sold("a") }, 1, "money"), 0)
     log:Update(inbox)
     T.check("they are while a take waits", read >= 50, read)
-    log:Failed()
+    log:Close()
     read = 0
     log:Update(inbox)
     T.eq("and not any more after it", read, 0)
@@ -383,9 +405,7 @@ for _, changing in ipairs({ false, true }) do T.section("random mailboxes" .. (c
                 local at
                 for i, mail in ipairs(mails) do if mail == take.mail then at = i end end
                 local answer = Random(8)
-                if answer == 1 then
-                    log:Failed()
-                elseif answer > 2 and at and take.mail.slots[take.slot] then
+                if answer > 2 and at and take.mail.slots[take.slot] then
                     -- (A new table: the log was told of the old one.)
                     local left = Mail(take.mail.key, {})
                     for slot, units in pairs(take.mail.slots) do

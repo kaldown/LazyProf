@@ -831,6 +831,18 @@ T.section("target: unheard releases, shown again, half-typed", function()
     ui.fire(handle, "OnMouseUp", "LeftButton")
     T.eq("let go unheard: nothing more on a second redraw or a late mouse-up", #stored .. " " .. #env.recalcs, "1 1")
 
+    -- A skill-up's plan finds it, not a redraw: that plan was made for the old target, the one
+    -- the commit brings is newer and stays.
+    fresh()
+    ui.fire(handle, "OnMouseDown", "LeftButton")
+    ui.slide(handle, 200)
+    ui.release("LeftButton")
+    window:Update(W.path({ complete = true, gaps = {}, currentSkill = 144, actualSkill = 144 }))
+    T.eq("let go unheard, then a new plan: the target let go at is shown", shown(), "200 200 You spend | 2g")
+    T.eq("and its plan", window.path.targetSkill .. " " .. window.livePath.targetSkill, "200 200")
+    window:Update(W.path({ complete = true, gaps = {}, targetSkill = 250 }))
+    T.eq("the next plan is taken as ever", window.path.targetSkill, 250)
+
     -- The mouse-up does arrive: one commit, a redraw adds none.
     fresh()
     ui.fire(handle, "OnMouseDown", "LeftButton")
@@ -1386,6 +1398,11 @@ T.section("path tab", function()
     T.eq("use on a closed run: it stays closed", openSteps(env), "")
     addon.Pins.RemoveAt(addon.CharStore:Profession("tailoring").pins, 160)
     window:Update(path())
+    -- Reset takes back every choice of the run, also one that begins inside it.
+    addon.Pins.Add(addon.CharStore:Profession("tailoring").pins, 150, 155, 20)
+    addon.Pins.Add(addon.CharStore:Profession("tailoring").pins, 158, 160, 20)
+    ctx.onResetPin({ from = 143, to = 165, pinned = true, pinnedAt = { 150, 158 } })
+    T.eq("reset: every choice of the run", #addon.CharStore:Profession("tailoring").pins, 0)
     open(env, 1)
     ctx.onUseAlternative(stageOf("40x Shirt"), altOf(stageOf("40x Shirt"), VEST))
     T.eq("use on a closed run while another is open: that one stays the open one", openKeys(), "craft:1")

@@ -209,23 +209,18 @@ LazyProf.PathfinderStrategies.cheapest = {
         end
 
         -- Calculate total skillups
-        local totalSkillups = 0
         local simSkill = currentSkill
         for i = 1, quantity do
-            local expected = self:GetExpectedSkillups(recipe, simSkill, racialBonus)
-            totalSkillups = totalSkillups + expected
-            simSkill = simSkill + expected
+            simSkill = Utils.SkillAfterCraft(simSkill, recipe.skillRange, racialBonus)
         end
 
-        return totalSkillups, totalCost
+        return simSkill - currentSkill, totalCost
     end,
 
-    -- Get expected skillups using continuous linear formula
+    -- What one craft adds to the skill on average (Utils.SkillAfterCraft)
     -- racialBonus: extends color ranges (e.g., Gnome +15 Engineering)
     GetExpectedSkillups = function(self, recipe, currentSkill, racialBonus)
-        racialBonus = racialBonus or 0
-        local effectiveSkill = currentSkill - racialBonus
-        return Utils.GetSkillUpChance(effectiveSkill, recipe.skillRange)
+        return Utils.SkillAfterCraft(currentSkill, recipe.skillRange, racialBonus) - currentSkill
     end,
 
     -- Calculate expected number of crafts from currentSkill until recipe goes gray or target is reached
@@ -310,8 +305,7 @@ LazyProf.PathfinderStrategies.cheapest = {
         -- Craft until breakpoint, target, or max iterations
         while simSkill < targetSkill and simSkill < nextBreakpoint and quantity < maxQuantity do
             quantity = quantity + 1
-            local expected = self:GetExpectedSkillups(recipe, simSkill, racialBonus)
-            simSkill = simSkill + expected
+            simSkill = Utils.SkillAfterCraft(simSkill, recipe.skillRange, racialBonus)
         end
 
         return math.max(1, quantity)

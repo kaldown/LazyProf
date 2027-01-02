@@ -202,10 +202,31 @@ function MerchantPanel:Render()
     self.buyAllBtn:SetEnabled(not state.busy and #self.plan.entries > 0)
 end
 
+-- Do these entries still say what the list asks for, at this merchant's prices?
+local function StillAsked(entries)
+    local rows = LazyProf.GuideWindow and LazyProf.GuideWindow:MerchantRows() or nil
+    local now = {}
+    for _, entry in ipairs(LazyProf.PurchaseQueue.Plan(rows, LazyProf.Client:MerchantItems()).entries) do
+        now[entry.itemId] = entry
+    end
+    for _, entry in ipairs(entries) do
+        local asked = now[entry.itemId]
+        if not asked or asked.quantity ~= entry.quantity or asked.cost ~= entry.cost then return false end
+    end
+    return true
+end
+
 -- Buy entries of the plan. Called from a button's click, so the first
--- purchase goes out inside the click.
+-- purchase goes out inside the click. When the list changed and the panel does not
+-- show it yet, nothing is bought: a click buys what the button says or nothing.
 function MerchantPanel:Buy(entries)
     if not entries or #entries == 0 or self.runner:IsRunning() then return end
+    if not StillAsked(entries) then
+        self.report = "Your list has changed: nothing was bought. Look at the new one and click again."
+        LazyProf:Print(self.report)
+        self:Refresh()
+        return
+    end
     local skipped = self.plan and self.plan.skipped or {}
     self.report = nil
     self.runner:Start(entries, function(result)

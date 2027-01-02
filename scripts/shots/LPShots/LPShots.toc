@@ -7,5 +7,6 @@
 ## SavedVariables: LPShotsDB
 
 Walk.lua
+Mail.lua
 Checks.lua
 Panel.lua

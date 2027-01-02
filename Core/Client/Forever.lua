@@ -145,6 +145,14 @@ function Client:KnownRecipeIds(profKey)
     return known
 end
 
+-- Whether the character has learned one recipe; nil when the client does not say (the
+-- profession window is closed). One call: cheap enough to ask at every list update.
+function Client:KnowsRecipe(recipeId)
+    if not self:IsOpen() then return nil end
+    local info = C_TradeSkillUI.GetRecipeInfo(recipeId)
+    return info and info.learned or nil
+end
+
 -- The player's rank in a profession from the spell-book professions (works
 -- with the window closed). GetProfessions returns up to seven indices with
 -- nil for empty slots (Blizzard_Professions/Camelot/Blizzard_ProfessionsFrame.lua:4);

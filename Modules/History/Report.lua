@@ -394,7 +394,7 @@ end
 
 function Report.Sales(records, costs, notes, opts)
     local house = opts.house or nil
-    opts = { now = opts.now, house = house, nameOf = opts.nameOf, reason = opts.reason }
+    opts = { now = opts.now, house = house, nameOf = opts.nameOf, reason = opts.reason, mailbox = opts.mailbox }
     local lines = { Head(records, opts), "auction house: " .. (house or "not known, so no cost is kept") }
     local function add(line) lines[#lines + 1] = line end
 

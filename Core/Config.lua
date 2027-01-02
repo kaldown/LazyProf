@@ -104,7 +104,7 @@ LazyProf.defaults = {
 -- settings, and what did not: the history is a save of its own.
 local RESET_KEEPS = "Not cleared: the history of what you crafted, bought and sold."
 LazyProf.RESET_MESSAGE = "Settings reset to defaults. Also cleared: the vendor prices and trainers LazyProf has seen; "
-    .. "every character's targets, chosen recipes, remembered routes, green recipe answers, and craft-or-buy choices; "
+    .. "every character's targets, chosen recipes, remembered routes, green recipe answers, craft-or-buy choices, and shopping orders; "
     .. "your own auction prices; the recipe lists read for the Profit tab and the recipes hidden there; "
     .. "window positions; the known recipes (read again when you open each profession). " .. RESET_KEEPS
 
@@ -419,17 +419,16 @@ LazyProf.options = {
             order = 3,
             args = {
                 desc = {
-                    name = "Vendor prices are always used first when known: from TSM/Auctionator merchant data, from merchants you have visited with LazyProf, or from the built-in vendor list. An Auctionator price from a scan you made this session (since login or /reload) comes next. Otherwise market sources are checked in order (TSM, then Auctionator).",
+                    name = "Vendor prices are always used first when known: what this character saw at a merchant, else the highest of TSM's and Auctionator's merchant data and the built-in vendor list. An Auctionator price from a scan you made this session (since login or /reload) comes next. Otherwise market sources are checked in order (TSM, then Auctionator).",
                     type = "description",
                     order = 1,
                 },
                 tsmNotInstalled = {
                     name = function()
-                        local source = "Vendor prices only"
                         if Auctionator and Auctionator.API and Auctionator.API.v1 then
-                            source = "Auctionator"
+                            return "|cFFFFCC00Recommendation:|r Install TradeSkillMaster (TSM) for accurate AH prices. Without TSM, prices may be less accurate or unavailable.\n\n|cFF888888Currently using: Auctionator|r"
                         end
-                        return "|cFFFFCC00Recommendation:|r Install TradeSkillMaster (TSM) for accurate AH prices. Without TSM, prices may be less accurate or unavailable.\n\n|cFF888888Currently using: " .. source .. "|r"
+                        return "|cFFFFCC00LazyProf needs Auctionator or TradeSkillMaster (TSM) for prices.|r Without one of them it plans nothing."
                     end,
                     type = "description",
                     order = 1.5,
@@ -579,8 +578,8 @@ LazyProf.options = {
                     name = "Reset All Settings",
                     desc = "Reset all settings to defaults. This also clears the vendor " ..
                            "prices and trainers LazyProf has seen, every character's " ..
-                           "targets, chosen recipes, remembered routes, green recipe answers and craft-or-buy " ..
-                           "choices, your own auction prices, the recipe lists read for the Profit tab and the recipes hidden there, " ..
+                           "targets, chosen recipes, remembered routes, green recipe answers, craft-or-buy " ..
+                           "choices and shopping orders, your own auction prices, the recipe lists read for the Profit tab and the recipes hidden there, " ..
                            "window positions and the known recipes " ..
                            "(read again when you open each profession). " .. RESET_KEEPS .. "\n\n" ..
                            "Same as /lp reset",
@@ -589,8 +588,8 @@ LazyProf.options = {
                     confirm = true,
                     confirmText = "Reset all settings to their defaults? This also clears the vendor " ..
                                   "prices and trainers LazyProf has seen, every character's " ..
-                                  "targets, chosen recipes, remembered routes, green recipe answers and craft-or-buy " ..
-                                  "choices, your own auction prices, the recipe lists read for the Profit tab and the recipes hidden there, " ..
+                                  "targets, chosen recipes, remembered routes, green recipe answers, craft-or-buy " ..
+                                  "choices and shopping orders, your own auction prices, the recipe lists read for the Profit tab and the recipes hidden there, " ..
                                   "window positions and the known recipes " ..
                                   "(read again when you open each profession). " .. RESET_KEEPS,
                     func = function()

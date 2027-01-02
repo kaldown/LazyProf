@@ -151,6 +151,10 @@ function Client:RecipeBook()
     return nil
 end
 
+function Client:KnowsRecipe()
+    return nil
+end
+
 function Client:RecipeCount()
     return nil
 end

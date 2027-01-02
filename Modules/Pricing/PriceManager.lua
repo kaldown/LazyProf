@@ -54,10 +54,32 @@ end
 --             never a stand-in such as its vendor sell value)
 --   detail    TSM: the price source key that answered (DBRecent, DBMarket, ...);
 --             Vendor: who knows the merchant price - the addon that recorded
---             it, "seen" (LazyProf saw it at a merchant) or "list" (the
---             shipped vendor-reagent list)
+--             it, "seen" (this character saw it at a merchant), "list" (the
+--             shipped vendor-reagent list) or "other" (only another
+--             character of the account saw it)
 --   ageDays   Auctionator: days since it last saw a price for the item
+--   old       true when nobody may ask that price any more: Auctionator last
+--             saw the item PRICE_STALE_DAYS ago or longer, or TSM knows an
+--             average of an item nobody lists now (NotNow). A current price
+--             of another source comes before it; alone it is used, and named
+--             as what it is
 --   timestamp when LazyProf read it (time())
+
+-- The TSM values that are averages over days or realms, not of the last scan.
+local TSM_AVERAGE = {
+    [Constants.TSM_PRICE_SOURCE.MARKET] = true,
+    [Constants.TSM_PRICE_SOURCE.REGION_AVG] = true,
+}
+
+-- Is this answer of a market provider a price of the past? (An age that is not
+-- known - an Auctionator without that call - is not called old.) An average is
+-- one only while TSM knows no listing of the item: the player may have chosen
+-- an average as the price source, and it then holds for what can be bought.
+local function NotNow(provider, itemId, detail, ageDays)
+    if ageDays ~= nil and ageDays >= Constants.PRICE_STALE_DAYS then return true end
+    return (TSM_AVERAGE[detail] and provider.MinBuyout and not provider:MinBuyout(itemId)) and true or false
+end
+
 function PriceManager:GetPriceInfo(itemId)
     -- Check cache first
     local cached = self.cache[itemId]
@@ -65,12 +87,13 @@ function PriceManager:GetPriceInfo(itemId)
         return cached
     end
 
-    local function record(provider, price, detail, ageDays)
+    local function record(provider, price, detail, ageDays, old)
         local info = {
             price = price,
             source = provider.name,
             detail = detail,
             ageDays = ageDays,
+            old = old or nil,
             timestamp = time(),
         }
         self.cache[itemId] = info
@@ -88,20 +111,26 @@ function PriceManager:GetPriceInfo(itemId)
     end
 
     -- Market providers: a fresh price (a provider that reports its age, see
-    -- IsFreshAge) wins at once; otherwise the first price in the configured
-    -- order.
-    local first
+    -- IsFreshAge) wins at once; otherwise the first in the configured order
+    -- that is not old, else the first old one.
+    local first, firstOld
     for _, provider in ipairs(self.providers) do
         local price, detail, ageDays = provider:GetPrice(itemId)
         if price and price > 0 then
             if self:IsFreshAge(ageDays) then
                 return record(provider, price, detail, ageDays)
             end
-            first = first or { provider = provider, price = price, detail = detail, ageDays = ageDays }
+            local found = { provider = provider, price = price, detail = detail, ageDays = ageDays }
+            if NotNow(provider, itemId, detail, ageDays) then
+                firstOld = firstOld or found
+            else
+                first = first or found
+            end
         end
     end
-    if first then
-        return record(first.provider, first.price, first.detail, first.ageDays)
+    local best = first or firstOld
+    if best then
+        return record(best.provider, best.price, best.detail, best.ageDays, best == firstOld)
     end
 
     -- No vendor and no auction price: the item has no price. Cached like a
@@ -121,8 +150,9 @@ function PriceManager:Forget(itemId)
 end
 
 -- What the auction addons say an item goes for, or nil: market sources only
--- (a fresh price first, else the first in the configured order). Never a
--- vendor buy price, and nil for an item
+-- (a fresh price first, else the first in the configured order that is not
+-- old, else Auctionator's old one with its age - never a TSM average of an item
+-- nobody lists). Never a vendor buy price, and nil for an item
 -- a vendor sells (nobody pays more at auction than the vendor asks). Used for
 -- what a crafted item sells for. Kept as long as the reagent prices are, in a
 -- cache of its own. Second return: the price's age in days when its source
@@ -133,21 +163,26 @@ function PriceManager:MarketPrice(itemId)
         return cached.price or nil, cached.ageDays
     end
 
-    local found, foundAge
+    local found, foundAge, old, oldAge
     local vendor = LazyProf.PriceProviders and LazyProf.PriceProviders.vendor
     local vendorPrice = vendor and vendor:GetPrice(itemId)
     if not (vendorPrice and vendorPrice > 0) then
         for _, provider in ipairs(self.providers) do
-            local price, _, ageDays = provider:GetPrice(itemId)
+            local price, detail, ageDays = provider:GetPrice(itemId)
             if price and price > 0 then
                 if self:IsFreshAge(ageDays) then
                     found, foundAge = price, ageDays
                     break
                 end
-                if not found then found, foundAge = price, ageDays end
+                if not NotNow(provider, itemId, detail, ageDays) then
+                    if not found then found, foundAge = price, ageDays end
+                elseif ageDays and not old then
+                    old, oldAge = price, ageDays
+                end
             end
         end
     end
+    if not found then found, foundAge = old, oldAge end
     self.marketCache[itemId] = { price = found or false, ageDays = foundAge, timestamp = time() }
     return found, foundAge
 end
@@ -180,10 +215,34 @@ function PriceManager:GetPrices(itemIds)
     return prices
 end
 
--- Clear price cache
-function PriceManager:ClearCache()
+-- Which of these items have an old price only (info.old): { [itemId] = true }.
+-- The planner puts a recipe that needs one after every recipe priced by what is
+-- asked now. Nil when there is none - or when no auction price of the list is
+-- current: with every price as old as the next, none is worse than another (the
+-- summary still says how old they are).
+function PriceManager:OldPrices(itemIds)
+    local old, current = nil, false
+    for _, itemId in ipairs(itemIds or {}) do
+        local info = self:PeekPriceInfo(itemId)
+        if info.old then
+            old = old or {}
+            old[itemId] = true
+        elseif info.source == "TSM" or info.source == "Auctionator" then
+            current = true
+        end
+    end
+    return current and old or nil
+end
+
+-- Forget every price looked up, without a word.
+function PriceManager:Reset()
     self.cache = {}
     self.marketCache = {}
+end
+
+-- Clear price cache
+function PriceManager:ClearCache()
+    self:Reset()
     LazyProf:Print("Price cache cleared.")
 end
 
@@ -241,12 +300,13 @@ end
 function PriceManager.DescribeSource(info)
     local source = info and info.source
     if source == "TSM" then
-        return "TSM " .. (info.detail or "price")
+        return "TSM " .. (info.detail or "price") .. (info.old and ", not listed now" or "")
     elseif source == "Auctionator" then
         if info.ageDays then return "Auctionator, " .. DaysText(info.ageDays) end
         return "Auctionator"
     elseif source == "Vendor" then
         if info.detail == "seen" then return "vendor price (seen at a vendor)" end
+        if info.detail == "other" then return "vendor price (seen by another character)" end
         if info.detail == "list" then return "vendor price (known vendor item)" end
         if info.detail then return "vendor price (recorded by " .. info.detail .. ")" end
         return "vendor price"
@@ -280,16 +340,18 @@ end
 -- Counts the path's reagent prices by source: total, tsm, auctionator,
 -- vendor, unpriced (no vendor and no auction price), made (no price to buy,
 -- but the plan makes it: path.madePrices), stale (Auctionator
--- prices PRICE_STALE_DAYS or more old) and oldestAuctionatorDays. Reads the
+-- prices PRICE_STALE_DAYS or more old), average (TSM averages of items nobody
+-- lists now) and oldestAuctionatorDays. Reads the
 -- prices the calculation used.
 function PriceManager:PathSummary(path)
-    local s = { total = 0, tsm = 0, auctionator = 0, vendor = 0, unpriced = 0, made = 0, stale = 0 }
+    local s = { total = 0, tsm = 0, auctionator = 0, vendor = 0, unpriced = 0, made = 0, stale = 0, average = 0 }
     local madePrices = path and path.madePrices or {}
     for _, itemId in ipairs(self:PathReagentIds(path)) do
         local info = self:PeekPriceInfo(itemId)
         s.total = s.total + 1
         if info.source == "TSM" then
             s.tsm = s.tsm + 1
+            if info.old then s.average = s.average + 1 end
         elseif info.source == "Auctionator" then
             s.auctionator = s.auctionator + 1
             if info.ageDays and (not s.oldestAuctionatorDays or info.ageDays > s.oldestAuctionatorDays) then
@@ -318,7 +380,8 @@ end
 -- Tooltip lines for a path summary: { text, r, g, b, kind } each. A
 -- breakdown of where the prices came from (kind "breakdown"), then a line for
 -- each problem - reagents with no vendor or auction price ("unpriced"),
--- Auctionator prices too old ("stale") - each marked `problem = true`, then
+-- Auctionator prices too old ("stale"), TSM averages of items nobody lists
+-- ("average") - each marked `problem = true`, then
 -- the /lp diag prices hint ("hint") when there is a problem.
 function PriceManager.SummaryLines(s)
     local lines = {}
@@ -344,6 +407,12 @@ function PriceManager.SummaryLines(s)
         problem = true
         lines[#lines + 1] = { text = "Auctionator prices up to " .. tostring(s.oldestAuctionatorDays)
             .. " days old - rescan the auction house.", r = 1, g = 0.5, b = 0, problem = true, kind = "stale" }
+    end
+    if (s.average or 0) > 0 then
+        problem = true
+        lines[#lines + 1] = { text = Reagents(s.average, "reagent is", "reagents are")
+            .. " not listed now: counted at TSM's average - scan the auction house.", r = 1, g = 0.5, b = 0,
+            problem = true, kind = "average" }
     end
     if problem then
         lines[#lines + 1] = { text = "/lp diag prices lists every price and its source.", r = 0.5, g = 0.5, b = 0.5,
@@ -414,6 +483,7 @@ function PriceManager:RunDiagnostic(lines)
         add("summary: reagents=" .. tostring(s.total) .. " tsm=" .. tostring(s.tsm)
             .. " auctionator=" .. tostring(s.auctionator) .. " vendor=" .. tostring(s.vendor)
             .. " noPrice=" .. tostring(s.unpriced) .. " stale=" .. tostring(s.stale)
+            .. " notListed=" .. tostring(s.average)
             .. " oldestAuctionatorDays=" .. tostring(s.oldestAuctionatorDays))
     end)
 

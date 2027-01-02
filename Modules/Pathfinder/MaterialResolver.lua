@@ -61,6 +61,13 @@ function Resolver:CraftOptions(itemId)
     return options
 end
 
+-- Is the price of this item one nobody may ask any more (PriceManager's info.old)?
+local function OldPrice(itemId)
+    local pm = LazyProf.PriceManager
+    local info = pm and pm.PeekPriceInfo and pm:PeekPriceInfo(itemId)
+    return info and info.old or false
+end
+
 local function BuyResult(prices, itemId, quantity, craftable)
     local buyCost = (prices[itemId] or 0) * quantity
     return {
@@ -179,6 +186,13 @@ function Resolver:ResolveMaterial(itemId, quantity, inventory, prices, visitedSe
         shouldCraft = true
     elseif mode == Constants.MATERIAL_RESOLUTION.COST_COMPARE then
         shouldCraft = (not hasBuyPrice) or bestCraftCost < buyCost
+        -- A saving counted at an old price of a material is none anybody can
+        -- count on while the item itself has a current price.
+        if shouldCraft and hasBuyPrice and not OldPrice(itemId) then
+            for _, source in ipairs(bestCraftOption.sourceItems) do
+                if source.toBuy > 0 and OldPrice(source.itemId) then shouldCraft = false end
+            end
+        end
     end
 
     return {

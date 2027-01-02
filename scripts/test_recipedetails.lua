@@ -91,7 +91,82 @@ for _, family in ipairs({ "forever", "classic" }) do
         details:Show(recipe(), 282)
         local text = content.sourceRows[1].text.text
         T.check(p .. "the training fee is coins", text:find("MoneyFrame", 1, true) ~= nil, text)
+
+        -- No fee in the recipe data: the one a visited trainer asked, else it is not known.
+        local noFee = recipe({ source = { type = "trainer", npcName = "Any Trainer" } })
+        env.addon.TrainerMemory = { Fee = function() return nil end }
+        details:Show(noFee, 282)
+        T.eq(p .. "a fee not known is said", content.sourceRows[1].text.text, "Any Trainer (fee not known)")
+        env.addon.TrainerMemory = { Fee = function(_, id) return id == 9100 and 300 or nil end }
+        details:Show(noFee, 282)
+        text = content.sourceRows[1].text.text
+        T.check(p .. "the fee of a trainer you visited", text:find("MoneyFrame", 1, true) ~= nil, text)
     end)
 end
+
+-- The window's recipe details say what its plan says: the recipe as the plan has it (known or
+-- not), at the skill of the profession shown, and only while that plan is on screen.
+T.section("details follow the plan", function()
+    local env = W.load("forever", { "Modules/UI/RecipeDetails.lua" })
+    local details, window, ui = env.addon.RecipeDetails, env.window, env.ui
+    details:Initialize()
+    local content = details.frame.content
+    -- The profession's own list does not know what the character has learned.
+    local plain = recipe({ skillRequired = 140, skillRange = { orange = 140, yellow = 150, green = 160, gray = 170 } })
+    local function withKnown(known, skill, extra)
+        local own = {}
+        for k, v in pairs(plain) do own[k] = v end
+        own.learned = known
+        local path = W.path({ planArgs = { recipes = { own } }, currentSkill = skill, actualSkill = skill })
+        for k, v in pairs(extra or {}) do path[k] = v end
+        return path
+    end
+    local function open() window:Context().onShowRecipe(plain) end
+    local function known() return content.sourceHeader.shown == false end
+
+    window:Update(withKnown(true, 155))
+    env.skill = 300   -- the profession window's own skill: another profession's while planning
+    open()
+    T.check("a recipe the character knows has nothing to learn", known())
+    T.eq("coloured at the plan's skill", content.diffLabel.text, "Yellow")
+
+    window:Update(withKnown(false, 155))
+    T.check("not known in the new plan: says where to learn it", not known())
+    window:Update(withKnown(true, 162))
+    T.check("learned: the open panel follows", known())
+    T.eq("and so does its colour", content.diffLabel.text, "Green")
+    window:Context().onShowRecipe(plain, 168)
+    window:Update(withKnown(true, 163))
+    T.check("opened from a later step: stays at that step's skill", content.diffLabel.text == "Green"
+        and details.atSkill == 168, tostring(details.atSkill))
+
+    window:Update(withKnown(true, 155, { profession = "Alchemy", professionKey = "alchemy" }))
+    T.check("another profession's plan: closed", not details.frame.shown)
+    window:Update(withKnown(true, 156, { profession = "Alchemy", professionKey = "alchemy" }))
+    T.check("and not opened again by itself", not details.frame.shown)
+
+    open()
+    T.check("fixture: open", details.frame.shown)
+    ui.fire(window.frame.closeBtn, "OnClick")
+    T.check("the window closed: closed with it", not details.frame.shown)
+end)
+
+-- The bar a too low skill took away comes back with the word beside it.
+T.section("no skill to read", function()
+    local env = W.load("forever", { "Modules/UI/RecipeDetails.lua" })
+    local details = env.addon.RecipeDetails
+    details:Initialize()
+    local content = details.frame.content
+    env.addon.Client.GetLine = function() return nil end
+    details:Show(recipe(), 100)
+    T.eq("fixture: no bar for a recipe that cannot be learned yet", content.diffBg.shown, false)
+    details:Show(recipe())
+    T.eq("unknown", content.diffLabel.text, "Unknown")
+    T.check("with its bar", content.diffBg.shown and content.diffBar.shown)
+    details:Show(recipe(), 100)
+    local noRange = recipe(); noRange.skillRange = nil
+    details:Show(noRange, 260)
+    T.check("no thresholds in the data: the same", content.diffLabel.text == "Unknown" and content.diffBg.shown and content.diffBar.shown)
+end)
 
 T.finish()

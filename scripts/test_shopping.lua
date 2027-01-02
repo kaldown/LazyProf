@@ -389,6 +389,28 @@ T.section("whole copper", function()
     T.eq("and so is their sum", m.recipeCosts, 251)
 end)
 
+-- Making a bolt from cloth at a price nobody may ask any more is no saving.
+T.section("made from a material with an old price", function()
+    local peek = LazyProf.PriceManager.PeekPriceInfo
+    local old = { [CLOTH] = true }
+    LazyProf.PriceManager.PeekPriceInfo = function(self, itemId)
+        local info = peek(self, itemId)
+        info.old = old[itemId]
+        return info
+    end
+    local bolt = rowOf(calc(), BOLT)
+    T.check("the bolt has a current price: bought", not bolt.crafted and bolt.toBuy == 20, bolt.toBuy)
+    T.check("it can still be made by choice", bolt.craftable == true)
+    choose(BOLT, "craft")
+    T.check("and is when the player says so", rowOf(calc(), BOLT).crafted == true)
+    choose(BOLT, nil)
+    T.check("with the cloth owned its price does not matter", rowOf(calc({ inventory = { [CLOTH] = 80 },
+        breakdown = { [CLOTH] = { bags = 80 } } }), BOLT).crafted == true)
+    old[BOLT] = true
+    T.check("both old: the cheaper way, as ever", rowOf(calc(), BOLT).crafted == true)
+    LazyProf.PriceManager.PeekPriceInfo = peek
+end)
+
 T.section("recipes to learn", function()
     local function unlearned(id, name, info)
         return { id = id, name = name, learned = false, _sourceInfo = info,
@@ -409,6 +431,19 @@ T.section("recipes to learn", function()
     T.eq("the other", m.recipeRows[2].cost, 250)
     T.eq("the sum is the recipe costs", m.recipeCosts, 650)
     T.eq("no steps: no rows", #PF:CalculateMissingMaterials({}, {}, {}, PRICES).recipeRows, 0)
+
+    -- A trainer's fee nobody has told LazyProf (no fee is in the WoW Forever data): never a
+    -- silent nothing, but a row that says so. A fee of zero is one that is known.
+    m = PF:CalculateMissingMaterials({
+        { recipe = unlearned(38, "Trainer Hat", { type = "trainer" }), quantity = 1, skillStart = 1 },
+        { recipe = unlearned(39, "Free Trainer Hat", { type = "trainer", cost = 0 }), quantity = 1, skillStart = 2 },
+        { recipe = unlearned(31, "Zebra Hat", { type = "vendor", cost = 250 }), quantity = 1, skillStart = 3 },
+    }, {}, {}, PRICES)
+    T.eq("a fee not known: a row for it", #m.recipeRows, 2)
+    T.check("which says so", m.recipeRows[1].name == "Trainer Hat" and m.recipeRows[1].feeUnknown == true
+        and m.recipeRows[1].cost == 0)
+    T.eq("a known one does not", m.recipeRows[2].feeUnknown, nil)
+    T.eq("the total is what is known", m.recipeCosts, 250)
 
     -- A recipe paid for with a currency costs something too: it gets a row
     -- (cost 0 in gold, with the currency), and the gold total is unchanged.

@@ -164,6 +164,8 @@ T.section("header", function()
     T.check("price line turns orange when prices are stale", h.priceColor[1] == 1 and h.priceColor[2] == 0.5)
     h = Views.Header(makeView(makePath(), { priceLines = lines, priceSummary = { total = 3, stale = 0, unpriced = 1 } }))
     T.check("and when a reagent has no price", h.priceColor[2] == 0.5)
+    h = Views.Header(makeView(makePath(), { priceLines = lines, priceSummary = { total = 3, stale = 0, unpriced = 0, average = 1 } }))
+    T.check("and when one is not listed now", h.priceColor[2] == 0.5)
     T.eq("no price lines: empty text", Views.Header(makeView(makePath())).priceText, "")
     T.eq("no path: bare title", Views.Header({}).title, "LazyProf")
 end)
@@ -689,9 +691,11 @@ T.section("learn and rank text", function()
 
     T.eq("trainer", texts(Text.LearnLines(learn({ type = "trainer", cost = 500, npcName = "Any Tailoring Trainer" }), "FOREVER", "Tailoring")),
         "Learn from: any Tailoring trainer / Cost: 5s / Requires skill 150")
-    T.eq("trainer without a known fee: no fee line", texts(Text.LearnLines(learn({ type = "trainer" }), "FOREVER", "Tailoring")),
+    T.eq("trainer without a known fee: it says so", texts(Text.LearnLines(learn({ type = "trainer" }), "FOREVER", "Tailoring")),
+        "Learn from: any Tailoring trainer / Cost: not known / Requires skill 150")
+    T.eq("a trainer who asks nothing", texts(Text.LearnLines(learn({ type = "trainer", cost = 0 }), "FOREVER", "Tailoring")),
         "Learn from: any Tailoring trainer / Requires skill 150")
-    T.eq("a named trainer note is kept", texts(Text.LearnLines(learn({ type = "trainer", npcName = "Special trainer" }), "FOREVER", "Alchemy")),
+    T.eq("a named trainer note is kept", texts(Text.LearnLines(learn({ type = "trainer", npcName = "Special trainer", cost = 0 }), "FOREVER", "Alchemy")),
         "Learn from: Special trainer / Requires skill 150")
     T.eq("vendor", texts(Text.LearnLines(learn({ type = "vendor", cost = 1500 }), "TBC", "Tailoring")),
         "Sold by a vendor. / Cost: 15s / Requires skill 150")
@@ -702,6 +706,13 @@ T.section("learn and rank text", function()
         "The recipe is in your bags. Use it to learn the recipe. / Requires skill 150")
     T.eq("on an alt", texts(Text.LearnLines(learn({ type = "inventory", location = { type = "alt", character = "Bankalt" } }), "SOD", "Tailoring")),
         "The recipe is on your alt Bankalt. Use it to learn the recipe. / Requires skill 150")
+    T.eq("in the own auctions", texts(Text.LearnLines(learn({ type = "inventory", location = { type = "auctions" } }), "FOREVER", "Tailoring")),
+        "The recipe is in your own auctions. Use it to learn the recipe. / Requires skill 150")
+    T.eq("in the guild bank", texts(Text.LearnLines(learn({ type = "inventory", location = { type = "guildBank" } }), "FOREVER", "Tailoring")),
+        "The recipe is in the guild bank. Use it to learn the recipe. / Requires skill 150")
+    T.eq("comes with the profession", texts(Text.LearnLines(learn({ type = "starter", cost = 0 }), "FOREVER", "Tailoring")),
+        "Comes with the profession. / Requires skill 150")
+    T.eq("comes with the profession, in few words", Text.LearnShort(learn({ type = "starter", cost = 0 }), "FOREVER"), "comes with the profession")
     T.eq("auction house, with its price", texts(Text.LearnLines(learn({ type = "ah", price = 7000, source = "TSM" }), "WOTLK", "Tailoring")),
         "Listed on the auction house. / Price: 70s (TSM) / Requires skill 150")
     T.eq("no resolved source", texts(Text.LearnLines(learn(nil), "FOREVER", "Tailoring")),
@@ -1055,6 +1066,26 @@ T.section("crafts tab: framed steps", function()
     T.eq("in stock: no caption", s.caption, nil)
     T.eq("in stock: every chip ticked", chipTexts(rows, "step:1"), "120 Rugged Leather [ok] / 12 Rune Thread [ok] / 24 Blue Dye [ok]")
 
+    -- A reagent to buy at a price nobody may ask any more: the step says which.
+    local older = suedePath()
+    older.planArgs = { oldPrices = { [RUGGED] = true, [DYE] = true } }
+    local function oldLines(view)
+        local out = {}
+        for _, r in ipairs(Views.Path(view, ctx)) do
+            if r.card == "step:1" and r.kind == "line" and r.text and r.text:find("price", 1, true) then
+                out[#out + 1] = r.text .. "@" .. table.concat(r.color, ",")
+            end
+        end
+        return table.concat(out, " / ")
+    end
+    T.eq("old price: named in the step, in orange", oldLines(suedeView({ path = older, inventory = { [DYE] = 64 } })),
+        "Rugged Leather: no current price, an older one is counted@1,0.5,0")
+    local madeView = suedeView({ path = older, inventory = { [DYE] = 64 } })
+    madeView.missing = { rows = { { itemId = RUGGED, crafted = true } } }
+    T.eq("old price: of what the list makes it from", oldLines(madeView),
+        "Rugged Leather: made of materials without a current price, older ones are counted@1,0.5,0")
+    T.eq("old price: nothing to buy, nothing said", oldLines(suedeView({ path = older, inventory = { [DYE] = 64, [RUGGED] = 120 } })), "")
+
     -- A reagent to buy without a price: a question mark, in orange.
     local unpriced = suedePath()
     unpriced.prices[RUNE] = nil
@@ -1244,6 +1275,21 @@ T.section("other recipes panel", function()
     view = otherView({ profile = "VANILLA" })
     T.eq("VANILLA: to learn, without the fee", pick(Views.OtherRecipes(view, view.stages[1], ctx), "Heavy Scorpid Leggings").sub, "to learn")
 
+    -- One that rests on a price nobody may ask any more: after the others, and said.
+    local stale = alt(CROWN, 1)
+    stale.old = { { itemId = 1, name = "Rugged Leather" } }
+    view = otherView({ path = otherPath({ stale, alt(BOOTS, 2), alt(LOST, 4) }) })
+    local first = view.stages[1].alternatives[1]
+    T.eq("an old price: known by the stage", first.old and first.old[1].name, "Rugged Leather")
+    rows = Views.OtherRecipes(view, view.stages[1], ctx)
+    T.eq("an old price: said under its name", pick(rows, "Tooled Leather Crown").sub, "you know it, no current price for Rugged Leather")
+    T.check("an old price: in the tooltip", (function()
+        for _, line in ipairs(pick(rows, "Tooled Leather Crown").tooltip) do
+            if line.text == "No current price for Rugged Leather: an older one is used" then return true end
+        end
+        return false
+    end)())
+
     -- The differences, word by word (on a run built by hand).
     local function handRun(alts)
         local s = { kind = "craft", recipe = SUEDE_SHOULDERS, from = 282, to = 290.5, fromDisplay = 282, toDisplay = 290,
@@ -1281,6 +1327,61 @@ T.section("other recipes panel", function()
             if text:find("|", 1, true) then T.check("other recipes text: no colour codes, colours are fields", false, text) end
         end
     end
+end)
+
+-- A trainer's fee nobody has told LazyProf is said wherever a fee would stand.
+T.section("a fee not known", function()
+    local function view(info, profile, second)
+        local boots = recipe(1, "Boots", 143, 200, 210, 220, { unlearned = true, sourceInfo = info })
+        local cape = recipe(2, "Cape", 150, 200, 210, 220, { unlearned = true, sourceInfo = second })
+        local other = { recipe = recipe(3, "Hood", 143, 200, 210, 220, { unlearned = true, sourceInfo = info }),
+            score = 1, color = "orange", expectedSkillups = 1, craftCost = 300 }
+        local steps = { step(boots, 143, 150, 7, 700, { alternatives = { other } }) }
+        if second then steps[2] = step(cape, 150, 160, 10, 2000) end
+        return shopView(makePath({ targetSkill = second and 160 or 150, complete = true, gaps = {}, steps = steps }), { profile = profile })
+    end
+    local function find(rows, key, value)
+        for _, row in ipairs(rows) do if row[key] == value then return row end end
+    end
+    local function receipt(v)
+        for _, line in ipairs(Views.Receipt(v)) do if line.key == "feeunknown" then return line end end
+    end
+    local v = view({ type = "trainer" })
+    T.eq("the step's learn strip", find(Views.Path(v, {}), "box", "learn").right, "fee not known")
+    local line = receipt(v)
+    T.eq("under the cost", line and line.note, "Not counted: what learning Boots costs (fee not known)")
+    T.check("in orange", line and line.color[1] == 1 and line.color[2] == 0.5)
+    local rows = Views.Shopping(v, {})
+    T.eq("the shopping list's Learn frame", find(rows, "text", "Learn").right, "not known")
+    T.eq("its row", find(rows, "text", "Boots").cols[4], "not known")
+    T.eq("the list's title counts it", Views.ListTitle(v, "shopping").right, "1 reagent and 1 recipe to buy")
+    local tip = {}
+    for _, l in ipairs(Views.ArrowTooltip(v)) do tip[#tip + 1] = l.text .. (l.right and (" " .. l.right) or "") end
+    tip = table.concat(tip, "\n")
+    T.check("the arrow's tooltip", tip:find("Learn Boots fee not known", 1, true) and tip:find("Not counted: what learning", 1, true), tip)
+    local pick
+    for _, row in ipairs(Views.OtherRecipes(v, v.stages[2], {})) do
+        if row.kind == "pick" and row.text and row.text:find("Hood", 1, true) then pick = row end
+    end
+    T.check("another recipe that would have to be learned", pick and pick.sub and pick.sub:find("to learn, fee not known", 1, true), pick and pick.sub)
+
+    v = view({ type = "trainer" }, nil, { type = "vendor", cost = 500 })
+    rows = Views.Shopping(v, {})
+    T.eq("one of two known: the Learn frame has what is known", find(rows, "text", "Learn").right, "5s")
+    T.eq("the other is named", receipt(v).note, "Not counted: what learning Boots costs (fee not known)")
+    v = view({ type = "trainer" }, nil, { type = "trainer" })
+    T.eq("two not known", receipt(v).note, "Not counted: what learning Boots and Cape costs (fees not known)")
+
+    v = view({ type = "trainer", cost = 400 })
+    T.eq("a known fee: no such line", receipt(v), nil)
+    T.eq("a known fee: on the strip", find(Views.Path(v, {}), "box", "learn").right, "4s")
+    T.eq("a fee of nothing is known", receipt(view({ type = "trainer", cost = 0 })), nil)
+    T.eq("paid with a currency: that is its price", receipt(view({ type = "vendor", currency = { name = "Favor", amount = 3 } })), nil)
+    T.eq("owned: nothing to pay", receipt(view({ type = "inventory", location = { type = "bags" } })), nil)
+    -- Where the source may not be named the strip stays as it is; the total still says it.
+    v = view({ type = "trainer" }, "VANILLA")
+    T.eq("VANILLA: the strip names nothing", find(Views.Path(v, {}), "box", "learn").right, nil)
+    T.check("VANILLA: the total says it", receipt(v) ~= nil)
 end)
 
 -- What it costs, as three boxes that read as one sum: the receipt's lines
@@ -1873,6 +1974,15 @@ T.section("path list", function()
     onCooldown.steps[3].alternatives[2].leftOut = { seconds = 342000, name = "Dark Pants" }
     T.check("best alternative left out for a long cooldown: none offered",
         closeAlt(Views.Path(shopView(onCooldown, { liveCap = 150, expanded = closed() }), ctx)) == nil)
+    local oldPrice = listPath()
+    oldPrice.steps[3].alternatives = { oldPrice.steps[3].alternatives[1], oldPrice.steps[3].alternatives[2] }
+    oldPrice.steps[3].alternatives[2].old = { { itemId = 135, name = "MatDark Pants" } }
+    T.check("best alternative at an old price: none offered",
+        closeAlt(Views.Path(shopView(oldPrice, { liveCap = 150, expanded = closed() }), ctx)) == nil)
+    oldPrice = listPath()
+    oldPrice.steps[3].alternatives[2].old = { { itemId = 135, name = "MatDark Pants" } }
+    T.eq("one at an old price stands after those with a current one",
+        Stages.Build(oldPrice, {})[2].alternatives[1].recipe.name ~= "Dark Pants", true)
     local noPrice = listPath()
     noPrice.steps[3].alternatives = { noPrice.steps[3].alternatives[1], noPrice.steps[3].alternatives[2] }
     noPrice.prices[135] = nil
@@ -2186,6 +2296,9 @@ T.section("shopping rows", function()
     T.eq("automatic craft", find(rows, "Automatic craft").button.text, "I craft it")
     T.check("automatic craft: tooltip", find(rows, "Automatic craft").button.tooltip[1].text:find("automatically", 1, true) ~= nil)
     T.eq("automatic buy", find(rows, "Automatic buy").button.text, "I buy it")
+    rows = shop({ item(5, "Set to craft", { crafted = true, craftQuantity = 10, children = {}, alwaysCraft = true }) })
+    T.eq("crafted because the settings say so, cheaper or not", find(rows, "Set to craft").button.tooltip[1].text,
+        "Chosen automatically: your settings craft what can be crafted.")
 end)
 
 -- The Shopping tab: what is left to buy first, dearest first; then what the
@@ -2823,6 +2936,10 @@ T.section("arrow tooltip", function()
     T.eq("a gain is worded as a gain", t[11], "Net gain: | 17s")
     T.eq("the receipt and the tooltip agree", t[11], Views.Receipt(view)[3].label .. ": | " .. Views.Receipt(view)[3].amount)
 
+    -- A reagent nobody sells: no amount, as on the step itself.
+    view = shopView(makePath({ complete = true, prices = {} }))
+    T.eq("no price: the step's amount is not known", lines(view)[3], "Now: 19x Gloves | ?")
+
     -- Owned stock: the amount is what is left to pay.
     view = shopView(makePath({ complete = true }), { inventory = { [101] = 19 } })
     t = lines(view)
@@ -3111,7 +3228,7 @@ T.section("no-price gap", function()
     T.eq("panel: green row", chili.text, "Spiced Chili")
     T.eq("panel: green sub", chili.sub, "you know it")
     T.eq("panel: green right", chili.right, Utils.FormatMoneyShort(12345) .. " a point")
-    T.eq("panel: green right2", chili.right2, "8% chance")
+    T.eq("panel: green right2", chili.right2, "19% chance")
     T.eq("panel: last line", rows[#rows].text, "Use puts the recipe into the plan for skill 245 to 250 and plans again.")
     bass.button.onClick()
     T.eq("panel: Use calls onUseAlternative with the gap", calls[#calls], "use:Smoked Summer Bass:gap:245-250")

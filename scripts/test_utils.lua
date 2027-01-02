@@ -28,12 +28,14 @@ end
 
 local range = { orange = 100, yellow = 150, green = 175, gray = 200 }
 
--- GetSkillUpChance: orange 1.0, yellow-to-gray linear, the last point before
--- gray flat (a real skill is a whole number there), gray 0
+-- GetSkillUpChance: orange 1.0, yellow-to-gray linear, gray 0; a real skill is a
+-- whole number, so a fraction of a point has the chance of the point it is in
 check("chance orange (50)", Utils.GetSkillUpChance(50, range), 1.0)
 check("chance at yellow (150)", Utils.GetSkillUpChance(150, range), 1.0)
 check("chance at green (175)", Utils.GetSkillUpChance(175, range), 0.5)
-check("chance mid (162.5)", Utils.GetSkillUpChance(162.5, range), 0.75)
+check("chance inside a point (162.5): that of 162", Utils.GetSkillUpChance(162.5, range), 0.76)
+check("chance a rounding error under a point: that of the point", Utils.GetSkillUpChance(174.9999999, range), 0.5)
+check("chance a rounding error under gray: none", Utils.GetSkillUpChance(199.9999999, range), 0)
 check("chance two points before gray (198)", Utils.GetSkillUpChance(198, range), 0.04)
 check("chance one point before gray (199)", Utils.GetSkillUpChance(199, range), 0.02)
 check("chance inside the last point (199.9)", Utils.GetSkillUpChance(199.9, range), 0.02)
@@ -43,6 +45,21 @@ local narrow = { orange = 10, yellow = 20, green = 20, gray = 21 }       -- yell
 check("chance never over 1 when yellow lasts one point", Utils.GetSkillUpChance(20.5, narrow), 1)
 check("chance of that recipe at gray", Utils.GetSkillUpChance(21, narrow), 0)
 check("chance degenerate range", Utils.GetSkillUpChance(10, { orange = 1, yellow = 50, green = 60, gray = 50 }), 0)
+
+-- SkillAfterCraft: where one craft brings the skill on average. The part of a craft that is
+-- left over when a point is full counts at the next point's chance.
+check("a craft while orange", Utils.SkillAfterCraft(120, range), 121)
+check("a craft while orange, with a fraction", Utils.SkillAfterCraft(120.5, range), 121.5)
+check("a craft at green", Utils.SkillAfterCraft(175, range), 175.5)
+check("a craft over a full point", string.format("%.6f", Utils.SkillAfterCraft(175.75, range)), "176.240000")
+check("a craft with a racial bonus", Utils.SkillAfterCraft(190, range, 15), 190.5)
+check("a craft never passes gray", Utils.SkillAfterCraft(199.99, range), 200)
+check("a craft at gray", Utils.SkillAfterCraft(200, range), 200)
+do  -- 1 / chance crafts a point: 50/1 + 50/2 + ... for the last points
+    local crafts, skill = 0, 198
+    while skill < 200 and crafts < 1000 do skill = Utils.SkillAfterCraft(skill, range); crafts = crafts + 1 end
+    check("the last two points take 25 + 50 crafts", crafts, 75)
+end
 
 -- GetSkillColor
 check("color below orange", Utils.GetSkillColor(50, range), "orange")

@@ -31,6 +31,13 @@ function Text.NoPriceFor(names)
     return "no auction price for " .. Text.ItemList(names)
 end
 
+-- What a recipe that rests on old prices (alt.old) lacks.
+function Text.OldPriceFor(items)
+    local names = {}
+    for i, item in ipairs(items) do names[i] = item.name or "?" end
+    return "no current price for " .. Text.ItemList(names)
+end
+
 -- The second line of a "no price" gap: what the player can do.
 Text.GAP_NO_PRICE_HINT = "Scan the auction house, or choose a recipe and get the reagents yourself."
 
@@ -300,6 +307,8 @@ local function InventoryPlace(location)
     if location.type == "bags" then return "in your bags" end
     if location.type == "bank" then return "in your bank" end
     if location.type == "mail" then return "in your mail" end
+    if location.type == "auctions" then return "in your own auctions" end
+    if location.type == "guildBank" then return "in the guild bank" end
     if location.type == "alt" then return "on your alt " .. tostring(location.character) end
     return "you already own the recipe"
 end
@@ -311,6 +320,7 @@ function Text.LearnShort(stage, profile)
     local info = stage.sourceInfo
     if not info then return "not currently obtainable" end
     if info.type == "inventory" then return InventoryPlace(info.location) end
+    if info.type == "starter" then return "comes with the profession" end
     if info.type == "trainer" then return "trainer" end
     if info.type == "vendor" then
         local currency = LazyProf.Utils.FormatCurrency(info.currency)
@@ -334,7 +344,7 @@ function Text.LearnWhere(stage, profile)
 end
 
 -- The body of a learn step's card: { { text, color = "plain" | "good" | "warn" | "cost" }, ... }.
--- Only what the resolved source says; a fee only when it is known.
+-- Only what the resolved source says; a trainer's fee that is not known is said to be that.
 function Text.LearnLines(stage, profile, professionName)
     local Utils = LazyProf.Utils
     local lines = {}
@@ -347,6 +357,8 @@ function Text.LearnLines(stage, profile, professionName)
         add("You chose this recipe yourself; you will need to obtain it.")
     elseif info.type == "inventory" then
         add("The recipe is " .. InventoryPlace(info.location) .. ". Use it to learn the recipe.", "good")
+    elseif info.type == "starter" then
+        add("Comes with the profession.", "good")
     elseif info.type == "trainer" then
         local who = info.npcName
         if not who or who:find("^Any ") then
@@ -356,6 +368,8 @@ function Text.LearnLines(stage, profile, professionName)
         if info.cost and info.cost > 0 then
             add("Cost: " .. Utils.FormatMoney(info.cost)
                 .. (info.costSeen and " (as charged at a trainer you visited)" or ""), "cost")
+        elseif not info.cost then
+            add("Cost: not known", "cost")
         end
     elseif info.type == "vendor" then
         local vendor = info.vendors and info.vendors[1]

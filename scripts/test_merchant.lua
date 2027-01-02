@@ -303,6 +303,47 @@ T.section("the profit order at the merchant", function()
     T.eq("as many as before", #env.panel.plan.entries, count)
 end)
 
+-- The player lowers "Level to", plans another profession, takes spare crafts off ... with
+-- the merchant open: what is bought is the plan in the window, never the one before it.
+T.section("the plan changes while the merchant is open", function()
+    local env = setup()
+    local window, panel, ui, m = env.window, env.panel, env.ui, env.merchant
+    window:Update(W.path())
+    env.openMerchant()
+    T.eq("fixture: the list", env.rowTexts()[1], "Thread | 45   45s [Buy]")
+    ui.runTimers()
+
+    env.rows[1].toBuy, env.rows[2].toBuy = 10, 0
+    window:Update(W.path())
+    ui.runTimers()
+    T.eq("another plan: its list", env.rowTexts()[1], "Thread | 10   10s [Buy]")
+    T.eq("and its total", W.plain(panel.buyAllBtn.text), "Buy all - 10s")
+
+    env.rows[1].toBuy = 8
+    ui.fire(window.marginBox.frame, "OnClick")
+    ui.runTimers()
+    T.eq("spare crafts switched: that list", env.rowTexts()[1], "Thread | 8   8s [Buy]")
+
+    -- The click comes before the panel's own refresh.
+    env.rows[1].toBuy = 3
+    window:Update(W.path())
+    ui.fire(panel.buyAllBtn, "OnClick")
+    T.eq("a list that is no longer true is not bought", #m.bought, 0)
+    T.eq("the new one is shown", env.rowTexts()[1], "Thread | 3   3s [Buy]")
+    T.eq("and why nothing was bought", env.printed, "Your list has changed: nothing was bought. Look at the new one and click again.")
+    ui.fire(panel.buyAllBtn, "OnClick")
+    T.eq("the next click buys it", table.concat(m.bought, " "), "2x3")
+    while env.arrive() do end
+
+    env.rows[1].toBuy = 5
+    window:Update(W.path())
+    ui.runTimers()
+    m.bought = {}
+    m.items[2].price = 200
+    ui.fire(panel.list.rows[1].button, "OnClick", "LeftButton")
+    T.eq("nor at another price than the row says", #m.bought, 0)
+end)
+
 T.section("diag merchant", function()
     local env = setup()
     local addon = env.addon

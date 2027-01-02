@@ -566,6 +566,10 @@ T.section("/lp history and the profession list", function()
         addon.Utils.AddCombatLockdown = addon.Utils.AddCombatLockdown or function() end
         assert(loadfile("Modules/UI/ProfessionBrowser.lua"))("LazyProf", addon)
         local browser = addon.ProfessionBrowser
+        browser:Toggle()
+        T.check("typed as a command, with no button to stand at: in the middle of the screen",
+            browser.frame:IsShown() and #browser.frame.points == 1 and browser.frame.points[1][1] == "CENTER", #browser.frame.points)
+        browser:Hide()
         browser:Initialize()
         T.eq(family .. ": a line in the list", browser.historyRow ~= nil, forever)
         T.eq(family .. ": the list's height", browser.frame:GetHeight(), (forever and 11 or 10) * 24 + 16)

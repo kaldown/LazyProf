@@ -678,18 +678,24 @@ function R:Mailbox()
     return text .. "; still waiting " .. #waiting .. (waiting[1] and ": " .. table.concat(waiting, ", ") or "")
 end
 
+local function KeepDone(done)
+    mailbox.recorded = mailbox.recorded + #done
+    for _, take in ipairs(done) do Guard("keeping the mail", RecordTake, take) end
+end
+
 function R:OnTake(take)
     if take.mail.type == "bought" then take.opened = Opened(take) end
-    local waits, old = takes:Take(take, GetTime())
+    local waits, old, done = takes:Take(take, GetTime())
     mailbox.asked, mailbox.again = mailbox.asked + 1, mailbox.again + (waits and 0 or 1)
+    KeepDone(done)
     NoteDropped(old, "no answer came")
     if not waits then NoteDropped({ take }, "asked for already") end
 end
 
 function R:OnInbox(inbox)
     local done, old = takes:Update(inbox, GetTime())
-    mailbox.looks, mailbox.recorded = mailbox.looks + 1, mailbox.recorded + #done
-    for _, take in ipairs(done) do Guard("keeping the mail", RecordTake, take) end
+    mailbox.looks = mailbox.looks + 1
+    KeepDone(done)
     NoteDropped(old, "no answer came")
 end
 
@@ -1238,11 +1244,19 @@ function R:Start()
         onUpdate = function(inbox) Guard("the inbox", R.OnInbox, R, inbox) end,
         onFailed = function()
             mailbox.refused = mailbox.refused + 1
-            NoteDropped(takes:Failed(), "the game refused it")
+            local waiting = #takes:Waiting()
+            if waiting > 0 then
+                R:Note("the game refused a take; " .. waiting .. (waiting == 1 and " still waits" or " still wait"))
+            end
         end,
         onClosed = function()
             mailbox.closed = mailbox.closed + 1
             NoteDropped(takes:Close(), "the mailbox was closed before the inbox showed it")
+        end,
+        -- (The game does not say that it was closed. Until it is opened again what was asked
+        -- for last can still be answered.)
+        onOpened = function()
+            NoteDropped(takes:Close(), "the mailbox was opened again before the inbox showed it")
         end,
         onSucceeded = function() mailbox.done = mailbox.done + 1 end,
         onSkip = OnSkip,

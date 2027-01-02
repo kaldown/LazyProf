@@ -138,6 +138,8 @@ T.section("the limits of an offer", function()
     T.eq("a copper less", offer({ spend = 200000, net = 150000, saves = 19999 }), nil)
     T.eq("1g", offer({ spend = 30000, net = 25000, saves = 10000 }), "cheaper")
     T.eq("under 1g, half of it", offer({ spend = 19998, net = 19998, saves = 9999 }), nil)
+    T.eq("10g of a dear plan, under a tenth", offer({ spend = 2230000, net = 1400000, saves = 100000 }), "cheaper")
+    T.eq("a copper less than 10g of it", offer({ spend = 2230000, net = 1400000, saves = 99999 }), nil)
     T.eq("dearer", offer({ spend = 200000, net = 150000, saves = -50000 }), nil)
     local stop = { { from = 290, to = 300 } }
     T.eq("1 point further is none", offer({ gaps = stop, greenGaps = { { from = 291, to = 300 } } }), nil)
@@ -273,6 +275,7 @@ local function live(o, world)
     }
     env.window = LazyProf.GuideWindow
     LazyProf.Client.IsOpen = function() return true end
+    LazyProf.Client.KnowsRecipe = function() return nil end
     LazyProf.Client.GetLine = function() return path.professionKey, env.skill, 300 end
     LazyProf.Pathfinder.Calculate = function(self)
         self.currentPath = replan(LazyProf, path, env.skill)
@@ -639,7 +642,12 @@ T.section("a reset", function()
     LazyProf.Pathfinder:SetGreen("tailoring", "yes")
     LazyProf.Pathfinder.greenOffers.alchemy = { offer = {} }
     LazyProf.db.ResetDB = function(db) db.global = { characters = {} } end
+    local order, plan = {}, LazyProf.Recalculate
+    LazyProf.PriceManager.Reset = function() order[#order + 1] = "prices" end
+    LazyProf.Recalculate = function(...) order[#order + 1] = "plan"; return plan(...) end
     LazyProf:ResetSettings()
+    LazyProf.Recalculate = plan
+    T.eq("forgets the prices looked up under the old settings before it plans", table.concat(order, ","), "prices,plan")
     T.eq("clears the answer", LazyProf.CharStore:Profession("tailoring").green, nil)
     T.eq("and every offer", next(LazyProf.Pathfinder.greenOffers), nil)
     T.check("the plan is without greens again", not uses(LazyProf.Pathfinder.currentPath, CUFFS))

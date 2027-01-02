@@ -42,6 +42,19 @@ function Pins.Add(pins, from, to, recipeId)
     table.insert(pins, at, { from = from, to = to, recipeId = recipeId })
 end
 
+-- Where the pins of recipeId that lie in [from, to), whole or in part, begin:
+-- a run can start before the range the recipe was chosen for. nil when there is none.
+function Pins.Within(pins, recipeId, from, to)
+    local found
+    for _, pin in ipairs(pins or {}) do
+        if pin.recipeId == recipeId and pin.from < to and pin.to > from then
+            found = found or {}
+            found[#found + 1] = pin.from
+        end
+    end
+    return found
+end
+
 -- Remove the pin covering `skill`. Returns whether one was removed.
 function Pins.RemoveAt(pins, skill)
     for i, pin in ipairs(pins) do

@@ -120,12 +120,17 @@ the path chose other recipes than you expected, or you are not sure whether your
 data is current. Run it with a path calculated (open a profession window first). Works on
 every client.
 
-**Which price wins:** a vendor price first (a price seen at a merchant, then TSM's and
-Auctionator's merchant data, then the list of vendor items LazyProf ships); then an
+**Which price wins:** a vendor price first (what this character saw at a merchant, else the
+highest of TSM's and Auctionator's merchant data and the list of vendor items LazyProf ships,
+else what another of your characters saw: a reputation discount is one character's alone); then an
 Auctionator price `seen today`, once you have been at the auction house since login or
 /reload (a scan made this session is newer than the TSM data loaded at login; Auctionator
 only reports whole days, so "today" alone could be this morning); then the market sources in
-`order` (TSM first by default, with its own fallback values). Nothing else: a reagent none of
+`order` (TSM first by default, with its own fallback values), the first one that is not old.
+Old means nobody may ask it any more: an Auctionator price `staleAfterDays` or more old, or a
+TSM average (`DBMarket`, `DBRegionMarketAvg`) of an item TSM knows no listing of. An old price
+is used only when there is no other, and a recipe that needs one comes after every recipe that
+does not (when no auction price is current they all rank as usual). Nothing else: a reagent none of
 these prices has no price, and LazyProf never makes one up (no vendor sell value, no
 placeholder copper). Closing the auction house expires the 5-minute price cache, so the next
 path reads a scan you just made.
@@ -144,7 +149,7 @@ in range that are not vendor items; it does not plan for a Self-Found character.
 | `diag prices: tsm=.. auctionator=.. auctionatorAge=.. vendor=.. order=.. tsmSource=.. staleAfterDays=N` | Which price sources are installed, the market source order, the TSM value LazyProf asks for, and after how many days an Auctionator price counts as stale. `auctionatorAge=false` means Auctionator cannot tell the age of its prices (then no Auctionator price counts for a recipe at all, only TSM's). |
 | `note: ...` | TSM does not tell other addons when its data was synced: check the TSM desktop app for its last sync. |
 | `requirement: tsm=.. auctionator=.. planning=on` / `planning=off (<reason>)` | Whether the planner may plan. `selfFound` = the game marks the character Self-Found; `noAddon` = neither TSM nor Auctionator is installed; `noData` = an auction addon is there but has no price for any reagent in range that is not a vendor item (visit the auction house and scan it). Printed before `path: no path yet`. |
-| `summary: reagents=N tsm=.. auctionator=.. vendor=.. noPrice=.. stale=.. oldestAuctionatorDays=..` | How the path's reagents were priced, as the last calculation used them. `noPrice` = no vendor and no auction price, so a scan is needed (or get the reagent yourself); `stale` = Auctionator prices `staleAfterDays` or more days old. |
+| `summary: reagents=N tsm=.. auctionator=.. vendor=.. noPrice=.. stale=.. notListed=.. oldestAuctionatorDays=..` | How the path's reagents were priced, as the last calculation used them. `noPrice` = no vendor and no auction price, so a scan is needed (or get the reagent yourself); `stale` = Auctionator prices `staleAfterDays` or more days old; `notListed` = TSM averages of items TSM knows no listing of. |
 | `route: kept=<name> candidates=N planned in <ms> ms keep margin=<money>` | Which candidate route the planner kept. Under Cheapest it plans up to four and keeps the one you pay least for: `market` (market prices, nothing owned: the route as it was before sale value and stock counted), `sale` (recipes ranked by cost after what the craft sells for), `stock` (as `sale`, with your stock counted against whole runs) and `previous` (the plan in hand: the route kept by the last calculation, carried on from your current skill; planned only while you own a reagent that some usable recipe takes). Of the first three the cheapest wins; `previous` is kept instead unless it is dearer than `market` or another route is clearly cheaper (by more than 5% of what the market route costs with nothing owned), so a plan you bought the reagents for does not change over small differences. `keep margin` is that amount (printed only when a plan in hand was planned). Pinning or resetting a recipe forgets the remembered recipe for that skill range. Fastest plans one route, named `fastest`. |
 | `candidate <name>: net=.. spend=.. sale=..` | What that route costs you: `spend` = reagents still to buy with your stock taken off, plus recipes; `sale` = what its crafts sell for; `net` = spend minus sale (`gain` when the crafts sell for more). `(covers less: leaves N more skill points uncovered)` marks a route that covers less of the skill range than the best candidate, so it cannot be kept. |
 | `sale values: mode=.. counted=N ranked=N loading=N` | The "Count what crafts sell for" setting, how many recipes have a sale value, how many of those may be used for ranking (every reagent has a real price) and how many crafted items are still waiting for item data. |
@@ -175,7 +180,7 @@ client family.
 | `merchant: open=.. frameShown=.. numItems=N money=.. freeSlots=N` | Whether LazyProf saw the merchant open, how many items it lists, the character's copper and the free general-purpose bag slots (special bags are not counted). |
 | `raw[i] id=.. name=.. price=.. stackCount=.. numAvailable=.. isPurchasable=.. hasExtendedCost=.. currencyID=.. maxStack=..` | What the client reports for list index `i` (first 12). `numAvailable` is the stock: above zero is a limited supply, zero is sold out, **below zero is treated as unlimited**. `stackCount` is how many one purchase unit holds; `maxStack` the most one purchase may ask for. |
 | `adapter items=N` / `item[i] id=.. price=.. bundle=.. stock=.. maxStack=.. extendedCost=.. purchasable=..` | The same items as LazyProf uses them. |
-| `remembered vendor prices: N` | How many vendor prices LazyProf has seen at merchants so far (account-wide). Only reagents sold for gold without a stock limit are remembered. |
+| `remembered vendor prices: N` | How many vendor prices LazyProf has seen at merchants so far (all characters together). Only reagents sold for gold without a stock limit are remembered. |
 | `purchases: onePerClick=.. running=..` | `onePerClick=true` means a purchase made after the click never arrived, so this session buys one stack per click ("click again to continue"). |
 | `shopping list: <profession>, rows=N toBuyHere=N skipped=N total=..` | The list the panel works from (the whole shopping list of the path last shown in the LazyProf window this session) and what this merchant covers. `none yet this session` = open a profession or the LazyProf window first. |
 | `buy: Nx <name> (id ..) for ..` | One reagent "Buy all" would buy. |
@@ -403,7 +408,7 @@ of another player is kept.
 | `cancelled: auction 123, fee ..`, `expired: auction 123` | The game said that this auction of yours ended. `cancelled or run out: auction 123`: the game said "cancelled" and LazyProf did not see you cancel it; the game says that of an auction that ran out, too. `notice of a sale`, `of an expiry`, `of a removal`: the game's own message. |
 | `own auctions seen: 3 up, 1 sold, 0 not recorded` | The list of your auctions as the game showed it. `not recorded`: auctions in it that no listing record names (also any with another status). `not read`: rows that could not be read. `not known when asked for`: the list came without the question for it being seen, so its moment is not known. |
 | `== The last 40 records (oldest first) ==` | Each with its time. A craft tells what each material cost, and after `at that time:` what one craft was expected to cost (only in the order), what a vendor pays and the auction price of one item then. A run of crafts of one recipe is one record. |
-| `mailbox this session: asked for N things, ...` | Stands first under the next heading when something was taken from mail of the auction house. A thing counts as taken only when the inbox shows it gone ("shown as taken"). "still waiting" after the mailbox was closed: those were taken or refused without the game showing it, and are not in the history. |
+| `mailbox this session: asked for N things, ...` | Stands first under the next heading when something was taken from mail of the auction house. A thing counts as taken only when the inbox shows it gone ("shown as taken"). "refused": the game answers so when a mail is asked for while it is still giving out another; the others are not lost for it. "still waiting" after the mailbox was closed: those were taken or refused without the game showing it, and are not in the history. |
 | `== What the game said this session ... ==` | The last 80 casts, results, mails, posts, purchases, cancels, expiries and notices with their values, and for each whether it was recorded or why not. Not saved: gone after a `/reload`. |
 | `cancelled, not asked for: 477 auctions that no record names, not recorded: ..` | Among those lines. The game also says "cancelled" of auctions that are not yours. One you did not cancel yourself is recorded only when a record names it, or as soon as one does; the others are counted in this one line, with the first and the last of them. |
 | `removed from the history: 1301 cancelled auctions that no other record names` | Among those lines, once: such cancels were recorded before, and were taken out of the saved history at this login. |
@@ -1197,7 +1202,8 @@ row has no "Your choice" line
 The report line says why: `the merchant window closed`, `not enough money`, `no free bag
 slot` (special-purpose bags are not counted), or `The game allows one purchase per click
 here` (click again for each stack). `the purchase did not go through` means nothing arrived
-for the first purchase; `/lp diag merchant` shows the stock, price and stack values involved.
+for the first purchase; `the last purchase is still on its way` means the game had not answered
+it yet and LazyProf does not buy the same thing twice (click again after a few seconds); `/lp diag merchant` shows the stock, price and stack values involved.
 
 ### Trainers Not Listed for a Recipe or a Rank
 

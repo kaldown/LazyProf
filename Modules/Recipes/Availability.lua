@@ -111,6 +111,12 @@ function Availability:IsRecipeAvailableUncached(recipe)
         return false, nil
     end
 
+    -- Known from the moment the profession is learned: a character who has not
+    -- learned it yet gets these with it, for nothing.
+    if source.type == "starter" then
+        return true, { type = "starter", cost = 0 }
+    end
+
     -- Trainer recipes - always available if requirements met
     if source.type == "trainer" then
         if self:MeetsTrainerRequirements(source) then
@@ -223,6 +229,12 @@ function Availability:FindRecipeInInventory(itemId)
     end
     if (bd.mail or 0) > 0 then
         return { type = "mail", count = bd.mail }
+    end
+    if (bd.auctions or 0) > 0 then
+        return { type = "auctions", count = bd.auctions }
+    end
+    if (bd.guildBank or 0) > 0 then
+        return { type = "guildBank", count = bd.guildBank }
     end
     if bd.alts then
         for charName, charSources in pairs(bd.alts) do

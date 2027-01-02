@@ -139,7 +139,7 @@ function Views.Header(view)
     header.priceTooltip = lines
     header.priceText = lines[1] and lines[1].text or ""
     local s = view.priceSummary
-    local problem = s and ((s.stale or 0) > 0 or (s.unpriced or 0) > 0)
+    local problem = s and ((s.stale or 0) > 0 or (s.unpriced or 0) > 0 or (s.average or 0) > 0)
     header.priceColor = problem and ORANGE or GREY
     return header
 end
@@ -207,6 +207,8 @@ local STOCK_SAVES = "your own stock saves"
 --            while something that has to be bought has no price, or a
 --            reagent made has no price to buy it)
 --   margin   the amounts include spare crafts
+--   notcounted, feeunknown   what the amounts leave out: reagents without a
+--            price that the player gets himself, trainers' fees not known
 --   problem  a price is missing, still loading or too old: the price
 --            summary's first problem line, else how many rows of the list
 --            have something to buy and no price
@@ -246,6 +248,19 @@ local function NotCountedNote(rows)
     end
     if #parts == 0 then return nil end
     return "Not counted: " .. Text.ItemList(parts) .. " (no auction price)"
+end
+
+-- "Not counted: what learning Boots costs (fee not known)": the recipes of the
+-- list whose trainer's fee is not known, which the amounts leave out. Nil without one.
+local FEE_NOT_KNOWN = "fee not known"
+local function FeeUnknownNote(recipeRows)
+    local names = {}
+    for _, row in ipairs(recipeRows or {}) do
+        if row.feeUnknown then names[#names + 1] = tostring(row.name) end
+    end
+    if #names == 0 then return nil end
+    return "Not counted: what learning " .. Text.ItemList(names) .. " costs ("
+        .. (#names == 1 and FEE_NOT_KNOWN or "fees not known") .. ")"
 end
 
 function Views.Receipt(view)
@@ -326,6 +341,10 @@ function Views.Receipt(view)
     local notCounted = NotCountedNote(account.missing and account.missing.rows)
     if notCounted then
         add({ key = "notcounted", note = notCounted, color = ORANGE })
+    end
+    local feeUnknown = FeeUnknownNote(account.missing and account.missing.recipeRows)
+    if feeUnknown then
+        add({ key = "feeunknown", note = feeUnknown, color = ORANGE })
     end
 
     -- The price summary looks at the path's own reagents (its "no auction
@@ -654,7 +673,7 @@ local function AlternativeTooltip(alt, stage, profile)
         end
     end
     lines[#lines + 1] = { text = string.format("Difficulty: %s (%d%% skillup chance)", tostring(alt.color),
-        (alt.expectedSkillups or 0) * 100), r = 0.7, g = 0.7, b = 0.7 }
+        math.floor((alt.chance or 0) * 100 + 0.5)), r = 0.7, g = 0.7, b = 0.7 }
     if alt.covers == false then
         local text = "Gives no skill-ups in this range, so it cannot cover this run."
         if alt.coversTo > stage.fromDisplay then
@@ -674,8 +693,13 @@ local function AlternativeTooltip(alt, stage, profile)
             local net = cost - sale
             lines[#lines + 1] = { text = (net < 0 and "Net gain: " or "Net cost: ") .. Money(math.abs(net)), r = 1, g = 1, b = 1 }
         end
+        if alt.old then
+            lines[#lines + 1] = { text = "N" .. Text.OldPriceFor(alt.old):sub(2) .. ": an older one is used", r = 1, g = 0.5, b = 0 }
+        end
         if alt.fee > 0 and sourceKnown then
             lines[#lines + 1] = { text = "Includes " .. Money(alt.fee) .. " to learn the recipe", r = 0.7, g = 0.7, b = 0.7 }
+        elseif sourceKnown and Utils.FeeUnknown(recipe) then
+            lines[#lines + 1] = { text = "Without what learning it costs (" .. FEE_NOT_KNOWN .. ")", r = 1, g = 0.5, b = 0 }
         end
     elseif alt.unpricedNames and #alt.unpricedNames > 0 then
         lines[#lines + 1] = { text = "No auction price for " .. Text.ItemList(alt.unpricedNames), r = 1, g = 0.4, b = 0.4 }
@@ -893,13 +917,22 @@ end
 
 -- One orange line per reagent of the run the player gets himself (still to
 -- get, no price, not made by the list): "Raw Summer Bass: no auction price -
--- get it yourself". `crafted` as in ReagentChips.
-local function GetYourselfLines(rows, stage, crafted, card, alpha, onClick)
+-- get it yourself"; and per reagent still to get at an old price
+-- (PriceManager:OldPrices). `crafted` as in ReagentChips.
+local function PriceLines(rows, stage, view, crafted, card, alpha, onClick)
+    local args = view.path and view.path.planArgs
+    local old = args and args.oldPrices or {}
     for _, mat in ipairs(stage.materials or {}) do
+        local text
         if mat.missing > 0 and not mat.price and not crafted[mat.itemId] then
+            text = ": no auction price - get it yourself"
+        elseif mat.missing > 0 and old[mat.itemId] then
+            text = crafted[mat.itemId] and ": made of materials without a current price, older ones are counted"
+                or ": no current price, an older one is counted"
+        end
+        if text then
             rows[#rows + 1] = { kind = "line", card = card, stage = stage, wrap = true, color = ORANGE,
-                                text = tostring(mat.name or "Unknown") .. ": no auction price - get it yourself",
-                                alpha = alpha, onClick = onClick }
+                                text = tostring(mat.name or "Unknown") .. text, alpha = alpha, onClick = onClick }
         end
     end
 end
@@ -959,6 +992,9 @@ local function AlternativeName(alt, profile)
     if alt.fee > 0 and profile ~= "VANILLA" then
         return name .. " (learn " .. Money(alt.fee) .. ")"
     end
+    if profile ~= "VANILLA" and Utils.FeeUnknown(alt.recipe) then
+        return name .. " (to learn, " .. FEE_NOT_KNOWN .. ")"
+    end
     return name .. " (to learn)"
 end
 
@@ -972,13 +1008,13 @@ end
 -- Only the first of the stage's alternatives is considered. They are sorted
 -- usable, covering the run and priced first, so when that one cannot be
 -- obtained, is left out for a long cooldown, cannot cover the run or has no
--- price, there is none to offer.
+-- price (or an old one), there is none to offer.
 -- None either on a run the player pinned or has finished, or whose own cost
 -- is not known.
 local function CloseAlternative(stage)
     if stage.pinned or stage.done or UnpricedToBuy(stage) then return nil end
     local alt = stage.alternatives and stage.alternatives[1]
-    if not alt or alt.unavailable or alt.leftOut or alt.covers == false or not alt.priced then return nil end
+    if not alt or alt.unavailable or alt.leftOut or alt.covers == false or not alt.priced or alt.old then return nil end
     local net = stage.outOfPocketCost + (stage.feeIncluded and 0 or (stage.fee or 0)) - (stage.sale or 0)
     if net > 0 and alt.costDelta <= Views.CLOSE_ALTERNATIVE * net then
         return alt
@@ -1134,7 +1170,10 @@ local function AddRun(rows, stage, learn, isCurrent, number, place, index, craft
         end
         -- The fee only where the source may be named (Text.LearnShort says
         -- nothing where it may not: the VANILLA profile).
-        local fee = (Text.LearnShort(learn, view.profile) and (learn.fee or 0) > 0) and Money(learn.fee) or nil
+        local fee
+        if Text.LearnShort(learn, view.profile) then
+            fee = (learn.fee or 0) > 0 and Money(learn.fee) or (Utils.FeeUnknown(recipe) and FEE_NOT_KNOWN) or nil
+        end
         rows[#rows + 1] = {
             kind = "line", card = card, box = "learn", icon = Views.ICON_LEARN, stage = learn, linkId = PatternId(learn),
             text = Text.LearnWhere(learn, view.profile), right = fee, color = LEARN_COLOR, rightColor = LEARN_COLOR,
@@ -1144,7 +1183,7 @@ local function AddRun(rows, stage, learn, isCurrent, number, place, index, craft
 
     if open then
         CooldownLine(rows, stage, card, alpha, toggle)
-        GetYourselfLines(rows, stage, crafted, card, alpha, toggle)
+        PriceLines(rows, stage, view, crafted, card, alpha, toggle)
         AddOpenedRun(rows, stage, (learn and not learn.done) and learn or nil, view, ctx, card, toggle)
         return
     end
@@ -1153,7 +1192,7 @@ local function AddRun(rows, stage, learn, isCurrent, number, place, index, craft
         toggle = { text = "Details", onClick = toggle }, onClick = toggle, alpha = alpha,
     }
     CooldownLine(rows, stage, card, alpha, toggle)
-    GetYourselfLines(rows, stage, crafted, card, alpha, toggle)
+    PriceLines(rows, stage, view, crafted, card, alpha, toggle)
     -- Said once, in the run with the "Learn first" strip (a rank step can
     -- split a recipe into several runs); inside an opened run the same text
     -- is part of its learn lines.
@@ -1364,6 +1403,9 @@ local function LearnNote(alt, profile)
     if alt.fee > 0 and profile ~= "VANILLA" then
         return "to learn: " .. Money(alt.fee)
     end
+    if profile ~= "VANILLA" and Utils.FeeUnknown(alt.recipe) then
+        return "to learn, " .. FEE_NOT_KNOWN
+    end
     return "to learn"
 end
 
@@ -1418,7 +1460,7 @@ local function GapRecipes(view, stage, ctx)
             row.right, row.rightColor = Short(Round(alt.costPerPoint)) .. " a point", WHITE
         end
         if alt.kind == "green" then
-            row.right2, row.right2Color = string.format("%d%% chance", math.floor(alt.expectedSkillups * 100 + 0.5)), GREY
+            row.right2, row.right2Color = string.format("%d%% chance", math.floor(alt.chance * 100 + 0.5)), GREY
         elseif alt.unpricedNames and #alt.unpricedNames > 0 then
             row.sub = row.sub .. ", " .. Text.NoPriceFor(alt.unpricedNames)
         end
@@ -1447,7 +1489,8 @@ end
 --     run's own cost leaves out a reagent without a price), or how far it gets
 --     when it cannot cover the run; one without a price says under its name
 --     which reagents have none ("no auction price for ..."), one LazyProf never
---     picks by itself what is on a long cooldown (Text.LeftOutNote); half
+--     picks by itself what is on a long cooldown (Text.LeftOutNote), one that
+--     needs a reagent nobody is known to sell now which (Text.OldPriceFor); half
 --     strength when it cannot be obtained; a click shows its recipe details,
 --     Use puts it into the plan
 --   a last line saying what Use does
@@ -1494,6 +1537,9 @@ function Views.OtherRecipes(view, stage, ctx)
         }
         if alt.leftOut then
             row.sub = row.sub .. ", " .. Text.LeftOutNote(alt.leftOut)
+        end
+        if alt.old then
+            row.sub = row.sub .. ", " .. Text.OldPriceFor(alt.old)
         end
         if alt.covers == false then
             row.right, row.rightColor = ReachText(stage, alt), GREY
@@ -1678,7 +1724,8 @@ local function ChoiceButton(row, ctx)
             lines[#lines + 1] = { text = "Your stock covers it, so nothing has to be crafted now.", r = 0.7, g = 0.7, b = 0.7 }
         end
     else
-        lines[#lines + 1] = { text = craft and "Chosen automatically: crafting is cheaper."
+        lines[#lines + 1] = { text = craft and row.alwaysCraft and "Chosen automatically: your settings craft what can be crafted."
+            or craft and "Chosen automatically: crafting is cheaper."
             or "Chosen automatically: buying is cheaper, or automatic crafting is off.", r = 1, g = 1, b = 1 }
     end
     if row.craftRecipeName then
@@ -1994,7 +2041,11 @@ function Views.Shopping(view, ctx)
 
     local recipeRows = missing.recipeRows or {}
     if #recipeRows > 0 then
-        add({ kind = "group", icon = Views.ICON_LEARN, text = "Learn", right = Money(missing.recipeCosts),
+        -- (With nothing known to add up, "0c" would be a price nobody asks.)
+        local feeUnknown = false
+        for _, entry in ipairs(recipeRows) do feeUnknown = feeUnknown or entry.feeUnknown end
+        local total = (feeUnknown and (missing.recipeCosts or 0) == 0) and "not known" or Money(missing.recipeCosts)
+        add({ kind = "group", icon = Views.ICON_LEARN, text = "Learn", right = total,
                 rightInset = TotalInset() }, "learn")
         -- The step a recipe is for: the first run of it in the list.
         local firstRun = {}
@@ -2010,7 +2061,7 @@ function Views.Shopping(view, ctx)
             -- there and is no part of the total above it. It is named with
             -- where the recipe comes from ("vendor, 12 Merchant's Favor"),
             -- or alone where the source may not be named.
-            local price = (entry.cost or 0) > 0 and Money(entry.cost) or ""
+            local price = (entry.cost or 0) > 0 and Money(entry.cost) or (entry.feeUnknown and "not known") or ""
             local where = Text.LearnShort(learn, view.profile) or Utils.FormatCurrency(entry.currency)
             local tooltip = { { text = "Learn " .. tostring(entry.name), r = 1, g = 1, b = 1 } }
             for _, line in ipairs(Text.LearnLines(learn, view.profile, path and path.profession)) do
@@ -2069,11 +2120,14 @@ function Views.ArrowTooltip(view)
     -- One stage as "<what>" and its cost (nil when it has none).
     local function describe(stage)
         if stage.kind == "craft" then
-            return Text.StageTitle(stage), Money(stage.outOfPocketCost)
+            return Text.StageTitle(stage), UnpricedToBuy(stage) and "?" or Money(stage.outOfPocketCost)
         elseif stage.kind == "learn" then
             -- (No fee on the VANILLA profile: it comes from recipe data that
             -- types every recipe as trainer-taught.)
-            local fee = (stage.fee > 0 and profile ~= "VANILLA") and Money(stage.fee) or nil
+            local fee
+            if profile ~= "VANILLA" then
+                fee = stage.fee > 0 and Money(stage.fee) or (Utils.FeeUnknown(stage.recipe) and FEE_NOT_KNOWN) or nil
+            end
             return "Learn " .. (stage.recipe.name or "the recipe"), fee
         elseif stage.kind == "rank" then
             return Text.RankShort(stage), nil
@@ -2122,7 +2176,7 @@ function Views.ArrowTooltip(view)
     for _, line in ipairs(Views.Receipt(view)) do
         local amounts = (line.key == "spend" or line.key == "back" or line.key == "net")
         if amounts or line.key == "stock" or line.key == "making" or line.key == "margin"
-                or line.key == "notcounted" then
+                or line.key == "notcounted" or line.key == "feeunknown" then
             if not blank then
                 add(" ")
                 blank = true
@@ -2132,7 +2186,7 @@ function Views.ArrowTooltip(view)
                 -- (No notes here, so the label says that gaps are left out.)
                 local label = line.label .. (line.gaps and (" (" .. GAPS_NOTE .. ")") or "")
                 addDouble(label .. ": ", line.amount, 1, 1, 1, c[1], c[2], c[3])
-            elseif line.key == "notcounted" then
+            elseif line.key == "notcounted" or line.key == "feeunknown" then
                 -- (What the total leaves out: never a total without it.)
                 local c = line.color or ORANGE
                 add(line.note, c[1], c[2], c[3], true)

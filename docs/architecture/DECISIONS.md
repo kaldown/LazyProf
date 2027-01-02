@@ -254,6 +254,8 @@ score = (reagent_cost + amortized_cost) / expected_skillup
 
 **Amendment (2026-12-23)**: in the last point before gray the chance is that of the whole point, `1 / (gray - yellow)`, and no longer shrinks to zero; from gray on it is 0. A real skill is a whole number, so no craft ever has a lower chance. The planner's expected skill has fractions, though: with the bare formula it crept towards gray without getting there and planned hundreds of crafts for the last point when green recipes were allowed (Forever Tailoring, Runecloth Cuffs from 280 to 295: 949 crafts, now 110). Elsewhere the formula is still read at the fractional expected skill.
 
+**Amendment (2026-12-29)**: the chance is read at the whole skill point everywhere (`Utils.GetSkillUpChance` takes the point a fractional skill is in), and `Utils.SkillAfterCraft` moves the expected skill by one craft: a point takes `1 / chance` crafts, and what is left of a craft when a point is full counts at the next point's chance. N crafts of a run therefore get exactly as far as N crafts do on average. Read at the fractional skill, plans asked for about 1% too many crafts without green recipes and 4 to 8% too many with them. The expected skill never passes a recipe's gray point, and a rounding error next to a whole skill is removed (`Utils.SnapSkill`): a hair under gray a craft gains nothing, and the run would be filled up with useless ones.
+
 ---
 
 ## ADR-010: Bracket Filtering for Milestone Panel and Shopping List

@@ -14,11 +14,13 @@
 --
 -- Beside that account-wide memory, the same prices are kept for this
 -- character alone (CharStore:Get().vendorPrices): what this character pays,
--- its own reputation discount included. The profit view reads only that one.
+-- its own reputation discount included. Prices are taken from that one; the
+-- account-wide one says that an item is sold by vendors, and its price only
+-- where nobody else knows it (Modules/Pricing/Providers/Vendor.lua).
 -- Its unit price of a bundle is rounded up (a cost is never shown low), and
 -- it also takes the reagents of the saved profit books (ProfitBook:ReagentSet).
 -- A visit that changes this record drops the profit judgement
--- (LazyProf:ProfitInputChanged); nothing else follows from it.
+-- (LazyProf:ProfitInputChanged).
 local ADDON_NAME, LazyProf = ...
 
 local VendorMemory = {}
@@ -47,7 +49,8 @@ local function Store()
 end
 
 -- Remember what a merchant sells (items: Client:MerchantItems()). Returns the
--- item ids whose remembered price is new or changed; what the price manager
+-- item ids whose price is new or changed, for this character or in the
+-- account-wide memory; what the price manager
 -- cached for those items is dropped, so the next lookup reads the new price.
 function VendorMemory:Record(items)
     local changed = {}
@@ -65,19 +68,23 @@ function VendorMemory:Record(items)
     end
     local mineChanged = false
     for _, item in ipairs(items or {}) do
+        local moved = false
         local unlimited = type(item.stock) == "number" and item.stock < 0
         local forGold = not item.extendedCost and type(item.price) == "number" and item.price > 0
         local bundle = (item.bundle and item.bundle > 0) and item.bundle or 1
         if mine and item.itemId and unlimited and forGold
                 and (reagents[item.itemId] or bookReagents[item.itemId]) then
             local paid = math.floor((item.price + bundle - 1) / bundle)
-            if mine[item.itemId] ~= paid then mineChanged = true end
+            if mine[item.itemId] ~= paid then mineChanged, moved = true, true end
             mine[item.itemId] = paid
         end
         if item.itemId and reagents[item.itemId] and unlimited and forGold then
             local unitPrice = math.max(1, math.floor(item.price / bundle + 0.5))
             if store[item.itemId] ~= unitPrice then
                 store[item.itemId] = unitPrice
+                moved = true
+            end
+            if moved then
                 changed[#changed + 1] = item.itemId
                 local pm = LazyProf.PriceManager
                 if pm and pm.Forget then pm:Forget(item.itemId) end
