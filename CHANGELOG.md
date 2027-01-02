@@ -4,6 +4,8 @@ All notable changes to LazyProf will be documented in this file.
 
 ## [Unreleased]
 
+## [0.23.0] - 2027-01-02
+
 **A leveling plan you can trust more: prices, trainer fees and the number of crafts.**
 
 ### Changed
