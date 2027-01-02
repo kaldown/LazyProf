@@ -29,6 +29,7 @@ local FILES = {
     "Modules/Recipes/Cooldowns.lua",
     "Modules/Pathfinder/Pins.lua",
     "Modules/Pathfinder/StrategyCore.lua",
+    "Modules/Pathfinder/RouteSearch.lua",
     "Modules/Pathfinder/Strategies/Cheapest.lua",
     "Modules/Pathfinder/Strategies/Fastest.lua",
     "Modules/Pricing/SaleValue.lua",
@@ -114,7 +115,8 @@ for _, case in ipairs(CASES) do
         for _, row in ipairs(PF:Account(first.steps, inventory, bagsOf(inventory), prices, {}).missing.rows) do
             if row.toBuy > 0 then held[row.itemId] = (held[row.itemId] or 0) + row.toBuy end
         end
-        T.check("fixture: the first plan uses the owned stock", first.route.kept == "stock", first.route.kept)
+        T.check("fixture: the first plan uses the owned stock",
+            first.route.kept == "stock" or first.route.kept == "searchstock", first.route.kept)
         T.check("fixture: there is a list to buy", list > 0)
 
         -- Holding the list, the same calculation again (the window reopened,

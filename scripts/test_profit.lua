@@ -50,7 +50,7 @@ local function Setup()
         "Modules/Shopping/VendorMemory.lua",
         "Modules/Pricing/Providers/TSM.lua", "Modules/Pricing/Providers/Auctionator.lua",
         "Modules/Pricing/Providers/Vendor.lua", "Modules/Pricing/PriceManager.lua",
-        "Modules/Pathfinder/Pathfinder.lua", "Modules/Recipes/Availability.lua",
+        "Modules/Pathfinder/RouteSearch.lua", "Modules/Pathfinder/Pathfinder.lua", "Modules/Recipes/Availability.lua",
         "Modules/Recipes/Cooldowns.lua", "Modules/Guide/TrainerMemory.lua",
         "Modules/Profit/Book.lua", "Modules/Profit/Prices.lua", "Modules/Profit/Items.lua",
         "Modules/Profit/DisenchantData.lua", "Modules/Profit/Disenchant.lua",

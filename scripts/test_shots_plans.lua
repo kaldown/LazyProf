@@ -12,7 +12,7 @@ local T = require("scripts.lib.check").new()
 
 local FILES = { "Core/Constants.lua", "Core/Utils.lua", "Core/Client/Family.lua", "Core/Client/Classic.lua",
     "Core/Config.lua", "Core/CharStore.lua", "Modules/Recipes/Availability.lua", "Modules/Pathfinder/Pins.lua",
-    "Modules/Recipes/Cooldowns.lua", "Modules/Pathfinder/StrategyCore.lua", "Modules/Pathfinder/Strategies/Cheapest.lua",
+    "Modules/Recipes/Cooldowns.lua", "Modules/Pathfinder/StrategyCore.lua", "Modules/Pathfinder/RouteSearch.lua", "Modules/Pathfinder/Strategies/Cheapest.lua",
     "Modules/Pathfinder/Strategies/Fastest.lua", "Modules/Pricing/SaleValue.lua",
     "Modules/Pathfinder/MaterialResolver.lua", "Modules/Pathfinder/Pathfinder.lua" }
 

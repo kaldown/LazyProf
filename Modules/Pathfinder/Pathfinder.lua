@@ -569,6 +569,18 @@ local function ClipRanges(ranges, from, to)
     return kept
 end
 
+-- Do two lists of ranges name the same recipes over the same skills?
+local function SameRanges(a, b)
+    if #a ~= #b then return false end
+    for i, range in ipairs(a) do
+        local other = b[i]
+        if range.from ~= other.from or range.to ~= other.to or range.recipeId ~= other.recipeId then
+            return false
+        end
+    end
+    return true
+end
+
 -- The plan in hand is kept unless another route saves more than this share
 -- of what the market route costs with nothing owned. Each replanning rounds
 -- crafts a little differently, so two routes that really cost the same differ
@@ -591,6 +603,15 @@ local KEEP_MARGIN = 0.05
 --   stock   as "sale" (with whatever sale values may rank), and the owned
 --           stock is given to the strategy, which scores it against whole
 --           runs. Only when the character owns a reagent a usable recipe takes.
+--   search  the route RouteSearch.Ranges finds over the whole way to the
+--           target (it may change the recipe at every skill point and takes a
+--           recipe whose fee pays off later), searched as if nothing were
+--           owned. Its ranges are followed as the remembered route's are, and
+--           the rest is planned like "stock" (without stock like "sale").
+--           Only when the strategy ranks by price (ranksByPrice) and the
+--           search finds a range.
+--   searchstock  the same, searched with the owned stock. Only when a stock
+--           route is built and its ranges differ from those of "search".
 --   previous  the route kept by the last calculation (args.previous, see
 --           RouteRanges), carried on from the current skill: where the
 --           player pinned nothing, each remembered recipe is used to the end
@@ -603,7 +624,7 @@ local KEEP_MARGIN = 0.05
 -- real stock: what is left to buy, plus recipes, minus what the crafts sell
 -- for. Candidates are compared by coverage first, then by that amount: the
 -- best coverage is the fewest skill points any candidate leaves uncovered
--- (gaps: no recipe, or no price); of market, sale and stock, those within
+-- (gaps: no recipe, or no price); of all but the previous route, those within
 -- GAP_TOLERANCE of it cover as much, and among them the lowest amount wins;
 -- a tie keeps the earlier one. Uncovered points cost nothing, so without
 -- coverage first a route with a "no price" gap would look cheaper than one
@@ -630,6 +651,11 @@ function Pathfinder:PlanRoutes(args)
     local saleValues = sale.values or {}
     local startedAt = debugprofilestop and debugprofilestop() or nil
 
+    local function search(stock)
+        if not (strategy.ranksByPrice and strategy.GetCandidates) then return nil end
+        return (LazyProf.RouteSearch.Ranges(args, stock))
+    end
+
     local function build(key, inventory, rankSale, replay)
         local steps, meta = strategy:Calculate(args.startSkill, args.targetSkill, args.recipes, inventory,
             args.prices, args.racialBonus, args.pins,
@@ -654,6 +680,16 @@ function Pathfinder:PlanRoutes(args)
             args.racialBonus or 0, args.pins)
         if stock then
             built[#built + 1] = build("stock", stock, sale.rank)
+        end
+        local ranges = search(nil)
+        if ranges then
+            built[#built + 1] = build("search", stock or {}, sale.rank, ranges)
+        end
+        if stock then
+            local withStock = search(stock)
+            if withStock and not (ranges and SameRanges(ranges, withStock)) then
+                built[#built + 1] = build("searchstock", stock, sale.rank, withStock)
+            end
             local replay = ValidRanges(args.previous, args.startSkill)
             if replay then
                 previous = build("previous", stock, sale.rank, replay)

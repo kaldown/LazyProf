@@ -22,6 +22,7 @@ local STRATEGY_FILES = {
     "Modules/Recipes/Cooldowns.lua",
     "Modules/Pathfinder/Pins.lua",
     "Modules/Pathfinder/StrategyCore.lua",
+    "Modules/Pathfinder/RouteSearch.lua",
     "Modules/Pathfinder/Strategies/Cheapest.lua",
     "Modules/Pathfinder/Strategies/Fastest.lua",
 }
@@ -550,7 +551,7 @@ T.section("candidates: the owner's example", function()
     local LazyProf = loadRoutes()
     local recipes, prices, values = example()
     local steps, meta, route = plan(LazyProf, "cheapest", 100, 120, recipes, prices, { values = values, rank = values })
-    T.eq("two candidates", #route.candidates, 2)
+    T.eq("three candidates: the searched one is the third", #route.candidates, 3)
     T.eq("the first is the market-price route", route.candidates[1].key, "market")
     T.eq("the second ranks with sale values", route.candidates[2].key, "sale")
     T.eq("market route: 80000 of leather, ten gauntlets' worth back twice over", candidate(route, "market").net, 80000 - 20 * 500)
@@ -598,9 +599,10 @@ T.section("candidates: pins hold in every candidate", function()
     LazyProf.Pins.Add(pins, 100, 120, 1)
     local steps, _, route = plan(LazyProf, "cheapest", 100, 120, recipes, prices, { values = values, rank = values },
         nil, nil, nil, pins)
-    T.eq("two candidates are still built", #route.candidates, 2)
+    T.eq("three candidates are still built", #route.candidates, 3)
     T.eq("the pinned recipe in the market route", candidate(route, "market").net, 70000)
     T.eq("and in the sale route, although the other would rank better", candidate(route, "sale").net, 70000)
+    T.eq("and in the searched route", candidate(route, "search").net, 70000)
     T.eq("every step is the pinned recipe", onlyRecipe(steps), 1)
 end)
 
@@ -610,13 +612,14 @@ T.section("candidates: nothing to rank by", function()
     local direct = run(LazyProf, "cheapest", 100, 120, example(), {}, prices)
 
     local steps, _, route = plan(LazyProf, "cheapest", 100, 120, recipes, prices, nil)
-    T.eq("no sale table: one candidate", #route.candidates, 1)
+    T.eq("no sale table: market and search", #route.candidates, 2)
     T.eq("it is the market-price route", route.kept, "market")
     T.eq("the same steps as a plain run", harness.formatSteps(steps), harness.formatSteps(direct))
 
     recipes = example()
     steps, _, route = plan(LazyProf, "cheapest", 100, 120, recipes, prices, { values = values, rank = {} })
-    T.eq("sale values that may not rank: still one candidate", #route.candidates, 1)
+    T.eq("sale values that may not rank: no sale route", #route.candidates, 2)
+    T.check("only market and search", candidate(route, "market") ~= nil and candidate(route, "search") ~= nil)
     T.eq("whose net counts what the crafts sell for", route.candidates[1].net, 80000 - 20 * 500)
     T.eq("and whose steps carry the value", steps[1].saleEach, 500)
 end)
@@ -790,7 +793,7 @@ T.section("candidates: owned stock can shape the route", function()
     local prices = { [X] = 100, [Y] = 120 }
     local steps, _, route = plan(LazyProf, "cheapest", 100, 110, fixture(), prices, nil,
         { [Y] = 10 }, { [Y] = { bank = 10 } })
-    T.eq("two candidates: market and stock", #route.candidates, 2)
+    T.eq("four candidates: market, stock and the two searched ones", #route.candidates, 4)
     T.eq("the second is the stock route", route.candidates[2].key, "stock")
     T.eq("market route: ten X to buy", candidate(route, "market").net, 1000)
     T.eq("stock route: nothing to buy", candidate(route, "stock").net, 0)
@@ -808,25 +811,29 @@ T.section("candidates: owned stock can shape the route", function()
 
     -- Stock no recipe on the path can use: no third route is planned.
     steps, _, route = plan(LazyProf, "cheapest", 100, 110, fixture(), prices, nil, { [555] = 40 }, { [555] = { bags = 40 } })
-    T.eq("irrelevant stock: one candidate", #route.candidates, 1)
+    T.eq("irrelevant stock: market and search", #route.candidates, 2)
+    T.check("no stock route", candidate(route, "stock") == nil)
     -- Nor for a reagent of a recipe that is grey before the start.
     local old = recipe(3, "Old", { orange = 50, yellow = 60, green = 70, gray = 80, required = 50,
         reagents = { { itemId = 72, count = 1, name = "Z" } } })
     steps, _, route = plan(LazyProf, "cheapest", 100, 110, fixture({ old }), prices, nil, { [72] = 40 }, { [72] = { bags = 40 } })
-    T.eq("stock for a recipe out of range: one candidate", #route.candidates, 1)
+    T.eq("stock for a recipe out of range: market and search", #route.candidates, 2)
+    T.check("no stock route for it", candidate(route, "stock") == nil)
     -- Nor when nothing is owned at all.
     steps, _, route = plan(LazyProf, "cheapest", 100, 110, fixture(), prices, nil, {}, {})
-    T.eq("nothing owned: one candidate", #route.candidates, 1)
+    T.eq("nothing owned: market and search", #route.candidates, 2)
+    T.check("nothing owned: no stock route", candidate(route, "stock") == nil)
 
-    -- With sale values too: market, sale, stock, in that order; the stock
+    -- With sale values too: market, sale, stock first, in that order; the stock
     -- route ranks with sale values as well.
     local values = { [1] = 10, [2] = 20 }
     prices = { [X] = 100, [Y] = 120 }
     steps, _, route = plan(LazyProf, "cheapest", 100, 110, fixture(), prices, { values = values, rank = values },
         { [Y] = 10 }, { [Y] = { bags = 10 } })
-    T.eq("three candidates", #route.candidates, 3)
-    T.check("in the order market, sale, stock", route.candidates[1].key == "market"
-        and route.candidates[2].key == "sale" and route.candidates[3].key == "stock")
+    T.eq("five candidates", #route.candidates, 5)
+    T.check("in the order market, sale, stock, then the searched ones", route.candidates[1].key == "market"
+        and route.candidates[2].key == "sale" and route.candidates[3].key == "stock"
+        and route.candidates[4].key == "search" and route.candidates[5].key == "searchstock")
     T.eq("market: ten X bought, ten A sold", candidate(route, "market").net, 1000 - 100)
     T.eq("stock: nothing bought, ten B sold", candidate(route, "stock").net, -200)
     T.eq("the stock route is kept", route.kept, "stock")
@@ -903,16 +910,19 @@ T.section("candidates: the stock route obeys pins, sale values and coverage", fu
     local alive = recipe(4, "Alive", { orange = 55, yellow = 75, green = 85, gray = 95, required = 55,
         reagents = { { itemId = 73, count = 1, name = "V" } } })
     steps, _, route = plan(LazyProf, "cheapest", 100, 110, fixture({ alive }), prices, nil, { [73] = 3 }, { [73] = { bags = 3 } })
-    T.eq("grey without a bonus: its reagent does not count", #route.candidates, 1)
+    T.check("grey without a bonus: its reagent does not count", candidate(route, "stock") == nil)
+    T.eq("market and search", #route.candidates, 2)
     steps, _, route = plan(LazyProf, "cheapest", 100, 110, fixture({ alive }), prices, nil, { [73] = 3 }, { [73] = { bags = 3 } },
         nil, nil, nil, 15)
-    T.eq("with a bonus of 15 it is usable: a stock route is planned", #route.candidates, 2)
+    T.check("with a bonus of 15 it is usable: a stock route is planned", candidate(route, "stock") ~= nil)
+    T.eq("market, stock and search", #route.candidates, 3)
 
     -- A recipe that can only be learned above the target does not count.
     local later = recipe(5, "Later", { orange = 120, required = 120, yellow = 140, green = 150, gray = 160,
         reagents = { { itemId = 75, count = 1, name = "U" } } })
     steps, _, route = plan(LazyProf, "cheapest", 100, 110, fixture({ later }), prices, nil, { [75] = 9 }, { [75] = { bags = 9 } })
-    T.eq("a recipe learnable only above the target: its reagent does not count", #route.candidates, 1)
+    T.check("a recipe learnable only above the target: its reagent does not count", candidate(route, "stock") == nil)
+    T.eq("only market and search there", #route.candidates, 2)
 end)
 
 -- What the player holds after buying a route's whole shopping list.
@@ -1388,6 +1398,92 @@ T.section("candidates: the plan in hand is kept unless another route is clearly 
     T.eq("the margin is measured on the market route with nothing owned", route.keepMargin, 50)
 end)
 
+T.section("candidates: the search over the whole route", function()
+    local LazyProf = loadRoutes()
+    local X, Y, Z = 70, 71, 72
+    local function one(id, itemId, opts)
+        opts = opts or {}
+        opts.yellow, opts.green, opts.gray = opts.yellow or 130, opts.green or 140, opts.gray or 150
+        opts.reagents = opts.reagents or { { itemId = itemId, count = 1, name = "Reagent " .. itemId } }
+        return recipe(id, "Recipe " .. id, opts)
+    end
+    local function keys(route)
+        local out = {}
+        for _, c in ipairs(route.candidates) do out[#out + 1] = c.key end
+        return table.concat(out, " ")
+    end
+
+    -- B costs 500 to learn. At 100 its fee, spread over thirty crafts, makes
+    -- it dearer than A, so the step by step routes craft A until it is grey at
+    -- 105 - and pay the fee then all the same, for five points fewer.
+    local function feeWorld()
+        return { one(1, X, { yellow = 104, green = 105, gray = 105 }),
+                 one(2, Y, { source = { type = "trainer", cost = 500 } }) }
+    end
+    local prices = { [X] = 20, [Y] = 10 }
+    local steps, meta, route = plan(LazyProf, "cheapest", 100, 130, feeWorld(), prices)
+    T.eq("nothing owned: market and search", keys(route), "market search")
+    T.eq("market: five A, the fee, twenty-five B", candidate(route, "market").net, 5 * 20 + 500 + 25 * 10)
+    T.eq("search: the fee and thirty B", candidate(route, "search").net, 500 + 30 * 10)
+    T.eq("the search is kept", route.kept, "search")
+    T.eq("and its steps are returned", onlyRecipe(steps), 2)
+    T.check("with its meta", meta.complete == true)
+
+    -- Where step by step finds the same route, the tie keeps the market route.
+    _, _, route = plan(LazyProf, "cheapest", 100, 130,
+        { one(1, X), one(2, Y, { source = { type = "trainer", cost = 500 } }) }, { [X] = 100, [Y] = 10 })
+    T.eq("fixture: the same amount", candidate(route, "search").net, candidate(route, "market").net)
+    T.eq("a tie keeps the market route", route.kept, "market")
+
+    -- The search ranks with sale values where the sale route does: A sells for
+    -- what it costs, so it is worth crafting first.
+    local values = { [1] = 20 }
+    _, _, route = plan(LazyProf, "cheapest", 100, 130, feeWorld(), prices, { values = values, rank = values })
+    T.eq("with sale values: market, sale, search", keys(route), "market sale search")
+    T.eq("the search counts what A sells for", candidate(route, "search").net, 500 + 25 * 10)
+
+    -- Five X owned: with the stock A costs nothing, without it B is crafted
+    -- throughout. Two searched routes, behind the stock route and before the
+    -- plan in hand.
+    _, _, route = plan(LazyProf, "cheapest", 100, 130, feeWorld(), prices, nil, { [X] = 5 }, { [X] = { bags = 5 } },
+        nil, nil, { { from = 100, to = 130, recipeId = 2 } })
+    T.eq("with stock: both searched routes, in their place", keys(route), "market stock search searchstock previous")
+    T.eq("searched without the stock: B", candidate(route, "search").net, 800)
+    T.eq("searched with it: the owned X first", candidate(route, "searchstock").net, 750)
+
+    -- One X changes nothing: the second search finds the same ranges.
+    _, _, route = plan(LazyProf, "cheapest", 100, 130, feeWorld(), prices, nil, { [X] = 1 }, { [X] = { bags = 1 } })
+    T.eq("the same ranges with and without the stock: one searched route", keys(route), "market stock search")
+
+    -- Ten X owned, and X has no price. Recipe 4 takes them above 110, where
+    -- nothing else is left. The search counts all ten for recipe 3 below 110
+    -- as well (its fee is less than what 1 and 2 cost together) and finds
+    -- none left above: cheaper, and ten points short.
+    local function sharedWorld()
+        return {
+            one(1, Y, { yellow = 104, green = 105, gray = 105 }),
+            one(2, Z, { orange = 105, yellow = 109, green = 110, gray = 110 }),
+            one(3, X, { yellow = 109, green = 110, gray = 110, source = { type = "trainer", cost = 500 } }),
+            one(4, X, { orange = 110 }),
+        }
+    end
+    steps, meta, route = plan(LazyProf, "cheapest", 100, 120, sharedWorld(), { [Y] = 40, [Z] = 90 }, nil,
+        { [X] = 10 }, { [X] = { bags = 10 } })
+    T.eq("fixture: the stock route covers everything", candidate(route, "stock").gapLength, 0)
+    T.eq("fixture: the searched route leaves ten points open", candidate(route, "searchstock").gapLength, 10)
+    T.check("fixture: and is cheaper", candidate(route, "searchstock").net < candidate(route, "stock").net)
+    T.check("it is not eligible", candidate(route, "searchstock").eligible == false)
+    T.eq("the stock route is kept", route.kept, "stock")
+    T.check("with its meta", meta.complete == true)
+
+    -- No recipe gives a point: nothing to search for.
+    _, _, route = plan(LazyProf, "cheapest", 100, 130, { one(1, Z) }, {})
+    T.eq("no usable recipe: no searched route", keys(route), "market")
+
+    _, _, route = plan(LazyProf, "fastest", 100, 130, feeWorld(), prices, nil, { [X] = 30 }, { [X] = { bags = 30 } })
+    T.eq("fastest: its one route, never searched", keys(route), "fastest")
+end)
+
 T.section("candidates: fastest keeps its single run", function()
     local LazyProf = loadRoutes()
     local recipes, prices, values = example()
@@ -1445,7 +1541,7 @@ T.section("the whole calculation", function()
     T.eq("its mode", path.sale.mode, "vendor")
     T.eq("the route that was kept", path.route.kept, "sale")
     T.eq("the steps are that route's", onlyRecipe(path.steps), 2)
-    T.eq("both candidates are reported", #path.route.candidates, 2)
+    T.eq("all three candidates are reported", #path.route.candidates, 3)
     T.check("a recipe grey before the start is not looked up", path.sale.values[3] == nil and path.sale.values[4] == nil)
 
     -- The racial bonus reaches the sale table: a gnome's +15 Engineering
@@ -1841,16 +1937,26 @@ end)
 
 -- Property: on real recipe data the kept route never costs the player more than
 -- the market-price route, whatever is owned and whatever the crafts sell for;
--- and with neither, the route is the snapshot's.
+-- and with neither, the market-price route is the snapshot's.
+-- market, search: what those two routes cost in copper with nothing owned and
+-- no sale values.
 local CASES = {
-    { name = "tbc_leatherworking_300_375", interface = 20505, prof = "leatherworking", from = 300, to = 375 },
-    { name = "vanilla_enchanting_1_300", interface = 11508, prof = "enchanting", from = 1, to = 300 },
-    { name = "tbc_engineering_1_375", interface = 20505, prof = "engineering", from = 1, to = 375 },
-    { name = "wotlk_alchemy_1_450", interface = 30403, prof = "alchemy", from = 1, to = 450 },
-    { name = "sod_tailoring_1_300", interface = 11508, sod = true, prof = "tailoring", from = 1, to = 300 },
-    { name = "forever_tailoring_1_300", interface = 16001, camelot = true, prof = "tailoring", from = 1, to = 300 },
-    { name = "forever_alchemy_1_300", interface = 16001, camelot = true, prof = "alchemy", from = 1, to = 300 },
-    { name = "forever_tailoring_1_225", interface = 16001, camelot = true, prof = "tailoring", from = 1, to = 225 },
+    { name = "tbc_leatherworking_300_375", interface = 20505, prof = "leatherworking", from = 300, to = 375,
+      market = 1845483, search = 1845483 },
+    { name = "vanilla_enchanting_1_300", interface = 11508, prof = "enchanting", from = 1, to = 300,
+      market = 1108485, search = 1108624 },
+    { name = "tbc_engineering_1_375", interface = 20505, prof = "engineering", from = 1, to = 375,
+      market = 2262368, search = 2345295 },
+    { name = "wotlk_alchemy_1_450", interface = 30403, prof = "alchemy", from = 1, to = 450,
+      market = 3094435, search = 2994417 },
+    { name = "sod_tailoring_1_300", interface = 11508, sod = true, prof = "tailoring", from = 1, to = 300,
+      market = 2483954, search = 2405203 },
+    { name = "forever_tailoring_1_300", interface = 16001, camelot = true, prof = "tailoring", from = 1, to = 300,
+      market = 2955378, search = 2932329 },
+    { name = "forever_alchemy_1_300", interface = 16001, camelot = true, prof = "alchemy", from = 1, to = 300,
+      market = 1844404, search = 1846211 },
+    { name = "forever_tailoring_1_225", interface = 16001, camelot = true, prof = "tailoring", from = 1, to = 225,
+      market = 1359138, search = 1329714 },
 }
 
 -- The owner's case of 2026-11-26 on the bundled WoW Forever data:
@@ -1974,6 +2080,15 @@ T.section("property: never dearer than a market route that covers as much", func
                 T.check(case.name .. " (" .. variant.label .. "): not dearer than the market route when it covers as much",
                     keptCandidate.net <= market.net, tostring(keptCandidate.net) .. " vs " .. tostring(market.net))
             end
+            local best, lowest = math.huge, math.huge
+            for _, c in ipairs(route.candidates) do best = math.min(best, c.gapLength) end
+            for _, key in ipairs({ "market", "sale", "stock" }) do
+                local c = candidate(route, key)
+                if c and c.gapLength <= best + 1 then lowest = math.min(lowest, c.net) end
+            end
+            T.check(case.name .. " (" .. variant.label .. "): not dearer than any route planned step by step that covers as much",
+                keptCandidate.net <= lowest, tostring(keptCandidate.net) .. " vs " .. tostring(lowest))
+            T.check(case.name .. " (" .. variant.label .. "): a searched route was planned", candidate(route, "search") ~= nil)
             T.check(case.name .. " (" .. variant.label .. "): more than one route was planned", #route.candidates > 1)
             kept[#kept + 1] = string.format("%s (%s): kept %s of %d", case.name, variant.label, route.kept, #route.candidates)
         end
@@ -1998,12 +2113,19 @@ T.section("property: never dearer than a market route that covers as much", func
             candidate(secondRoute, secondRoute.kept).net <= (previous and previous.net or -math.huge))
         kept[#kept + 1] = string.format("%s (after shopping for the %s route): kept %s", case.name, firstRoute.kept, secondRoute.kept)
 
-        local steps, meta, route = plan(LazyProf, "cheapest", case.from, case.to, fresh(), prices, nil, {}, {})
+        LazyProf.db.profile.strategy = "cheapest"
+        local steps, meta = run(LazyProf, "cheapest", case.from, case.to, fresh(), {}, prices)
         local f = assert(io.open("scripts/snapshots/" .. case.name .. "_cheapest.txt", "r"))
         local snapshot = f:read("*a")
         f:close()
         T.check(case.name .. ": no sale values, no stock: the snapshot's route",
-            harness.formatSteps(steps, meta) == snapshot and #route.candidates == 1)
+            harness.formatSteps(steps, meta) == snapshot)
+        local _, _, route = plan(LazyProf, "cheapest", case.from, case.to, fresh(), prices, nil, {}, {})
+        local market, search = candidate(route, "market"), candidate(route, "search")
+        T.eq(case.name .. ": net of the market and the searched route",
+            string.format("%.0f %.0f", market.net, search.net), case.market .. " " .. case.search)
+        T.eq(case.name .. ": the cheaper one is kept, a tie keeps the market route", route.kept,
+            case.search < case.market and "search" or "market")
     end
     for _, line in ipairs(kept) do print("INFO: " .. line) end
 end)

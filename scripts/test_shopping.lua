@@ -21,6 +21,7 @@ local LazyProf = harness.loadLazyProf({
     "Modules/Recipes/Cooldowns.lua",
     "Modules/Pathfinder/Pins.lua",
     "Modules/Pathfinder/MaterialResolver.lua",
+    "Modules/Pathfinder/RouteSearch.lua",
     "Modules/Pathfinder/Pathfinder.lua",
 })
 local PF = LazyProf.Pathfinder
