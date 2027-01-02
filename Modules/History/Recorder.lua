@@ -1253,6 +1253,11 @@ function R:Start()
             mailbox.closed = mailbox.closed + 1
             NoteDropped(takes:Close(), "the mailbox was closed before the inbox showed it")
         end,
+        -- (The game does not say that it was closed. Until it is opened again what was asked
+        -- for last can still be answered.)
+        onOpened = function()
+            NoteDropped(takes:Close(), "the mailbox was opened again before the inbox showed it")
+        end,
         onSucceeded = function() mailbox.done = mailbox.done + 1 end,
         onSkip = OnSkip,
     })

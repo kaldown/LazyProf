@@ -11,7 +11,7 @@
 --
 --   Client:StartMail({ onTake = function(take) end, onUpdate = function(inbox) end,
 --                      onFailed = function() end, onClosed = function() end,
---                      onSucceeded = function() end | nil,
+--                      onSucceeded = function() end | nil, onOpened = function() end | nil,
 --                      onSkip = function(why) end | nil })
 --                                  what is taken out of mail of the auction house
 --   Client:StartAuctions({ onPost = function(post, why) end, onCreated = function(auctionId) end,
@@ -321,8 +321,8 @@ end
 --   as with full bags (:1668), but a letter that could not be sent has it too (:151).
 --   MAIL_CLOSED. (MailInfoDocumentation.lua:94-118) MAIL_SUCCESS (itemID | nil, :147-155): a
 --   request was done; it does not say which, a letter sent has it too (MailFrame.lua:153).
---   Not settled in game: whether MAIL_CLOSED comes at all (Blizzard's own window does not
---   listen to it any more), and whether each thing taken brings an update.
+--   Seen in game: MAIL_CLOSED does not come when the window is closed (ten of ten visits).
+--   MAIL_SHOW: the mailbox was opened; the first MAIL_INBOX_UPDATE of the visit comes after it.
 function Client:StartMail(callbacks)
     local function Skip(why)
         if callbacks.onSkip then callbacks.onSkip(why) end
@@ -344,10 +344,12 @@ function Client:StartMail(callbacks)
         end
     end
 
-    local missing = Listen({ { "MAIL_INBOX_UPDATE" }, { "MAIL_FAILED" }, { "MAIL_CLOSED" }, { "MAIL_SUCCESS" } }, function(_, event)
+    local missing = Listen({ { "MAIL_INBOX_UPDATE" }, { "MAIL_FAILED" }, { "MAIL_CLOSED" }, { "MAIL_SUCCESS" },
+                             { "MAIL_SHOW" } }, function(_, event)
         if event == "MAIL_FAILED" then return callbacks.onFailed() end
         if event == "MAIL_CLOSED" then return callbacks.onClosed() end
         if event == "MAIL_SUCCESS" then return callbacks.onSucceeded and callbacks.onSucceeded() end
+        if event == "MAIL_SHOW" then return callbacks.onOpened and callbacks.onOpened() end
         local inbox = Inbox()
         if inbox then callbacks.onUpdate(inbox) end
     end)

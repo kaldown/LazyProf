@@ -1592,7 +1592,7 @@ section("mail", function()
     local missing = addon.Client:StartMail(callbacks)
     check(p .. "nothing is missing", type(missing) == "table" and #missing == 0)
     local frame = frames[1]
-    check(p .. "its events", #frames == 1 and sortedKeys(frame.events) == "MAIL_CLOSED,MAIL_FAILED,MAIL_INBOX_UPDATE,MAIL_SUCCESS",
+    check(p .. "its events", #frames == 1 and sortedKeys(frame.events) == "MAIL_CLOSED,MAIL_FAILED,MAIL_INBOX_UPDATE,MAIL_SHOW,MAIL_SUCCESS",
         sortedKeys(frame.events))
     check(p .. "the three ways to take", sortedKeys(hooks) == "AutoLootMailItem,TakeInboxItem,TakeInboxMoney", sortedKeys(hooks))
 
@@ -1779,6 +1779,11 @@ section("mail", function()
     callbacks.onSucceeded = function() closed = closed + 10 end
     frame:OnEvent("MAIL_SUCCESS", 8212)
     check(p .. "one done", failed == 1 and closed == 11)
+    frame:OnEvent("MAIL_SHOW")   -- (nobody asks: no error)
+    local shown = 0
+    callbacks.onOpened = function() shown = shown + 1 end
+    frame:OnEvent("MAIL_SHOW")
+    check(p .. "a mailbox opened", shown == 1 and closed == 11 and #updates == 1)
 
     for _, name in ipairs({ "MAIL_FAILED", "TakeInboxMoney" }) do
         frames, hooks, unknown = {}, {}, name

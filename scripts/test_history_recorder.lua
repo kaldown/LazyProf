@@ -986,6 +986,34 @@ end)
 -- As the game's own "Open all" does it (a visit logged on 2 January 2027: 6 of 14 mails lost). A
 -- mail stays in its place when it is emptied and goes a moment later; the next one is asked for
 -- in between, and moves up by one before it is emptied.
+-- The game does not say that the mailbox was closed. A take it refused must not count by the
+-- first look at the inbox of the next visit, which can show a mail before it is all there.
+T.section("the mailbox opened again", function()
+    local env = Setup()
+    local sale = SoldMail()
+    env.mails = { sale, SoldMail(3) }
+    env.take(1, "money")
+    env.mailbox.onFailed()
+    env.mailbox.onOpened()
+    env.mails = {}
+    env.inbox()
+    T.eq("what waited then does not count", #env.H:Records(), 0)
+    env.mails = { sale, SoldMail(3) }
+    env.inbox()
+    env.take(1, "money")
+    env.gone(1)
+    env.inbox()
+    T.eq("asked for again and given: once", #env.H:Records(), 1)
+
+    env = Setup()
+    env.mails = { SoldMail() }
+    env.take(1, "money")
+    env.gone(1)
+    env.inbox()
+    env.mailbox.onOpened()
+    T.eq("what was given before stays", #env.H:Records(), 1)
+end)
+
 T.section("the emptied mail goes after the next one was asked for", function()
     local function Expired(name, item, stacks)
         local items = {}
