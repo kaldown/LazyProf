@@ -98,7 +98,8 @@ T.section("every feature can be walked", function()
                 asked[name] = true
             end
         end
-        T.check(feature.name .. ": has views", next(asked) ~= nil)
+        -- (One that says why it is here can ask for data alone.)
+        T.check(feature.name .. ": has views", next(asked) ~= nil or (feature.open ~= nil and next(feature.extras or {}) ~= nil))
         for _, check in ipairs(feature.checks or {}) do
             T.check(feature.name .. ": a check is said and can be run", type(check.says) == "string" and type(check.test) == "function")
             for _, name in ipairs(check.scenes) do

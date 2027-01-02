@@ -138,7 +138,16 @@ local function ScreenLine(text)
     if UIErrorsFrame then UIErrorsFrame:AddMessage(text, GREEN[1], GREEN[2], GREEN[3], 1) end
 end
 
+-- No view changes while the plan data is gathered: said once, so that nobody takes it for the end.
+local gathering = false
+local function OnStatus(text)
+    local now = text:find("^plan data") ~= nil
+    if now and not gathering then ScreenLine("LPShots: working out plans, wait for the sound") end
+    gathering = now
+end
+
 local function OnDone(summary, info)
+    gathering = false
     walking = false
     if info.stopped or info.shots == 0 then
         SetStep("Stopped: " .. tostring(info.stopped or "nothing to show") .. ". Press 1 again", RED, Panel.walkButton)
@@ -162,6 +171,7 @@ Panel.walkButton:SetScript("OnClick", function()
             walking = true
             Refresh()
         end,
+        onStatus = OnStatus,
         onDone = OnDone,
     })
     if not ok then status:SetText(why) end

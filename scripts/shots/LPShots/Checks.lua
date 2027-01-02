@@ -57,8 +57,11 @@ local function Same(a, b)
     return true
 end
 
--- (Nothing waits to be looked at.)
-NS.Walk.FEATURES = {}
+NS.Walk.FEATURES = {
+    { name = "Plan data for the search over the whole route",
+      open = "its plan is written from the real prices, stock and times of this game; nothing to look at",
+      extras = { "plans" } },
+}
 
 -- What the walk runs is what the features ask for, after the window as it was found.
 local function Collect(key, into)

@@ -10,6 +10,7 @@ Development helpers. Nothing here is part of the addon package (`.pkgmeta` leave
 | `LPShots/` | A second, small addon for WoW Forever (interface 16001). It shows a panel with two numbered buttons and a line that says which one is next. **1** walks the LazyProf window through the views asked for (see "The checks" below), takes one screenshot per view with the game's own screenshot call and checks each view. **2** reloads the interface, which is when the game writes the report to disk. |
 | `shots.sh` | `get`: copies the probe's report (`LPShots.lua`), LazyProf's saved file (`LazyProf.lua`) and the screenshots of the last hour into `exchange/inbox/get-<date>-<time>/`. `install` / `remove`: the link in the game's AddOns folder. `report`: the two scripts below on the newest copy. `file`: report, then move the folder to `exchange/ui/<date>-<topic>/`. |
 | `LPShots/Mail.lua` | The mailbox log: no button, no command. While a mailbox is open it writes down who takes what, what the game answers, how the inbox changes and what LazyProf records, and ends with a verdict (see "The mailbox" below). |
+| `LPShots/Plans.lua` | The plan data: what the leveling planner plans from, for every profession (see "The plan data" below). Only with the extra `plans`. |
 | `report.lua` | `LPShots.lua` to `report.txt` (what every view showed, see "The report" below) and `shots.tsv`; the sales reports of the characters that logged out to `sales.txt`; the visits to the mailbox to `mail.txt`. Prints what the checks found. |
 | `crop.py` | Cuts each screenshot to the LazyProf frames (`cropped/NN-scene.png`). Needs Pillow. |
 
@@ -69,7 +70,7 @@ end and never saved.
 
 The report's head says what was asked for:
 `runs: as-found, history (2 of 43 scenes); smallest window: history (1); extras: sales`. An entry's
-`extras` adds `sales`, `profit`, `disenchant` or `times` (below) to the report.
+`extras` adds `sales`, `profit`, `disenchant`, `times` or `plans` (below) to the report.
 
 ## The views
 
@@ -128,6 +129,17 @@ With the extra `disenchant` the text of `/lp diag profit disenchant` follows und
 `== diag profit disenchant ==`.
 
 With the extra `sales` the text of `/lp diag sales` follows under `== diag sales ==`.
+
+## The plan data
+
+With the extra `plans` the walk goes on after its last view for up to about a minute: the screen
+says to wait for the sound. Every profession is planned from skill 1 to its cap, the recipes this
+character knows as known, and `LPShotsDB.run.plans` keeps all such a plan depends on: the prices
+with their source and age, what the crafts sell for, the owned stock, how each recipe can be had and
+for what fee, the settings, each candidate route's cost and the planner's milliseconds (three times).
+The head of `LPShots/Plans.lua` names the fields; the report has a line per profession under
+`== plan data ==`. Nothing of the player's saved plan data is used or changed. A planner that is
+given this data outside the game makes the same plans to the copper (`scripts/test_shots_plans.lua`).
 
 ## The plan the leveling views are made on
 

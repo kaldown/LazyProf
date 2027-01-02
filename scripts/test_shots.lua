@@ -2140,6 +2140,45 @@ T.section("the extras one by one", function()
     end
 end)
 
+-- The collecting itself: scripts/test_shots_plans.lua.
+T.section("the plan data is gathered after the last view", function()
+    local function start(ends)
+        local env = setup({ panel = true })
+        live(env)
+        env.walk.RUN = { "as-found" }
+        for name in pairs(env.walk.EXTRAS) do env.walk.EXTRAS[name] = name == "plans" end
+        env.ns.Plans = {
+            Collect = function(addon, run, alive, status, done)
+                env.atStart = { addon == env.addon, run == env.walk.run, alive(), #run.shots }
+                env.alive = alive
+                status("plan data: cooking (1 of 9)")
+                env.said = env.screenMessage
+                run.plans = { "data" }
+                if ends then _G.C_Timer.After(1, done) end
+            end,
+            Lines = function(run) return { "1 profession", "cooking: " .. run.plans[1] } end,
+        }
+        env.ui.fire(env.ns.Panel.walkButton, "OnClick")
+        return env
+    end
+    local env = start(true)
+    T.check("the walk ends", drive(env))
+    T.eq("with the addon, this walk, under way, after the picture", table.concat({ tostring(env.atStart[1]), tostring(env.atStart[2]),
+        tostring(env.atStart[3]), env.atStart[4] }, " "), "true true true 1")
+    T.check("the screen says to wait", tostring(env.said):find("wait for the sound", 1, true) ~= nil, env.said)
+    local run = _G.LPShotsDB.run
+    T.eq("the data is saved with the walk", run.plans[1], "data")
+    T.check("its lines are in the report", report(run):find("\n== plan data ==\n1 profession\ncooking: data\n", 1, true) ~= nil, report(run))
+    T.check("named in the head", report(run):find("; extras: plans\n", 1, true) ~= nil)
+
+    env = start(false)
+    drive(env)
+    T.check("it is waited for", env.walk.running and env.alive())
+    env.ui.event("PLAYER_REGEN_DISABLED")
+    T.check("combat stops it", not env.walk.running and not env.alive())
+    T.check("the report says so", report(_G.LPShotsDB.run):find("\nstopped: combat\n", 1, true) ~= nil)
+end)
+
 -- The history ------------------------------------------------------------------------
 
 -- A history whose costs are `state`, and a tooltip whose lines can be read: an item's name,
@@ -2250,7 +2289,7 @@ end
 
 T.section("the sales report is part of the walk's report", function()
     local env = setup({ asShipped = true })
-    env.walk.EXTRAS.sales = true
+    for name in pairs(env.walk.EXTRAS) do env.walk.EXTRAS[name] = name == "sales" end
     withSales(env)
     live(env)
     local show, say = env.addon.ShowDiagnosticOutput, env.addon.Print
