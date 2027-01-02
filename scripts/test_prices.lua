@@ -684,6 +684,15 @@ section("diagnostic", function()
     check(p .. "route: which candidate was kept and how long planning took",
         text:find("route: kept=stock candidates=3 planned in 12 ms", 1, true) ~= nil, text)
     check(p .. "route: the margin the plan in hand is given", text:find("keep margin=65s", 1, true) ~= nil, text)
+    check(p .. "route: nothing searched, nothing said of it", text:find("search=", 1, true) == nil, text)
+    for _, searched in ipairs({ "new", "carried" }) do
+        routed.route.searched = searched
+        local again = {}
+        pcall(pm.RunDiagnostic, pm, again)
+        check(p .. "route: the searched route is " .. searched,
+            table.concat(again, "\n"):find("route: kept=stock[^\n]* search=" .. searched .. "\n") ~= nil)
+    end
+    routed.route.searched = nil
     check(p .. "route: a candidate's amounts",
         text:find("candidate market: net=12g 34s 56c spend=13g sale=65s 44c", 1, true) ~= nil, text)
     check(p .. "route: a candidate that covers less says so",

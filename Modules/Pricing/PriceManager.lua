@@ -497,7 +497,8 @@ function PriceManager:RunDiagnostic(lines)
         end
         add("route: kept=" .. tostring(route.kept) .. " candidates=" .. tostring(#route.candidates)
             .. (route.ms and string.format(" planned in %.0f ms", route.ms) or "")
-            .. (route.keepMargin and (" keep margin=" .. money(route.keepMargin)) or ""))
+            .. (route.keepMargin and (" keep margin=" .. money(route.keepMargin)) or "")
+            .. (route.searched and (" search=" .. route.searched) or ""))
         local kept = route.candidates[1]
         for _, candidate in ipairs(route.candidates) do
             if candidate.key == route.kept then kept = candidate end

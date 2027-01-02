@@ -595,10 +595,11 @@ LazyProf.StrategyCore = {
     --   rankSale  what one craft sells for, for the recipes whose ranking may
     --             use it (a strategy that ranks by cost takes it off)
     --   sale      what one craft sells for, put on the steps (saleEach, sale)
-    --   replay    a remembered route to carry on with: where no pin applies,
-    --             the remembered recipe of the range covering the simulated
+    --   replay    a route to follow, the remembered one or a searched one
+    --             (RouteSearch.Ranges: whole skills, no `at`): where no pin
+    --             applies, the recipe of the range covering the simulated
     --             skill is used when the planner could choose it itself, and
-    --             its run ends where the range ends. The route's bounds are
+    --             its run ends where the range ends. A remembered route's bounds are
     --             expected skills, with fractions; carried on from the very
     --             skill it was planned at (replay.at) they are used as they
     --             are and the same steps come out. From any other skill the

@@ -9,6 +9,29 @@ local Pathfinder = LazyProf.Pathfinder
 -- Current calculated path
 Pathfinder.currentPath = nil
 
+-- The settings a plan depends on: an offer made under others is stale,
+-- and a searched route is not carried on.
+local PLAN_SETTINGS = { "strategy", "materialResolution", "suggestUnlearnedRecipes", "includeGreenRecipes",
+    "includeCurrencyRecipes", "saleValueMode", "includeBankItems", "includeAltCharacters", "includeGuildBank",
+    "tsmPriceSource" }
+local function SettingsKey()
+    local parts = {}
+    for i, name in ipairs(PLAN_SETTINGS) do
+        parts[i] = tostring(LazyProf.db.profile[name])
+    end
+    return table.concat(parts, "|")
+end
+
+-- The searched routes kept last, [profKey] = memo (RouteSearch.Keep): one for
+-- the plans, one for the plans with green recipes allowed behind the offers
+-- (GreenOffer). Not saved.
+Pathfinder.searched = {}
+Pathfinder.searchedGreen = {}
+local function MemoOf(memos, profKey)
+    memos[profKey] = memos[profKey] or {}
+    return memos[profKey]
+end
+
 -- Prices of every reagent of the recipes, and of what those reagents are
 -- made from (for the craft-or-buy comparison of the shopping list).
 local function CollectPrices(recipes)
@@ -350,6 +373,9 @@ function Pathfinder:BuildPath(run)
         prices = prices, madePrices = madePrices, oldPrices = oldPrices, racialBonus = racialBonus, pins = pins,
         inventory = inventory, sourceBreakdown = sourceBreakdown, sale = sale,
         previous = remembered, allowGreen = self:GreensAllowed(profKey),
+        settings = SettingsKey(), choices = LazyProf.CharStore:Get().craftChoices,
+        -- (a what-if from skill 1 is no step on the way)
+        memo = not run.planFromOne and MemoOf(self.searched, profKey) or nil,
     }
     local steps, meta, route = self:PlanRoutes(planArgs)
     LazyProf.RecipeAvailability:EndRecalc()
@@ -594,7 +620,11 @@ local KEEP_MARGIN = 0.05
 --       sale (SaleValue:Build; may be nil), previous (the route the last
 --       calculation kept, as RouteRanges gives it; may be nil), madePrices,
 --       oldPrices (PriceManager:OldPrices; may be nil),
---       allowGreen (are green recipes ordinary candidates? nil: the setting)
+--       allowGreen (are green recipes ordinary candidates? nil: the setting),
+--       memo (a table of the caller, read and filled here: the searched route
+--       of an earlier calculation and the facts it was found from; nil: search
+--       every time), settings, choices (what Account reads besides its
+--       arguments, for that memo: RouteSearch.Same; may be nil)
 -- Cheapest builds, in this order:
 --   market  market prices, nothing owned, sale values not used for ranking -
 --           the route as it was before sale values and stock counted. Always.
@@ -612,6 +642,10 @@ local KEEP_MARGIN = 0.05
 --           search finds a range.
 --   searchstock  the same, searched with the owned stock. Only when a stock
 --           route is built and its ranges differ from those of "search".
+--           With args.memo the better of the two (coverage, then amount) is
+--           remembered, and while nothing it was found from has changed
+--           (RouteSearch.Same) it alone is planned, under its own name,
+--           without a search.
 --   previous  the route kept by the last calculation (args.previous, see
 --           RouteRanges), carried on from the current skill: where the
 --           player pinned nothing, each remembered recipe is used to the end
@@ -644,17 +678,13 @@ local KEEP_MARGIN = 0.05
 -- Any other strategy is one run, costed the same way.
 -- Returns steps, meta, route = { kept = key, candidates = { { key, net,
 -- spend, sale, gapLength, eligible }, ... }, keepMargin = copper or nil,
+-- searched = "new" | "carried" | nil (no searched route among them),
 -- ms = milliseconds or nil }.
 function Pathfinder:PlanRoutes(args)
     local strategy = args.strategy
     local sale = args.sale or {}
     local saleValues = sale.values or {}
     local startedAt = debugprofilestop and debugprofilestop() or nil
-
-    local function search(stock)
-        if not (strategy.ranksByPrice and strategy.GetCandidates) then return nil end
-        return (LazyProf.RouteSearch.Ranges(args, stock))
-    end
 
     local function build(key, inventory, rankSale, replay)
         local steps, meta = strategy:Calculate(args.startSkill, args.targetSkill, args.recipes, inventory,
@@ -669,8 +699,35 @@ function Pathfinder:PlanRoutes(args)
         }
     end
 
+    -- The searched routes, put behind those in `built`. Returns "new", "carried"
+    -- or nil when there is none.
+    local function addSearched(built, stock)
+        if not (strategy.ranksByPrice and strategy.GetCandidates) then return nil end
+        local RouteSearch, memo = LazyProf.RouteSearch, args.memo
+        local rankSale = sale.rank
+        if memo and RouteSearch.Same(memo, args, stock) then
+            built[#built + 1] = build(memo.key, stock or {}, rankSale, memo.ranges)
+            return "carried"
+        end
+        local kept, keptRanges
+        local function add(key, ranges)
+            local candidate = build(key, stock or {}, rankSale, ranges)
+            built[#built + 1] = candidate
+            local more = kept and candidate.gapLength - kept.gapLength or 0
+            if not kept or more < -GAP_TOLERANCE or (more <= GAP_TOLERANCE and candidate.net < kept.net) then
+                kept, keptRanges = candidate, ranges
+            end
+        end
+        local ranges = RouteSearch.Ranges(args)
+        if ranges then add("search", ranges) end
+        local withStock = stock and RouteSearch.Ranges(args, stock)
+        if withStock and not (ranges and SameRanges(ranges, withStock)) then add("searchstock", withStock) end
+        if memo then RouteSearch.Keep(memo, args, stock, keptRanges, kept and kept.key) end
+        return kept and "new" or nil
+    end
+
     local built = {}
-    local previous
+    local previous, searched
     if args.strategyName == Constants.STRATEGY.CHEAPEST then
         built[1] = build("market", {}, nil)
         if sale.rank and next(sale.rank) ~= nil then
@@ -681,15 +738,8 @@ function Pathfinder:PlanRoutes(args)
         if stock then
             built[#built + 1] = build("stock", stock, sale.rank)
         end
-        local ranges = search(nil)
-        if ranges then
-            built[#built + 1] = build("search", stock or {}, sale.rank, ranges)
-        end
+        searched = addSearched(built, stock)
         if stock then
-            local withStock = search(stock)
-            if withStock and not (ranges and SameRanges(ranges, withStock)) then
-                built[#built + 1] = build("searchstock", stock, sale.rank, withStock)
-            end
             local replay = ValidRanges(args.previous, args.startSkill)
             if replay then
                 previous = build("previous", stock, sale.rank, replay)
@@ -741,7 +791,7 @@ function Pathfinder:PlanRoutes(args)
         candidate.eligible = coversBest(candidate)
     end
 
-    local route = { kept = kept.key, candidates = {}, keepMargin = keepMargin }
+    local route = { kept = kept.key, candidates = {}, keepMargin = keepMargin, searched = searched }
     for i, candidate in ipairs(built) do
         route.candidates[i] = {
             key = candidate.key, net = candidate.net, spend = candidate.spend, sale = candidate.sale,
@@ -1420,18 +1470,6 @@ local OFFER_SHORTFALL = 0.1
 -- (LazyProf:ScheduleGreenOffer, DropStaleGreenOffer).
 Pathfinder.greenOffers = {}
 
--- The settings a plan depends on: an offer made under others is stale.
-local PLAN_SETTINGS = { "strategy", "materialResolution", "suggestUnlearnedRecipes", "includeGreenRecipes",
-    "includeCurrencyRecipes", "saleValueMode", "includeBankItems", "includeAltCharacters", "includeGuildBank",
-    "tsmPriceSource" }
-local function SettingsKey()
-    local parts = {}
-    for i, name in ipairs(PLAN_SETTINGS) do
-        parts[i] = tostring(LazyProf.db.profile[name])
-    end
-    return table.concat(parts, "|")
-end
-
 -- May the planner use green recipes in this profession: by the option, or
 -- because the player took the offer.
 function Pathfinder:GreensAllowed(profKey)
@@ -1478,6 +1516,7 @@ function Pathfinder:GreenOffer(path)
     for key, value in pairs(args) do again[key] = value end
     again.allowGreen, again.previous = true, nil
     again.inventory, again.sourceBreakdown = path.inventory, path.sourceBreakdown
+    again.memo = MemoOf(self.searchedGreen, profKey)
     again.recipes = {}
     for i, recipe in ipairs(args.recipes) do
         local copy = {}

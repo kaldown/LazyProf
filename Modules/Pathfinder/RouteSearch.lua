@@ -19,6 +19,26 @@
 --             has no GetCandidates
 --     cost    copper by the rule below, below zero when the crafts leave more
 --
+-- From one skill point to the next only the skill changes and stock is used
+-- up, and the rest of a best route is the best rest. So a found route can be
+-- carried on as long as what it was worked out from is the same:
+--
+--   RouteSearch.Keep(memo, args, stock, ranges, key)
+--     writes into memo (a table of the caller) the route, its name, and a copy
+--     of the facts it was found from: nothing of args or stock is held on to.
+--     ranges nil: nothing was found, and the memo holds no route
+--   RouteSearch.Same(memo, args, stock) -> boolean
+--     may memo.ranges be followed on for these args? When all of this holds:
+--     the same target, racial bonus and allowGreen, the same args.settings and
+--     args.choices (what else the caller's comparison of routes depends on: a
+--     string and a table; both may be nil); equal prices, madePrices and
+--     oldPrices; the same pins past the start; for every recipe that can still
+--     give a point the same rank value and the same cost of learning it (or
+--     the same way of being out of reach) - a recipe of the route may cost
+--     less by now, as when it was learned or its pattern bought; the start is
+--     not lower; no item of stock is more than it was; and a part of the route
+--     still lies ahead
+--
 -- The rule. Least cost of standing at a skill with a recipe in hand:
 --   cost(s + 1, r) = crafts(s, r) x net(r) - leaves(r)
 --                    + min(cost(s, r), least cost(s, any recipe) + fee(r))
@@ -115,15 +135,34 @@ local function Know(recipe, first, last, args, stock, racialBonus)
     }
 end
 
+-- The skills [first, last) of the way at which the recipe can give a point; nil
+-- when there are none.
+local function Reach(recipe, args, racialBonus)
+    local first = max(args.startSkill, recipe.skillRequired)
+    local last = min(args.targetSkill, recipe.skillRange.gray + racialBonus)
+    if first < last then return first, last end
+    return nil
+end
+
+-- Does the strategy consider the recipe at this skill? Asking puts the marks
+-- of its availability on it.
+local function IsCandidate(recipe, skill, args, racialBonus)
+    return args.strategy:GetCandidates({ recipe }, skill, racialBonus, true)[1] ~= nil
+end
+
+local function AllowGreen(args)
+    if args.allowGreen == nil then return LazyProf.StrategyCore.GreenSetting() end
+    return args.allowGreen
+end
+
 -- The recipes that give a skill point somewhere on the way. The strategy is
 -- asked once a recipe, at the first skill it can be crafted at; from there to
 -- its grey point only its colour and its chance change.
 local function Entries(args, stock, racialBonus)
     local entries = {}
     for _, recipe in ipairs(args.recipes) do
-        local first = max(args.startSkill, recipe.skillRequired)
-        local last = min(args.targetSkill, recipe.skillRange.gray + racialBonus)
-        if first < last and args.strategy:GetCandidates({ recipe }, first, racialBonus, true)[1] then
+        local first, last = Reach(recipe, args, racialBonus)
+        if first and IsCandidate(recipe, first, args, racialBonus) then
             entries[#entries + 1] = Know(recipe, first, last, args, stock, racialBonus)
         end
     end
@@ -164,8 +203,7 @@ end
 function RouteSearch.Ranges(args, stock)
     if not (args.strategy and args.strategy.GetCandidates) then return nil end
     local racialBonus = args.racialBonus or 0
-    local allowGreen = args.allowGreen
-    if allowGreen == nil then allowGreen = LazyProf.StrategyCore.GreenSetting() end
+    local allowGreen = AllowGreen(args)
     local entries = Entries(args, stock, racialBonus)
 
     -- cost[entry]: the least the way so far costs with this recipe in hand;
@@ -216,4 +254,98 @@ function RouteSearch.Ranges(args, stock)
     local ranges = {}
     for i = #backwards, 1, -1 do ranges[#ranges + 1] = backwards[i] end
     return ranges, least
+end
+
+local NONE = {}
+
+local function Copy(from)
+    local copy = {}
+    for key, value in pairs(from or NONE) do copy[key] = value end
+    return copy
+end
+
+-- Do two flat tables hold the same? Nil is an empty one.
+local function SameContents(a, b)
+    a, b = a or NONE, b or NONE
+    for key, value in pairs(a) do
+        if b[key] ~= value then return false end
+    end
+    for key in pairs(b) do
+        if a[key] == nil then return false end
+    end
+    return true
+end
+
+-- The pins that reach past `skill` (copies).
+local function PinsPast(pins, skill)
+    local past = {}
+    for _, pin in ipairs(pins or NONE) do
+        if pin.to > skill then past[#past + 1] = Copy(pin) end
+    end
+    return past
+end
+
+local function SamePins(a, b)
+    if #a ~= #b then return false end
+    for i, pin in ipairs(a) do
+        if not SameContents(pin, b[i]) then return false end
+    end
+    return true
+end
+
+-- How a recipe stands for the character: the copper learning it costs (0 when
+-- learned), "unavailable", or "never" for one the strategy does not consider.
+local function Standing(recipe, skill, args, racialBonus)
+    if not IsCandidate(recipe, skill, args, racialBonus) then return "never" end
+    return recipe._isUnavailable and "unavailable" or Fee(recipe)
+end
+
+function RouteSearch.Keep(memo, args, stock, ranges, key)
+    for field in pairs(memo) do memo[field] = nil end
+    if not ranges then return end
+    memo.ranges, memo.key = ranges, key
+    memo.startSkill, memo.targetSkill = args.startSkill, args.targetSkill
+    memo.racialBonus, memo.allowGreen = args.racialBonus or 0, AllowGreen(args)
+    memo.settings, memo.choices = args.settings, Copy(args.choices)
+    memo.prices, memo.madePrices = Copy(args.prices), Copy(args.madePrices)
+    memo.oldPrices, memo.rank = Copy(args.oldPrices), Copy(args.sale and args.sale.rank)
+    memo.stock = Copy(stock)
+    memo.pins = PinsPast(args.pins, args.startSkill)
+    memo.standings = {}
+    for _, recipe in ipairs(args.recipes) do
+        local first = Reach(recipe, args, memo.racialBonus)
+        if first then memo.standings[recipe.id] = Standing(recipe, first, args, memo.racialBonus) end
+    end
+end
+
+function RouteSearch.Same(memo, args, stock)
+    local ranges, racialBonus = memo.ranges, args.racialBonus or 0
+    if not ranges or ranges[#ranges].to <= args.startSkill or args.startSkill < memo.startSkill
+            or args.targetSkill ~= memo.targetSkill or racialBonus ~= memo.racialBonus
+            or AllowGreen(args) ~= memo.allowGreen or args.settings ~= memo.settings then
+        return false
+    end
+    for itemId, count in pairs(stock or NONE) do
+        if count > (memo.stock[itemId] or 0) then return false end
+    end
+    if not (SameContents(args.choices, memo.choices) and SameContents(args.prices, memo.prices)
+            and SameContents(args.madePrices, memo.madePrices) and SameContents(args.oldPrices, memo.oldPrices)
+            and SamePins(PinsPast(args.pins, args.startSkill), PinsPast(memo.pins, args.startSkill))) then
+        return false
+    end
+
+    local onRoute = {}
+    for _, range in ipairs(ranges) do onRoute[range.recipeId] = true end
+    local rank = args.sale and args.sale.rank or NONE
+    for _, recipe in ipairs(args.recipes) do
+        local id = recipe.id
+        local first = Reach(recipe, args, racialBonus)
+        if first then
+            if rank[id] ~= memo.rank[id] then return false end
+            local before, now = memo.standings[id], Standing(recipe, first, args, racialBonus)
+            local cheaper = onRoute[id] and type(before) == "number" and type(now) == "number" and now < before
+            if now ~= before and not cheaper then return false end
+        end
+    end
+    return true
 end

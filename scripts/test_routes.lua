@@ -1484,6 +1484,237 @@ T.section("candidates: the search over the whole route", function()
     T.eq("fastest: its one route, never searched", keys(route), "fastest")
 end)
 
+T.section("a searched route is carried on", function()
+    local LazyProf = loadRoutes()
+    local searches, Ranges = 0, LazyProf.RouteSearch.Ranges
+    LazyProf.RouteSearch.Ranges = function(...) searches = searches + 1 return Ranges(...) end
+    local X, Y, Z = 70, 71, 72
+    local PRICES, VALUES = { [X] = 20, [Y] = 10, [Z] = 400 }, { [1] = 2, [3] = 1 }
+    -- 1 until it is grey at 105, 2 for a fee, 3 far too dear, 4 not to be had.
+    local function one(id, itemId, opts)
+        opts.yellow, opts.green, opts.gray = opts.yellow or 130, opts.green or 140, opts.gray or 150
+        opts.reagents = { { itemId = itemId, count = 1, name = "Reagent " .. itemId } }
+        return recipe(id, "Recipe " .. id, opts)
+    end
+    local function facts(from, memo)
+        local hidden = one(4, Y, {})
+        hidden.learned = false
+        local a = {
+            strategy = LazyProf.PathfinderStrategies.cheapest, strategyName = "cheapest",
+            startSkill = from, targetSkill = 130, racialBonus = 0, allowGreen = false, memo = memo,
+            recipes = { one(1, X, { yellow = 104, green = 105, gray = 105 }),
+                        one(2, Y, { source = { type = "trainer", cost = 500 } }),
+                        one(3, Z, { source = { type = "trainer", cost = 9000 } }), hidden },
+            prices = {}, pins = {}, inventory = { [X] = 5 }, sourceBreakdown = { [X] = { bags = 5 } },
+            sale = { values = {}, rank = {} },
+        }
+        for id, price in pairs(PRICES) do a.prices[id] = price end
+        for id, value in pairs(VALUES) do a.sale.values[id], a.sale.rank[id] = value, value end
+        return a
+    end
+    local function go(a)
+        searches = 0
+        LazyProf.RecipeAvailability:BeginRecalc()
+        local steps, meta, route = LazyProf.Pathfinder:PlanRoutes(a)
+        LazyProf.RecipeAvailability:EndRecalc()
+        return steps, route, meta
+    end
+    local function own(a, count)
+        a.inventory, a.sourceBreakdown = count > 0 and { [X] = count } or {}, count > 0 and { [X] = { bags = count } } or {}
+        return a
+    end
+    local function recipesOf(steps)
+        local out = {}
+        for _, step in ipairs(steps) do
+            if out[#out] ~= step.recipe.id then out[#out + 1] = step.recipe.id end
+        end
+        return table.concat(out, " ")
+    end
+    local function searched(route) return candidate(route, "search") or candidate(route, "searchstock") end
+
+    local _, route = go(facts(100))
+    T.check("without a memo it is searched", searches == 2 and route.searched == "new", searches)
+    _, route = go(facts(100))
+    T.eq("every time", searches, 2)
+
+    -- Two points further, two of the owned X used up.
+    local memo = {}
+    _, route = go(facts(100, memo))
+    T.check("the first plan: both searches", searches == 2 and route.searched == "new", searches)
+    T.check("fixture: two searched routes, the one with the stock cheaper", candidate(route, "search") ~= nil
+        and candidate(route, "searchstock").net < candidate(route, "search").net)
+    T.eq("the cheaper one is kept", memo.key, "searchstock")
+    for skill = 101, 102 do
+        local steps, on = go(own(facts(skill, memo), 105 - skill))
+        T.check("at " .. skill .. ": nothing is searched", searches == 0 and on.searched == "carried", searches)
+        T.check("one searched route, under its name", candidate(on, "searchstock") ~= nil and candidate(on, "search") == nil)
+        local freshSteps, fresh = go(own(facts(skill), 105 - skill))
+        T.eq("the same recipes as a fresh one", recipesOf(steps), recipesOf(freshSteps))
+        local net, want = searched(on).net, math.min(candidate(fresh, "searchstock").net, candidate(fresh, "search").net)
+        T.check("and within a hundredth of its cost", math.abs(net - want) <= 0.01 * want, net .. " / " .. want)
+    end
+
+    -- Covering more goes before costing less (the world of "the search over the
+    -- whole route" where the stock is counted twice).
+    memo = {}
+    local short = facts(100, memo)
+    short.targetSkill, short.sale, short.prices = 120, nil, { [Y] = 40, [Z] = 90 }
+    short.recipes = { one(1, Y, { yellow = 104, green = 105, gray = 105 }),
+                      one(2, Z, { orange = 105, yellow = 109, green = 110, gray = 110 }),
+                      one(3, X, { yellow = 109, green = 110, gray = 110, source = { type = "trainer", cost = 500 } }),
+                      one(4, X, { orange = 110 }) }
+    _, route = go(own(short, 10))
+    T.check("fixture: the one with the stock is cheaper and leaves points open",
+        candidate(route, "searchstock").gapLength == 10 and candidate(route, "search").gapLength == 0
+        and candidate(route, "searchstock").net < candidate(route, "search").net)
+    T.eq("the one that covers more is kept", memo.key, "search")
+
+    -- What changes the facts is planned from the new ones.
+    local function after(name, change, from, count)
+        local kept = {}
+        go(facts(100, kept))
+        local a = own(facts(from or 101, kept), count or 4)
+        change(a)
+        local _, now = go(a)
+        T.check("searched again after " .. name, searches == 2 and now.searched == "new", searches)
+        return now
+    end
+    local none = function() end
+    after("a changed price", function(a) a.prices[Y] = 11 end)
+    after("a changed sale value", function(a) a.sale.rank[1] = 3 end)
+    after("a changed target", function(a) a.targetSkill = 125 end)
+    after("a new pin", function(a) a.pins = { { from = 120, to = 122, recipeId = 1 } } end)
+    after("another recipe learned", function(a) a.recipes[3].learned = true end)
+    after("a recipe that came on sale", function(a) a.recipes[4]._testSource = { type = "ah", price = 5 } end)
+    after("green recipes allowed", function(a) a.allowGreen = true end)
+    after("more of an item owned", none, 101, 6)
+    after("a lower start", none, 99)
+
+    memo = {}
+    go(facts(100, memo))
+    local learned = own(facts(101, memo), 4)
+    learned.recipes[2].learned = true
+    _, route = go(learned)
+    T.check("the planned recipe learned: carried on", searches == 0 and route.searched == "carried", searches)
+    for _, c in ipairs(route.candidates) do
+        T.check("its fee is in no candidate (" .. c.key .. ")", c.spend < 500, c.spend)
+    end
+    _, route = go(own(facts(105, memo), 0))
+    T.check("all of an item used up: carried on", searches == 0 and candidate(route, "searchstock") ~= nil, searches)
+
+    memo = {}
+    local pinned = facts(100, memo)
+    pinned.pins = { { from = 100, to = 102, recipeId = 3 } }
+    go(pinned)
+    _, route = go(own(facts(102, memo), 3))
+    T.check("a pin the skill has passed: carried on", searches == 0 and route.searched == "carried", searches)
+
+    memo = {}
+    local fast = facts(100, memo)
+    fast.strategy, fast.strategyName = LazyProf.PathfinderStrategies.fastest, "fastest"
+    _, route = go(fast)
+    T.check("fastest: no search, no memo", searches == 0 and route.searched == nil and next(memo) == nil)
+    local hopeless = facts(100, {})
+    hopeless.prices = {}
+    hopeless.inventory = {}
+    _, route = go(hopeless)
+    T.check("nothing to find: says nothing of a search", route.searched == nil)
+end)
+
+-- The same through BuildPath: what the player does between two plans.
+T.section("carried on from calculation to calculation", function()
+    local LazyProf = loadRoutes()
+    local PF = LazyProf.Pathfinder
+    local searches, Ranges = 0, LazyProf.RouteSearch.Ranges
+    LazyProf.RouteSearch.Ranges = function(...) searches = searches + 1 return Ranges(...) end
+    local milestones = { 75, 150, 225, 300 }
+    local CLOTH, BOLT, SILK = 30, 31, 32
+    local boltRecipe = { id = 900, name = "Bolt", itemId = BOLT, learned = true, skillRequired = 1,
+        skillRange = { orange = 1, yellow = 25, green = 35, gray = 50 },
+        reagents = { { itemId = CLOTH, count = 2, name = "Cloth" } } }
+    _G.CraftLib.GetRecipeByProduct = function(_, itemId)
+        return itemId == BOLT and { { recipe = boltRecipe, professionKey = "tailoring" } } or nil
+    end
+    LazyProf.db.char.learnedRecipes = { tailoring = { [900] = true } }
+    local market = { [CLOTH] = 100, [SILK] = 900 }
+    LazyProf.PriceManager.PeekPriceInfo = function(_, id)
+        return market[id] and { price = market[id], source = "TSM" } or { source = "none" }
+    end
+    LazyProf.PriceManager.GetPrices = function(_, ids)
+        local prices = {}
+        for _, id in ipairs(ids) do prices[id] = market[id] end
+        return prices
+    end
+    LazyProf.PriceProviders = { tsm = { IsAvailable = function() return true end } }
+    LazyProf.Client.IsSelfFoundCharacter = function() return false end
+    LazyProf.Inventory.ScanAll = function() return {}, {} end
+    local known = true
+    local function build(skill, more)
+        searches = 0
+        local long = { yellow = 130, green = 140, gray = 150 }
+        local function opts(itemId, source)
+            return { yellow = long.yellow, green = long.green, gray = long.gray, source = source,
+                     reagents = { { itemId = itemId, count = 1, name = "Reagent" } } }
+        end
+        local run = {
+            profKey = "tailoring", profData = { name = "Tailoring", milestones = milestones },
+            recipes = { recipe(1, "Shirt", opts(BOLT, not known and { type = "trainer", cost = 300 } or nil)),
+                        recipe(2, "Robe", opts(SILK)) },
+            startSkill = skill, actualSkill = skill, hasProfession = true,
+        }
+        for key, value in pairs(more or {}) do run[key] = value end
+        return PF:BuildPath(run)
+    end
+    local choices = LazyProf.CharStore:Get().craftChoices
+    PF:SetTargetSkill("tailoring", 130, 100, milestones)
+
+    T.eq("the first plan is searched", build(100).route.searched, "new")
+    T.eq("the next carried on", build(101).route.searched, "carried")
+    T.eq("without a search", searches, 0)
+    local function again(name, skill)
+        T.eq("searched again after " .. name, build(skill).route.searched, "new")
+        T.eq("and carried on from there (" .. name .. ")", build(skill).route.searched, "carried")
+    end
+    choices[BOLT] = "buy"
+    again("a choice that takes a made price away", 102)
+    T.eq("fixture: the made price is gone", next(build(102).madePrices), nil)
+    choices[BOLT] = nil
+    again("taking it back", 102)
+    market[BOLT] = 250
+    again("a scan", 102)
+    choices[BOLT] = "craft"
+    again("a choice for an item that has a price", 102)
+    LazyProf.db.profile.materialResolution = "none"
+    again("a changed setting", 102)
+    LazyProf.db.profile.materialResolution = "cost"
+    PF:SetTargetSkill("tailoring", 125, 102, milestones)
+    again("a changed target", 102)
+    PF:PinRange("tailoring", 110, 112, 2)
+    again("a pin", 102)
+    PF:UnpinAt("tailoring", 110)
+    again("its reset", 102)
+    PF:PinRange("tailoring", 102, 103, 2)
+    again("a pin right here", 102)
+    T.eq("carried on past it", build(103).route.searched, "carried")
+
+    -- A plan from skill 1 is no step on the way.
+    local memo = PF.searched.tailoring
+    local ranges, key = memo.ranges, memo.key
+    T.eq("plan from skill 1: searched", build(1, { planFromOne = true, planning = true }).route.searched, "new")
+    T.check("the memo is as it was", PF.searched.tailoring == memo and memo.ranges == ranges and memo.key == key)
+    T.eq("and the plan goes on", build(104).route.searched, "carried")
+
+    -- The recipe the plan said to learn.
+    known = false
+    again("a recipe that is not known", 104)
+    known = true
+    T.eq("learned as planned: carried on", build(105).route.searched, "carried")
+    LazyProf.db.profile.strategy = "fastest"
+    T.eq("fastest: no search", build(105).route.searched, nil)
+    LazyProf.db.profile.strategy = "cheapest"
+    _G.CraftLib.GetRecipeByProduct = function() return nil end
+end)
+
 T.section("candidates: fastest keeps its single run", function()
     local LazyProf = loadRoutes()
     local recipes, prices, values = example()

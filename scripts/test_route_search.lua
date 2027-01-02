@@ -362,4 +362,109 @@ T.section("the best there is", function()
         changes .. " and " .. open)
 end)
 
+-- Was a found route worked out from the same facts? (RouteSearch.Keep, Same)
+T.section("the facts a route was found from", function()
+    local LazyProf = load()
+    local RS = LazyProf.RouteSearch
+    local EARLY = 9   -- grey at 102
+    -- The route kept is A, then B (learned for 50); C is on no range.
+    local function world()
+        return { recipe(A), recipe(B, { source = { type = "trainer", cost = 50 } }),
+                 recipe(C, { source = { type = "ah", price = 900 } }), recipe(D, { unlearned = true }),
+                 until_(EARLY, 102) }
+    end
+    local function facts(from, more)
+        local a = args(LazyProf, from, 130, world(), { [A] = 30, [B] = 20, [C] = 90, [D] = 1, [EARLY] = 5 },
+            { madePrices = { [501] = 7 }, oldPrices = { [1000 + C] = true }, sale = { rank = { [A] = 3, [EARLY] = 1 } },
+              pins = { { from = 98, to = 101, recipeId = A }, { from = 120, to = 122, recipeId = A } },
+              settings = "vendor|cost", choices = { [501] = "craft" } })
+        for key, value in pairs(more or {}) do a[key] = value end
+        return a
+    end
+    local RANGES = { { from = 100, to = 110, recipeId = A }, { from = 110, to = 130, recipeId = B } }
+    local first = facts(100)
+    local memo = {}
+    T.eq("an empty memo is nobody's", RS.Same(memo, first, nil), false)
+    RS.Keep(memo, first, { [1000 + A] = 5 }, RANGES, "searchstock")
+    T.check("it holds the ranges and their name", memo.ranges == RANGES and memo.key == "searchstock")
+
+    -- change(a) alters the facts of one point further; stock: what is owned then.
+    local function same(change, stock, from)
+        local a = facts(from or 101)
+        if change then change(a) end
+        return RS.Same(memo, a, stock or { [1000 + A] = 4 })
+    end
+    T.eq("a point further: the same", same(), true)
+    T.eq("at the same skill too", same(nil, nil, 100), true)
+    T.eq("all of an item used up", same(nil, {}), true)
+    T.eq("no stock at all left", RS.Same(memo, facts(101), nil), true)
+    T.eq("what the table says now does not count, only what it said then", (function()
+        first.prices[1000 + A] = 31
+        local now = RS.Same(memo, first, nil)
+        first.prices[1000 + A] = 30
+        return now
+    end)(), false)
+
+    T.eq("the planned recipe learned", same(function(a) a.recipes[2].learned = true end), true)
+    T.eq("its pattern in the bags", same(function(a) a.recipes[2]._testSource = { type = "inventory" } end), true)
+    T.eq("a pin the skill has passed", same(function(a) table.remove(a.pins, 1) end), true)
+    T.eq("a recipe grey by now: what it sells for", same(function(a) a.sale.rank[EARLY] = nil end, nil, 102), true)
+    T.eq("and whether it is known", same(function(a) a.recipes[5].learned = false end, nil, 102), true)
+
+    local changes = {
+        { "a price", function(a) a.prices[1000 + A] = 31 end },
+        { "a price gone", function(a) a.prices[1000 + D] = nil end },
+        { "a price more", function(a) a.prices[1] = 5 end },
+        { "a made price", function(a) a.madePrices[501] = 8 end },
+        { "no made prices", function(a) a.madePrices = nil end },
+        { "an old price that is current again", function(a) a.oldPrices = nil end },
+        { "what a craft sells for", function(a) a.sale.rank[A] = 4 end },
+        { "a craft that sells now", function(a) a.sale.rank[B] = 1 end },
+        { "no sale values", function(a) a.sale = nil end },
+        { "the target", function(a) a.targetSkill = 129 end },
+        { "the racial bonus", function(a) a.racialBonus = 15 end },
+        { "green recipes allowed", function(a) a.allowGreen = true end },
+        { "a new pin", function(a) a.pins[3] = { from = 125, to = 126, recipeId = A } end },
+        { "a pin gone", function(a) a.pins[2] = nil end },
+        { "a pin on another recipe", function(a) a.pins[2].recipeId = B end },
+        { "a setting", function(a) a.settings = "vendor|none" end },
+        { "a craft-or-buy choice", function(a) a.choices = { [501] = "buy" } end },
+        { "another recipe learned", function(a) a.recipes[3].learned = true end },
+        { "a recipe that came on sale", function(a) a.recipes[4]._testSource = { type = "ah", price = 5 } end },
+        { "a pattern that is gone", function(a) a.recipes[3]._testSource = nil end },
+        { "the planned recipe out of reach", function(a) a.recipes[2]._testSource = nil end },
+        { "the planned recipe dearer to learn", function(a) a.recipes[2]._testSource.cost = 51 end },
+        { "a recipe unknown until now", function(a) a.recipes[6] = recipe(7) end },
+        { "unlearned recipes not wanted", function() LazyProf.db.profile.suggestUnlearnedRecipes = false end },
+        { "a specialization", function()
+            LazyProf.RecipeAvailability.SpecializationBlocks = function(_, r) return r.id == C end end },
+    }
+    local blocks = LazyProf.RecipeAvailability.SpecializationBlocks
+    for _, change in ipairs(changes) do
+        T.eq("not the same: " .. change[1], same(change[2]), false)
+        LazyProf.db.profile.suggestUnlearnedRecipes = true
+        LazyProf.RecipeAvailability.SpecializationBlocks = blocks
+    end
+    T.eq("not the same: more of an item", same(nil, { [1000 + A] = 6 }), false)
+    T.eq("not the same: an item not owned then", same(nil, { [1000 + B] = 1 }), false)
+    T.eq("not the same: a lower start", same(nil, nil, 99), false)
+
+    T.eq("still the same after all that", same(), true)
+    T.eq("nothing of the route lies ahead", (function()
+        RS.Keep(memo, facts(100), nil, { { from = 100, to = 110, recipeId = A } }, "search")
+        return RS.Same(memo, facts(110), nil)
+    end)(), false)
+    RS.Keep(memo, facts(100), nil, nil, nil)
+    T.eq("no route found: nothing to carry on", same(nil, {}), false)
+
+    -- Green recipes by the setting, when nobody says.
+    LazyProf.db.profile.includeGreenRecipes = false
+    local a = facts(100)
+    a.allowGreen = nil
+    RS.Keep(memo, a, nil, RANGES, "search")
+    T.eq("not said and off is off", RS.Same(memo, facts(100), nil), true)
+    LazyProf.db.profile.includeGreenRecipes = true
+    T.eq("switched on since", RS.Same(memo, a, nil), false)
+end)
+
 T.finish()
