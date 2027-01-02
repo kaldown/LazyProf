@@ -28,7 +28,12 @@ local function load(only)
     local now = 0
     _G.debugprofilestop = function() now = now + 5 return now end
     addon.Client = { PlayerSkill = function(_, key) return key == "cooking" and 120 or 0 end,
-        GetItemInfo = function(_, id) return "item" .. id, nil, 1, 1, 1, "", "", 1, "", 1, 50 end }
+        GetItemInfo = function(_, id) if not (env.nameless and env.nameless[id]) then return "item" .. id, nil, 1, 1, 1, "", "", 1, "", 1, 50 end end,
+        Now = function() return 1000000 end }
+    addon.ProfitPrices = { ScanTime = function() return env.scan end }
+    env.scan = 1000000 - 43200
+    addon.PriceProviders.auctionator = { GetPrice = function(_, id) if id % 2 == 0 then return id + 1, nil, env.days or 2 end end }
+    addon.db.char.learnedRecipes = { cooking = { [2538] = true } }
     addon.Professions = { registry = {},
         Get = function(self, key) return self.registry[key] end }
     for key, prof in pairs(CraftLib:GetProfessions()) do
@@ -101,7 +106,7 @@ T.section("every profession is written down", function()
         T.eq(key .. ": from skill 1, known or not", data.from, 1)
         T.eq(key .. ": to the cap, not to the saved target", data.to, 300)
         T.eq(key .. ": timed three times", #(data.ms or {}), 3)
-        T.eq(key .. ": nothing waited for", data.waiting, 0)
+        T.eq(key .. ": every item has data", #data.nodata, 0)
         local missing = 0
         for _, recipe in ipairs(env.addon.Professions.registry[key].recipes) do
             if not plans.recipes[recipe.id] then missing = missing + 1 end
@@ -118,7 +123,12 @@ T.section("every profession is written down", function()
     T.check("the offers and the notice too", env.addon.Pathfinder.greenOffers.cooking ~= nil and env.addon.Pathfinder.planningNotice == "kept")
     local lines = env.ns.Plans.Lines(env.run)
     T.eq("the report's first line", lines[1], "2 professions, 2 owned items, crafts sold: auction")
-    T.check("a line a profession", #lines == 3 and lines[2]:find("^cooking: skill 1 to 300, %d+ prices %(0 old%), %d+ crafts sell, 0 still without data, kept %a+, planned in 5 5 5 ms$") ~= nil, lines[2])
+    T.eq("the scan", lines[2], "last auction scan: 0.5 days ago")
+    T.eq("it is enough", table.concat(env.ns.Plans.Lacks(env.run), "; "), "")
+    T.eq("Auctionator's own answer", plans.auctionator[2672], "2673 2")
+    T.eq("the player's own plan", dump(plans.saved.cooking), before:match("cooking=(%b{})"))
+    T.eq("known recipes", tostring(cooking.known) .. " " .. tostring(plans.professions.firstAid.known), "1 nil")
+    T.check("a line a profession", #lines == 4 and lines[3]:find("^cooking: skill 1 to 300, %d+ prices %(0 old%), %d+ crafts sell, 0 items without data, kept %a+, planned in 5 5 5 ms$") ~= nil, lines[3])
 end)
 
 -- A plan made again from nothing but what was written down costs the same.
@@ -162,7 +172,19 @@ T.section("item data on its way, errors, a stop", function()
     env.loading = 3
     collect(env)
     T.check("data that never comes: it ends all the same", env.done)
-    T.eq("and says how many", env.run.plans.professions.cooking.waiting, 3)
+
+    env = load(TWO)
+    local crafted
+    for _, recipe in ipairs(env.addon.Professions.registry.cooking.recipes) do crafted = crafted or recipe.itemId end
+    env.nameless, env.scan, env.days = { [crafted] = true }, nil, 5
+    env.addon.Inventory.ScanAll = function() return {}, {} end
+    env.addon.db.char.learnedRecipes = {}
+    collect(env)
+    T.eq("what is missing is said", table.concat(env.ns.Plans.Lacks(env.run), "; "), "the last auction scan is 5 days old; "
+        .. "this character owns nothing; cooking: 1 crafted items without data; cooking: its learned recipes were never read")
+    env.run.plans.auctionator = {}
+    T.check("no scan at all", env.ns.Plans.Lacks(env.run)[1] == "no auction scan known")
+    T.eq("nothing gathered", env.ns.Plans.Lacks({})[1], "no plan data")
 
     env = load(TWO)
     env.boom = true

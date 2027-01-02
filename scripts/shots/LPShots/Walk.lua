@@ -2179,6 +2179,20 @@ local function PlansReport(self)
     for _, line in ipairs(NS.Plans.Lines(self.run)) do Add(self, line) end
 end
 
+-- Is the plan data enough? A check of the feature that asked for it.
+local function CheckPlans(self)
+    for _, feature in ipairs(Walk.FEATURES) do
+        for _, name in ipairs(feature.extras or {}) do
+            if name == "plans" then
+                local lacks = NS.Plans.Lacks(self.run)
+                Result(self, feature, { name = "plan data" }, { says = "the plan data is enough" },
+                    #lacks == 0 and "OK" or "WRONG", #lacks > 0 and table.concat(lacks, "; ") or nil)
+                return
+            end
+        end
+    end
+end
+
 local EXTRA_REPORTS = { times = JudgingTimes, profit = ProfitReport, disenchant = DisenchantReport, sales = SalesReport,
     plans = PlansReport }
 
@@ -2195,6 +2209,7 @@ local function Finish(self, why)
             if not self.checked[Key(scene)] then NotSeen(self, scene, "the walk was stopped") end
         end
     end
+    if not why and Walk.EXTRAS.plans and NS.Plans then pcall(CheckPlans, self) end
     local summed, wrong = pcall(Summary, self)
     if not summed then Add(self, "checks failed:", tostring(wrong)) wrong = 0 end
     for _, name in ipairs(EXTRAS) do

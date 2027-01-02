@@ -135,10 +135,11 @@ With the extra `sales` the text of `/lp diag sales` follows under `== diag sales
 With the extra `plans` the walk goes on after its last view for up to about a minute: the screen
 says to wait for the sound. Every profession is planned from skill 1 to its cap, the recipes this
 character knows as known, and `LPShotsDB.run.plans` keeps all such a plan depends on: the prices
-with their source and age, what the crafts sell for, the owned stock, how each recipe can be had and
+with their source and age, the last auction scan, what the crafts sell for, the owned stock, how each recipe can be had and
 for what fee, the settings, each candidate route's cost and the planner's milliseconds (three times).
 The head of `LPShots/Plans.lua` names the fields; the report has a line per profession under
-`== plan data ==`. Nothing of the player's saved plan data is used or changed. A planner that is
+`== plan data ==`. Whether it is enough is a check like any other: `WRONG` names what is missing (an
+old auction scan, no stock, crafted items without data, a profession never opened). Nothing of the player's saved plan data is used or changed. A planner that is
 given this data outside the game makes the same plans to the copper (`scripts/test_shots_plans.lua`).
 
 ## The plan the leveling views are made on

@@ -2142,10 +2142,12 @@ end)
 
 -- The collecting itself: scripts/test_shots_plans.lua.
 T.section("the plan data is gathered after the last view", function()
-    local function start(ends)
+    local function start(ends, lacks)
         local env = setup({ panel = true })
         live(env)
         env.walk.RUN = { "as-found" }
+        env.lacks = lacks
+        env.walk.FEATURES = { { name = "Plans", extras = { "plans" } } }
         for name in pairs(env.walk.EXTRAS) do env.walk.EXTRAS[name] = name == "plans" end
         env.ns.Plans = {
             Collect = function(addon, run, alive, status, done)
@@ -2156,6 +2158,7 @@ T.section("the plan data is gathered after the last view", function()
                 run.plans = { "data" }
                 if ends then _G.C_Timer.After(1, done) end
             end,
+            Lacks = function() return env.lacks or {} end,
             Lines = function(run) return { "1 profession", "cooking: " .. run.plans[1] } end,
         }
         env.ui.fire(env.ns.Panel.walkButton, "OnClick")
@@ -2170,6 +2173,14 @@ T.section("the plan data is gathered after the last view", function()
     T.eq("the data is saved with the walk", run.plans[1], "data")
     T.check("its lines are in the report", report(run):find("\n== plan data ==\n1 profession\ncooking: data\n", 1, true) ~= nil, report(run))
     T.check("named in the head", report(run):find("; extras: plans\n", 1, true) ~= nil)
+
+    T.check("enough", report(run):find("\nPlans: 1 OK, 0 WRONG, 0 NOT SEEN\n", 1, true) ~= nil, report(run))
+
+    env = start(true, { "no scan", "no stock" })
+    drive(env)
+    T.check("not enough: a wrong check with what is missing", report(_G.LPShotsDB.run):find(
+        "\n  WRONG | plan data | the plan data is enough | no scan; no stock\n", 1, true) ~= nil, report(_G.LPShotsDB.run))
+    T.check("the panel says so", tostring(env.ns.Panel.status:GetText()):find("1 check wrong", 1, true) ~= nil, env.ns.Panel.status:GetText())
 
     env = start(false)
     drive(env)
