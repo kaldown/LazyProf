@@ -532,6 +532,35 @@ Why the plan in hand has to be a candidate, and has to be favoured: once the pla
 - After shopping, the player holds the reagents of the plan; the remembered route keeps that plan in place unless another route is clearly cheaper.
 - New planner ideas can be added as further candidates without risk to the "never dearer" property.
 
+### Amended 2027-01-02
+
+The loop takes what is cheapest at the skill it has reached and decides again only every few points. It cannot see that a recipe learned for a fee pays off over the points still ahead. So under Cheapest the planner also searches the whole way from the current skill to the target (`Modules/Pathfinder/RouteSearch.lua`), and the recipe may change at every skill point.
+
+- **Two more candidates, none dropped.** `search` is found as if nothing were owned; `searchstock` with the owned stock, only when a `stock` route is planned and its ranges differ from those of `search`. They stand after `market`, `sale` and `stock` and before the plan in hand. What the search finds is a list of skill ranges, which the loop follows as it follows a remembered route. The rule that picks one is unchanged: coverage, then what the player pays, a tie keeping the earlier; so are the 5% margin and the remembered route.
+- **What a point costs.** Expected crafts for the point, times what one craft costs after its sale value (not under zero), less what ONE craft leaves when it earns something; a fee is paid when changing to a recipe. Counting what every craft leaves, and not just one, would make the search chase profit: it would prefer recipes that need many crafts for a point, because each of them earns. That is another question than leveling cheaply. With one craft counted, the better of two recipes that pay for themselves still wins.
+- **A found route is carried on.** At a skill-up only the skill and the used-up stock have changed, and the rest of a best route is the best rest. So the better of the two searched routes and the facts it was found from are kept for the session (not saved), and while the facts hold it alone is planned, without a search. It is searched again when one of them changed: the target, racial bonus, green recipes, a setting of the plan, a craft-or-buy choice, a price, a pin ahead, the sale value or the cost of learning a recipe still in reach, a lower skill, more of an item than before; or when nothing of the route lies ahead. It is also searched again when a recipe with a fee that was planned for the current skill was not learned and the points were gained another way: its fee may not pay off over what is left. A recipe of the route that was learned meanwhile, or whose pattern was bought, changes nothing. "Plan from skill 1" always searches.
+
+Measured on a player's own game data of 2027-01-02 (all nine WoW Forever professions, starting at 1, 75, 150, 225 and 265, green recipes off and on: 90 plans a line):
+
+| Crafts sold to / stock | Net of all plans before | With both searches | Plans helped |
+|---|---|---|---|
+| vendor, nothing owned | 6,124g | 71.8g less (1.2%) | 56 of 90 |
+| vendor, the player's stock | 5,330g | 97.7g less (1.8%) | 52 of 90 |
+| auction, nothing owned | (a gain: the sum says little) | 160.8g less | 34 of 90 |
+| auction, the player's stock | (a gain) | 157.1g less | 33 of 90 |
+
+No plan got dearer and none covers less. Single plans, sold to a vendor: Leatherworking 1 to 300 from 30.4g to 27.4g, from 150 on from 27.7g to 23.6g; Tailoring 1 to 300 from 383.9g to 373.6g. First Aid and Mining gain nothing. Leaving out `search` would lose 12.7g to 160.8g a line, leaving out `searchstock` 26.1g to 52.2g where stock is owned, leaving out `stock` up to 49.4g and `sale` up to 7.6g.
+
+What it costs in time (headless, Leatherworking and Tailoring on the same data, against the planner without the search): a plan searched anew takes 1.9 to 2.5 times as long, one carried on at a skill-up 1.3 to 1.6 times.
+
+Trade-offs of this amendment, and what of the above changes with it:
+
+- "The planner is still greedy" now holds for three of the candidates only: `market`, `sale` and `stock`. The searched routes are the cheapest by the search's own rule, which is still not the optimum by the player's whole account: a route that comes back to a recipe counts its fee twice in the search, all of an owned reagent goes to the recipe looked at, and crafts that a later step uses as reagents are not seen. The comparison of whole routes counts all three right, so where that matters another candidate wins.
+- "Up to four planner runs" are up to six when the route is searched anew (plus two searches), and up to five when it is carried on.
+- A route carried on can be a little dearer than one searched at that moment: in 7 of 1,080 cases, by 1.2g at most.
+- The dynamic-programming planner listed above as not built is built in this form: as candidates, with the guard kept. Stock is still not shared out globally.
+- Fastest is unchanged and has no search.
+
 ---
 
 ## ADR-018: LazyProf Remembers Bags and Banks Itself; a Bank It Is Not Sure Of Is Left Out, and Said

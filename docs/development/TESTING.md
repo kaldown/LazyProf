@@ -17,7 +17,8 @@ The suites run side by side with `lua5.1`, long ones in parts, then every Lua fi
 |-------|----------------|
 | `test_paths.lua` | Snapshots of the paths both strategies compute from the bundled recipe data (16 files in `scripts/snapshots/`) |
 | `test_stages.lua` | Path steps folded into craft runs, learn steps, rank steps and gaps; spare crafts, done / current marks, totals, alternatives over a run (one stage snapshot) |
-| `test_routes.lua` | The route the planner keeps: ranking by cost after sale value, stock counted against whole runs, the candidate routes, the remembered route, range edges, the planner always finishing |
+| `test_routes.lua` | The route the planner keeps: ranking by cost after sale value, stock counted against whole runs, the candidate routes, the remembered route, a searched route carried on, range edges, the planner always finishing |
+| `test_route_search.lua` | The search over the whole way to the target, and when a found route may be carried on |
 | `test_account.lua` | The one accounting of what the player pays (shopping list of a set of steps, less what the crafts sell for), and on real recipe data that the receipt's amounts are the shopping list's |
 | `test_salevalue.lua` | What one craft sells for (vendor, auction after the cut, nothing), the loading wait, and which recipes may be ranked by it |
 | `test_loop.lua` | The whole loop on real recipe data: plan with stock, buy the list, craft point by point while the path is calculated again at every skill; following the planner must not cost more than following the plan that was shopped for (within 1% of the list) |

@@ -51,7 +51,7 @@ The addon is built around one loop: open a profession, see the cheapest path fro
 4. **Price**: PriceManager prices every reagent (vendor price first, then TSM / Auctionator; a reagent neither prices has no price) and records where each price came from
 5. **Sale value**: SaleValue works out what one craft of each usable recipe sells for (to a vendor by default)
 6. **Check**: Availability module filters recipes by obtainability
-7. **Calculate**: the strategy scores all candidates per skill level, respecting pins and racial bonuses. Under Cheapest the planner builds up to four candidate routes (market prices only; ranked with sale value; with the owned stock; the route kept last, carried on) and keeps the one the player pays least for; a plan already followed is kept over small differences, never above the market route
+7. **Calculate**: the strategy scores all candidates per skill level, respecting pins and racial bonuses. Under Cheapest the planner builds up to six candidate routes (market prices only; ranked with sale value; with the owned stock; two searched over the whole way to the target, one of them with the owned stock; the route kept last, carried on) and keeps the one the player pays least for; a plan already followed is kept over small differences, never above the market route
 8. **Account**: what the player pays is defined once - the shopping list of the path's crafts (stock taken off, craft-or-buy applied, recipes added), less what the crafts sell for. The route comparison and every total shown use it
 9. **Stage**: path steps are folded into stages (craft runs, learn and rank steps, gaps)
 10. **Display**: the LazyProf window shows the target ("Level to"), the receipt and the stages (Path / Shopping tabs), and the arrow marks the next recipe
@@ -73,4 +73,4 @@ A change in the bags does not plan the route again: the stock is rescanned into 
 | `Modules/Shopping/` | Remembered vendor prices, merchant purchase queue |
 | `Modules/UI/` | Arrow, the LazyProf window and its widgets, recipe details, merchant panel, minimap |
 
-See [COMPONENTS.md](COMPONENTS.md) for each file and [DECISIONS.md](DECISIONS.md) for why (ADR-016: the window; ADR-017: candidate routes, sale value and owned stock).
+See [COMPONENTS.md](COMPONENTS.md) for each file and [DECISIONS.md](DECISIONS.md) for why (ADR-016: the window; ADR-017: candidate routes, sale value, owned stock and the search over the whole way).
