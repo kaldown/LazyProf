@@ -551,12 +551,12 @@ Measured on a player's own game data of 2027-01-02 (all nine WoW Forever profess
 
 No plan got dearer and none covers less. Single plans, sold to a vendor: Leatherworking 1 to 300 from 30.4g to 27.4g, from 150 on from 27.7g to 23.6g; Tailoring 1 to 300 from 383.9g to 373.6g. First Aid and Mining gain nothing. Leaving out `search` would lose 12.7g to 160.8g a line, leaving out `searchstock` 26.1g to 52.2g where stock is owned, leaving out `stock` up to 49.4g and `sale` up to 7.6g.
 
-What it costs in time (headless, Leatherworking and Tailoring on the same data, against the planner without the search): a plan searched anew takes 1.9 to 2.5 times as long, one carried on at a skill-up 1.3 to 1.6 times.
+What it costs in time (headless, a player's own data with a plan in hand, eight professions at skills 2 to 225, against version 0.23.0): a skill-up that carries the route on takes as long as before (0.8 to 1.2 times), a plan searched anew 1.2 to 1.9 times. To get there the plan in hand is not walked a second time when it is the searched route, which it is at most skill-ups of a plan that is followed, and the chance of a skill point is worked out inside the loops that need it (`Utils.SkillAfterCraft`, `Utils.CraftsUntil`).
 
 Trade-offs of this amendment, and what of the above changes with it:
 
 - "The planner is still greedy" now holds for three of the candidates only: `market`, `sale` and `stock`. The searched routes are the cheapest by the search's own rule, which is still not the optimum by the player's whole account: a route that comes back to a recipe counts its fee twice in the search, all of an owned reagent goes to the recipe looked at, and crafts that a later step uses as reagents are not seen. The comparison of whole routes counts all three right, so where that matters another candidate wins.
-- "Up to four planner runs" are up to six when the route is searched anew (plus two searches), and up to five when it is carried on.
+- "Up to four planner runs" are up to six when the route is searched anew (plus two searches), and up to five when it is carried on (four when the plan in hand is that route).
 - A route carried on can be a little dearer than one searched at that moment: in 7 of 1,080 cases, by 1.2g at most.
 - The dynamic-programming planner listed above as not built is built in this form: as candidates, with the guard kept. Stock is still not shared out globally.
 - Fastest is unchanged and has no search.
